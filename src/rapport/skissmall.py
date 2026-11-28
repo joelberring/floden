@@ -180,6 +180,8 @@ class Utseende:
     typsnitt_brodtext: Typsnitt | None = None
     typsnitt_rubriker: Typsnitt | None = None
     sprak: str = "sv-SE"
+    amne: str = ""
+    """Rapportens ämne (skyfall, dagsljus, ekologi, luft …); styr ämnesblocket ovanför titeln."""
 
 
 @dataclass
@@ -716,6 +718,7 @@ def _bygger_utseende(r: Rapport, tj: RapportTjanst, med_resurser: bool) -> Utsee
         logotyp=resurser.get("logotyp"),
         typsnitt_brodtext=typsnitt("typsnitt_brodtext"),
         typsnitt_rubriker=typsnitt("typsnitt_rubriker"),
+        amne=str(getattr(r, "amne", "") or ""),
     )
 
 

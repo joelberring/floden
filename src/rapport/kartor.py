@@ -1,7 +1,7 @@
 """Serverrenderad kartografi med fast färgskala och källtext (T08).
 
 Delegerar till den enhetliga rapportfigur-motorn i ``rapport.figurer`` (ren
-Pillow + NumPy med Gelasio och Liberation Sans, norrpil, skalstock,
+Pillow + NumPy med Newsreader och Public Sans, norrpil, skalstock,
 teckenförklaring och spårbarhetsfot) samtidigt som den tidigare API-signaturen
 för ``rendera_djupkarta_png`` och ``rendera_diffkarta_png`` bevaras.
 """

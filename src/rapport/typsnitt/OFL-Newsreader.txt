@@ -1,8 +1,8 @@
-Copyright 2022 The Gelasio Project Authors (https://github.com/SorkinType/Gelasio)
+Copyright 2020 The Newsreader Project Authors (http://github.com/productiontype/Newsreader)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
-https://openfontlicense.org
+http://scripts.sil.org/OFL
 
 
 -----------------------------------------------------------
@@ -91,9 +91,3 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
-
----
-Ändring i Floden: de statiska filerna Gelasio-{Regular,Bold,Italic,BoldItalic}.ttf är instanser
-(wght 400/700) av Gelasio[wght].ttf och Gelasio-Italic[wght].ttf, där siffrorna 0–9 pekar på
-de versala siffrorna (glyferna *.lf) i stället för de gemena. Namnet Gelasio är inte ett
-reserverat typsnittsnamn i licensen.
