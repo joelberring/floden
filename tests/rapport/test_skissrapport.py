@@ -161,12 +161,14 @@ def test_word_innehaller_ratt_tal(exporterad: dict[str, Any], m: Miljo) -> None:
 def test_pdf_har_sidor_och_text(exporterad: dict[str, Any]) -> None:
     sidor, texter = _text_pdf(exporterad["pdf"])
     allt = _norm(" ".join(texter))
-    assert 6 <= sidor <= 12
+    # Smal brödtextspalt (106 mm, 11 pt) enligt grafisk riktlinje C5: Joel valde 2026-11-28 smalt
+    # framför kort, så underlaget får vara längre än tidigare (då 6–12 sidor).
+    assert 6 <= sidor <= 16
     for i, t in enumerate(texter, start=1):
         assert f"Sida {i} ({sidor})" in t
     forsta_bilaga = next(i for i, t in enumerate(texter) if "Bilaga 1 Belägg" in t)
-    # smal textspalt (svensk rapportlayout) ger något fler sidor än full bredd
-    assert forsta_bilaga <= 7, "skissunderlaget ska vara högst sju sidor före bilagorna"
+    # smal textspalt (svensk rapportlayout, C5) ger fler sidor än full bredd; Joel valde smalt
+    assert forsta_bilaga <= 10, "skissunderlaget ska vara högst tio sidor före bilagorna"
     assert "Skissunderlag skyfall" in allt
     for p in exporterad["rapport"].pastaenden:
         # pdf-texten bryter rader; jämför första tolv orden

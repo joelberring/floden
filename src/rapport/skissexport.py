@@ -3,13 +3,12 @@
 Båda formaten skrivs ur samma block (`rapport.skissmall`). Exporten görs bara efter en godkänd
 kontroll (`RapportTjanst.exportera`); ett fel stoppar med `ExportStoppad`.
 
-Layouten följer den grafiska riktlinjen C5 (docs/GRAFISK-RIKTLINJE.md): jämna 20 mm-marginaler och
-170 mm spaltbredd (166 mm kartbredd, 81 + 4 + 81 mm för kartpar). Riktlinjens smala brödtextspalt
-(106 mm, 11 pt) är förberedd i `_TEXTSPALT_MM` men inte påslagen: den gör skissunderlaget tre sidor
-längre än kravet på högst sju sidor före bilagorna. Ett litet block i ämnets färg står ovanför
-titeln; rubrikerna är svarta. Nyckeltal står mellan linjer utan fyllda kort, tabellhuvuden och
-faktarutor saknar färgade kanter. `KeepTogether` håller ihop rubriker, figurer och bildtexter.
-Språket är satt till svenska i båda formaten.
+Layouten följer den grafiska riktlinjen C5 (docs/GRAFISK-RIKTLINJE.md): jämna 20 mm-marginaler,
+brödtext i en smal spalt (106 mm, 11/16 pt) medan kartor, tabeller, nyckeltal och faktarutor går i
+full bredd (170 mm; 166 mm kartbredd, 81 + 4 + 81 mm för kartpar). Ett litet block i ämnets färg
+står ovanför titeln; rubrikerna är svarta. Nyckeltal står mellan linjer utan fyllda kort,
+tabellhuvuden och faktarutor saknar färgade kanter. `KeepTogether` håller ihop rubriker, figurer
+och bildtexter. Språket är satt till svenska i båda formaten.
 
 - **Word:** python-docx (ren Python). Rubrikerna använder Words inbyggda format (Heading 1–3).
 - **PDF:** reportlab (ren Python, inga systemberoenden). Inbäddade typsnitt (SIL OFL 1.1):
@@ -56,7 +55,7 @@ _SVAG = "55574A"
 _LINJE = "BDB9AC"
 _FAKTA_BG = "EEF1EE"  # kall grå
 _SKOGSGRON = "1F2414"  # accent (namnet kvar av historiska skäl): mossa
-_TEXTSPALT_MM: Final[float] = 170.0  # 106.0 ger riktlinjens smala spalt (se modulens docstring)
+_TEXTSPALT_MM: Final[float] = 106.0  # smal brödtextspalt; figurer och tabeller i full bredd
 
 # Ämnesfärger ur målningen på inloggningssidan (samma som webbens --f-amne-*).
 AMNESFARG: Final[dict[str, str]] = {
@@ -180,7 +179,7 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
 
     normal = d.styles["Normal"]
     normal.font.name = brod
-    normal.font.size = Pt(10.5)
+    normal.font.size = Pt(11)
     normal.font.color.rgb = farg(_TEXTFARG)
     satt_typsnitt(normal.element, brod)
     satt_sprak(normal.element.get_or_add_rPr())
@@ -193,7 +192,7 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
 
     # C5: rubrik 1 i serif, rubrik 2–3 i sans; ett eget rubriktypsnitt gäller alla nivåer.
     rubr_serif = rubr if us.typsnitt_rubriker else brod
-    for niva, storlek, fore in ((1, 15.0, 14), (2, 11.5, 12), (3, 10.2, 8)):
+    for niva, storlek, fore in ((1, 20.0, 16), (2, 11.5, 12), (3, 10.2, 8)):
         st = d.styles[f"Heading {niva}"]
         rubr_niva = rubr_serif if niva == 1 else rubr
         st.font.name = rubr_niva
@@ -209,7 +208,7 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
 
     titel_st = d.styles["Title"]
     titel_st.font.name = rubr_serif
-    titel_st.font.size = Pt(22)
+    titel_st.font.size = Pt(26)
     titel_st.font.bold = True
     titel_st.font.color.rgb = farg(_RUBRIKFARG)
     titel_st.paragraph_format.left_indent = Mm(0)
@@ -809,8 +808,8 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
     bas = ParagraphStyle(
         "bas",
         fontName=typsnitt,
-        fontSize=9.8,
-        leading=14.0,
+        fontSize=11.0,
+        leading=16.0,
         textColor=text_c,
         alignment=TA_LEFT,
         spaceAfter=6.0,
@@ -843,8 +842,8 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             "titel",
             parent=bas,
             fontName=rubriktyp,
-            fontSize=21,
-            leading=24.5,
+            fontSize=26,
+            leading=30,
             spaceAfter=10,
             textColor=rubrik_c,
             rightIndent=0,
@@ -873,8 +872,8 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             fontName="FlodenVera-Italic"
             if us.kursiv_bildtext and not eget_rubriktypsnitt
             else (kursiv if us.kursiv_bildtext else sans),
-            fontSize=8.5,
-            leading=11.0,
+            fontSize=9.0,
+            leading=12.0,
             textColor=svag_c,
             spaceAfter=10,
             rightIndent=0,
@@ -918,8 +917,8 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             "kpi_varde",
             parent=bas,
             fontName=typsnitt,
-            fontSize=16.0,
-            leading=18.5,
+            fontSize=22.0,
+            leading=25.0,
             textColor=text_c,
             spaceAfter=2,
             rightIndent=0,
@@ -948,8 +947,8 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             "fakta_text",
             parent=bas,
             fontName=typsnitt,
-            fontSize=9.4,
-            leading=13.2,
+            fontSize=10.0,
+            leading=14.0,
             textColor=text_c,
             spaceAfter=3,
             rightIndent=0,
@@ -958,8 +957,8 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             "fakta_punkt",
             parent=bas,
             fontName=typsnitt,
-            fontSize=9.4,
-            leading=13.2,
+            fontSize=10.0,
+            leading=14.0,
             textColor=text_c,
             rightIndent=0,
             leftIndent=10,
@@ -972,11 +971,11 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             "h1",
             parent=bas,
             fontName=rubriktyp,
-            fontSize=14.5,
-            leading=18.0,
+            fontSize=20.0,
+            leading=24.0,
             textColor=rubrik_c,
-            spaceBefore=12,
-            spaceAfter=4,
+            spaceBefore=16,
+            spaceAfter=6,
             keepWithNext=True,
         ),
         2: ParagraphStyle(

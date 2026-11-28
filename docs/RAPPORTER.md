@@ -469,8 +469,9 @@ och nyckeltal, Public Sans i rubrik 2–3, tabeller, etiketter, bildtext och sid
 i sidfoten, alla SIL OFL 1.1 med licenser i `src/rapport/typsnitt/` (Newsreader och Public Sans
 som statiska instanser ur variabelfilerna). Ett litet block i ämnets färg står ovanför titeln,
 nyckeltalen står mellan linjer utan fyllda kort, tabellhuvuden och faktarutor saknar färgade
-kanter och randning. Riktlinjens smala brödtextspalt (106 mm) är förberedd men inte påslagen,
-eftersom den gör skissunderlaget längre än sju sidor före bilagorna. Word-filen använder Georgia
+kanter och randning. Brödtexten står i en smal spalt (106 mm, 11/16 pt) medan kartor, tabeller,
+nyckeltal och faktarutor går i full bredd; det gör underlaget längre (skyfall: 14 sidor, bilagorna
+från sidan 11), ett medvetet val (Joel 2026-11-28). Word-filen använder Georgia
 och Arial, eftersom de nya typsnitten inte finns hos mottagarna och Word inte bäddar in dem;
 Word får versala siffror via `w14:numForm`; `invariant` och fasta tider i
 docx-zip gör samma rapport och inställningar till samma fil. Word använder Arial (eller det lokala
@@ -563,7 +564,7 @@ Floden.
 
 Exempel: `docs/exempel/skissunderlag_dagsljus_demo.pdf` och `.docx` (dagsljus och sol, 15 frågor)
 `docs/exempel/skissunderlag_ekologi_demo.pdf` och `docs/exempel/skissunderlag_luft_demo.pdf` (`.docx` finns också) samt `docs/exempel/skissunderlag_skyfall_demo.pdf` och `.docx` (påhittat demokvarter, förvalen:
-språkprofil sbk, inga nummer, svensk sifferform, ingen logotyp, typsnitt Newsreader/Public Sans (PDF) och Georgia/Arial (Word), svarta rubriker).
+språkprofil sbk, inga nummer, svensk sifferform, ingen logotyp, typsnitt Newsreader/Public Sans (PDF) och Georgia/Arial (Word), svarta rubriker, smal spalt).
 
 ## Begränsningar
 
