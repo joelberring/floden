@@ -384,7 +384,7 @@ samma fil. Fältet är valfritt; en äldre rapport utan fältet får förvalen.
 | `handlaggare` | `""` | i titelhuvudet. Inga riktiga namn i exempel; skriv "Anges av beställaren" eller lämna tomt |
 | `accentfarg` | `"#000000"` | linjen under titelhuvudet (rubrikerna är alltid svarta) |
 | `logotyp` | ingen | lokal PNG/JPEG; ingen logotyp om ingen anges |
-| `typsnitt_brodtext`, `typsnitt_rubriker` | brödtext Gelasio (PDF) / Georgia (Word); rubriker, tabeller och småtext Liberation Sans / Arial | lokala TTF/OTF-filer, t.ex. Stockholm Type |
+| `typsnitt_brodtext`, `typsnitt_rubriker` | brödtext, titel och rubrik 1 Newsreader (PDF) / Georgia (Word); rubrik 2–3, tabeller och småtext Public Sans / Arial; sidfot IBM Plex Mono (PDF) | lokala TTF/OTF-filer, t.ex. Stockholm Type |
 
 **Filer.** Logotyp och typsnitt anges med lokal sökväg. Floden kontrollerar filen och lägger en
 kopia i rapportens mapp (`resurser/<sha256>.<ändelse>`, under `data/lokal/`, utanför git).
@@ -459,15 +459,19 @@ Före och efter (sbk):
 | Största vattendjup över mark, före (scenario fore), i m. | Största vattendjup på marken före förslaget, i meter (m). |
 | Status: Underlag saknas · Fördjupning: Kan inte avgöras | Underlag saknas. Kan inte bedömas med nuvarande underlag. |
 
-Kartorna ritas av den enhetliga kartfigurmotorn `src/rapport/figurer.py` (ren Pillow + NumPy, inbäddade TrueType-typsnitt Gelasio för rubrik och Liberation Sans för teckenförklaring, skalstock och spårbarhetsfot, 9 deklarativa domänstilar `FIGURSTILAR`, automatisk skalstock, norrpil, projektpolygon i skogsgrönt och `run.json`-spårbarhet). Både skissrapporter (`FlodenTjanst.karta` / `skissrapport.py:_kartor`) och MCP (`floden_mcp/karta.py`) använder samma `rapport/figurer.py`-motor, med takmask så att tak och saknade celler aldrig ser torra ut. Enheterna speglar de faktiska rastren (`dagsljus_svf` andel `0–1`, `skyfall_ankomsttid` i `s`, `luft_vindkomfort` 0-baserat NEN 8100-klassindex `0..4` = A–E), och varje jämförelses utdataroll (t.ex. `stromtathet` och `kansighet` i ekologi) skickas vidare så kartorna förblir distinkta. Även en rapport som enbart avser *läget idag* (utan jämförelse) ritar nulägeskartor. Rapportens kartor har rubrik i klarspråk ("Största vattendjup före förslaget", lagrad i `meta.rubrik` så att kontrollen ritar om samma bild) och decimalkomma i teckenförklaringen. Metodnotisen är förvald: "Underlaget har tagits fram med Floden och AI-stöd (modell) … Körloggen finns som bilaga." och ansvarig utredare (valfri i nivå 1).
+Kartorna ritas av den enhetliga kartfigurmotorn `src/rapport/figurer.py` (ren Pillow + NumPy, inbäddade TrueType-typsnitt Newsreader för rubrik och Public Sans för teckenförklaring, skalstock och spårbarhetsfot, 9 deklarativa domänstilar `FIGURSTILAR`, automatisk skalstock, norrpil, projektpolygon i mossgrönt och `run.json`-spårbarhet). Både skissrapporter (`FlodenTjanst.karta` / `skissrapport.py:_kartor`) och MCP (`floden_mcp/karta.py`) använder samma `rapport/figurer.py`-motor, med takmask så att tak och saknade celler aldrig ser torra ut. Enheterna speglar de faktiska rastren (`dagsljus_svf` andel `0–1`, `skyfall_ankomsttid` i `s`, `luft_vindkomfort` 0-baserat NEN 8100-klassindex `0..4` = A–E), och varje jämförelses utdataroll (t.ex. `stromtathet` och `kansighet` i ekologi) skickas vidare så kartorna förblir distinkta. Även en rapport som enbart avser *läget idag* (utan jämförelse) ritar nulägeskartor. Rapportens kartor har rubrik i klarspråk ("Största vattendjup före förslaget", lagrad i `meta.rubrik` så att kontrollen ritar om samma bild) och decimalkomma i teckenförklaringen. Metodnotisen är förvald: "Underlaget har tagits fram med Floden och AI-stöd (modell) … Körloggen finns som bilaga." och ansvarig utredare (valfri i nivå 1).
 
 **Export:** Word med python-docx och PDF med reportlab, båda ren Python (`pip install -e
 ".[rapport]"`, ingår i `dev` och `mcp`), samma block i båda. PDF-vägen valdes för att den saknar
-systemberoenden (ingen LibreOffice), fungerar likadant på Mac och har ett medföljande typsnitt
-med serif i brödtexten och sans i rubriker, tabeller, småtext, sidhuvud och sidfot: Gelasio
-(SIL OFL 1.1, samma teckenbredder som Georgia, siffrorna ändrade till versala) och Liberation
-Sans 2.1.5 (SIL OFL 1.1, samma teckenbredder som Arial). Båda ligger med licenser i
-`src/rapport/typsnitt/`. Word-filen använder Georgia och Arial, så PDF och Word ser likadana ut;
+systemberoenden (ingen LibreOffice) och fungerar likadant på Mac. Utseendet följer den grafiska
+riktlinjen (`docs/GRAFISK-RIKTLINJE.md`, C5, 2026-11-28): Newsreader i brödtext, titel, rubrik 1
+och nyckeltal, Public Sans i rubrik 2–3, tabeller, etiketter, bildtext och sidhuvud, IBM Plex Mono
+i sidfoten, alla SIL OFL 1.1 med licenser i `src/rapport/typsnitt/` (Newsreader och Public Sans
+som statiska instanser ur variabelfilerna). Ett litet block i ämnets färg står ovanför titeln,
+nyckeltalen står mellan linjer utan fyllda kort, tabellhuvuden och faktarutor saknar färgade
+kanter och randning. Riktlinjens smala brödtextspalt (106 mm) är förberedd men inte påslagen,
+eftersom den gör skissunderlaget längre än sju sidor före bilagorna. Word-filen använder Georgia
+och Arial, eftersom de nya typsnitten inte finns hos mottagarna och Word inte bäddar in dem;
 Word får versala siffror via `w14:numForm`; `invariant` och fasta tider i
 docx-zip gör samma rapport och inställningar till samma fil. Word använder Arial (eller det lokala
 typsnittets familjenamn), Words inbyggda rubrikformat (Rubrik 1–3, så att innehållsförteckning
@@ -559,7 +563,7 @@ Floden.
 
 Exempel: `docs/exempel/skissunderlag_dagsljus_demo.pdf` och `.docx` (dagsljus och sol, 15 frågor)
 `docs/exempel/skissunderlag_ekologi_demo.pdf` och `docs/exempel/skissunderlag_luft_demo.pdf` (`.docx` finns också) samt `docs/exempel/skissunderlag_skyfall_demo.pdf` och `.docx` (påhittat demokvarter, förvalen:
-språkprofil sbk, inga nummer, svensk sifferform, ingen logotyp, typsnitt Liberation Sans/Arial, svarta rubriker, smal spalt).
+språkprofil sbk, inga nummer, svensk sifferform, ingen logotyp, typsnitt Newsreader/Public Sans (PDF) och Georgia/Arial (Word), svarta rubriker).
 
 ## Begränsningar
 
@@ -570,7 +574,9 @@ språkprofil sbk, inga nummer, svensk sifferform, ingen logotyp, typsnitt Libera
 - Dagsljus: demons förkörda körning har ett datum (20 mars) och ingen SVF, medan nya geografiprojekt numera genererar både `dagsljus.svf_mark` och höstdagjämning (`2026-09-22`). Dagsljusfaktor i rum, utblick och årsstatistik finns inte i kärnan och redovisas som underlag som saknas. Nivå 1 bedömer inte mot krav.
 - Beställningen styr urval och ingress men inte kontrollen; rollen byggaktör/granskare filtrerar
   på frågetyp, vilket är en förenkling som ska granskas.
-- Kartornas typografi använder paketets inbäddade typsnitt (Gelasio och Liberation Sans via `src/rapport/figurer.py`), inte ett eget lokalt typsnitt ur `[rapport]`.
+- Kartornas typografi använder paketets inbäddade typsnitt (Newsreader och Public Sans via `src/rapport/figurer.py`), inte ett eget lokalt typsnitt ur `[rapport]`.
 - Rapporter skapade före 2026-11-22 underkänns i kontrollen ("ritas inte likadant") eftersom
-  kartmotorn har ändrats; skapa dem på nytt.
+  kartmotorn har ändrats; skapa dem på nytt. Samma gäller rapporter skapade före den grafiska
+  profilen C5 (2026-11-28), eftersom kartornas ramverk (typsnitt, papper, linjer, sektionsfärger)
+  ritas om.
 - Frågekatalogen och mappningen är redaktionellt underlag och ska granskas av Joel. Alla metoder är fortsatt klassade `skiss`.

@@ -1,7 +1,7 @@
 """Serverrenderad karta med fast kartografi för MCP-verktyget `karta_bild` och skissrapporter.
 
 Kartan ritas av Floden ur lagrets eget raster via ``rapport.figurer`` (inbäddade TrueType-typsnitt
-Gelasio och Liberation Sans, ämnesanpassade skalor/teckenförklaringar, norrpil, skalstock och
+Newsreader och Public Sans, ämnesanpassade skalor/teckenförklaringar, norrpil, skalstock och
 spårbarhetsfot i SWEREF 99 18 00 / RH 2000). AI:n väljer bara vilket lager och vilket utsnitt.
 """
 

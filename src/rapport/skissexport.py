@@ -3,14 +3,20 @@
 Båda formaten skrivs ur samma block (`rapport.skissmall`). Exporten görs bara efter en godkänd
 kontroll (`RapportTjanst.exportera`); ett fel stoppar med `ExportStoppad`.
 
-Layouten utnyttjar full sidbredd med jämna 20 mm-marginaler (170 mm spaltbredd, 166 mm kartbredd,
-81 + 4 + 81 mm för kartpar sida-vid-sida), KPI-kort (`Nyckeltalsrad`), tonad faktaruta
-(`Faktaruta` med #F7F5EE-bakgrund och 3 pt skogsgrön vänsterlinje #2F4A2C) samt `KeepTogether`
-för rubriker, figurer och bildtexter. Språket är satt till svenska i båda formaten.
+Layouten följer den grafiska riktlinjen C5 (docs/GRAFISK-RIKTLINJE.md): jämna 20 mm-marginaler och
+170 mm spaltbredd (166 mm kartbredd, 81 + 4 + 81 mm för kartpar). Riktlinjens smala brödtextspalt
+(106 mm, 11 pt) är förberedd i `_TEXTSPALT_MM` men inte påslagen: den gör skissunderlaget tre sidor
+längre än kravet på högst sju sidor före bilagorna. Ett litet block i ämnets färg står ovanför
+titeln; rubrikerna är svarta. Nyckeltal står mellan linjer utan fyllda kort, tabellhuvuden och
+faktarutor saknar färgade kanter. `KeepTogether` håller ihop rubriker, figurer och bildtexter.
+Språket är satt till svenska i båda formaten.
 
 - **Word:** python-docx (ren Python). Rubrikerna använder Words inbyggda format (Heading 1–3).
-- **PDF:** reportlab (ren Python, inga systemberoenden). Inbäddade typsnitt Gelasio (brödtext)
-  och Liberation Sans (rubriker, tabeller, kort), med `invariant=1` för byte-identiska filer.
+- **PDF:** reportlab (ren Python, inga systemberoenden). Inbäddade typsnitt (SIL OFL 1.1):
+  Newsreader (brödtext, titel, rubrik 1, nyckeltal), Public Sans (rubrik 2–3, tabeller, etiketter,
+  bildtext) och IBM Plex Mono (sidfot), med `invariant=1` för byte-identiska filer.
+- **Word:** Georgia och Arial behålls, eftersom de nya typsnitten inte finns installerade hos
+  mottagarna och Word inte bäddar in dem; färger och rubrikstruktur följer riktlinjen.
 """
 
 from __future__ import annotations
@@ -45,13 +51,24 @@ LJUSTEXT: Final[dict[str, str]] = {
     "ja": "Behöver fördjupas",
     "kan_inte_avgoras": "Kan inte avgöras",
 }
-_TEXTFARG = "1D241C"
-_SVAG = "4A5447"
-_LINJE = "D6D2C4"
-_HUVUD_BG = "EEF0EA"
-_ZEBRA_BG = "FAF9F5"
-_FAKTA_BG = "F7F5EE"
-_SKOGSGRON = "2F4A2C"
+_TEXTFARG = "1F2414"  # mossa
+_SVAG = "55574A"
+_LINJE = "BDB9AC"
+_FAKTA_BG = "EEF1EE"  # kall grå
+_SKOGSGRON = "1F2414"  # accent (namnet kvar av historiska skäl): mossa
+_TEXTSPALT_MM: Final[float] = 170.0  # 106.0 ger riktlinjens smala spalt (se modulens docstring)
+
+# Ämnesfärger ur målningen på inloggningssidan (samma som webbens --f-amne-*).
+AMNESFARG: Final[dict[str, str]] = {
+    "skyfall": "A9D6C0",
+    "vatten": "A9D6C0",
+    "dagsljus": "D4B74F",
+    "sol": "D4B74F",
+    "mikroklimat": "D9B39A",
+    "ekologi": "8B9655",
+    "luft": "B3A3B3",
+    "buller": "A4654C",
+}
 
 # Jämna 20 mm-marginaler (A4 = 210 × 297 mm -> 170 mm full spaltbredd i både PDF och Word).
 _MARGINAL_V_MM = 20.0
@@ -59,7 +76,7 @@ _MARGINAL_H_MM = 20.0
 _UTSTICK_MM = 0.0
 _HEL_MM = 210.0 - _MARGINAL_V_MM - _MARGINAL_H_MM  # 170.0 mm
 _BREDD_MM = _HEL_MM - _UTSTICK_MM  # 170.0 mm
-_RUBRIKFARG = "1D241C"
+_RUBRIKFARG = "1F2414"
 _FIGUR_MM = 166.0
 _FIGUR_PAR_BILD_MM = 81.0
 _FIGUR_PAR_GAP_MM = 4.0  # 81 + 4 + 81 = 166 mm
@@ -163,7 +180,7 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
 
     normal = d.styles["Normal"]
     normal.font.name = brod
-    normal.font.size = Pt(10)
+    normal.font.size = Pt(10.5)
     normal.font.color.rgb = farg(_TEXTFARG)
     satt_typsnitt(normal.element, brod)
     satt_sprak(normal.element.get_or_add_rPr())
@@ -174,9 +191,12 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
     normal.paragraph_format.space_after = Pt(5.5)
     normal.paragraph_format.line_spacing = 1.22
 
-    for niva, storlek, fore in ((1, 14.5, 16), (2, 11.5, 12), (3, 10.2, 8)):
+    # C5: rubrik 1 i serif, rubrik 2–3 i sans; ett eget rubriktypsnitt gäller alla nivåer.
+    rubr_serif = rubr if us.typsnitt_rubriker else brod
+    for niva, storlek, fore in ((1, 15.0, 14), (2, 11.5, 12), (3, 10.2, 8)):
         st = d.styles[f"Heading {niva}"]
-        st.font.name = rubr
+        rubr_niva = rubr_serif if niva == 1 else rubr
+        st.font.name = rubr_niva
         st.font.size = Pt(storlek)
         st.font.bold = True
         st.font.italic = False
@@ -185,15 +205,15 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
         st.paragraph_format.space_before = Pt(fore)
         st.paragraph_format.space_after = Pt(4 if niva == 1 else 2.5)
         st.paragraph_format.keep_with_next = True
-        satt_typsnitt(st.element, rubr)
+        satt_typsnitt(st.element, rubr_niva)
 
     titel_st = d.styles["Title"]
-    titel_st.font.name = rubr
-    titel_st.font.size = Pt(20)
+    titel_st.font.name = rubr_serif
+    titel_st.font.size = Pt(22)
     titel_st.font.bold = True
     titel_st.font.color.rgb = farg(_RUBRIKFARG)
     titel_st.paragraph_format.left_indent = Mm(0)
-    satt_typsnitt(titel_st.element, rubr)
+    satt_typsnitt(titel_st.element, rubr_serif)
     ppr = titel_st.element.find(qn("w:pPr"))
     if ppr is not None:
         for b in ppr.findall(qn("w:pBdr")):
@@ -359,6 +379,13 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
         sep.paragraph_format.space_after = Pt(10)
         linje_under(sep, huvud_accent)
 
+    amnesfarg = AMNESFARG.get(us.amne, "")
+    if amnesfarg:
+        blk = d.add_paragraph()
+        blk.paragraph_format.space_after = Pt(4)
+        rb = blk.add_run("\u2588\u2588\u2588\u2588")  # fyllt block i ämnets färg
+        rb.font.size = Pt(6)
+        rb.font.color.rgb = farg(amnesfarg)
     t = d.add_paragraph(dok.titel, style="Title")
     t.paragraph_format.space_after = Pt(8)
 
@@ -403,29 +430,27 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                     cell = tab.cell(0, col_i)
                     tab.columns[col_i].width = Mm(kort_mm)
                     cell.width = Mm(kort_mm)
-                    skugga(cell, _FAKTA_BG)
-                    top_col = kort.accent or _SKOGSGRON
                     cell_kanter(
                         cell,
                         {
-                            "top": ("single", "18", top_col),
+                            "top": ("single", "6", _TEXTFARG),
                             "bottom": ("single", "4", _LINJE),
-                            "left": ("single", "4", _LINJE),
-                            "right": ("single", "4", _LINJE),
+                            "left": ("nil", "0", _LINJE),
+                            "right": ("nil", "0", _LINJE),
                         },
                     )
                     p_et = cell.paragraphs[0]
                     p_et.paragraph_format.space_after = Pt(2)
-                    r_et = sans_run(p_et.add_run(kort.etikett.upper()))
-                    r_et.font.size = Pt(7.2)
+                    r_et = sans_run(p_et.add_run(kort.etikett))
+                    r_et.font.size = Pt(8)
                     r_et.bold = True
                     r_et.font.color.rgb = farg(_SVAG)
 
                     p_val = cell.add_paragraph()
                     p_val.paragraph_format.space_after = Pt(2)
-                    r_val = sans_run(p_val.add_run(kort.varde))
-                    r_val.font.size = Pt(14)
-                    r_val.bold = True
+                    r_val = p_val.add_run(kort.varde)
+                    r_val.font.size = Pt(20)
+                    r_val.bold = False
                     r_val.font.color.rgb = farg(_TEXTFARG)
 
                     if kort.undertitel:
@@ -454,7 +479,7 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             cell_kanter(
                 cell,
                 {
-                    "left": ("single", "24", _SKOGSGRON),  # 3 pt = 24 åttondels punkter
+                    "left": ("nil", "0", _LINJE),
                     "top": ("nil", "0", _LINJE),
                     "right": ("nil", "0", _LINJE),
                     "bottom": ("nil", "0", _LINJE),
@@ -498,7 +523,6 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                 rad_hel(wrad, b.kolumner is not None and i == 0)
             for i, rad in enumerate(rader):
                 huvud = b.kolumner is not None and i == 0
-                zebra = not huvud and b.kolumner is not None and (i % 2 == 0)
                 for j, cell_text in enumerate(rad):
                     cell = tab.cell(i, j)
                     cell.width = Mm(tbredd * b.bredder[j])
@@ -506,9 +530,13 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                     p.paragraph_format.space_after = Pt(0)
                     p.paragraph_format.line_spacing = 1.12
                     if huvud:
-                        skugga(cell, _HUVUD_BG)
-                    elif zebra:
-                        skugga(cell, _ZEBRA_BG)
+                        cell_kanter(
+                            cell,
+                            {
+                                "top": ("single", "6", _TEXTFARG),
+                                "bottom": ("single", "5", _TEXTFARG),
+                            },
+                        )
                     if (
                         not huvud
                         and b.ljus_kolumn is not None
@@ -607,22 +635,24 @@ def _normalisera_docx(fil: Path) -> None:
 
 
 def _registrera_vera() -> None:
-    """Förvalda typsnitt (SIL OFL 1.1, följer med i src/rapport/typsnitt):
+    """Förvalda typsnitt (SIL OFL 1.1, följer med i src/rapport/typsnitt).
 
-    - Gelasio (serif) för brödtexten – samma teckenbredder som Georgia, förvalet i Word.
-    - Liberation Sans för rubriker, tabeller och småtext – samma teckenbredder som Arial.
+    De interna namnen är kvar sedan tidigare versioner:
+    - ``FlodenSerif`` = Newsreader (brödtext, titel, rubrik 1, nyckeltal; fet = SemiBold),
+    - ``FlodenVera`` = Public Sans (rubrik 2–3, tabeller, etiketter, bildtext),
+    - ``FlodenMono`` = IBM Plex Mono (sidfot och spårbara uppgifter).
     """
     from reportlab.lib.fonts import addMapping
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
 
+    mapp = Path(__file__).parent / "typsnitt"
     if "FlodenVera" not in pdfmetrics.getRegisteredFontNames():
-        mapp = Path(__file__).parent / "typsnitt"
         for namn, fil in (
-            ("FlodenVera", "LiberationSans-Regular.ttf"),
-            ("FlodenVera-Bold", "LiberationSans-Bold.ttf"),
-            ("FlodenVera-Italic", "LiberationSans-Italic.ttf"),
-            ("FlodenVera-BoldItalic", "LiberationSans-BoldItalic.ttf"),
+            ("FlodenVera", "PublicSans-Regular.ttf"),
+            ("FlodenVera-Bold", "PublicSans-Bold.ttf"),
+            ("FlodenVera-Italic", "PublicSans-Italic.ttf"),
+            ("FlodenVera-BoldItalic", "PublicSans-SemiBold.ttf"),
         ):
             pdfmetrics.registerFont(TTFont(namn, str(mapp / fil)))
         addMapping("FlodenVera", 0, 0, "FlodenVera")
@@ -630,18 +660,19 @@ def _registrera_vera() -> None:
         addMapping("FlodenVera", 0, 1, "FlodenVera-Italic")
         addMapping("FlodenVera", 1, 1, "FlodenVera-BoldItalic")
     if "FlodenSerif" not in pdfmetrics.getRegisteredFontNames():
-        mapp = Path(__file__).parent / "typsnitt"
         for namn, fil in (
-            ("FlodenSerif", "Gelasio-Regular.ttf"),
-            ("FlodenSerif-Bold", "Gelasio-Bold.ttf"),
-            ("FlodenSerif-Italic", "Gelasio-Italic.ttf"),
-            ("FlodenSerif-BoldItalic", "Gelasio-BoldItalic.ttf"),
+            ("FlodenSerif", "Newsreader-Regular.ttf"),
+            ("FlodenSerif-Bold", "Newsreader-SemiBold.ttf"),
+            ("FlodenSerif-Italic", "Newsreader-Italic.ttf"),
+            ("FlodenSerif-BoldItalic", "Newsreader-MediumItalic.ttf"),
         ):
             pdfmetrics.registerFont(TTFont(namn, str(mapp / fil)))
         addMapping("FlodenSerif", 0, 0, "FlodenSerif")
         addMapping("FlodenSerif", 1, 0, "FlodenSerif-Bold")
         addMapping("FlodenSerif", 0, 1, "FlodenSerif-Italic")
         addMapping("FlodenSerif", 1, 1, "FlodenSerif-BoldItalic")
+    if "FlodenMono" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont("FlodenMono", str(mapp / "IBMPlexMono-Regular.ttf")))
 
 
 def _registrera_lokalt(t: Typsnitt, vad: str) -> str:
@@ -673,7 +704,7 @@ def _registrera_typsnitt(dok: Dokument) -> tuple[str, str, str, str, str]:
             "FlodenSerif",
             "FlodenSerif-Bold",
             "FlodenSerif-Italic",
-            "FlodenVera-Bold",
+            "FlodenSerif-Bold",
             "FlodenVera",
         )
     brod = (
@@ -768,10 +799,12 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
     linje_c = colors.HexColor("#" + _LINJE)
     skogs_c = colors.HexColor("#" + _SKOGSGRON)
     fakta_bg_c = colors.HexColor("#" + _FAKTA_BG)
-    huvud_bg_c = colors.HexColor("#" + _HUVUD_BG)
-    zebra_bg_c = colors.HexColor("#" + _ZEBRA_BG)
     accent_c = skogs_c if us.accent == "000000" else colors.HexColor("#" + us.accent)
     rubrik_c = colors.HexColor("#" + _RUBRIKFARG)
+    eget_rubriktypsnitt = us.typsnitt_rubriker is not None or us.typsnitt_brodtext is not None
+    # Rubrik 2–3 i sans (Public Sans fet) i förvalet; ett eget typsnitt används för alla nivåer.
+    rubrik_sans = rubriktyp if eget_rubriktypsnitt else sans_fet
+    smal = (_BREDD_MM - _TEXTSPALT_MM) * mm  # högerindrag som ger den smala brödtextspalten
 
     bas = ParagraphStyle(
         "bas",
@@ -780,11 +813,14 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
         leading=14.0,
         textColor=text_c,
         alignment=TA_LEFT,
-        spaceAfter=5.5,
+        spaceAfter=6.0,
+        rightIndent=smal,
     )
     stilar = {
         "normal": bas,
-        "ingress": ParagraphStyle("ingress", parent=bas, fontSize=10.6, leading=15.0, spaceAfter=9),
+        "ingress": ParagraphStyle(
+            "ingress", parent=bas, fontSize=13.0, leading=19.0, spaceAfter=10
+        ),
         "liten": ParagraphStyle(
             "liten",
             parent=bas,
@@ -807,37 +843,56 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             "titel",
             parent=bas,
             fontName=rubriktyp,
-            fontSize=19,
-            leading=23.5,
-            spaceAfter=8,
+            fontSize=21,
+            leading=24.5,
+            spaceAfter=10,
             textColor=rubrik_c,
+            rightIndent=0,
         ),
         "cell": ParagraphStyle(
-            "cell", parent=bas, fontName=sans, fontSize=8.5, leading=11.0, spaceAfter=0
+            "cell",
+            parent=bas,
+            fontName=sans,
+            fontSize=8.5,
+            leading=11.0,
+            spaceAfter=0,
+            rightIndent=0,
         ),
         "cell_liten": ParagraphStyle(
-            "cell_liten", parent=bas, fontName=sans, fontSize=7.5, leading=9.8, spaceAfter=0
+            "cell_liten",
+            parent=bas,
+            fontName=sans,
+            fontSize=7.5,
+            leading=9.8,
+            spaceAfter=0,
+            rightIndent=0,
         ),
         "bildtext": ParagraphStyle(
             "bildtext",
             parent=bas,
-            fontName=kursiv if us.kursiv_bildtext else typsnitt,
-            fontSize=8.0,
-            leading=10.8,
+            fontName="FlodenVera-Italic"
+            if us.kursiv_bildtext and not eget_rubriktypsnitt
+            else (kursiv if us.kursiv_bildtext else sans),
+            fontSize=8.5,
+            leading=11.0,
             textColor=svag_c,
             spaceAfter=10,
+            rightIndent=0,
         ),
         "bildtext_par": ParagraphStyle(
             "bildtext_par",
             parent=bas,
-            fontName=kursiv if us.kursiv_bildtext else typsnitt,
-            fontSize=7.5,
-            leading=10.0,
+            fontName="FlodenVera-Italic"
+            if us.kursiv_bildtext and not eget_rubriktypsnitt
+            else (kursiv if us.kursiv_bildtext else sans),
+            fontSize=7.8,
+            leading=10.2,
             textColor=svag_c,
             spaceAfter=2,
+            rightIndent=0,
         ),
         "huvud_v": ParagraphStyle(
-            "huvud_v", parent=bas, fontName=sans_fet, fontSize=11, leading=14
+            "huvud_v", parent=bas, fontName=sans_fet, fontSize=11, leading=14, rightIndent=0
         ),
         "huvud_h": ParagraphStyle(
             "huvud_h",
@@ -847,59 +902,66 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             leading=11.5,
             alignment=TA_RIGHT,
             spaceAfter=0,
+            rightIndent=0,
         ),
         "kpi_etikett": ParagraphStyle(
             "kpi_etikett",
             parent=bas,
             fontName=sans_fet,
-            fontSize=7.0,
-            leading=9.2,
+            fontSize=8.0,
+            leading=10.5,
             textColor=svag_c,
-            spaceAfter=2,
+            spaceAfter=3,
+            rightIndent=0,
         ),
         "kpi_varde": ParagraphStyle(
             "kpi_varde",
             parent=bas,
-            fontName=sans_fet,
-            fontSize=14.0,
-            leading=16.5,
+            fontName=typsnitt,
+            fontSize=16.0,
+            leading=18.5,
             textColor=text_c,
             spaceAfter=2,
+            rightIndent=0,
         ),
         "kpi_sub": ParagraphStyle(
             "kpi_sub",
             parent=bas,
             fontName=sans,
-            fontSize=7.3,
-            leading=9.5,
+            fontSize=7.8,
+            leading=10.2,
             textColor=svag_c,
             spaceAfter=0,
+            rightIndent=0,
         ),
         "fakta_rubrik": ParagraphStyle(
             "fakta_rubrik",
             parent=bas,
             fontName=sans_fet,
-            fontSize=9.8,
+            fontSize=10.0,
             leading=13.0,
-            textColor=skogs_c,
+            textColor=text_c,
             spaceAfter=4,
+            rightIndent=0,
         ),
         "fakta_text": ParagraphStyle(
             "fakta_text",
             parent=bas,
             fontName=typsnitt,
-            fontSize=9.0,
-            leading=12.8,
+            fontSize=9.4,
+            leading=13.2,
             textColor=text_c,
             spaceAfter=3,
+            rightIndent=0,
         ),
         "fakta_punkt": ParagraphStyle(
             "fakta_punkt",
             parent=bas,
             fontName=typsnitt,
-            fontSize=8.9,
-            leading=12.6,
+            fontSize=9.4,
+            leading=13.2,
             textColor=text_c,
+            rightIndent=0,
             leftIndent=10,
             bulletIndent=1,
             spaceAfter=2.5,
@@ -910,30 +972,30 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             "h1",
             parent=bas,
             fontName=rubriktyp,
-            fontSize=13.5,
-            leading=17.5,
+            fontSize=14.5,
+            leading=18.0,
             textColor=rubrik_c,
-            spaceBefore=14,
-            spaceAfter=5,
+            spaceBefore=12,
+            spaceAfter=4,
             keepWithNext=True,
         ),
         2: ParagraphStyle(
             "h2",
             parent=bas,
-            fontName=rubriktyp,
-            fontSize=11.0,
-            leading=14.5,
+            fontName=rubrik_sans,
+            fontSize=11.5,
+            leading=15.0,
             textColor=rubrik_c,
-            spaceBefore=11,
+            spaceBefore=12,
             spaceAfter=3.5,
             keepWithNext=True,
         ),
         3: ParagraphStyle(
             "h3",
             parent=bas,
-            fontName=rubriktyp,
-            fontSize=9.8,
-            leading=13.0,
+            fontName=rubrik_sans,
+            fontSize=10.0,
+            leading=13.5,
             textColor=rubrik_c,
             spaceBefore=8,
             spaceAfter=2,
@@ -1012,6 +1074,22 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
         )
         flode += [huvud, Spacer(1, 5.5 * mm)]
 
+    amnesfarg = AMNESFARG.get(us.amne, "")
+    if amnesfarg:
+
+        class Amnesblock(Flowable):  # type: ignore[misc]
+            """Litet block i ämnets färg (13 × 2 mm) ovanför titeln."""
+
+            def __init__(self, hexa: str) -> None:
+                super().__init__()
+                self.farg = colors.HexColor("#" + hexa)
+                self.width, self.height = 13 * mm, 2 * mm
+
+            def draw(self) -> None:
+                self.canv.setFillColor(self.farg)
+                self.canv.rect(0, 0, self.width, self.height, fill=1, stroke=0)
+
+        flode += [Amnesblock(amnesfarg), Spacer(1, 3 * mm)]
     flode.append(para(dok.titel, stilar["titel"]))
 
     for b in dok.block:
@@ -1046,27 +1124,24 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("TOPPADDING", (0, 0), (-1, -1), 6),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 7),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
                 ]
                 for idx, kort in enumerate(b.kort):
                     col_i = idx * 2
                     innehall = [
-                        para(kort.etikett.upper(), stilar["kpi_etikett"]),
+                        para(kort.etikett, stilar["kpi_etikett"]),
                         para(kort.varde, stilar["kpi_varde"]),
                     ]
                     if kort.undertitel:
                         innehall.append(para(kort.undertitel, stilar["kpi_sub"]))
                     rad_celler.append(innehall)
                     kol_bredder.append(kort_w)
-                    top_c = colors.HexColor("#" + (kort.accent or _SKOGSGRON))
+                    # Nyckeltal mellan två linjer (C5): svart över, hårfin under, ingen fyllning.
                     stil_kpi.extend(
                         [
-                            ("BACKGROUND", (col_i, 0), (col_i, 0), fakta_bg_c),
-                            ("LINEABOVE", (col_i, 0), (col_i, 0), 2.2, top_c),
-                            ("LINEBELOW", (col_i, 0), (col_i, 0), 0.5, linje_c),
-                            ("LINEBEFORE", (col_i, 0), (col_i, 0), 0.5, linje_c),
-                            ("LINEAFTER", (col_i, 0), (col_i, 0), 0.5, linje_c),
+                            ("LINEABOVE", (col_i, 0), (col_i, 0), 0.8, text_c),
+                            ("LINEBELOW", (col_i, 0), (col_i, 0), 0.4, linje_c),
                         ]
                     )
                     if idx < n_kort - 1:
@@ -1093,7 +1168,6 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                 TableStyle(
                     [
                         ("BACKGROUND", (0, 0), (-1, -1), fakta_bg_c),
-                        ("LINEBEFORE", (0, 0), (0, -1), 3.0, skogs_c),
                         ("TOPPADDING", (0, 0), (-1, -1), 8),
                         ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
                         ("LEFTPADDING", (0, 0), (-1, -1), 11),
@@ -1143,7 +1217,7 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             )
             pad_v = 2.4 if b.liten else 3.2
             stil_lista: list[Any] = [
-                ("LINEABOVE", (0, 0), (-1, 0), 0.7, linje_c),
+                ("LINEABOVE", (0, 0), (-1, 0), 0.8, text_c),
                 ("LINEBELOW", (0, 0), (-1, -1), 0.4, linje_c),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("TOPPADDING", (0, 0), (-1, -1), pad_v),
@@ -1152,9 +1226,7 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                 ("RIGHTPADDING", (0, 0), (-1, -1), 4.0),
             ]
             if b.kolumner:
-                stil_lista.append(("BACKGROUND", (0, 0), (-1, 0), huvud_bg_c))
-                for ri in range(2, len(data), 2):
-                    stil_lista.append(("BACKGROUND", (0, ri), (-1, ri), zebra_bg_c))
+                stil_lista.append(("LINEBELOW", (0, 0), (-1, 0), 0.6, text_c))
             tab.setStyle(TableStyle(stil_lista))
             # Håll samman föregående kort inledningsstycke (under en Rubrik med keepWithNext)
             # med kompakta tabeller (<= 8 rader) så rubrik + ingress aldrig blir ensamma i sidfot.
@@ -1246,16 +1318,26 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
 
         def _rita_ram(self, antal: int) -> None:
             self.saveState()
-            self.setFont(sans, 7.5)
             self.setFillColor(svag_c)
             if self._pageNumber > 1 or th is None:
-                self.drawString(marg_v, A4[1] - 11.5 * mm, dok.sidhuvud)
-                self.setStrokeColor(linje_c)
-                self.setLineWidth(0.4)
+                # Sidhuvud (C5): ordmärket i kursiv serif, sidhuvudet i sans, svart linje.
+                x = marg_v
+                if not eget_rubriktypsnitt:
+                    self.setFillColor(text_c)
+                    self.setFont("FlodenSerif-BoldItalic", 10)
+                    self.drawString(x, A4[1] - 11.5 * mm, "Floden")
+                    x += self.stringWidth("Floden", "FlodenSerif-BoldItalic", 10) + 3 * mm
+                    self.setFillColor(svag_c)
+                self.setFont(sans, 7.5)
+                self.drawString(x, A4[1] - 11.5 * mm, dok.sidhuvud)
+                self.setStrokeColor(text_c)
+                self.setLineWidth(0.6)
                 self.line(marg_v, A4[1] - 13.0 * mm, A4[0] - marg_h, A4[1] - 13.0 * mm)
             self.setStrokeColor(linje_c)
             self.setLineWidth(0.35)
             self.line(marg_v, 14.0 * mm, A4[0] - marg_h, 14.0 * mm)
+            fot_typ = sans if eget_rubriktypsnitt else "FlodenMono"
+            self.setFont(fot_typ, 7.2)
             self.drawString(marg_v, 10.0 * mm, dok.sidfot)
             self.drawRightString(
                 A4[0] - marg_h, 10.0 * mm, us.sidnummer.format(sida=self._pageNumber, antal=antal)

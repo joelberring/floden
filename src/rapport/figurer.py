@@ -1,9 +1,9 @@
 """Enhetligt system för tryckfärdiga rapportfigurer i ren Pillow + NumPy.
 
-Färgpaletten bygger på Flodens nordiska naturkänsla (varm linnebakgrund,
-skogsbläckstypografi och varsamma, färgblindsvänliga naturtoner) och använder
-paketets inbäddade typsnitt i ``src/rapport/typsnitt/`` (Gelasio för rubrik,
-Liberation Sans för teckenförklaring, skalstock och spårbarhetsfot).
+Ramverket följer den grafiska riktlinjen C5 (docs/GRAFISK-RIKTLINJE.md): vitt papper, mossgrön
+text, hårfina kalla linjer, nuläge i ljusgrått och alternativet i ämnets mörka ton. Kartdatans
+färgskalor är oförändrade. Paketets inbäddade typsnitt i ``src/rapport/typsnitt/`` används:
+Newsreader för rubrik, Public Sans för teckenförklaring, skalstock och spårbarhetsfot.
 
 Alla tal, klassgränser och skalor är deterministiska och härleds direkt ur
 rasterdata och ``GeoTransformInfo`` i SWEREF 99 18 00 (EPSG:3011) / RH 2000.
@@ -28,29 +28,29 @@ from testsvit.k1_io import GeoTransformInfo
 
 _TYPSNITT_MAPP: Final[Path] = Path(__file__).parent / "typsnitt"
 
-FARG_BAKGRUND: Final[tuple[int, int, int]] = (0xF7, 0xF5, 0xEE)  # #F7F5EE varmt linnepapper
-FARG_KARTYTA: Final[tuple[int, int, int]] = (0xEF, 0xEC, 0xE3)  # #EFECE3 ram/kartyta
-FARG_LINJE: Final[tuple[int, int, int]] = (0xD6, 0xD2, 0xC4)  # #D6D2C4 fin linje
-FARG_TEXT: Final[tuple[int, int, int]] = (0x1D, 0x24, 0x1C)  # #1D241C djup skogsbläck
-FARG_TEXT_SEK: Final[tuple[int, int, int]] = (0x4A, 0x54, 0x47)  # #4A5447 sekundär text
-FARG_POLYGON: Final[tuple[int, int, int]] = (0x2F, 0x4A, 0x2C)  # #2F4A2C projektpolygon
-FARG_BYGGNAD: Final[tuple[int, int, int]] = (0xD4, 0xCF, 0xC2)  # #D4CFC2 byggnadskropp
-FARG_BYGGNAD_KANT: Final[tuple[int, int, int]] = (0x9B, 0x95, 0x86)  # #9B9586 byggnadskontur
+FARG_BAKGRUND: Final[tuple[int, int, int]] = (0xFF, 0xFF, 0xFF)  # #FFFFFF papper (C5)
+FARG_KARTYTA: Final[tuple[int, int, int]] = (0xF1, 0xF1, 0xEE)  # #F1F1EE kartyta
+FARG_LINJE: Final[tuple[int, int, int]] = (0xD3, 0xD9, 0xD4)  # #D3D9D4 fin linje
+FARG_TEXT: Final[tuple[int, int, int]] = (0x1F, 0x24, 0x14)  # #1F2414 mossa
+FARG_TEXT_SEK: Final[tuple[int, int, int]] = (0x55, 0x57, 0x4A)  # #55574A sekundär text
+FARG_POLYGON: Final[tuple[int, int, int]] = (0x1F, 0x24, 0x14)  # #1F2414 projektpolygon
+FARG_BYGGNAD: Final[tuple[int, int, int]] = (0xD9, 0xD8, 0xD1)  # #D9D8D1 byggnadskropp
+FARG_BYGGNAD_KANT: Final[tuple[int, int, int]] = (0x9A, 0x98, 0x88)  # #9A9888 byggnadskontur
 FARG_BYGGNAD_NY: Final[tuple[int, int, int]] = (0xB4, 0x46, 0x2B)  # #B4462B ny byggnad
 FARG_BYGGNAD_ANDRAD: Final[tuple[int, int, int]] = (0x8C, 0x5A, 0x00)  # #8C5A00 ändrad byggnad
 FARG_VATTEN: Final[tuple[int, int, int]] = (0xB8, 0xD4, 0xE3)  # #B8D4E3 permanent vattenyta
 FARG_VATTEN_KANT: Final[tuple[int, int, int]] = (0x8B, 0xAF, 0xC4)  # #8BAFC4 vattenyta ram
-FARG_BADGE_BG: Final[tuple[int, int, int]] = (0xE6, 0xEA, 0xE1)  # #E6EAE1 statusmärke bakgrund
-FARG_BADGE_KANT: Final[tuple[int, int, int]] = (0xB8, 0xC4, 0xB0)  # #B8C4B0 statusmärke ram
+FARG_BADGE_BG: Final[tuple[int, int, int]] = (0xE2, 0xE7, 0xE3)  # #E2E7E3 statusmärke bakgrund
+FARG_BADGE_KANT: Final[tuple[int, int, int]] = (0xE2, 0xE7, 0xE3)  # #E2E7E3 ram = bakgrund
 FARG_SWATCH_KANT: Final[tuple[int, int, int]] = (0xB8, 0xB3, 0xA4)  # #B8B3A4 färgruta ram
 FARG_VAGKANT: Final[tuple[int, int, int]] = (0xBD, 0xB7, 0xA8)  # #BDB7A8 vägkant / kantsten
 FARG_HOJDKURVA: Final[tuple[int, int, int]] = (0x94, 0x8D, 0x7E)  # #948D7E subtil höjdkurva
 FARG_FLODESVAG: Final[tuple[int, int, int]] = (0x2B, 0x5B, 0x7A)  # #2B5B7A flödesväg med pil
 FARG_MARKOR: Final[tuple[int, int, int]] = (0x9E, 0x2A, 0x2B)  # #9E2A2B lågpunktsmarkör P1–P3
-FARG_MARK_FYLL: Final[tuple[int, int, int]] = (0xE5, 0xDF, 0xD2)  # #E5DFD2 markfyllning i sektion
-FARG_VATTEN_FORE: Final[tuple[int, int, int]] = (0x8F, 0xB9, 0xAC)  # #8FB9AC vatten före i sektion
-FARG_VATTEN_EFTER: Final[tuple[int, int, int]] = (0x3D, 0x76, 0x8F)  # #3D768F vatten efter
-FARG_VATTEN_EFTER_LINJE: Final[tuple[int, int, int]] = (0x1E, 0x45, 0x60)  # #1E4560 vattenyta efter
+FARG_MARK_FYLL: Final[tuple[int, int, int]] = (0xE3, 0xE1, 0xD8)  # #E3E1D8 markfyllning i sektion
+FARG_VATTEN_FORE: Final[tuple[int, int, int]] = (0xCF, 0xD1, 0xC9)  # #CFD1C9 nuläge, ljusgrått
+FARG_VATTEN_EFTER: Final[tuple[int, int, int]] = (0x00, 0x83, 0x6C)  # #00836C alternativ
+FARG_VATTEN_EFTER_LINJE: Final[tuple[int, int, int]] = (0x00, 0x5A, 0x4A)  # #005A4A vattenyta efter
 
 _SKALSTOCK_VAL_M: Final[tuple[int, ...]] = (
     2,
@@ -928,7 +928,7 @@ def _rita_markorer_3011(
     skala_y = vis_h / (geo.hojd * geo.pixelstorlek_y)
     overlay = Image.new("RGBA", karta_img.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    font_p = _typsnitt("LiberationSans-Bold.ttf", 11)
+    font_p = _typsnitt("PublicSans-Bold.ttf", 11)
     ritade = 0
     for m in markorer_3011:
         pid = str(m.get("id") or "").strip()
@@ -1032,7 +1032,7 @@ def _rita_norrpil(karta_img: Image.Image) -> Image.Image:
     """Ritar en ren, nordisk norrpil (N) i kartytans övre högra hörn."""
     overlay = Image.new("RGBA", karta_img.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    font_n = _typsnitt("LiberationSans-Bold.ttf", 12)
+    font_n = _typsnitt("PublicSans-Bold.ttf", 12)
 
     box_w, box_h = 34, 46
     marg = 12
@@ -1076,7 +1076,7 @@ def _rita_skalstock(karta_img: Image.Image, geo: GeoTransformInfo) -> Image.Imag
 
     overlay = Image.new("RGBA", karta_img.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    font_s = _typsnitt("LiberationSans-Regular.ttf", 11)
+    font_s = _typsnitt("PublicSans-Regular.ttf", 11)
 
     t0 = "0"
     t1 = _formatera_meter(halv_m)
@@ -1237,14 +1237,14 @@ def rendera_kartfigur(
         karta_img = _rita_skalstock(karta_img, geo)
 
     # Typsnitt
-    font_titel = _typsnitt("Gelasio-Bold.ttf", 22)
-    font_under = _typsnitt("LiberationSans-Regular.ttf", 13)
-    font_badge = _typsnitt("LiberationSans-Bold.ttf", 11)
-    font_leg_h = _typsnitt("LiberationSans-Bold.ttf", 13)
-    font_leg_sub = _typsnitt("LiberationSans-Regular.ttf", 11)
-    font_leg = _typsnitt("LiberationSans-Regular.ttf", 12)
-    font_fot = _typsnitt("LiberationSans-Regular.ttf", 11)
-    font_anm = _typsnitt("LiberationSans-Italic.ttf", 10)
+    font_titel = _typsnitt("Newsreader-SemiBold.ttf", 22)
+    font_under = _typsnitt("PublicSans-Regular.ttf", 13)
+    font_badge = _typsnitt("PublicSans-Bold.ttf", 11)
+    font_leg_h = _typsnitt("PublicSans-Bold.ttf", 13)
+    font_leg_sub = _typsnitt("PublicSans-Regular.ttf", 11)
+    font_leg = _typsnitt("PublicSans-Regular.ttf", 12)
+    font_fot = _typsnitt("PublicSans-Regular.ttf", 11)
+    font_anm = _typsnitt("PublicSans-Italic.ttf", 10)
 
     # Mät text på liten hjälpduk
     mat_rit = ImageDraw.Draw(Image.new("RGB", (10, 10)))
@@ -1688,12 +1688,12 @@ def rita_sektionsfigur(
     y_bot = math.floor(y_bot / y_steg) * y_steg
     y_top = math.ceil(y_top / y_steg) * y_steg
 
-    font_titel = _typsnitt("Gelasio-Bold.ttf", 20)
-    font_under = _typsnitt("LiberationSans-Regular.ttf", 12)
-    font_badge = _typsnitt("LiberationSans-Bold.ttf", 11)
-    font_ax = _typsnitt("LiberationSans-Regular.ttf", 11)
-    font_ax_b = _typsnitt("LiberationSans-Bold.ttf", 11)
-    font_fot = _typsnitt("LiberationSans-Regular.ttf", 10)
+    font_titel = _typsnitt("Newsreader-SemiBold.ttf", 20)
+    font_under = _typsnitt("PublicSans-Regular.ttf", 12)
+    font_badge = _typsnitt("PublicSans-Bold.ttf", 11)
+    font_ax = _typsnitt("PublicSans-Regular.ttf", 11)
+    font_ax_b = _typsnitt("PublicSans-Bold.ttf", 11)
+    font_fot = _typsnitt("PublicSans-Regular.ttf", 10)
 
     duk = Image.new("RGB", (bredd_px, hojd_px), FARG_BAKGRUND)
     rit = ImageDraw.Draw(duk)
