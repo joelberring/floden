@@ -190,8 +190,10 @@ def test_ekoskrivbord_belagg_ek_fragor_nvi_checklista_och_9_av_9_kontroll(
     # Ingen sida i PDF får vara tom (enbart sidhuvud/sidfot)
     dok = bygg_dokument(m.rt.hamta(r.rapport_id), m.rt)
     assert antal_sidor >= 6
+    # huvudrapporten för sig; framsidan (sida 1) har varken sidhuvud eller sidfot
+    antal_sidor, sidor = _text_pdf(pdf_fil, med_bilaga=False)
     for idx, sida in enumerate(sidor, start=1):
-        assert f"Sida {idx} ({antal_sidor})" in sida
+        assert idx == 1 or f"Sida {idx} ({antal_sidor})" in sida
         kropp = _kropps_text_utan_ram(sida, dok.sidhuvud, dok.sidfot)
         assert len(kropp) > 15, f"Tom PDF-sida {idx}/{antal_sidor}: {sida!r}"
 
@@ -342,9 +344,9 @@ def test_svf_mark_i_antagandelistan_oversatts_till_svensk_etikett(m: Miljo) -> N
     # 9/9 kontroll och PDF-export ska fungera rent utan rått lösar-id på sida 2 och utan tomma sidor
     assert m.rt.kontrollera(r.rapport_id)["godkand"]
     pdf_fil = m.rt.exportera(r.rapport_id, "pdf")
-    antal, sidor = _text_pdf(pdf_fil)
+    antal, sidor = _text_pdf(pdf_fil, med_bilaga=False)
     assert "Himmelsfaktor (SVF) på mark" in _norm(" ".join(sidor))
     for i, s in enumerate(sidor, start=1):
-        assert f"Sida {i} ({antal})" in s
+        assert i == 1 or f"Sida {i} ({antal})" in s
         kropp = _kropps_text_utan_ram(s, dok.sidhuvud, dok.sidfot)
         assert len(kropp) > 10, f"Tom PDF-sida {i}/{antal}"

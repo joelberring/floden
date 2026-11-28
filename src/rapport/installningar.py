@@ -26,6 +26,7 @@ from gemensamt.hash import sha256_fil
 MAX_RESURS_BYTES: Final[int] = 10 * 1024 * 1024
 
 SPRAKPROFILER: Final[tuple[str, ...]] = ("sbk", "neutral")
+DISPOSITIONER: Final[tuple[str, ...]] = ("utredning", "protokoll")
 STANDARD_AVSANDARE: Final[str] = "Stadsbyggnadskontoret"
 STANDARD_ACCENT: Final[str] = "000000"
 FILROLLER: Final[dict[str, str]] = {
@@ -37,6 +38,7 @@ _TEXTFALT: Final[tuple[str, ...]] = ("avsandare", "diarienummer", "handlaggare")
 _BOOLFALT: Final[tuple[str, ...]] = ("numrerade_rubriker", "numrerade_figurer", "separat_bilaga")
 NYCKLAR: Final[tuple[str, ...]] = (
     "sprakprofil",
+    "disposition",
     *_BOOLFALT,
     *_TEXTFALT,
     "accentfarg",
@@ -84,6 +86,9 @@ class RapportInstallningar:
     """Inställningar för språk och layout (lagras i K33). Förvalen gäller när fältet saknas."""
 
     sprakprofil: str = "sbk"
+    disposition: str = "utredning"
+    """`utredning` (förval, rapportmall v2): framsida, resonerande kapitel och separat teknisk
+    bilaga. `protokoll`: den äldre dispositionen med resultat per fråga. Gäller profilen sbk."""
     numrerade_rubriker: bool = False
     numrerade_figurer: bool = False
     separat_bilaga: bool = False
@@ -101,6 +106,11 @@ class RapportInstallningar:
                 f"sprakprofil '{self.sprakprofil}' finns inte. "
                 f"Välj {' eller '.join(SPRAKPROFILER)}."
             )
+        if self.disposition not in DISPOSITIONER:
+            raise InstallningsFel(
+                f"disposition '{self.disposition}' finns inte. "
+                f"Välj {' eller '.join(DISPOSITIONER)}."
+            )
         if not re.fullmatch(r"[0-9A-F]{6}", self.accentfarg):
             raise InstallningsFel(
                 f"accentfarg '{self.accentfarg}' ska vara en hexfärg med sex tecken, t.ex. "
@@ -115,9 +125,20 @@ class RapportInstallningar:
     def sbk(self) -> bool:
         return self.sprakprofil == "sbk"
 
+    @property
+    def utredning(self) -> bool:
+        """Rapportmall v2 (framsida, kapitel, text till höger). Bara i språkprofilen sbk."""
+        return self.sbk and self.disposition == "utredning"
+
+    @property
+    def bilaga_separat(self) -> bool:
+        """Den tekniska bilagan är ett eget dokument: alltid i `utredning`, annars efter val."""
+        return self.separat_bilaga or self.utredning
+
     def till_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
             "sprakprofil": self.sprakprofil,
+            "disposition": self.disposition,
             "numrerade_rubriker": self.numrerade_rubriker,
             "numrerade_figurer": self.numrerade_figurer,
             "separat_bilaga": self.separat_bilaga,
@@ -141,6 +162,8 @@ class RapportInstallningar:
         kw: dict[str, Any] = {}
         if "sprakprofil" in d:
             kw["sprakprofil"] = str(d["sprakprofil"])
+        if d.get("disposition"):
+            kw["disposition"] = str(d["disposition"])
         for namn in _BOOLFALT:
             if namn in d:
                 kw[namn] = _bool(d[namn], namn)

@@ -386,7 +386,15 @@ export function skapaPanelHtml(i: SkapaPanelIn): string {
         <p class="${i.jobb.status === "fel" ? "flode-fel" : "flode-liten"}"${i.jobb.status === "fel" ? ' role="alert"' : ""}>${esc(jobbText(i.jobb))}</p>
         ${
           i.jobb.lankar
-            ? `<div class="flode-export"><a class="flode-knapp" href="${esc(i.jobb.lankar.pdf)}" download>PDF</a><a class="flode-knapp" href="${esc(i.jobb.lankar.word)}" download>Word</a></div>`
+            ? `<div class="flode-export"><a class="flode-knapp" href="${esc(i.jobb.lankar.pdf)}" download>PDF</a><a class="flode-knapp" href="${esc(i.jobb.lankar.word)}" download>Word</a>${
+                i.jobb.lankar.pdf_bilaga
+                  ? `<a class="flode-knapp" href="${esc(i.jobb.lankar.pdf_bilaga)}" download>Teknisk bilaga (PDF)</a>`
+                  : ""
+              }${
+                i.jobb.lankar.word_bilaga
+                  ? `<a class="flode-knapp" href="${esc(i.jobb.lankar.word_bilaga)}" download>Teknisk bilaga (Word)</a>`
+                  : ""
+              }</div>`
             : ""
         }
       </div>`

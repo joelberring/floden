@@ -2,6 +2,15 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-11-29 – Rapportmall v2: utredningsdisposition med framsida, textspalt till höger och teknisk bilaga som eget dokument
+
+Gjort: (1) Ny inställning `disposition` (`"utredning"` förval, `"protokoll"` = det äldre upplägget) i `src/rapport/installningar.py`. (2) `_bygg_utredning` i `skissmall.py`: framsida, Om underlaget, Sammanfattning, Bakgrund och förutsättningar i dag, Krav och utgångspunkter, Resultat, Analys, Diskussion, Behov av fortsatt arbete. Påståendena står som löpande text i kapitlen, inte per fråga; frågetabellen, påståendenas belägg och metoderna ligger i bilagan. Kravtexter per ämne i `amnestext.krav`. (3) PDF och Word (`skissexport.py`): framsida utan sidhuvud och sidfot, brödtext i högerspalt (106 mm) med fri vänsteryta (64 mm), nyckeltal i vänsterytan, kartor och tabeller i full bredd. (4) Den tekniska bilagan är alltid ett eget dokument i utredningsdispositionen. Webben ger den via `…/fil/pdf-bilaga|word-bilaga` och knappar i rapportvyn och i Skapa rapport; MCP via `rapport_exportera` (`bilaga_fil`) och `rapport_export_hamta(bilaga=true)`. (5) Exemplen i `docs/exempel/` omgjorda för alla fyra ämnen, nu med `_bilaga`-filer. `docs/RAPPORTER.md`, `docs/GRAFISK-RIKTLINJE.md` och `docs/DATAKONTRAKT.md` uppdaterade. Föregås av #208 (webben i C5) och #209 (rapportexporten i C5), båda på `main`.
+
+Mätt: `ruff` 0 fel, `mypy` 0 fel (`src/rapport`, `src/floden_mcp`, `src/webb`), `tests/rapport` 231 godkända, rapporttesterna i `tests/webb`, `tests/floden_mcp` och `tests/e2e` godkända, `webb`: `npm test` 528 godkända och `tsc --noEmit` 0 fel. Exempel: skyfall 8 sidor + bilaga 6, dagsljus 11 + 8, ekologi 9 + 8, luft 8 + 7. Kontrollen 9 av 9 för alla fyra.
+
+Öppet: (a) Resonemanget mellan påståendena är fasta formuleringar. Att en språkmodell skriver texten via API med användarens nyckel (bara platshållare för tal, granskarmodell, text och modell lagras) är beslutat men inte byggt. (b) Valet mellan en samlad rapport och en per ämne är inte byggt; i dag en rapport per ämne. (c) Rapporter skapade före ändringen behöver kontrolleras och exporteras på nytt. (d) Kravtexterna i `amnestext._KRAV` är inte granskade av Joel.
+Nästa: AI-skrivet resonemang via API som eget arbete; därefter samlad rapport över flera ämnen.
+
 ## 2026-11-27 – Våg 11 (`#183–#186`) – Rust-SankGraf (`16–18 B/cell`), lokal förberäkning utan S3, PNG ≤ 2048 px, GPU/CPU-arbetare, auto-diskstädare & stress-E2E (`Uppdrag 20b–21` klara)
 
 Gjort: Slutfört hela serveroptimeringsplanen **S-O1–S-O5** (**Våg 11**, 4 konfliktfria PR:er `#183–#186`, 32 unika filer, `+8 922/−136`, 0 % filöverlapp; totalt **44 verifierade PR:er `#143–#186`** under passet) så att `floden.berring.se` klarar ensam VPS (CX23 4 GB / 40 GB SSD) utan GPU och utan S3, med sömlös `.env`-växling till Hetzner S3 och GPU-arbetare senare:

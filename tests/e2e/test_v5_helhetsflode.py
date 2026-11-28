@@ -716,7 +716,7 @@ def test_e2e_v5_steg3_rapporter_lage_idag_ekologi_luft_och_k38_mcp(
         slut_sk = _vanta_rapportjobb(app, w_anna, jobb_sk)
         assert slut_sk["status"] == "klar", slut_sk
         assert slut_sk["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
-        assert set(slut_sk["lankar"]) == {"pdf", "word"}
+        assert set(slut_sk["lankar"]) == {"pdf", "word", "pdf_bilaga", "word_bilaga"}
 
         rap_sk_id = slut_sk["rapport_id"]
         rap_sk = json.loads((rapportmapp / rap_sk_id / "rapport.json").read_text(encoding="utf-8"))
@@ -805,7 +805,8 @@ def test_e2e_v5_steg3_rapporter_lage_idag_ekologi_luft_och_k38_mcp(
         s_ek_doc, _, doc_ek = _http_raw(app, w_anna, "GET", slut_ek["lankar"]["word"])
         assert s_ek_pdf == 200 and pdf_ek.startswith(b"%PDF")
         assert s_ek_doc == 200 and doc_ek.startswith(b"PK")
-        assert len(docx.Document(io.BytesIO(doc_ek)).inline_shapes) == 6
+        # sex kartfigurer och kartan på framsidan
+        assert len(docx.Document(io.BytesIO(doc_ek)).inline_shapes) == 7
 
         # --- (c) Luft-rapport med extern timserie-CSV + bakgrund_ug_m3 (`luft.mkn`, Word + PDF) ---
         st_lu, jobb_lu = _http_json(

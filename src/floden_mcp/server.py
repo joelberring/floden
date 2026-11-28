@@ -1542,7 +1542,9 @@ def _registrera_rapportverktyg(
                 "gäller annars): sprakprofil ('sbk' förval eller 'neutral'), numrerade_rubriker, "
                 "numrerade_figurer (förval false), avsandare (förval 'Stadsbyggnadskontoret'), "
                 "diarienummer, handlaggare, accentfarg ('#000000'), logotyp, typsnitt_brodtext, "
-                "typsnitt_rubriker (lokala sökvägar; bara filens sha256 lagras)."
+                "typsnitt_rubriker (lokala sökvägar; bara filens sha256 lagras), disposition "
+                "('utredning' förval: framsida, resonerande kapitel och teknisk bilaga som eget "
+                "dokument; 'protokoll': svar per fråga med bilagan sist i samma fil)."
             ),
         ] = None,
         projekt: Projekt = PROJEKT_ID,
@@ -1605,7 +1607,8 @@ def _registrera_rapportverktyg(
         "dem. Nycklar: sprakprofil ('sbk' = utredningstext från stadsbyggnadskontoret, förval; "
         "'neutral'), numrerade_rubriker och numrerade_figurer (förval false), avsandare, "
         "diarienummer, handlaggare, accentfarg (hex), logotyp, typsnitt_brodtext och "
-        "typsnitt_rubriker (lokala sökvägar till PNG/JPEG respektive TTF/OTF; tom sträng tar bort). "
+        "typsnitt_rubriker (lokala sökvägar till PNG/JPEG respektive TTF/OTF; tom sträng tar bort), "
+        "disposition ('utredning' förval eller 'protokoll'), separat_bilaga. "
         "Sökvägarna lagras inte, bara filens sha256. Språkprofilen styr mallens text; redan "
         "tillagda påståenden ändras inte. Kontrollen behöver göras om efteråt.",
     )
@@ -1720,7 +1723,8 @@ def _registrera_rapportverktyg(
     @verktyg(
         "rapport_exportera",
         "Exporterar rapporten till Word ('word', .docx) eller PDF ('pdf') efter en godkänd kontroll. "
-        "Körloggen och manifesten ingår som bilagor. Underkänd kontroll stoppar exporten.",
+        "Körloggen och manifesten ingår i den tekniska bilagan, som i utredningsdispositionen "
+        "(förval) är ett eget dokument (bilaga_fil i svaret). Underkänd kontroll stoppar exporten.",
     )
     def rapport_exportera(
         rapport_id: RapportId,
@@ -1731,13 +1735,18 @@ def _registrera_rapportverktyg(
         from gemensamt.hash import sha256_fil
 
         fil = rapporter.exportera(rapport_id, format, av=tillstand.session_id)
-        return {
+        svar: dict[str, Any] = {
             "rapport_id": rapport_id,
             "format": format,
             "fil": str(fil),
             "storlek_byte": fil.stat().st_size,
             "sha256": sha256_fil(fil),
         }
+        bilaga = fil.with_name(f"{fil.stem}_bilaga{fil.suffix}")
+        if rapporter.hamta(rapport_id).installningar.bilaga_separat and bilaga.is_file():
+            svar["bilaga_fil"] = str(bilaga)
+            svar["bilaga_sha256"] = sha256_fil(bilaga)
+        return svar
 
     @verktyg(
         "rapport_export_hamta",
@@ -1751,6 +1760,13 @@ def _registrera_rapportverktyg(
         format: Annotated[str, Field(description="'pdf' eller 'word'.")] = "pdf",
         modell: Modell = None,
         roll: Roll = None,
+        bilaga: Annotated[
+            bool,
+            Field(
+                description="True hämtar den tekniska bilagan (belägg, körlogg, manifest, "
+                "kontroll), som är ett eget dokument i utredningsdispositionen."
+            ),
+        ] = False,
     ) -> dict[str, Any]:
         if format not in _EXPORT_MIME:
             raise FlodenFel("format ska vara 'pdf' eller 'word'.", "fel_indata")
@@ -1835,8 +1851,14 @@ def _registrera_rapportverktyg(
                 "Kör rapport_exportera först.",
                 "saknas",
             )
-        rel_raw = export_post.get("fil")
-        vantad_sha256 = export_post.get("sha256")
+        if bilaga and not export_post.get("bilaga_fil"):
+            raise FlodenFel(
+                f"Rapporten '{rapport_id}' har ingen separat teknisk bilaga i {format}-exporten; "
+                "bilagan ligger sist i rapportfilen.",
+                "saknas",
+            )
+        rel_raw = export_post.get("bilaga_fil" if bilaga else "fil")
+        vantad_sha256 = export_post.get("bilaga_sha256" if bilaga else "sha256")
         if not isinstance(rel_raw, str) or not rel_raw or "\x00" in rel_raw or "\\" in rel_raw:
             raise FlodenFel("Ogiltig exportreferens i rapportens metadata.", "nekad_sokvag")
         if not isinstance(vantad_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", vantad_sha256):

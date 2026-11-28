@@ -90,6 +90,15 @@ Svarta rubriker, serif i brödtexten och ingen numrering av rubriker eller bilde
 - Sidnummer och nyckeltal i marginalspalt finns inte; nyckeltalen står i en rad över hela bredden.
 - Rapporter som skapats före ändringen underkänns i kontrollen ("ritas inte likadant"), eftersom kartornas ramverk ritas om. De behöver skapas på nytt.
 
+### Utredningsdispositionen (2026-11-29)
+Förvalet är en rapport upplagd som en utredning (`disposition = "utredning"`, se `docs/RAPPORTER.md`).
+- **Framsida** på egen sida: ämnesfärgat band överst, ordmärket, märket "Skiss – ej för beslut", karta, ämnesrad, titel i Newsreader 600 och avsändare och datum under en svart linje.
+- **Textspalt till höger**, 106 mm, med 64 mm fri yta till vänster. Rubrikerna står i textspalten.
+- **Den fria ytan används sparsamt**: nyckeltalen i sammanfattningen (Newsreader 20 pt under en svart linje). Inget annat läggs där.
+- **Kartor, kartpar och tabeller går över hela bredden** (170 mm).
+- Resonerande löptext före listor; punktlista bara för beräkningens förutsättningar.
+- Word följer samma indrag; nyckeltalen står där som en rad över bredden.
+
 ## Diagram
 - **Rubriken är påståendet**, i Newsreader 600, 17 px i appen och 12 pt i rapporten. Under rubriken står i grått vad som mäts, enhet och regn eller datum.
 - **Fast jämförelse:** nuläget är alltid ljusgrått (#cfd1c9). Alternativet har ämnets mörka ton och ett tredje alternativ ämnets mellanton. Ämnenas blockfärger används inte i diagram, eftersom de är för ljusa och gråa för att läsas som data.

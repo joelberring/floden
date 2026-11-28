@@ -742,7 +742,7 @@ def kontrollera_skissrapport(r: Rapport, tj: RapportTjanst) -> dict[str, Any]:
             try:
                 dok = bygg_dokument(r, tj, korlogg_rader=[])
                 delar = [dokumentets_text(dok)]
-                if r.installningar.separat_bilaga:
+                if r.installningar.bilaga_separat:
                     delar.append(dokumentets_text(bygg_bilagedokument(r, tj, korlogg_rader=[])))
                 cache["t"] = " ".join(" ".join(delar).split())
             except (PastaendeFel, KeyError, ValueError, LookupError) as exc:

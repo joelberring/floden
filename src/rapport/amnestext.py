@@ -524,3 +524,67 @@ __all__ = [
     "tomvarde_lagrad",
     "tomvarde_sbk",
 ]
+
+
+_KRAV: dict[str, tuple[str, ...]] = {
+    "skyfall": (
+        "Plan- och bygglagen kräver att bebyggelse lokaliseras till mark som är lämplig med hänsyn "
+        "till risken för översvämning. Länsstyrelsen kan upphäva en detaljplan där bebyggelsen "
+        "blir olämplig i det avseendet, och frågan behöver därför vara utredd när planen ställs ut.",
+        "Länsstyrelsens rekommendationer för hantering av översvämning till följd av skyfall utgår "
+        "från ett klimatanpassat hundraårsregn. Ny bebyggelse ska planeras så att den inte tar "
+        "skada av ett sådant regn och inte förvärrar läget för omgivningen, och framkomligheten "
+        "till och från området ska bedömas.",
+        "Kartorna och tabellerna i underlaget redovisar vattendjup i tre klasser. De svarar mot "
+        "märkbart vatten, den nivå där räddningstjänstens framkomlighet brukar bedömas och den "
+        "nivå där byggnader riskerar skador. Klasserna är hjälpmedel för att läsa resultaten "
+        "och inte gränser som är fastställda för planen.",
+    ),
+    "dagsljus": (
+        "Vid planläggning ska bebyggelse utformas med hänsyn till ljusförhållandena, både för de "
+        "bostäder som planeras och för dem som redan finns. Boverkets byggregler ställer krav på "
+        "tillgång till dagsljus och direkt solljus i bostäder, och de kraven prövas slutligt i "
+        "bygglovet och det tekniska samrådet.",
+        "I planskedet handlar frågan om förutsättningar: om volymerna lämnar tillräckligt med "
+        "himmel och sol för att kraven ska gå att klara, och hur gårdar, lekytor och grannar "
+        "påverkas. Underlaget redovisar därför soltimmar på mark och himmelsfaktor på fasad, som "
+        "är mått på förutsättningarna och inte på dagsljuset inne i rummen.",
+    ),
+    "ekologi": (
+        "Vid planläggning ska hänsyn tas till natur- och kulturvärden, och miljöbalkens "
+        "bestämmelser om skyddade arter och områden gäller oberoende av planen. Staden arbetar "
+        "dessutom med grönytefaktor för kvartersmark, som ett sätt att säkra ekosystemtjänster "
+        "när marken bebyggs.",
+        "I planskedet behöver det framgå vilka livsmiljöer och spridningssamband som berörs och "
+        "om förslaget försvagar dem. Underlaget redovisar förändringen i sammanhängande "
+        "livsmiljö som ett mått på förutsättningarna. Det ersätter inte en naturvärdesinventering "
+        "eller en artskyddsutredning.",
+    ),
+    "luft": (
+        "Miljökvalitetsnormerna för utomhusluft ska följas vid planläggning, och en detaljplan "
+        "får inte medverka till att en norm överskrids. Normerna gäller där människor vistas, och "
+        "frågan behöver därför vara belyst för gaturum, gårdar och entréer i planen.",
+        "I planskedet handlar det om hur bebyggelsens form påverkar ventilationen av gaturummet "
+        "och var människor kommer att vistas. Underlaget redovisar beräknade halter som "
+        "intervall för givna lägen. Det ersätter inte en spridningsberäkning med fastställda "
+        "trafikflöden och bakgrundshalter.",
+    ),
+}
+_KRAV_SLUT = (
+    "Det här är ett skissunderlag. Det prövar inte förslaget mot kraven, utan visar vad "
+    "beräkningarna tyder på och vad som behöver utredas innan en sådan prövning kan göras."
+)
+
+
+def krav(r: Rapport) -> tuple[str, ...]:
+    """Kapitlet Krav och utgångspunkter (rapportmall v2): vad som ska uppnås, per ämne."""
+    return (*_KRAV.get(r.amne, ()), _KRAV_SLUT)
+
+
+def analysintro(r: Rapport) -> str:
+    """Inledningen till kapitlet Analys (rapportmall v2)."""
+    del r
+    return (
+        "Kapitlet går igenom vad resultaten betyder för de frågor som planen behöver kunna "
+        "svara på, och var underlaget ännu inte räcker för en bedömning."
+    )

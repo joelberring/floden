@@ -637,7 +637,7 @@ export interface RapportRad {
   antal_fragor: number;
   korningar: string[];
   kontroll: { godkand: boolean; tid: string | null; antal_fel: number } | null;
-  filer: { word?: string | null; pdf?: string | null };
+  filer: { word?: string | null; pdf?: string | null; pdf_bilaga?: string | null; word_bilaga?: string | null };
   dataklass: string;
 }
 
@@ -924,7 +924,7 @@ export interface RapportJobb {
   text: string;
   rapport_id: string | null;
   kontroll: { godkand: boolean; antal_fel: number; exporterad: boolean; fel?: string[] } | null;
-  lankar: { pdf: string; word: string } | null;
+  lankar: { pdf: string; word: string; pdf_bilaga?: string; word_bilaga?: string } | null;
   fel: string | null;
   status_url: string;
 }

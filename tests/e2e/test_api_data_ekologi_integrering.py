@@ -1205,13 +1205,15 @@ def test_e2e_ekologirapport_automatisk_skrivbordsforsorjning_0_tomma_pdf_och_svf
         assert len(kontroll["punkter"]) == 9 and all(p["godkand"] for p in kontroll["punkter"])
 
         pdf_fil = rt.exportera(r.rapport_id, "pdf")
-        antal_sidor, sidor = _text_pdf(pdf_fil)
+        _, sidor = _text_pdf(pdf_fil)
         dok = bygg_dokument(rt.hamta(r.rapport_id), rt)
         pdf_allt = _norm(" ".join(sidor))
         assert "Checklista inför fältinventering (NVI)" in pdf_allt
         assert _norm(OSL_VARNING) in pdf_allt
+        # huvudrapporten för sig; framsidan (sida 1) har varken sidhuvud eller sidfot
+        antal_sidor, sidor = _text_pdf(pdf_fil, med_bilaga=False)
         for idx, sida in enumerate(sidor, start=1):
-            assert f"Sida {idx} ({antal_sidor})" in sida
+            assert idx == 1 or f"Sida {idx} ({antal_sidor})" in sida
             kropp = _kropps_text_utan_ram(sida, dok.sidhuvud, dok.sidfot)
             assert len(kropp) > 15, f"Tom PDF-sida {idx}/{antal_sidor}: {sida!r}"
 
