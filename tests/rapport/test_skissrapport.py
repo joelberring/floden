@@ -85,22 +85,35 @@ def exporterad(m: Miljo) -> dict[str, Any]:
     return {"rapport": m.rt.hamta(r.rapport_id), "word": word, "pdf": pdf}
 
 
-def _text_docx(fil: Path) -> str:
+def _bilaga(fil: Path) -> Path:
+    return fil.with_name(f"{fil.stem}_bilaga{fil.suffix}")
+
+
+def _text_docx(fil: Path, med_bilaga: bool = True) -> str:
+    """Texten i Word-filen. Den tekniska bilagan är ett eget dokument och läses med som förval."""
     import docx
 
-    d = docx.Document(str(fil))
-    delar = [p.text for p in d.paragraphs]
-    for t in d.tables:
-        for rad in t.rows:
-            delar += [c.text for c in rad.cells]
+    delar: list[str] = []
+    for f in (fil, _bilaga(fil)) if med_bilaga else (fil,):
+        if not f.is_file():
+            continue
+        d = docx.Document(str(f))
+        delar += [p.text for p in d.paragraphs]
+        for t in d.tables:
+            for rad in t.rows:
+                delar += [c.text for c in rad.cells]
     return "\n".join(delar)
 
 
-def _text_pdf(fil: Path) -> tuple[int, list[str]]:
+def _text_pdf(fil: Path, med_bilaga: bool = True) -> tuple[int, list[str]]:
+    """Sidantal och sidtexter. Bilagans sidor läggs sist när den är ett eget dokument."""
     import pypdf
 
-    r = pypdf.PdfReader(str(fil))
-    return len(r.pages), [p.extract_text() or "" for p in r.pages]
+    sidor: list[str] = []
+    for f in (fil, _bilaga(fil)) if med_bilaga else (fil,):
+        if f.is_file():
+            sidor += [p.extract_text() or "" for p in pypdf.PdfReader(str(f)).pages]
+    return len(sidor), sidor
 
 
 def _norm(s: str) -> str:
@@ -155,7 +168,8 @@ def test_word_innehaller_ratt_tal(exporterad: dict[str, Any], m: Miljo) -> None:
     import docx
 
     # 3 huvudkartor (före/efter sida-vid-sida + skillnad) samt detaljzoom + tvärsektion
-    assert len(docx.Document(str(exporterad["word"])).inline_shapes) == 5
+    # samt kartan på framsidan
+    assert len(docx.Document(str(exporterad["word"])).inline_shapes) == 6
 
 
 def test_pdf_har_sidor_och_text(exporterad: dict[str, Any]) -> None:
@@ -164,8 +178,10 @@ def test_pdf_har_sidor_och_text(exporterad: dict[str, Any]) -> None:
     # Smal brödtextspalt (106 mm, 11 pt) enligt grafisk riktlinje C5: Joel valde 2026-11-28 smalt
     # framför kort, så underlaget får vara längre än tidigare (då 6–12 sidor).
     assert 6 <= sidor <= 16
-    for i, t in enumerate(texter, start=1):
-        assert f"Sida {i} ({sidor})" in t
+    n_huvud, huvudsidor = _text_pdf(exporterad["pdf"], med_bilaga=False)
+    assert "Sida" not in huvudsidor[0], "framsidan har varken sidhuvud eller sidfot"
+    for i, t in enumerate(huvudsidor[1:], start=2):
+        assert f"Sida {i} ({n_huvud})" in t
     forsta_bilaga = next(i for i, t in enumerate(texter) if "Bilaga 1 Belägg" in t)
     # smal textspalt (svensk rapportlayout, C5) ger fler sidor än full bredd; Joel valde smalt
     assert forsta_bilaga <= 10, "skissunderlaget ska vara högst tio sidor före bilagorna"
@@ -398,7 +414,18 @@ def test_webben_listar_rapporter_och_ger_filer(m: Miljo, exporterad: dict[str, A
     assert status == 200
     rader = {x["rapport_id"]: x for x in json.loads(kropp)["rapporter"]}
     assert rader[rid]["kontroll"]["godkand"] is True
-    assert rader[rid]["filer"] == {"word": f"{rid}.docx", "pdf": f"{rid}.pdf"}
+    assert rader[rid]["filer"] == {
+        "word": f"{rid}.docx",
+        "pdf": f"{rid}.pdf",
+        "word_bilaga": f"{rid}_bilaga.docx",
+        "pdf_bilaga": f"{rid}_bilaga.pdf",
+    }
+    for fmt, start in (("pdf-bilaga", b"%PDF"), ("word-bilaga", b"PK")):
+        status, h, kropp = m.app.hantera_forfragan(
+            "GET", f"/api/projekt/demokvarteret/rapporter/{rid}/fil/{fmt}"
+        )
+        assert status == 200 and kropp.startswith(start)
+        assert f"{rid}_bilaga." in h["Content-Disposition"]
     status, h, kropp = m.app.hantera_forfragan(
         "GET", f"/api/projekt/demokvarteret/rapporter/{rid}/fil/pdf"
     )

@@ -120,8 +120,12 @@ def test_hela_flodet_via_mcp_och_korloggen(mcp: Mcp) -> None:
     # körloggen är bilaga i PDF:en
     import pypdf
 
+    # (den tekniska bilagan är ett eget dokument bredvid rapporten)
     pdf = next(Path(e["fil"]) for e in [mcp.ok("rapport_exportera", {"rapport_id": rid})])
-    text = " ".join(p.extract_text() or "" for p in pypdf.PdfReader(str(pdf)).pages)
+    bilaga = pdf.with_name(f"{pdf.stem}_bilaga.pdf")
+    text = " ".join(
+        p.extract_text() or "" for f in (pdf, bilaga) for p in pypdf.PdfReader(str(f)).pages
+    )
     assert "MCP-körloggen" in text and "pastaende_lagg_till" in text
     assert "AI-stöd (testmodell)" in " ".join(text.split())
 

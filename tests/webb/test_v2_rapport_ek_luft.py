@@ -264,7 +264,7 @@ def test_w_b3_oppet_geografiprojekt_exporterar_medan_stangt_nekas(geo_v: GeoVarl
         slut2 = _vanta_geo_jobb(geo_v, jobb2)
         assert slut2["status"] == "klar", slut2
         assert slut2["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
-        assert set(slut2["lankar"]) == {"pdf", "word"}
+        assert set(slut2["lankar"]) == {"pdf", "word", "pdf_bilaga", "word_bilaga"}
         rap2 = json.loads(
             (geo_v.app.rapportmapp / slut2["rapport_id"] / "rapport.json").read_text(encoding="utf-8")
         )
@@ -337,7 +337,7 @@ def test_w_b7_ekologi_steg3_ritar_distinkta_roller_stromtathet_och_kansighet(dem
     slut = demo_varld.vanta_jobb(jobb)
     assert slut["status"] == "klar", slut
     assert slut["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
-    assert set(slut["lankar"]) == {"pdf", "word"}
+    assert set(slut["lankar"]) == {"pdf", "word", "pdf_bilaga", "word_bilaga"}
 
     rap = json.loads(
         (demo_varld.rot / "rapporter" / slut["rapport_id"] / "rapport.json").read_text(encoding="utf-8")
@@ -363,12 +363,12 @@ def test_w_b7_ekologi_steg3_ritar_distinkta_roller_stromtathet_och_kansighet(dem
     assert "stromtathet" in strom_bas["lager_id"] and "kansighet" in kans_bas["lager_id"]
     assert strom_bas["png_sha256"] != kans_bas["png_sha256"]
 
-    # Word och PDF är giltiga och innehåller alla 6 inbäddade kartfigurer
+    # Word och PDF är giltiga och innehåller alla 6 inbäddade kartfigurer samt kartan på framsidan
     s_pdf, _, pdf_b = demo_varld.http("GET", slut["lankar"]["pdf"])
     s_docx, _, docx_b = demo_varld.http("GET", slut["lankar"]["word"])
     assert s_pdf == 200 and pdf_b.startswith(b"%PDF")
     assert s_docx == 200 and docx_b.startswith(b"PK")
-    assert len(docx.Document(io.BytesIO(docx_b)).inline_shapes) == 6
+    assert len(docx.Document(io.BytesIO(docx_b)).inline_shapes) == 7
 
 
 def test_ekologi_pastaenden_anpassar_ek14_for_geografiprojekt_och_stoder_lage_idag(demo_varld: _DemoVarld) -> None:
@@ -431,7 +431,7 @@ def test_luft_steg3_tva_serier_med_csv_och_bakgrund_ger_word_och_pdf(demo_varld:
     slut = demo_varld.vanta_jobb(jobb)
     assert slut["status"] == "klar", slut
     assert slut["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
-    assert set(slut["lankar"]) == {"pdf", "word"}
+    assert set(slut["lankar"]) == {"pdf", "word", "pdf_bilaga", "word_bilaga"}
 
     rap = json.loads(
         (demo_varld.rot / "rapporter" / slut["rapport_id"] / "rapport.json").read_text(encoding="utf-8")

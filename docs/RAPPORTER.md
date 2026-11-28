@@ -369,6 +369,41 @@ Bullerskärmsvalet (CELF, `buller.optimering`) tar nivåer som indata och har in
 Äldre byggare: `rapport.r2_domaner.bygg_mkn_tabell_fran_belagg` ger en MKN-tabell där varje tal är ett belägg; övriga
 byggare i modulen tar beräkningsobjekt direkt och är inte rapportväg.
 
+## Dispositionen utredning (förval sedan 2026-11-29)
+
+Rapporten är upplagd som en utredning till en detaljplan: den besvarar planeringsfrågorna i löpande
+text med kartor, inte fråga för fråga. Frågorna styr vad som analyseras; tabellen över frågor och
+status ligger i bilagan.
+
+| Del | Innehåll |
+| --- | --- |
+| Framsida | ämnesblock, karta (detaljkartan efter förslaget, annars första kartan), titel, avsändare, datum, märket "Skiss – ej för beslut". Inget sidhuvud och ingen sidfot |
+| Om underlaget | projekt, ämne, skede, datum, vilket underlag rapporten bygger på (t.ex. demokörningen) och metodnotisen |
+| Sammanfattning | nyckeltalen i den fria vänsterytan, slutsatserna som löpande text |
+| Bakgrund och förutsättningar i dag | ingressen, läget före förslaget, platserna som redovisas särskilt |
+| Krav och utgångspunkter | lagrum och riktvärden per ämne (`amnestext.krav`), även i skisskedet, samt beräkningens förutsättningar |
+| Resultat | kartor och tabeller, följt av de påståenden som har belägg och inte kräver fördjupning |
+| Analys | de påståenden som har belägg men behöver utredas vidare eller bedömas |
+| Diskussion | begränsningar som löpande text |
+| Behov av fortsatt arbete | det som inte kan bedömas än och tabellen över underlag som saknas |
+
+Varje påståendes ifyllda text står ordagrant i något av kapitlen Resultat, Analys eller Behov av
+fortsatt arbete; kontrollen inför export kräver det som tidigare. Texten mellan påståendena är
+fasta formuleringar (`src/rapport/amnestext.py`). Att en språkmodell skriver resonemanget via API
+är beslutat men inte byggt (se projektdokumentet `design/rapportmall-v2-beslut-och-ai.md`).
+
+**Proportioner.** Brödtexten står i en spalt till höger (106 mm) med en fri yta till vänster (64 mm)
+som används sparsamt: nyckeltalen i sammanfattningen. Kartor, kartpar och tabeller går över hela
+bredden (170 mm).
+
+**Teknisk bilaga.** Belägg, körlogg, manifest, kontroll, frågetabellen, påståendenas belägg och
+metoderna ligger i ett eget dokument: `export/<rapport_id>_bilaga.pdf|.docx`. Webben har knappar för
+den ("Teknisk bilaga (PDF)" och "(Word)"; `GET …/rapporter/<id>/fil/pdf-bilaga|word-bilaga`), och
+MCP hämtar den med `rapport_export_hamta(bilaga=true)`.
+
+**Äldre rapporter** saknar inställningen och läses med förvalet. De behöver kontrolleras och
+exporteras på nytt; den som vill ha kvar det gamla utseendet sätter `disposition = "protokoll"`.
+
 ## Inställningar: språkprofil och layout
 
 Inställningarna lagras i rapporten (K33, fältet `installningar`), så att samma rapport alltid ger
@@ -384,6 +419,8 @@ samma fil. Fältet är valfritt; en äldre rapport utan fältet får förvalen.
 | `handlaggare` | `""` | i titelhuvudet. Inga riktiga namn i exempel; skriv "Anges av beställaren" eller lämna tomt |
 | `accentfarg` | `"#000000"` | linjen under titelhuvudet (rubrikerna är alltid svarta) |
 | `logotyp` | ingen | lokal PNG/JPEG; ingen logotyp om ingen anges |
+| `disposition` | `"utredning"` | `"utredning"`: framsida, resonerande kapitel och teknisk bilaga som eget dokument (se "Dispositionen utredning"). `"protokoll"`: den äldre dispositionen med svar per fråga och bilagan sist i samma fil |
+| `separat_bilaga` | `false` | `true` ger bilagan som eget dokument också i `"protokoll"`; i `"utredning"` är den alltid ett eget dokument |
 | `typsnitt_brodtext`, `typsnitt_rubriker` | brödtext, titel och rubrik 1 Newsreader (PDF) / Georgia (Word); rubrik 2–3, tabeller och småtext Public Sans / Arial; sidfot IBM Plex Mono (PDF) | lokala TTF/OTF-filer, t.ex. Stockholm Type |
 
 **Filer.** Logotyp och typsnitt anges med lokal sökväg. Floden kontrollerar filen och lägger en

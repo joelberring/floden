@@ -232,6 +232,11 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
       r.filer[fmt]
         ? `<a class="flode-knapp stor${svart ? " svart" : ""}" href="${bas}/${encodeURIComponent(r.rapport_id)}/fil/${fmt}" download>${namn}</a>`
         : `<span class="flode-knapp stor inaktiv" aria-disabled="true">${namn}</span>`;
+    // den tekniska bilagan är ett eget dokument i utredningsdispositionen
+    const bilageknapp = (fmt: "pdf" | "word", namn: string): string =>
+      r.filer[`${fmt}_bilaga`]
+        ? `<a class="flode-knapp stor" href="${bas}/${encodeURIComponent(r.rapport_id)}/fil/${fmt}-bilaga" download>${namn}</a>`
+        : "";
     const harFil = Boolean(r.filer.pdf || r.filer.word);
     rot.innerHTML = `
       <div class="flode-sida flode-rapportsida">
@@ -260,7 +265,7 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
           <ul class="flode-kontrollista">${punkter}</ul>
           <div class="flode-rad-slut">
             ${harFil ? "" : `<p class="flode-liten flode-dampad">Ingen fil är exporterad ännu. Exporten görs efter en godkänd kontroll.</p>`}
-            <div class="flode-export">${knapp("pdf", "PDF", true)}${knapp("word", "Word", false)}</div>
+            <div class="flode-export">${knapp("pdf", "PDF", true)}${knapp("word", "Word", false)}${bilageknapp("pdf", "Teknisk bilaga (PDF)")}${bilageknapp("word", "Teknisk bilaga (Word)")}</div>
           </div>
         </aside>
       </div>`;

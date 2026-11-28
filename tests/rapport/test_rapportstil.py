@@ -23,7 +23,13 @@ from rapport.installningar import (
 from rapport.pastaende import text_utan_platshallare
 from rapport.referensflode import pastaenden
 from rapport.skissexport import ExportStoppad, skriv_pdf, skriv_word
-from rapport.skissmall import bygg_dokument, dokumentets_text, huvudtext
+from rapport.skissmall import (
+    Rubrik,
+    bygg_bilagedokument,
+    bygg_dokument,
+    dokumentets_text,
+    huvudtext,
+)
 from rapport.skissrapport import Rapport, RapportFel
 from rapport.sprak import ENGELSKA_ORD, SBK_FORBJUDET, datum_text
 from tests.demovarld.test_demo import Demo
@@ -52,6 +58,15 @@ def forval(m: Miljo) -> dict[str, Any]:
     return {"rapport": m.rt.hamta(r.rapport_id), "word": word, "pdf": pdf}
 
 
+@pytest.fixture(scope="module")
+def protokoll(m: Miljo) -> dict[str, Any]:
+    """Den äldre dispositionen (svar per fråga, bilagan i samma dokument)."""
+    r = _full(m, installningar={"disposition": "protokoll"})
+    word = m.rt.exportera(r.rapport_id, "word")
+    pdf = m.rt.exportera(r.rapport_id, "pdf")
+    return {"rapport": m.rt.hamta(r.rapport_id), "word": word, "pdf": pdf}
+
+
 # ------------------------------------------------------------------ förval
 
 
@@ -62,7 +77,7 @@ def test_forvalen_lagras_i_k33(forval: dict[str, Any]) -> None:
         "sprakprofil": "sbk", "numrerade_rubriker": False, "numrerade_figurer": False,
         "avsandare": "Stadsbyggnadskontoret", "diarienummer": "", "handlaggare": "",
         "accentfarg": "000000", "logotyp": None, "typsnitt_brodtext": None, "typsnitt_rubriker": None,
-        "separat_bilaga": False,
+        "separat_bilaga": False, "disposition": "utredning",
     }  # fmt: skip
     assert Rapport.fran_dict(json.loads(json.dumps(r.till_dict()))) == r
 
@@ -73,7 +88,45 @@ def test_aldre_rapport_utan_installningar_lases_med_forval(forval: dict[str, Any
     assert Rapport.fran_dict(d).installningar == RapportInstallningar()
 
 
-def test_forval_inga_nummer_sbk_ton_och_svensk_sifferform(forval: dict[str, Any]) -> None:
+def test_forval_ar_utredning_med_framsida_kapitel_och_egen_bilaga(
+    forval: dict[str, Any], m: Miljo
+) -> None:
+    r: Rapport = forval["rapport"]
+    assert r.installningar.utredning and r.installningar.bilaga_separat
+    dok = bygg_dokument(r, m.rt)
+    assert dok.framsida is not None and dok.framsida.titel == r.titel
+    rubriker = [b.text for b in dok.block if isinstance(b, Rubrik) and b.niva == 1]
+    assert rubriker == [
+        "Om underlaget",
+        "Sammanfattning",
+        "Bakgrund och förutsättningar i dag",
+        "Krav och utgångspunkter",
+        "Resultat",
+        "Analys",
+        "Diskussion",
+        "Behov av fortsatt arbete",
+    ]
+    huvud = dokumentets_text(dok)
+    # frågorna styr analysen men redovisas inte en och en; frågetabellen ligger i bilagan
+    assert "Resultat per fråga" not in huvud and "SK-01" not in huvud
+    assert "Bilaga 1 Belägg" not in huvud
+    bilaga = dokumentets_text(bygg_bilagedokument(r, m.rt))
+    assert "Planeringsfrågor och status" in bilaga and "SK-01" in bilaga
+    assert "Bilaga 1 Belägg" in bilaga
+    # varje påstående står ordagrant i huvudrapporten
+    for p in r.pastaenden:
+        if p.status != "ej_tillampligt":
+            assert p.fylld_text() in huvud, p.pastaende_id
+    n, sidor = _text_pdf(forval["pdf"], med_bilaga=False)
+    assert "Sida" not in sidor[0] and "Skissunderlag" in sidor[0]
+    for i, t in enumerate(sidor[1:], start=2):
+        assert f"Sida {i} ({n})" in t
+    assert forval["pdf"].with_name(f"{r.rapport_id}_bilaga.pdf").is_file()
+    assert forval["word"].with_name(f"{r.rapport_id}_bilaga.docx").is_file()
+
+
+def test_forval_inga_nummer_sbk_ton_och_svensk_sifferform(protokoll: dict[str, Any]) -> None:
+    forval = protokoll
     r: Rapport = forval["rapport"]
     text = _text_docx(forval["word"])
     rader = text.splitlines()
@@ -114,9 +167,10 @@ def test_forval_inga_nummer_sbk_ton_och_svensk_sifferform(forval: dict[str, Any]
     assert "Stadsbyggnadskontoret" in texter[0] and "Skissunderlag" in texter[0]
 
 
-def test_word_har_rubrikformat_och_svenska(forval: dict[str, Any]) -> None:
+def test_word_har_rubrikformat_och_svenska(protokoll: dict[str, Any]) -> None:
     import docx
 
+    forval = protokoll
     d = docx.Document(str(forval["word"]))
     rubriker = {p.text: p.style.name for p in d.paragraphs if p.style.name.startswith("Heading")}
     assert rubriker["Sammanfattning"] == "Heading 1"
@@ -162,6 +216,7 @@ def test_gamla_beteendet_nas_med_installningar(m: Miljo) -> None:
             "sprakprofil": "neutral",
             "numrerade_rubriker": True,
             "numrerade_figurer": True,
+            "disposition": "protokoll",
         },
     )
     assert m.rt.kontrollera(r.rapport_id)["godkand"]
@@ -359,10 +414,14 @@ def test_installningar_valideras(tmp_path: Path) -> None:
     bas = RapportInstallningar()
     assert tillampa(bas, {"avsandare": ""}, tmp_path).avsandare == ""
     assert tillampa(bas, {"accentfarg": "#00ff00"}, tmp_path).accentfarg == "00FF00"
+    assert bas.disposition == "utredning" and bas.bilaga_separat
+    gammal = tillampa(bas, {"disposition": "protokoll"}, tmp_path)
+    assert not gammal.utredning and not gammal.bilaga_separat
     for fel in (
         {"sprakprofil": "engelska"},
         {"accentfarg": "blå"},
         {"numrerade_figurer": "kanske"},
+        {"disposition": "uppsats"},
     ):
         with pytest.raises(InstallningsFel):
             tillampa(bas, fel, tmp_path)

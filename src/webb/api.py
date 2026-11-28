@@ -1352,6 +1352,9 @@ class FlodenApiApp:
             "word": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "pdf": "application/pdf",
         }
+        # `pdf-bilaga` och `word-bilaga` ger den tekniska bilagan, som är ett eget dokument
+        bilaga = fmt.endswith("-bilaga")
+        fmt = fmt.removesuffix("-bilaga")
         if fmt not in typer:
             raise FlodenWebbFel("Formatet ska vara 'word' eller 'pdf'.", status_kod=404)
         arkiv = RapportArkiv(self.rapportmapp)
@@ -1361,10 +1364,11 @@ class FlodenApiApp:
             raise FlodenWebbFel(str(exc), status_kod=404) from exc
         if r.projekt != projekt_id:
             raise FlodenWebbFel("Rapporten hör inte till projektet.", status_kod=404)
-        fil = arkiv.exportfil(r, fmt)
+        fil = arkiv.exportfil(r, fmt, bilaga=bilaga)
         if fil is None:
             raise FlodenWebbFel(
-                f"Rapporten har ingen giltig {fmt}-export (exportera efter en godkänd kontroll).",
+                f"Rapporten har ingen giltig {fmt}-export{' av bilagan' if bilaga else ''} "
+                "(exportera efter en godkänd kontroll).",
                 status_kod=404,
             )
         status, headers, kropp = _binart_svar(200, fil.read_bytes(), typer[fmt])

@@ -38,6 +38,7 @@ from rapport.skissexport import ExportStoppad
 from rapport.skissmall import (
     Faktaruta,
     FigurPar,
+    Marginaltal,
     Nyckeltalsrad,
     bygg_bilagedokument,
     bygg_dokument,
@@ -95,10 +96,18 @@ def test_jamna_20mm_marginaler_och_fullbredd_i_pdf_och_word(m: Miljo) -> None:
         indent = d.styles[f"Heading {niva}"].paragraph_format.left_indent
         assert indent is None or abs(indent.mm) < 0.05
 
+    # Utredningsdispositionen (förval): framsida, nyckeltal i vänsterytan och kartpar
     dok = bygg_dokument(r, m.rt)
-    assert any(isinstance(b, Nyckeltalsrad) for b in dok.block)
+    assert dok.framsida is not None
+    assert any(isinstance(b, Marginaltal) for b in dok.block)
     assert any(isinstance(b, FigurPar) for b in dok.block)
-    assert any(isinstance(b, Faktaruta) for b in dok.block)
+    # Protokolldispositionen behåller nyckeltalskort och faktaruta
+    rp = _full(m, installningar={"disposition": "protokoll"})
+    dokp = bygg_dokument(rp, m.rt)
+    assert dokp.framsida is None
+    assert any(isinstance(b, Nyckeltalsrad) for b in dokp.block)
+    assert any(isinstance(b, FigurPar) for b in dokp.block)
+    assert any(isinstance(b, Faktaruta) for b in dokp.block)
     assert pdf_fil.is_file() and pdf_fil.stat().st_size > 20_000
 
 
@@ -239,8 +248,8 @@ def test_separat_bilaga_exporterar_tva_filer_med_godkand_kontroll(m: Miljo) -> N
     assert pdf_bilaga.is_file() and pdf_bilaga.stat().st_size > 10_000
     assert word_bilaga.is_file() and word_bilaga.stat().st_size > 10_000
 
-    _, huvud_sidor = _text_pdf(pdf_huvud)
-    _, bilaga_sidor = _text_pdf(pdf_bilaga)
+    _, huvud_sidor = _text_pdf(pdf_huvud, med_bilaga=False)
+    _, bilaga_sidor = _text_pdf(pdf_bilaga, med_bilaga=False)
     huvud_t = _norm(" ".join(huvud_sidor))
     bilaga_t = _norm(" ".join(bilaga_sidor))
 
@@ -276,7 +285,7 @@ def test_mcp_misslyckade_retrier_filtreras_ur_lasbilagan_med_obruten_hashkedja(m
             "hash": "cafe12340002",
         },
     ]
-    dok = bygg_dokument(r, m.rt, korlogg_rader=rader)
+    dok = bygg_bilagedokument(r, m.rt, korlogg_rader=rader)
     text = dokumentets_text(dok)
     assert "cafe123400" in text
     assert "deadbeef00" not in text

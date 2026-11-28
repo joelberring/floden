@@ -39,6 +39,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="Dagsljus: ta med alla DL- och SO-frågor (förval: bara de där Floden kan ge underlag).")
     p.add_argument("--inplantera-fel", action="store_true")
     p.add_argument("--sprakprofil", choices=("sbk", "neutral"), default=None)
+    p.add_argument("--disposition", choices=("utredning", "protokoll"), default=None)
     p.add_argument("--numrerade-rubriker", action="store_true", default=None)
     p.add_argument("--numrerade-figurer", action="store_true", default=None)
     for namn in ("avsandare", "diarienummer", "handlaggare", "accentfarg"):
@@ -51,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         for k in (
             "sprakprofil", "numrerade_rubriker", "numrerade_figurer", "avsandare",
             "diarienummer", "handlaggare", "accentfarg", "logotyp", "typsnitt_brodtext",
-            "typsnitt_rubriker",
+            "typsnitt_rubriker", "disposition",
         )
         if (v := getattr(a, k)) is not None
     }  # fmt: skip
@@ -185,6 +186,12 @@ def main(argv: list[str] | None = None) -> int:
             namn = f"skissunderlag_{a.amne}_demo" + f.suffix
             shutil.copyfile(f, mal / namn)
             print(f"Kopierade till {mal / namn}")
+            # den tekniska bilagan är ett eget dokument i utredningsdispositionen
+            bilaga = f.with_name(f"{f.stem}_bilaga{f.suffix}")
+            if bilaga.is_file():
+                namn_b = f"skissunderlag_{a.amne}_demo_bilaga" + f.suffix
+                shutil.copyfile(bilaga, mal / namn_b)
+                print(f"Kopierade till {mal / namn_b}")
     return 0
 
 

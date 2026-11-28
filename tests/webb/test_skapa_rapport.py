@@ -97,7 +97,7 @@ def test_skyfall_ger_pdf_och_word_via_jobb_med_status(v: Varld) -> None:
     slut = v.vanta(v.anna, d)
     assert slut["status"] == "klar", slut
     assert slut["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
-    assert slut["rapport_id"].startswith("r-") and set(slut["lankar"]) == {"pdf", "word"}
+    assert slut["rapport_id"].startswith("r-") and set(slut["lankar"]) == {"pdf", "word", "pdf_bilaga", "word_bilaga"}
     # Länkarna ger riktiga filer.
     s1, h1, pdf = v.http(v.anna, "GET", slut["lankar"]["pdf"])
     s2, _, word = v.http(v.anna, "GET", slut["lankar"]["word"])
@@ -139,7 +139,7 @@ def test_amnen_visar_alla_fyra_amnen_med_mall_och_ekologi_kan_skapas(v: Varld) -
     slut = v.vanta(v.anna, jobb)
     assert slut["status"] == "klar", slut
     assert slut["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
-    assert set(slut["lankar"]) == {"pdf", "word"}
+    assert set(slut["lankar"]) == {"pdf", "word", "pdf_bilaga", "word_bilaga"}
 
 
 def test_behorighet_csrf_och_indata(v: Varld) -> None:
@@ -246,7 +246,7 @@ def test_valda_fragor_foljer_med_och_demokorningen_sags_i_rapporten(v: Varld) ->
     from rapport.skissmall import bygg_dokument
 
     text = json.dumps(bygg_dokument(v.app.rapportjobb.rt.arkiv.las(slut["rapport_id"]), v.app.rapportjobb.rt).block, default=str, ensure_ascii=False)
-    assert "demokörningen" in text
+    assert "demokörningen" in text.lower()
 
 
 def test_fragor_valideras_mot_huvudkatalogen_och_amnet(v: Varld) -> None:

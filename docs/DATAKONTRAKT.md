@@ -569,7 +569,7 @@ statistiken `yta_m2` är ytan med värde), samt för dagsljus (R2) `fasad.vsc.<s
 ## K33 – Rapport (v1)
 
 `<rapportmapp>/<rapport_id>/rapport.json` (standard `data/lokal/rapporter/`, utanför git), med
-`kartor/<kart_id>.png`, `export/<rapport_id>.docx|.pdf` och `resurser/` (lokal logotyp och lokala
+`kartor/<kart_id>.png`, `export/<rapport_id>.docx|.pdf` (och `export/<rapport_id>_bilaga.docx|.pdf` när den tekniska bilagan är ett eget dokument; exportposten har då `bilaga_fil` och `bilaga_sha256`) och `resurser/` (lokal logotyp och lokala
 typsnitt, namngivna efter sha256). `rapport_id` = `r-` + 12 hex.
 
 | Fält | Innehåll |
@@ -589,7 +589,7 @@ typsnitt, namngivna efter sha256). `rapport_id` = `r-` + 12 hex.
 | `kontroll` | Senaste kontrollen: `{godkand, tid, punkter: [{id, rubrik, godkand, granskat, fel}]}` |
 | `exporter` | `{format (word/pdf), fil, sha256, tid, typsnitt (valfri: [{roll, familj, sha256}] för inbäddade lokala typsnitt)}` |
 | `skede`, `revision`, `bedomningsgrunder`, `granskning`, `signering` | Nivå 2 (R3), förberedda |
-| `installningar` | Valfritt (tillagt 2026-11-22, ingen versionsökning: äldre rapporter utan fältet läses med förvalen). `{sprakprofil ("sbk" \| "neutral"), numrerade_rubriker, numrerade_figurer, avsandare, diarienummer, handlaggare, accentfarg (hex utan #), logotyp, typsnitt_brodtext, typsnitt_rubriker}`; filerna som `{sha256, filtyp, familj}` eller null, aldrig sökvägar. Kopian ligger i `resurser/<sha256><filtyp>` i rapportmappen. Se `docs/RAPPORTER.md` |
+| `installningar` | Valfritt (tillagt 2026-11-22, ingen versionsökning: äldre rapporter utan fältet läses med förvalen). `{sprakprofil ("sbk" \| "neutral"), numrerade_rubriker, numrerade_figurer, avsandare, diarienummer, handlaggare, accentfarg (hex utan #), logotyp, typsnitt_brodtext, typsnitt_rubriker, separat_bilaga, disposition ("utredning" \| "protokoll"; tillagt 2026-11-29, förval "utredning")}`; filerna som `{sha256, filtyp, familj}` eller null, aldrig sökvägar. Kopian ligger i `resurser/<sha256><filtyp>` i rapportmappen. Se `docs/RAPPORTER.md` |
 
 MCP-körloggens rader får fältet `rapport_id` (lista) när ett anrop rör en rapport
 (tillägg i `floden-korlogg/v1`, äldre rader saknar fältet).

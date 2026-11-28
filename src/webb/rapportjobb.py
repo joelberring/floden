@@ -725,6 +725,11 @@ class RapportJobbTjanst:
         if klar and p.get("rapport_id") and isinstance(k, dict) and k.get("exporterad"):
             bas = f"/api/projekt/{urllib.parse.quote(str(p['projekt']), safe='')}/rapporter/{p['rapport_id']}/fil"
             lankar = {"pdf": f"{bas}/pdf", "word": f"{bas}/word"}
+            # den tekniska bilagan är ett eget dokument i utredningsdispositionen
+            exp = self.rt.arkiv.rapportmapp(str(p["rapport_id"])) / "export"
+            for fmt, andelse in (("pdf", "pdf"), ("word", "docx")):
+                if (exp / f"{p['rapport_id']}_bilaga.{andelse}").is_file():
+                    lankar[f"{fmt}_bilaga"] = f"{bas}/{fmt}-bilaga"
         text = {
             "ko": "Väntar på sin tur.",
             "fel": "Rapporten kunde inte skapas.",

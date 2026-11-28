@@ -26,7 +26,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from rapport import amnestext
 from rapport.bestallning import MOTTAGARTEXT
@@ -124,6 +124,26 @@ class Faktaruta:
 
 
 @dataclass(frozen=True)
+class Marginaltal:
+    """Nyckeltal i den fria vänsterytan, i höjd med stycket som följer (rapportmall v2)."""
+
+    tal: tuple[Nyckeltal, ...]
+
+
+@dataclass(frozen=True)
+class Framsida:
+    """Egen första sida: ämnets färgband, bild eller karta, titel och uppgifter."""
+
+    etikett: str
+    titel: str
+    undertitel: str
+    rader: tuple[tuple[str, str], ...]
+    bild: str | None = None
+    marke: str = ""
+    """Tydlig märkning i skisskedet, t.ex. "Skiss – ej för beslut"."""
+
+
+@dataclass(frozen=True)
 class Sidbrytning:
     pass
 
@@ -137,6 +157,7 @@ Block = (
     | FigurPar
     | Nyckeltalsrad
     | Faktaruta
+    | Marginaltal
     | Sidbrytning
 )
 
@@ -181,6 +202,9 @@ class Utseende:
     typsnitt_rubriker: Typsnitt | None = None
     sprak: str = "sv-SE"
     amne: str = ""
+    text_till_hoger: bool = False
+    """Rapportmall v2: brödtext och rubriker i en spalt till höger (106 mm) med fri vänsteryta
+    (64 mm), som i stadens tjänsteutlåtanden. Kartor och tabeller går i full bredd."""
     """Rapportens ämne (skyfall, dagsljus, ekologi, luft …); styr ämnesblocket ovanför titeln."""
 
 
@@ -192,6 +216,7 @@ class Dokument:
     block: list[Block] = field(default_factory=list)
     titelhuvud: Titelhuvud | None = None
     utseende: Utseende = field(default_factory=Utseende)
+    framsida: Framsida | None = None
 
     def rubrik(self, niva: int, text: str) -> None:
         self.block.append(Rubrik(niva, text))
@@ -252,6 +277,9 @@ def _fmt_belagg(b: Belagg, *, steg: float | None = None, tecken: bool = False) -
 def dokumentets_text(dok: Dokument) -> str:
     """Allt dokumentets text (för kontrollen att påståenden och metodstatus står i det)."""
     delar = [dok.titel, dok.sidhuvud, dok.sidfot]
+    if dok.framsida is not None:
+        fs = dok.framsida
+        delar += [fs.etikett, fs.titel, fs.undertitel, fs.marke, *(f"{a} {b}" for a, b in fs.rader)]
     if dok.titelhuvud is not None:
         th = dok.titelhuvud
         delar += [th.avsandare, th.dokumenttyp, *(f"{a} {b}" for a, b in th.rader())]
@@ -271,8 +299,8 @@ def dokumentets_text(dok: Dokument) -> str:
             delar.extend([b.vanster.bildtext, b.hoger.bildtext])
             if b.gemensam_bildtext:
                 delar.append(b.gemensam_bildtext)
-        elif isinstance(b, Nyckeltalsrad):
-            for k in b.kort:
+        elif isinstance(b, Nyckeltalsrad | Marginaltal):
+            for k in b.kort if isinstance(b, Nyckeltalsrad) else b.tal:
                 delar.extend(x for x in (k.etikett, k.varde, k.undertitel) if x)
         elif isinstance(b, Faktaruta):
             delar.append(b.rubrik)
@@ -297,8 +325,8 @@ def huvudtext(dok: Dokument) -> str:
             delar.extend([b.vanster.bildtext, b.hoger.bildtext])
             if b.gemensam_bildtext:
                 delar.append(b.gemensam_bildtext)
-        elif isinstance(b, Nyckeltalsrad):
-            for k in b.kort:
+        elif isinstance(b, Nyckeltalsrad | Marginaltal):
+            for k in b.kort if isinstance(b, Nyckeltalsrad) else b.tal:
                 delar.extend(x for x in (k.etikett, k.varde, k.undertitel) if x)
         elif isinstance(b, Faktaruta):
             delar.append(b.rubrik)
@@ -719,6 +747,7 @@ def _bygger_utseende(r: Rapport, tj: RapportTjanst, med_resurser: bool) -> Utsee
         typsnitt_brodtext=typsnitt("typsnitt_brodtext"),
         typsnitt_rubriker=typsnitt("typsnitt_rubriker"),
         amne=str(getattr(r, "amne", "") or ""),
+        text_till_hoger=inst.utredning,
     )
 
 
@@ -978,6 +1007,8 @@ def bygg_bilagedokument(
         sbk=sbk,
         separat=True,
     )
+    if inst.utredning:
+        _lagg_till_fragebilaga(dok, r, sbk)
     return dok
 
 
@@ -1051,6 +1082,172 @@ def bygg_dokument(
     fordj = {f: ordna_fordjupning([p.fordjupning for p in ps]) for f, ps in per_fraga.items()}
     antal = {k: sum(1 for v in fordj.values() if v == k) for k in ("ja", "kan_inte_avgoras", "nej")}
     bnr = _belaggsindex(r)
+
+    def kartor_och_tabeller(tabellrubrik_nr: str = "3.1") -> None:
+        """Kartpar, skillnadskarta, tröskeltabell, lågpunkter, detaljkartor och sektioner."""
+        # Bygg par (Före | Efter sida-vid-sida som FigurPar) + skillnadskarta + detaljkarta + sektion
+        anvanda_kartor: set[str] = set()
+        fig_nr = 0
+
+        def _figur(k_obj: Karta) -> Figur:
+            nonlocal fig_nr
+            fig_nr += 1
+            txt = bildtext(k_obj, r)
+            if inst.numrerade_figurer:
+                txt = f"Figur {fig_nr}. {txt}"
+            fil = pf.kart_filer.get(k_obj.kart_id, k_obj.fil)
+            return Figur(fil, txt, fig_nr)
+
+        for kp in r.korningar:
+            for j in kp.get("jamforelser", []):
+                bas_k = next(
+                    (
+                        k
+                        for k in r.kartor
+                        if k.typ == "bas"
+                        and k.korning_id == kp["korning_id"]
+                        and k.analys == j["analys"]
+                        and k.scenario == j["fore"]
+                        and (not k.meta.get("roll") or k.meta.get("roll") == j["utdata"])
+                    ),
+                    None,
+                )
+                efter_k = next(
+                    (
+                        k
+                        for k in r.kartor
+                        if k.typ == "scenario"
+                        and k.korning_id == kp["korning_id"]
+                        and k.jamforelse == j["namn"]
+                    ),
+                    None,
+                )
+                diff_k = next(
+                    (
+                        k
+                        for k in r.kartor
+                        if k.typ == "skillnad"
+                        and k.korning_id == kp["korning_id"]
+                        and k.jamforelse == j["namn"]
+                    ),
+                    None,
+                )
+                if bas_k is not None and efter_k is not None and efter_k.kart_id not in anvanda_kartor:
+                    anvanda_kartor.add(bas_k.kart_id)
+                    anvanda_kartor.add(efter_k.kart_id)
+                    dok.block.append(
+                        FigurPar(
+                            vanster=_figur(bas_k),
+                            hoger=_figur(efter_k),
+                            gemensam_bildtext=(
+                                f"Jämförelse med gemensam färgskala: {scenarionamn(j['fore'])} "
+                                f"(vänster) och {scenarionamn(j['efter'])} (höger)."
+                            ),
+                        )
+                    )
+                if diff_k is not None and diff_k.kart_id not in anvanda_kartor:
+                    anvanda_kartor.add(diff_k.kart_id)
+                    dok.block.append(_figur(diff_k))
+
+        for karta in r.kartor:
+            if karta.kart_id not in anvanda_kartor:
+                anvanda_kartor.add(karta.kart_id)
+                dok.block.append(_figur(karta))
+
+        # Deterministisk skyfallstabell: tröskelytor (10/20/30 cm) och största lågpunkter P1–P3
+        # Placeras direkt efter översikts-/skillnadskartorna så uppslagen utnyttjas balanserat.
+        if r.amne == "skyfall" and (pf.trosklar_fore is not None or pf.trosklar_efter is not None):
+            rubrik(2, tabellrubrik_nr, "Översvämmade markytor och djupaste lågpunkter")
+            tr_rader: list[tuple[str, ...]] = []
+            tr_f, tr_e = pf.trosklar_fore, pf.trosklar_efter
+            if tr_f is not None and tr_e is not None:
+                c = tr_e.cellstorlek_m
+                steg = max(1.0, c * c)
+
+                def _tr_rad(etikett: str, vf: float, ve: float) -> tuple[str, str, str, str]:
+                    rf = round(vf / steg) * steg
+                    re_ = round(ve / steg) * steg
+                    return (
+                        etikett,
+                        formatera_tal(rf, "m²", steg),
+                        formatera_tal(re_, "m²", steg),
+                        formatera_tal(re_ - rf, "m²", steg, tecken=True),
+                    )
+
+                tr_rader = [
+                    _tr_rad("Märkbart vatten (≥ 10 cm)", tr_f.yta_over_0_1m_m2, tr_e.yta_over_0_1m_m2),
+                    _tr_rad(
+                        "Framkomlighetsgräns räddningstjänst (≥ 20 cm)",
+                        tr_f.yta_over_0_2m_m2,
+                        tr_e.yta_over_0_2m_m2,
+                    ),
+                    _tr_rad("Risk för byggnadsskada (≥ 30 cm)", tr_f.yta_over_0_3m_m2, tr_e.yta_over_0_3m_m2),
+                ]
+                dok.block.append(
+                    Tabell(
+                        ("Djupklass (mark, tak undantagna)", "Före", "Efter", "Skillnad"),
+                        tuple(tr_rader),
+                        (0.49, 0.17, 0.17, 0.17),
+                        liten=True,
+                    )
+                )
+            elif (tr_en := tr_e or tr_f) is not None:
+                c = tr_en.cellstorlek_m
+                dok.block.append(
+                    Tabell(
+                        ("Djupklass (mark, tak undantagna)", "Beräknad markyta"),
+                        (
+                            ("Märkbart vatten (≥ 10 cm)", _fmt_yta(tr_en.yta_over_0_1m_m2, c)),
+                            ("Framkomlighetsgräns räddningstjänst (≥ 20 cm)", _fmt_yta(tr_en.yta_over_0_2m_m2, c)),
+                            ("Risk för byggnadsskada (≥ 30 cm)", _fmt_yta(tr_en.yta_over_0_3m_m2, c)),
+                        ),
+                        (0.70, 0.30),
+                        liten=True,
+                    )
+                )
+
+            if pf.lagpunkter:
+                lp_rader = []
+                for lp in pf.lagpunkter:
+                    mh = (
+                        formatera_tal(lp.markhojd_rh2000_m, "m", 0.01, tecken=True)
+                        if lp.markhojd_rh2000_m is not None
+                        else "–"
+                    )
+                    vn = (
+                        formatera_tal(lp.vattenniva_rh2000_m, "m", 0.01, tecken=True)
+                        if lp.vattenniva_rh2000_m is not None
+                        else "–"
+                    )
+                    koord = f"E {round(lp.e_m)}, N {round(lp.n_m)}"
+                    lp_rader.append(
+                        (lp.id, formatera_tal(lp.djup_m, "m", 0.01), mh, vn, koord)
+                    )
+                dok.stycke(
+                    "Största lokala lågpunkter (minst 15 cm djup och 30 m inbördes avstånd, markerade i kartan):",
+                    "liten",
+                )
+                dok.block.append(
+                    Tabell(
+                        ("Punkt", "Största djup", "Markhöjd (RH 2000)", "Mark + djup (RH 2000)", "Läge (SWEREF 99 18 00)"),
+                        tuple(lp_rader),
+                        (0.10, 0.16, 0.21, 0.23, 0.30),
+                        liten=True,
+                    )
+                )
+
+        for extra in (*pf.detaljkartor, *pf.sektioner):
+            fig_nr += 1
+            txt = f"Figur {fig_nr}. {extra.bildtext}" if inst.numrerade_figurer else extra.bildtext
+            dok.block.append(Figur(extra.fil, txt, fig_nr))
+
+    if inst.utredning:
+        _bygg_utredning(
+            dok, r, tj, pf=pf, per_fraga=per_fraga, fordj=fordj, antal=antal,
+            rubrik=rubrik, kartor_och_tabeller=kartor_och_tabeller, bilref=bilref, bilaga=bilaga,
+            vis_proj=vis_proj, ren_titel=ren_titel, datum=datum, demo=demo,
+        )
+        return dok
 
     if sbk:
         # ------------------------------------------------------------------ SIDA 1 (Planerarens överblick)
@@ -1163,161 +1360,7 @@ def bygg_dokument(
         rubrik(1, "3", "Kartor och resultat")
         dok.stycke(amnestext.resultatintro(r, True, bilref(1)))
 
-        # Bygg par (Före | Efter sida-vid-sida som FigurPar) + skillnadskarta + detaljkarta + sektion
-        anvanda_kartor: set[str] = set()
-        fig_nr = 0
-
-        def _figur(k_obj: Karta) -> Figur:
-            nonlocal fig_nr
-            fig_nr += 1
-            txt = bildtext(k_obj, r)
-            if inst.numrerade_figurer:
-                txt = f"Figur {fig_nr}. {txt}"
-            fil = pf.kart_filer.get(k_obj.kart_id, k_obj.fil)
-            return Figur(fil, txt, fig_nr)
-
-        for kp in r.korningar:
-            for j in kp.get("jamforelser", []):
-                bas_k = next(
-                    (
-                        k
-                        for k in r.kartor
-                        if k.typ == "bas"
-                        and k.korning_id == kp["korning_id"]
-                        and k.analys == j["analys"]
-                        and k.scenario == j["fore"]
-                        and (not k.meta.get("roll") or k.meta.get("roll") == j["utdata"])
-                    ),
-                    None,
-                )
-                efter_k = next(
-                    (
-                        k
-                        for k in r.kartor
-                        if k.typ == "scenario"
-                        and k.korning_id == kp["korning_id"]
-                        and k.jamforelse == j["namn"]
-                    ),
-                    None,
-                )
-                diff_k = next(
-                    (
-                        k
-                        for k in r.kartor
-                        if k.typ == "skillnad"
-                        and k.korning_id == kp["korning_id"]
-                        and k.jamforelse == j["namn"]
-                    ),
-                    None,
-                )
-                if bas_k is not None and efter_k is not None and efter_k.kart_id not in anvanda_kartor:
-                    anvanda_kartor.add(bas_k.kart_id)
-                    anvanda_kartor.add(efter_k.kart_id)
-                    dok.block.append(
-                        FigurPar(
-                            vanster=_figur(bas_k),
-                            hoger=_figur(efter_k),
-                            gemensam_bildtext=(
-                                f"Jämförelse med gemensam färgskala: {scenarionamn(j['fore'])} "
-                                f"(vänster) och {scenarionamn(j['efter'])} (höger)."
-                            ),
-                        )
-                    )
-                if diff_k is not None and diff_k.kart_id not in anvanda_kartor:
-                    anvanda_kartor.add(diff_k.kart_id)
-                    dok.block.append(_figur(diff_k))
-
-        for karta in r.kartor:
-            if karta.kart_id not in anvanda_kartor:
-                anvanda_kartor.add(karta.kart_id)
-                dok.block.append(_figur(karta))
-
-        # Deterministisk skyfallstabell: tröskelytor (10/20/30 cm) och största lågpunkter P1–P3
-        # Placeras direkt efter översikts-/skillnadskartorna så uppslagen utnyttjas balanserat.
-        if r.amne == "skyfall" and (pf.trosklar_fore is not None or pf.trosklar_efter is not None):
-            rubrik(2, "3.1", "Översvämmade markytor och djupaste lågpunkter")
-            tr_rader: list[tuple[str, ...]] = []
-            tr_f, tr_e = pf.trosklar_fore, pf.trosklar_efter
-            if tr_f is not None and tr_e is not None:
-                c = tr_e.cellstorlek_m
-                steg = max(1.0, c * c)
-
-                def _tr_rad(etikett: str, vf: float, ve: float) -> tuple[str, str, str, str]:
-                    rf = round(vf / steg) * steg
-                    re_ = round(ve / steg) * steg
-                    return (
-                        etikett,
-                        formatera_tal(rf, "m²", steg),
-                        formatera_tal(re_, "m²", steg),
-                        formatera_tal(re_ - rf, "m²", steg, tecken=True),
-                    )
-
-                tr_rader = [
-                    _tr_rad("Märkbart vatten (≥ 10 cm)", tr_f.yta_over_0_1m_m2, tr_e.yta_over_0_1m_m2),
-                    _tr_rad(
-                        "Framkomlighetsgräns räddningstjänst (≥ 20 cm)",
-                        tr_f.yta_over_0_2m_m2,
-                        tr_e.yta_over_0_2m_m2,
-                    ),
-                    _tr_rad("Risk för byggnadsskada (≥ 30 cm)", tr_f.yta_over_0_3m_m2, tr_e.yta_over_0_3m_m2),
-                ]
-                dok.block.append(
-                    Tabell(
-                        ("Djupklass (mark, tak undantagna)", "Före", "Efter", "Skillnad"),
-                        tuple(tr_rader),
-                        (0.49, 0.17, 0.17, 0.17),
-                        liten=True,
-                    )
-                )
-            elif (tr_en := tr_e or tr_f) is not None:
-                c = tr_en.cellstorlek_m
-                dok.block.append(
-                    Tabell(
-                        ("Djupklass (mark, tak undantagna)", "Beräknad markyta"),
-                        (
-                            ("Märkbart vatten (≥ 10 cm)", _fmt_yta(tr_en.yta_over_0_1m_m2, c)),
-                            ("Framkomlighetsgräns räddningstjänst (≥ 20 cm)", _fmt_yta(tr_en.yta_over_0_2m_m2, c)),
-                            ("Risk för byggnadsskada (≥ 30 cm)", _fmt_yta(tr_en.yta_over_0_3m_m2, c)),
-                        ),
-                        (0.70, 0.30),
-                        liten=True,
-                    )
-                )
-
-            if pf.lagpunkter:
-                lp_rader = []
-                for lp in pf.lagpunkter:
-                    mh = (
-                        formatera_tal(lp.markhojd_rh2000_m, "m", 0.01, tecken=True)
-                        if lp.markhojd_rh2000_m is not None
-                        else "–"
-                    )
-                    vn = (
-                        formatera_tal(lp.vattenniva_rh2000_m, "m", 0.01, tecken=True)
-                        if lp.vattenniva_rh2000_m is not None
-                        else "–"
-                    )
-                    koord = f"E {round(lp.e_m)}, N {round(lp.n_m)}"
-                    lp_rader.append(
-                        (lp.id, formatera_tal(lp.djup_m, "m", 0.01), mh, vn, koord)
-                    )
-                dok.stycke(
-                    "Största lokala lågpunkter (minst 15 cm djup och 30 m inbördes avstånd, markerade i kartan):",
-                    "liten",
-                )
-                dok.block.append(
-                    Tabell(
-                        ("Punkt", "Största djup", "Markhöjd (RH 2000)", "Mark + djup (RH 2000)", "Läge (SWEREF 99 18 00)"),
-                        tuple(lp_rader),
-                        (0.10, 0.16, 0.21, 0.23, 0.30),
-                        liten=True,
-                    )
-                )
-
-        for extra in (*pf.detaljkartor, *pf.sektioner):
-            fig_nr += 1
-            txt = f"Figur {fig_nr}. {extra.bildtext}" if inst.numrerade_figurer else extra.bildtext
-            dok.block.append(Figur(extra.fil, txt, fig_nr))
+        kartor_och_tabeller()
 
         # Resultat per planeringsfråga (rena rubriker utan störande kodprefix-väggar!)
         res_nr = "3.2" if (r.amne == "skyfall" and (pf.trosklar_fore or pf.trosklar_efter)) else "3.1"
@@ -1802,6 +1845,8 @@ __all__ = [
     "Dokument",
     "Faktaruta",
     "Figur",
+    "Framsida",
+    "Marginaltal",
     "FigurPar",
     "Nyckeltal",
     "Nyckeltalsrad",
@@ -1821,3 +1866,339 @@ __all__ = [
     "kartrubrik",
     "sammanfattningsmening",
 ]
+
+
+_FAKTA_PREFIX: Final[dict[str, str]] = {
+    "Vad beräkningen visar": "",
+    "Vad förslaget förändrar": "",
+    "Att säkra i nästa skede": "",
+    "Styrande platser": "De platser som styr bedömningen är ",
+}
+
+
+def _prosa(punkt: str) -> str:
+    """Gör en punkt i den äldre faktarutan ("Etikett: text") till en mening i löpande text."""
+    etikett, sep, rest = punkt.partition(": ")
+    if not sep or etikett not in _FAKTA_PREFIX:
+        return punkt
+    inledning = _FAKTA_PREFIX[etikett]
+    if inledning:
+        rest = rest[:1].lower() + rest[1:]
+    return inledning + rest
+
+
+def _framsidesbild(r: Rapport, pf: PlanerarFigurer) -> str | None:
+    """Kartan på framsidan: detaljkartan över området, annars kartan efter förslaget."""
+    if pf.detaljkartor:
+        return str(pf.detaljkartor[0].fil)
+    for typ in ("scenario", "bas"):
+        for k in r.kartor:
+            if k.typ == typ:
+                return str(pf.kart_filer.get(k.kart_id, k.fil))
+    return str(pf.kart_filer.get(r.kartor[0].kart_id, r.kartor[0].fil)) if r.kartor else None
+
+
+def _bygg_utredning(
+    dok: Dokument,
+    r: Rapport,
+    tj: RapportTjanst,
+    *,
+    pf: PlanerarFigurer,
+    per_fraga: Mapping[str, Sequence[Pastaende]],
+    fordj: Mapping[str, str],
+    antal: Mapping[str, int],
+    rubrik: Any,
+    kartor_och_tabeller: Any,
+    bilref: Any,
+    bilaga: Any,
+    vis_proj: str,
+    ren_titel: str,
+    datum: str,
+    demo: bool,
+) -> None:
+    """Rapportmall v2 (design/rapportmall-v2.md): framsida, Om underlaget, Sammanfattning och
+    kapitlen 1 Bakgrund och förutsättningar, 2 Krav och utgångspunkter, 3 Resultat, 4 Analys,
+    5 Diskussion och 6 Behov av fortsatt arbete.
+
+    Planeringsfrågorna styr innehållet men syns inte som rubriker: varje frågas påståenden blir
+    ett stycke i det kapitel där de hör hemma. Frågenummer, status, belägg och metodtabell står i
+    den tekniska bilagan, som alltid är ett eget dokument i den här dispositionen."""
+    from rapport.korningsval import underlagstext
+    from rapport.skissrapport import metodnotis_text
+
+    inst = r.installningar
+    dok.titelhuvud = None
+    dok.framsida = Framsida(
+        etikett="Skissunderlag",
+        titel=ren_titel,
+        undertitel=amnestext.amnesnamn(r),
+        rader=tuple(
+            (a, b)
+            for a, b in (
+                ("Avsändare", inst.avsandare),
+                ("Datum", datum),
+                ("Diarienummer", inst.diarienummer),
+                ("Handläggare", inst.handlaggare),
+            )
+            if b
+        ),
+        bild=_framsidesbild(r, pf),
+        marke="Skiss – ej för beslut",
+    )
+
+    # ---------------------------------------------------------------- Om underlaget
+    rubrik(1, "", "Om underlaget")
+    underlag_beskr = "; ".join(
+        dict.fromkeys(t for k in r.korningar if (t := underlagstext(k.get("underlag"), True)))
+    )
+    underlag_beskr = (
+        underlag_beskr[0].upper() + underlag_beskr[1:]
+        if underlag_beskr
+        else "Deterministiska fysikberäkningar (detaljer i teknisk bilaga)"
+    )
+    dok.block.append(
+        Tabell(
+            None,
+            (
+                ("Projekt", vis_proj),
+                ("Ämne", amnestext.amnesnamn(r)),
+                ("Skede", "Planstart och tidig sållning (skissunderlag)"),
+                ("Datum", datum),
+                *_bestallningsrader(r, True),
+                ("Underlag", underlag_beskr),
+            ),
+            (0.22, 0.78),
+            liten=True,
+        )
+    )
+    dok.stycke(
+        metodnotis_text(
+            r.metodnotis,
+            sbk=True,
+            korningar=[k["korning_id"] for k in r.korningar],
+            bilaga=bilref(2),
+            separat=True,
+        )
+    )
+
+    # ---------------------------------------------------------------- Sammanfattning
+    rubrik(1, "", "Sammanfattning")
+    kpi = _bygg_nyckeltalsrad(r, pf, antal)
+    if kpi is not None:
+        dok.block.append(Marginaltal(kpi.kort[:3]))
+    for punkt in _bygg_faktaruta(r, pf, antal).punkter:
+        dok.stycke(_prosa(punkt))
+
+    # ---------------------------------------------------------------- 1 Bakgrund
+    dok.block.append(Sidbrytning())
+    rubrik(1, "1", "Bakgrund och förutsättningar i dag")
+    dok.stycke(amnestext.ingress(r, True, demo))
+    antaganden: list[str] = []
+    for k in r.korningar:
+        if r.amne == "luft":
+            lagen = [luftlage(a["analys"]) for a in k["analyser"]]
+            jfr = (
+                f"Underlaget gäller lägena {' och '.join(lagen)}, var och ett med en given timserie."
+                if len(lagen) > 1
+                else (f"Underlaget gäller läget {lagen[0]} med en given timserie." if lagen else "")
+            )
+        elif r.amne in ("dagsljus", "ekologi"):
+            par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
+            jfr = " ".join(
+                f"Läget {amnestext.lage(r.amne, e)} jämförs med läget {amnestext.lage(r.amne, f)}."
+                for f, e in par
+            )
+        else:
+            par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
+            jfr = " ".join(
+                f"Läget {scenarionamn(e)} förslaget jämförs med läget {scenarionamn(f)} "
+                "förslaget, med samma regn."
+                for f, e in par
+            )
+        dok.stycke(f"{k['beskrivning']} {jfr}".strip())
+        antaganden += [_formatera_antagande(str(a)) for a in k.get("antaganden") or ()]
+    if r.mottagare:
+        platser = [m.beskrivning[:1].lower() + m.beskrivning[1:].rstrip(".") for m in r.mottagare]
+        dok.stycke(
+            "Underlaget redovisar särskilt resultat för "
+            + (", ".join(platser[:-1]) + " och " + platser[-1] if len(platser) > 1 else platser[0])
+            + "."
+        )
+
+    # ---------------------------------------------------------------- 2 Krav
+    rubrik(1, "2", "Krav och utgångspunkter")
+    for st in amnestext.krav(r):
+        dok.stycke(st)
+    if antaganden:
+        dok.stycke("Beräkningen utgår från följande förutsättningar:")
+        dok.block.append(Punktlista(tuple(dict.fromkeys(antaganden))))
+
+    # ---------------------------------------------------------------- frågorna till kapitel
+    resultat: list[str] = []
+    analys: list[str] = []
+    obedomt: list[str] = []
+    for fid, ps in per_fraga.items():
+        aktiva = [p for p in ps if p.status != "ej_tillampligt"]
+        if not aktiva:
+            continue
+        text = " ".join(p.fylld_text() for p in aktiva)
+        har_belagg = any(p.belagg for p in aktiva)
+        if har_belagg and fordj[fid] == "nej":
+            resultat.append(text)
+        elif har_belagg:
+            analys.append(text)
+        else:
+            obedomt.append(text)
+
+    # ---------------------------------------------------------------- 3 Resultat
+    rubrik(1, "3", "Resultat")
+    dok.stycke(amnestext.resultatintro(r, True, bilref(1)))
+    kartor_och_tabeller("")
+    for st in resultat:
+        dok.stycke(st)
+    _lagg_till_gyf_utci(dok, r, tj, sbk=True, rubrik=rubrik)
+    _lagg_till_ekologi_skrivbord(dok, r, tj, sbk=True, rubrik=rubrik)
+
+    # ---------------------------------------------------------------- 4 Analys
+    rubrik(1, "4", "Analys")
+    dok.stycke(amnestext.analysintro(r))
+    for st in analys:
+        dok.stycke(st)
+    if not analys:
+        dok.stycke(
+            "Beräkningen ger i det här skedet inga resultat som behöver vägas mot kraven "
+            "utöver dem som redovisas i kapitlet Resultat."
+        )
+
+    # ---------------------------------------------------------------- 5 Diskussion
+    rubrik(1, "5", "Diskussion")
+    start = len(dok.block)
+    _lagg_till_begransningar(dok, r, sbk=True, bilaga1=bilaga(1), bilref1=bilref(1))
+    # Begränsningarna skrivs som löpande text i stället för punktlista.
+    nya = dok.block[start:]
+    del dok.block[start:]
+    for b in nya:
+        if isinstance(b, Punktlista):
+            dok.stycke(" ".join(b.punkter))
+        else:
+            dok.block.append(b)
+    dok.stycke(
+        "Metoden har status skiss. Den duger för att jämföra lägen och hitta det som behöver "
+        "utredas, men resultaten är inte granskade för en formell prövning mot krav."
+    )
+
+    # ---------------------------------------------------------------- 6 Fortsatt arbete
+    saknat: list[tuple[str, str]] = []
+    for p in r.pastaenden:
+        for s in p.saknat_underlag:
+            saknat.append((s, p.ansvarig_funktion or "Beställaren / utredare"))
+        if p.status == "villkorat" and p.forutsattning:
+            saknat.append(
+                (f"Villkor att fastställa: {p.forutsattning}", p.ansvarig_funktion or "–")
+            )
+    saknat = list(dict.fromkeys(saknat))
+    if obedomt or saknat:
+        rubrik(1, "6", "Behov av fortsatt arbete")
+        for i in range(0, len(obedomt), 3):
+            dok.stycke(" ".join(obedomt[i : i + 3]))
+        if saknat:
+            dok.stycke(
+                "Följande underlag och ställningstaganden behövs inför fortsatt detaljplanering."
+            )
+            dok.block.append(
+                Tabell(("Vad som saknas eller behöver säkras", "Ansvarar"), tuple(saknat), (0.70, 0.30))
+            )
+    dok.stycke(
+        "Alla tal i rapporten är framräknade av Floden. Planeringsfrågorna och deras status, "
+        "belägg före avrundning, metoder, körlogg och den automatiska kontrollen redovisas i den "
+        "tekniska bilagan, som är ett eget dokument.",
+        "liten",
+    )
+
+
+def _lagg_till_fragebilaga(dok: Dokument, r: Rapport, sbk: bool) -> None:
+    """Bilagans redovisning av planeringsfrågorna i rapportmall v2: status och fördjupning per
+    fråga, uppgifter per påstående, frågor som inte prövas och metodernas status."""
+    status_text = STATUS_TEXT_SBK if sbk else STATUS_TEXT
+    fordj_text = FORDJUPNING_TEXT_SBK if sbk else FORDJUPNING_TEXT
+    per_fraga = _pastaenden_per_fraga(r)
+    bnr = _belaggsindex(r)
+    dok.rubrik(1, "Planeringsfrågor och status")
+    dok.stycke(
+        "Rapporten redovisar resultaten i löpande text. Här står vilka planeringsfrågor ur "
+        "frågekatalogen som ligger till grund för texten, hur de besvaras och vilka belägg "
+        "påståendena bygger på.",
+        "liten",
+    )
+    rader = []
+    for fid, ps in per_fraga.items():
+        status = ordna_fragestatus([p.status for p in ps]) if ps else "underlag_saknas"
+        f = ordna_fordjupning([p.fordjupning for p in ps])
+        rader.append((fid, _fragetext(r, fid), status_text[status], fordj_text[f]))
+    dok.block.append(
+        Tabell(
+            ("Ref", "Planeringsfråga", "Svar i underlaget", "Fördjupning"),
+            tuple(rader),
+            (0.09, 0.45, 0.23, 0.23),
+            liten=True,
+        )
+    )
+    prader = []
+    ej = []
+    for fid, ps in per_fraga.items():
+        for p in ps:
+            if p.status == "ej_tillampligt":
+                ej.append(
+                    (fid, p.fylld_text(), (p.motivering or "–").rstrip(".") + "." if p.motivering else "–")
+                )
+                continue
+            ovrigt = []
+            if p.forutsattning:
+                ovrigt.append(f"Förutsättning: {p.forutsattning.rstrip('.')}")
+            if p.ansvarig_funktion:
+                ovrigt.append(f"Ansvarar: {p.ansvarig_funktion.rstrip('.')}")
+            if p.motivering:
+                ovrigt.append(f"Skäl: {p.motivering.rstrip('.')}")
+            prader.append(
+                (
+                    fid,
+                    status_text[p.status],
+                    ", ".join(f"B{bnr[(p.pastaende_id, b.adress)]}" for b in p.belagg) or "–",
+                    ". ".join(ovrigt) + "." if ovrigt else "–",
+                )
+            )
+    if prader:
+        dok.rubrik(2, "Påståenden i rapporten")
+        dok.block.append(
+            Tabell(
+                ("Fråga", "Status", "Belägg", "Förutsättning, ansvar och skäl"),
+                tuple(prader),
+                (0.09, 0.22, 0.17, 0.52),
+                liten=True,
+            )
+        )
+    if ej:
+        dok.rubrik(2, "Frågor som inte prövas i detta skede")
+        dok.block.append(
+            Tabell(("Fråga", "Besked i underlaget", "Skäl"), tuple(ej), (0.09, 0.46, 0.45), liten=True)
+        )
+    if r.metoder:
+        dok.rubrik(2, "Metoder")
+        dok.block.append(
+            Tabell(
+                ("Metod", "Version", "Status", "Underlag för granskning"),
+                tuple(
+                    (
+                        str(m["visningsnamn"]),
+                        str(m.get("version") or "–"),
+                        f"{m['status']} – inte granskad för formell utredning"
+                        if m["status"] == "skiss"
+                        else str(m["status"]),
+                        "; ".join(m.get("underlag") or []) or "–",
+                    )
+                    for m in r.metoder
+                ),
+                (0.28, 0.10, 0.26, 0.36),
+                liten=True,
+            )
+        )

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Final
 from xml.sax.saxutils import escape
@@ -31,6 +32,8 @@ from rapport.skissmall import (
     Faktaruta,
     Figur,
     FigurPar,
+    Framsida,
+    Marginaltal,
     Nyckeltalsrad,
     Punktlista,
     Rubrik,
@@ -339,6 +342,41 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
         ppr_el.append(bdr)
 
     # Titelhuvud i full 170 mm bredd
+    fs = dok.framsida
+    vindrag = Mm(_BREDD_MM - _TEXTSPALT_MM) if us.text_till_hoger else None
+    if fs is not None:
+        from docx.enum.text import WD_BREAK
+
+        band = d.add_paragraph()
+        rb0 = band.add_run("\u2588" * 12)
+        rb0.font.size = Pt(8)
+        rb0.font.color.rgb = farg(AMNESFARG.get(us.amne) or _SKOGSGRON)
+        if fs.marke:
+            pm = d.add_paragraph()
+            rm = sans_run(pm.add_run(fs.marke))
+            rm.bold = True
+            rm.font.size = Pt(9)
+        if fs.bild and (Path(rapportmapp) / fs.bild).is_file():
+            pb = d.add_paragraph()
+            pb.add_run().add_picture(str(Path(rapportmapp) / fs.bild), width=Mm(_FIGUR_MM))
+        pe = d.add_paragraph()
+        re_ = sans_run(pe.add_run(" · ".join(x for x in (fs.etikett, fs.undertitel) if x)))
+        re_.font.size = Pt(9)
+        re_.font.color.rgb = farg(_SVAG)
+        pt = d.add_paragraph(fs.titel, style="Title")
+        for etikett, varde in fs.rader:
+            pr = d.add_paragraph()
+            pr.paragraph_format.space_after = Pt(1)
+            r1 = sans_run(pr.add_run(f"{etikett}  "))
+            r1.font.size = Pt(8.5)
+            r1.font.color.rgb = farg(_SVAG)
+            r2 = sans_run(pr.add_run(varde))
+            r2.font.size = Pt(9)
+        for px in (pe, pt):
+            if vindrag is not None:
+                px.paragraph_format.left_indent = vindrag
+        d.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
     th = dok.titelhuvud
     if th is not None:
         tab = d.add_table(rows=1, cols=2)
@@ -378,24 +416,31 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
         sep.paragraph_format.space_after = Pt(10)
         linje_under(sep, huvud_accent)
 
-    amnesfarg = AMNESFARG.get(us.amne, "")
+    amnesfarg = AMNESFARG.get(us.amne, "") if fs is None else ""
     if amnesfarg:
         blk = d.add_paragraph()
         blk.paragraph_format.space_after = Pt(4)
         rb = blk.add_run("\u2588\u2588\u2588\u2588")  # fyllt block i ämnets färg
         rb.font.size = Pt(6)
         rb.font.color.rgb = farg(amnesfarg)
-    t = d.add_paragraph(dok.titel, style="Title")
-    t.paragraph_format.space_after = Pt(8)
+    if fs is None:
+        t = d.add_paragraph(dok.titel, style="Title")
+        t.paragraph_format.space_after = Pt(8)
 
     forra: Any = None
-    for b in dok.block:
+    # Word har ingen marginalspalt för nyckeltal: de visas som en rad kort före stycket.
+    block = [Nyckeltalsrad(b.tal) if isinstance(b, Marginaltal) else b for b in dok.block]
+    for b in block:
         if isinstance(b, Rubrik):
-            d.add_heading(b.text, level=min(b.niva, 3))
+            hr = d.add_heading(b.text, level=min(b.niva, 3))
+            if vindrag is not None:
+                hr.paragraph_format.left_indent = vindrag
         elif isinstance(b, Stycke):
             if b.stil == "notis" and forra is not None:
                 forra.paragraph_format.keep_with_next = True
             p = d.add_paragraph()
+            if vindrag is not None:
+                p.paragraph_format.left_indent = vindrag
             forra = p
             run = p.add_run(b.text)
             if b.stil == "ingress":
@@ -412,6 +457,9 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                 p = d.add_paragraph(style="List Bullet")
                 p.add_run(punkt)
                 p.paragraph_format.space_after = Pt(2.5)
+                if vindrag is not None:
+                    p.paragraph_format.left_indent = vindrag + Mm(6)
+                    p.paragraph_format.first_line_indent = Mm(-5)
         elif isinstance(b, Nyckeltalsrad):
             n_kort = len(b.kort)
             if n_kort > 0:
@@ -813,8 +861,11 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
         textColor=text_c,
         alignment=TA_LEFT,
         spaceAfter=6.0,
-        rightIndent=smal,
+        # Rapportmall v2: text i högerspalt med fri vänsteryta (som stadens tjänsteutlåtanden).
+        leftIndent=smal if us.text_till_hoger else 0,
+        rightIndent=0 if us.text_till_hoger else smal,
     )
+    indrag = smal if us.text_till_hoger else 0
     stilar = {
         "normal": bas,
         "ingress": ParagraphStyle(
@@ -966,6 +1017,12 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             spaceAfter=2.5,
         ),
     }
+    for _namn in (
+        "cell", "cell_liten", "bildtext", "bildtext_par", "huvud_v", "huvud_h",
+        "kpi_etikett", "kpi_varde", "kpi_sub", "fakta_rubrik", "fakta_text",
+    ):
+        stilar[_namn].leftIndent = 0
+    stilar["fakta_punkt"].leftIndent = 10
     rubrikstilar = {
         1: ParagraphStyle(
             "h1",
@@ -1032,6 +1089,83 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
     hel = _HEL_MM * mm
     flode: list[Any] = []
 
+    fs = dok.framsida
+    if fs is not None:
+        marg_topp = 18 * mm
+
+        class FramsidaFlode(Flowable):  # type: ignore[misc]
+            """Hela första sidan: färgband, karta, märkning, titel och uppgifter."""
+
+            def __init__(self, f: Framsida) -> None:
+                super().__init__()
+                self.f = f
+
+            def wrap(self, aw: float, ah: float) -> tuple[float, float]:
+                self._aw, self._ah = aw, ah - 1
+                return aw, ah - 1
+
+            def draw(self) -> None:
+                c = self.canv
+                x0, y0 = c.absolutePosition(0, 0)
+                c.saveState()
+                c.translate(-x0, -y0)
+                sid_b, sid_h = A4
+                band = colors.HexColor("#" + (AMNESFARG.get(us.amne) or _SKOGSGRON))
+                c.setFillColor(band)
+                c.rect(0, sid_h - 9 * mm, sid_b, 9 * mm, fill=1, stroke=0)
+                y = sid_h - 9 * mm - 14 * mm
+                c.setFillColor(text_c)
+                if not eget_rubriktypsnitt:
+                    c.setFont("FlodenSerif-BoldItalic", 15)
+                    c.drawString(marg_v, y, "Floden")
+                if self.f.marke:
+                    c.setFont(sans_fet, 8.5)
+                    bw = c.stringWidth(self.f.marke, sans_fet, 8.5) + 6 * mm
+                    c.rect(sid_b - marg_h - bw, y - 2.2 * mm, bw, 7 * mm, fill=1, stroke=0)
+                    c.setFillColor(colors.white)
+                    c.drawString(sid_b - marg_h - bw + 3 * mm, y, self.f.marke)
+                    c.setFillColor(text_c)
+                y -= 9 * mm
+                bild_h = 0.0
+                if self.f.bild and (Path(rapportmapp) / self.f.bild).is_file():
+                    img = _skala_bild(Path(rapportmapp) / self.f.bild, _BREDD_MM, 128.0)
+                    bild_h = img.drawHeight
+                    c.drawImage(
+                        str(Path(rapportmapp) / self.f.bild),
+                        marg_v,
+                        y - bild_h,
+                        width=img.drawWidth,
+                        height=bild_h,
+                        mask="auto",
+                    )
+                y -= bild_h + 16 * mm
+                xt = marg_v + smal
+                c.setFillColor(svag_c)
+                c.setFont(sans_fet, 9)
+                c.drawString(xt, y, " · ".join(x for x in (self.f.etikett, self.f.undertitel) if x))
+                y -= 5 * mm
+                tst = ParagraphStyle(
+                    "fs_titel", fontName=rubriktyp, fontSize=28, leading=32, textColor=text_c
+                )
+                tp = Paragraph(_pdf_text(self.f.titel, 28), tst)
+                _, th_h = tp.wrap(_TEXTSPALT_MM * mm, 200 * mm)
+                tp.drawOn(c, xt, y - th_h)
+                yb = marg_topp + 16 * mm
+                c.setStrokeColor(text_c)
+                c.setLineWidth(0.6)
+                c.line(xt, yb + 12 * mm, sid_b - marg_h, yb + 12 * mm)
+                kol = (_TEXTSPALT_MM * mm) / max(1, min(3, len(self.f.rader)))
+                for i, (etikett, varde) in enumerate(self.f.rader[:3]):
+                    c.setFillColor(svag_c)
+                    c.setFont(sans_fet, 7.5)
+                    c.drawString(xt + i * kol, yb + 6.5 * mm, etikett)
+                    c.setFillColor(text_c)
+                    c.setFont(sans, 9)
+                    c.drawString(xt + i * kol, yb + 2 * mm, varde[:34])
+                c.restoreState()
+
+        flode += [FramsidaFlode(fs), PageBreak()]
+
     th = dok.titelhuvud
     if th is not None:
         vanster: list[Any] = []
@@ -1073,7 +1207,7 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
         )
         flode += [huvud, Spacer(1, 5.5 * mm)]
 
-    amnesfarg = AMNESFARG.get(us.amne, "")
+    amnesfarg = AMNESFARG.get(us.amne, "") if fs is None else ""
     if amnesfarg:
 
         class Amnesblock(Flowable):  # type: ignore[misc]
@@ -1089,11 +1223,50 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                 self.canv.rect(0, 0, self.width, self.height, fill=1, stroke=0)
 
         flode += [Amnesblock(amnesfarg), Spacer(1, 3 * mm)]
-    flode.append(para(dok.titel, stilar["titel"]))
+    if fs is None:
+        flode.append(para(dok.titel, stilar["titel"]))
+
+    class MarginalFlode(Flowable):  # type: ignore[misc]
+        """Nyckeltal i den fria vänsterytan. Tar ingen höjd; stycket efter står bredvid."""
+
+        keepWithNext = True
+
+        def __init__(self, tal: Sequence[Any]) -> None:
+            super().__init__()
+            self.tal = tal
+            self.width, self.height = 0, 0
+
+        def wrap(self, aw: float, ah: float) -> tuple[float, float]:
+            return 0, 0
+
+        def draw(self) -> None:
+            c = self.canv
+            bredd_v = smal - 8 * mm
+            y = -1.5 * mm
+            for k in self.tal:
+                c.setStrokeColor(text_c)
+                c.setLineWidth(0.6)
+                c.line(0, y, bredd_v, y)
+                y -= 8.5 * mm
+                c.setFillColor(text_c)
+                c.setFont(typsnitt, 20)
+                c.drawString(0, y, k.varde.replace("\u202f", "\u00a0"))
+                y -= 2.2 * mm
+                for rad, stil in ((k.etikett, "kpi_etikett"), (k.undertitel, "kpi_sub")):
+                    if not rad:
+                        continue
+                    pp = Paragraph(_pdf_text(rad, stilar[stil].fontSize), stilar[stil])
+                    _, ph = pp.wrap(bredd_v, 60 * mm)
+                    pp.drawOn(c, 0, y - ph)
+                    y -= ph + 0.8 * mm
+                y -= 5 * mm
 
     for b in dok.block:
         if isinstance(b, Rubrik):
             flode.append(para(b.text, rubrikstilar[min(b.niva, 3)]))
+        elif isinstance(b, Marginaltal):
+            if us.text_till_hoger:
+                flode.append(MarginalFlode(b.tal))
         elif isinstance(b, Stycke):
             p = para(b.text, stilar.get(b.stil, bas))
             if b.stil == "notis" and flode and isinstance(flode[-1], Paragraph):
@@ -1108,7 +1281,9 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             else:
                 flode.append(p)
         elif isinstance(b, Punktlista):
-            pst = ParagraphStyle("punkt", parent=bas, leftIndent=12, bulletIndent=2, spaceAfter=2.5)
+            pst = ParagraphStyle(
+                "punkt", parent=bas, leftIndent=indrag + 12, bulletIndent=indrag + 2, spaceAfter=2.5
+            )
             for punkt in b.punkter:
                 flode.append(para(punkt, pst, bulletText="•"))
             flode.append(Spacer(1, 3))
@@ -1318,6 +1493,9 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
         def _rita_ram(self, antal: int) -> None:
             self.saveState()
             self.setFillColor(svag_c)
+            if fs is not None and self._pageNumber == 1:
+                self.restoreState()
+                return
             if self._pageNumber > 1 or th is None:
                 # Sidhuvud (C5): ordmärket i kursiv serif, sidhuvudet i sans, svart linje.
                 x = marg_v

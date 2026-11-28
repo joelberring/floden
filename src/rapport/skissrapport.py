@@ -324,6 +324,7 @@ def metodnotis_text(
     sbk: bool = False,
     korningar: Sequence[str] = (),
     bilaga: str = "bilaga",
+    separat: bool = False,
 ) -> str:
     """Metodnotisen som den står i rapporten (saklig, ärlig metodnotis utan AI-jargong)."""
     del korningar  # körnings-slugs redovisas i den tekniska spårbarhetsbilagan
@@ -344,7 +345,11 @@ def metodnotis_text(
         del bilaga
         bas += (
             " Fullständig spårbarhet (belägg, körlogg, manifest och kontroll) redovisas i "
-            "teknisk bilaga sist i rapporten."
+            + (
+                "den tekniska bilagan, som är ett eget dokument."
+                if separat
+                else "teknisk bilaga sist i rapporten."
+            )
         )
         if ansvarig:
             bas += f" Ansvarig utredare: {ansvarig}."
@@ -419,12 +424,17 @@ class RapportArkiv:
         ut.sort(key=lambda r: (r.skapad, r.rapport_id), reverse=True)
         return ut
 
-    def exportfil(self, rapport: Rapport, fmt: str) -> Path | None:
-        """Senaste exporterade filen i formatet (`word` eller `pdf`), om den finns och är oförändrad."""
+    def exportfil(self, rapport: Rapport, fmt: str, *, bilaga: bool = False) -> Path | None:
+        """Senaste exporterade filen i formatet (`word` eller `pdf`), om den finns och är oförändrad.
+
+        Med `bilaga=True` den tekniska bilagan från samma export (ett eget dokument)."""
+        nyckel, summa = ("bilaga_fil", "bilaga_sha256") if bilaga else ("fil", "sha256")
         for e in reversed(rapport.exporter):
             if e.get("format") == fmt:
-                fil = self.rapportmapp(rapport.rapport_id) / str(e["fil"])
-                if fil.is_file() and sha256_fil(fil) == e.get("sha256"):
+                if not e.get(nyckel):
+                    return None
+                fil = self.rapportmapp(rapport.rapport_id) / str(e[nyckel])
+                if fil.is_file() and sha256_fil(fil) == e.get(summa):
                     return fil
                 return None
         return None
@@ -438,6 +448,9 @@ def sammanfattning(rapport: Rapport, arkiv: RapportArkiv | None = None) -> dict[
         for fmt in ("word", "pdf"):
             f = arkiv.exportfil(rapport, fmt)
             filer[fmt] = None if f is None else f.name
+            fb = arkiv.exportfil(rapport, fmt, bilaga=True)
+            if fb is not None:
+                filer[f"{fmt}_bilaga"] = fb.name
     return {
         "rapport_id": rapport.rapport_id,
         "titel": rapport.titel,
@@ -1578,7 +1591,7 @@ class RapportTjanst:
             ) from exc
         os.replace(tmp, ut)
         bilaga_namn: str | None = None
-        if r.installningar.separat_bilaga:
+        if r.installningar.bilaga_separat:
             from rapport.skissmall import bygg_bilagedokument
 
             bil_dok = bygg_bilagedokument(
