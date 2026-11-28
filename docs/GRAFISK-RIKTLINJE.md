@@ -1,6 +1,6 @@
 # Floden – grafisk riktlinje (utkast)
 
-*2026-11-28. Gäller vägen "C5" från Joels layoutskisser (Claude Design-tavla "Floden – layoutskisser", med rapportsidor, diagram och en exempelrapport). Webben följer riktlinjen sedan grenen `design/c5-grafisk-profil`: tokens i `webb/src/tema.css`, typsnitten via `@fontsource` (SIL OFL, byggs in, inga externa anrop), skiktpanelen i `webb/src/flode/arbetsyta.ts`/`.css`. Rapportexporten (PDF och Word) är nästa etapp.*
+*2026-11-28. Gäller vägen "C5" från Joels layoutskisser (Claude Design-tavla "Floden – layoutskisser", med rapportsidor, diagram och en exempelrapport). Webben följer riktlinjen sedan grenen `design/c5-grafisk-profil`: tokens i `webb/src/tema.css`, typsnitten via `@fontsource` (SIL OFL, byggs in, inga externa anrop), skiktpanelen i `webb/src/flode/arbetsyta.ts`/`.css`. Rapportexporten (PDF, Word och rapportfigurerna) följer riktlinjen sedan grenen `design/c5-rapport`, med avvikelserna i avsnittet Rapporten.*
 
 **Avvikelser i webben från skissen:** ämnena är sex i appen (Skyfall, Sol & Dagsljus, Mikroklimat, Ekologi & GYF, Vind & Luft, Buller); Mikroklimat har fått färgen #d9b39a (solvarm sten ur målningen). På mobil har flikarna korta namn (Skyfall, Sol, Klimat, Ekologi, Luft, Buller); det fullständiga namnet finns kvar för skärmläsare.
 
@@ -67,26 +67,28 @@ Alla tre har öppen licens (SIL OFL) och ska ligga på Flodens egen server, inte
 - Paneler som kan fällas in har en pilknapp med aria-expanded, och läget sparas per användare.
 
 ## Rapporten
-Svarta rubriker, serif i brödtexten, smal spalt och ingen numrering av rubriker eller bilder (enligt rapportstilen från 2026-11-22).
+Svarta rubriker, serif i brödtexten och ingen numrering av rubriker eller bilder (enligt rapportstilen från 2026-11-22). Genomförd i PDF-exporten 2026-11-28 (`src/rapport/skissexport.py`, gren `design/c5-rapport`).
 
-| Nivå | Typsnitt och storlek |
-|---|---|
-| Titel | Newsreader 600, 26 pt (steg 1: 24 pt) |
-| Rubrik 1 | Newsreader 600, 20 pt |
-| Rubrik 2 | Public Sans 700, 11,5 pt |
-| Ingress | Newsreader 400, 13/20 pt |
-| Brödtext | Newsreader 400, 11/16 pt, spalt högst 106 mm |
-| Bild- och tabelltext | Public Sans 400, 9 pt, grå, ovanför bilden |
-| Nyckeltal i marginalen | Newsreader 400, 30 pt |
-| Underlag (körning, geografi, status) | IBM Plex Mono, 9 pt |
+| Nivå | PDF (inbäddat) | Word |
+|---|---|---|
+| Titel | Newsreader 600, 21 pt | Georgia fet, 22 pt |
+| Rubrik 1 | Newsreader 600, 14,5 pt | Georgia fet, 15 pt |
+| Rubrik 2 | Public Sans 700, 11,5 pt | Arial fet, 11,5 pt |
+| Ingress | Newsreader 400, 10,8/15 pt | Georgia |
+| Brödtext | Newsreader 400, 9,8/14 pt, full bredd (170 mm) | Georgia 10,5 pt |
+| Nyckeltal | Newsreader 400, 16 pt, mellan svart linje över och hårfin under | Georgia 20 pt |
+| Bild- och tabelltext | Public Sans 8,5 pt, grå, under bilden | Arial, grå |
+| Sidhuvud | ordmärket "Floden" i Newsreader Medium Italic + sidhuvud i Public Sans, svart linje under | Arial |
+| Sidfot (metodstatus, sidnummer) | IBM Plex Mono 7,2 pt | Arial |
 
-**Sidan (A4):** marginaler 20 mm i sidled. Brödtextspalten är 106 mm, och till höger om den finns en marginalspalt på 56 mm för nyckeltal, status och "Om underlaget". Kartor, diagram och tabeller går i full bredd (170 mm). Sidhuvudet har ordmärket, projektet och skedet, med en svart linje under. Sidfoten har rapport-id och sidnummer.
+**Ämnesblock:** ett block 13 × 2 mm i ämnets färg ovanför titeln (skyfall #A9D6C0, dagsljus #D4B74F, ekologi #8B9655, luft #B3A3B3, buller #A4654C, mikroklimat #D9B39A).
 
-**Ämnen:** varje ämnesavsnitt inleds med ett litet block i ämnets färg (13 × 2 mm) ovanför rubriken. Rubriken är svart. I sammanfattningstabellen har varje rad en liten färgruta före ämnesnamnet.
-
-**Steg 1, skiss:** en sida. En svart etikett "Skiss – ej för beslut", en rad per ämne (färgstrimma, ämne, mening, tal, status), en karta och ett diagram.
-
-**Steg 2, samråd:** en första sida med titel, ingress, sammanfattning, "Om underlaget" i marginalspalten (geografi, scenario, körningar, metodstatus, ansvarig utredare, granskare) och tabellen "Resultat per fråga". Sedan ett avsnitt per ämne: ingress, en rubrik 2 per fråga, nyckeltalet i marginalen, karta och diagram.
+**Avvikelser från skissen (medvetna):**
+- Brödtexten går i full bredd i 9,8 pt i stället för riktlinjens smala spalt (106 mm, 11 pt). Den smala spalten gjorde skissunderlaget skyfall tre sidor längre, och kravet är högst sju sidor före bilagorna (`tests/rapport/test_skissrapport.py`). Spalten är förberedd i `_TEXTSPALT_MM` och kan slås på om kravet ändras.
+- Bildtexten står under bilden som tidigare.
+- Word behåller Georgia och Arial, eftersom de nya typsnitten inte finns hos mottagarna och Word inte bäddar in dem.
+- Sidnummer och nyckeltal i marginalspalt finns inte; nyckeltalen står i en rad över hela bredden.
+- Rapporter som skapats före ändringen underkänns i kontrollen ("ritas inte likadant"), eftersom kartornas ramverk ritas om. De behöver skapas på nytt.
 
 ## Diagram
 - **Rubriken är påståendet**, i Newsreader 600, 17 px i appen och 12 pt i rapporten. Under rubriken står i grått vad som mäts, enhet och regn eller datum.
