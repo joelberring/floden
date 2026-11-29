@@ -783,15 +783,39 @@ def kontrollera_skissrapport(r: Rapport, tj: RapportTjanst) -> dict[str, Any]:
                 cache["t"] = f"[dokumentet kunde inte byggas: {exc}]"
         return cache["t"]
 
+    from rapport.resonemang import resonemangsfel
+
+    res_matt, res_spar, res_antal = resonemangsfel(r)
+
+    def med(punkt: tuple[list[str], int], fel: list[str], antal: int = 0) -> tuple[list[str], int]:
+        return punkt[0] + fel, punkt[1] + antal
+
+    # Ämnets fasta besked (t.ex. att luftserien är räknad utanför Floden) ska stå i rapporten,
+    # inte bara i bilagan, också när löptexten är skriven av en språkmodell.
+    res_text: list[str] = []
+    if res_antal and not res_spar and r.amne in ("ekologi", "luft"):
+        amnesregel = _ekologitext if r.amne == "ekologi" else _lufttext
+        try:
+            huvud_med = dokumentets_text(bygg_dokument(r, tj, korlogg_rader=[]))
+            huvud_utan = dokumentets_text(
+                bygg_dokument(r.med(resonemang=None), tj, korlogg_rader=[])
+            )
+            nya = [f for f in amnesregel(r, huvud_med) if f not in amnesregel(r, huvud_utan)]
+            res_text = [f"Den AI-skrivna löptexten har tappat ett fast besked: {f}" for f in nya]
+        except (PastaendeFel, KeyError, ValueError, LookupError):
+            pass  # ett dokument som inte går att bygga rapporteras av de andra punkterna
+
     resultat: dict[str, tuple[list[str], int]] = {
-        "sparbarhet": _sparbarhet(r, tj),
+        "sparbarhet": med(_sparbarhet(r, tj), res_spar),
         "scenario": _scenario(r, tj),
         "mottagare": (
             [f for p in r.pastaenden for f in mottagarfel(p, r)],
             len(r.pastaenden),
         ),
-        "matt": ([f for p in r.pastaenden for f in mattfel(p)], len(r.pastaenden)),
-        "osakerhet": _osakerhet(r, dokumenttext),
+        "matt": med(
+            ([f for p in r.pastaenden for f in mattfel(p)], len(r.pastaenden)), res_matt, res_antal
+        ),
+        "osakerhet": med(_osakerhet(r, dokumenttext), res_text),
         "karta": _karta(r, tj),
         "status": _status(r),
         "dataskydd": _dataskydd(r, tj),

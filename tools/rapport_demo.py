@@ -40,6 +40,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--inplantera-fel", action="store_true")
     p.add_argument("--sprakprofil", choices=("sbk", "neutral"), default=None)
     p.add_argument("--disposition", choices=("utredning", "protokoll"), default=None)
+    p.add_argument(
+        "--ai",
+        action="store_true",
+        help="Låt en språkmodell skriva löptexten (nyckel i FLODEN_ANTHROPIC_NYCKEL; kostar pengar).",
+    )
+    p.add_argument(
+        "--visa-prompt",
+        action="store_true",
+        help="Skriv ut vad som skulle skickas till språkmodellen, utan att skicka något.",
+    )
     p.add_argument("--numrerade-rubriker", action="store_true", default=None)
     p.add_argument("--numrerade-figurer", action="store_true", default=None)
     for namn in ("avsandare", "diarienummer", "handlaggare", "accentfarg"):
@@ -158,6 +168,32 @@ def main(argv: list[str] | None = None) -> int:
             r.rapport_id, forfattare="referensflode", av="referensflode", **kw
         )
         print(f"  {pa.pastaende_id} {pa.fraga_id} {pa.status:16s} {pa.fylld_text()[:90]}")
+
+    if a.ai or a.visa_prompt:
+        from rapport import resonemang as rs
+        from rapport.aiklient import installning, klient_for
+
+        if a.visa_prompt:
+            # Visar exakt vad som skulle skickas till språkmodellen, utan att skicka något.
+            rr = rt.hamta(r.rapport_id)
+            for kap in rs.KAPITEL:
+                system, anvandare = rs.skribentprompt(rr, kap)
+                print(f"\n===== {kap}: system =====\n{system}\n===== {kap}: underlag =====\n{anvandare}")
+        if a.ai:
+            nyckel = os.environ.get("FLODEN_ANTHROPIC_NYCKEL", "").strip()
+            if not nyckel:
+                print("Sätt FLODEN_ANTHROPIC_NYCKEL för att låta en språkmodell skriva löptexten.")
+                return 1
+            inst = installning()
+            svar = rt.skriv_resonemang(
+                r.rapport_id,
+                klient_for("anthropic", nyckel),
+                skribent=inst["skribent"],
+                granskare=inst["granskare"],
+                max_token=inst["max_token"],
+                av="referensflode",
+            )
+            print(f"Löptext av språkmodell: {json.dumps(svar, ensure_ascii=False)}")
 
     if a.inplantera_fel:
         fil = rt.arkiv.rapportmapp(r.rapport_id) / "rapport.json"

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { byggRapportJobbKropp } from "../api.ts";
 import type { KorningSlag, RapportAmne, RapportJobb } from "../types.ts";
 import {
   arPagaende,
@@ -8,6 +9,7 @@ import {
   byggRapportValForSkapa,
   fragorForAmne,
   framsteg,
+  aiText,
   jobbText,
   knappLage,
   skapaPanelHtml,
@@ -199,4 +201,33 @@ test("panelen visar körning, frågor och escapar text", () => {
   assert.match(h, /id="rp-korning"/);
   assert.match(h, /SK-01 Fråga SK-01/);
   assert.doesNotMatch(h, /<b>X<\/b>/);
+});
+
+test("AI-skriven löptext: valet visas bara när det går, och beskedet säger vad som hände", () => {
+  const ai = { tillganglig: true, leverantor: "anthropic", skribent: "claude-opus-5-5", granskare: "claude-sonnet-5-5", forklaring: null };
+  const bas = { amnen: [amne({})], valt: "skyfall", best: FORVAL_BESTALLNING, jobb: null, fel: null };
+  assert.doesNotMatch(skapaPanelHtml(bas), /rp-ai/);
+  const med = skapaPanelHtml({ ...bas, ai, aiVald: true });
+  assert.match(med, /id="rp-ai" checked/);
+  assert.match(med, /din egen nyckel/);
+  assert.match(med, /claude-opus-5-5/);
+  assert.match(med, /Projektnamn, diarienummer och handläggare skickas inte/);
+  const utan = skapaPanelHtml({ ...bas, ai: { ...ai, tillganglig: false, forklaring: "Spara en <b>nyckel</b>." } });
+  assert.doesNotMatch(utan, /id="rp-ai"/);
+  assert.match(utan, /Spara en &lt;b&gt;nyckel/);
+
+  const klar = { status: "klar" as const, kontroll: { godkand: true, antal_fel: 0, exporterad: true } };
+  assert.equal(aiText(jobb(klar)), "");
+  const skrivet = jobbText(jobb({ ...klar, ai: { begard: true, status: "skrivet", kapitel: ["resultat", "analys"], orsak: null, avvisade: { diskussion: "x" } } }));
+  assert.match(skrivet, /Språkmodellen skrev löptexten i Resultat, Analys\./);
+  assert.match(skrivet, /Diskussion följer de fasta formuleringarna/);
+  assert.match(skrivet, /inte av en människa/);
+  const mall = jobbText(jobb({ ...klar, ai: { begard: true, status: "mall", kapitel: [], orsak: "nyckeln godtogs inte (HTTP 401)" } }));
+  assert.match(mall, /fasta formuleringarna, eftersom AI-texten inte kunde användas: nyckeln godtogs inte/);
+});
+
+test("ai_resonemang skickas bara när det är valt", () => {
+  const b = { syfte: "s", skede: "skiss" as const, mottagare_roll: "planhandlaggare" };
+  assert.equal("ai_resonemang" in byggRapportJobbKropp("skyfall", b, {}), false);
+  assert.equal(byggRapportJobbKropp("skyfall", b, { ai_resonemang: true }).ai_resonemang, true);
 });

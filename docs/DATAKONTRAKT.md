@@ -589,6 +589,7 @@ typsnitt, namngivna efter sha256). `rapport_id` = `r-` + 12 hex.
 | `kontroll` | Senaste kontrollen: `{godkand, tid, punkter: [{id, rubrik, godkand, granskat, fel}]}` |
 | `exporter` | `{format (word/pdf), fil, sha256, tid, typsnitt (valfri: [{roll, familj, sha256}] för inbäddade lokala typsnitt)}` |
 | `skede`, `revision`, `bedomningsgrunder`, `granskning`, `signering` | Nivå 2 (R3), förberedda |
+| `resonemang` | Valfritt (tillagt 2026-11-29, ingen versionsökning: fältet saknas i rapporter utan AI-skriven löptext). `{version: 1, kapitel: {sammanfattning\|resultat\|analys\|diskussion: [{text, stoder: [pastaende_id]}]}, pastaenden_sha256, leverantor, skribent, granskare, prompt_sha256, tid, tokens: {in, ut}, granskning: [{kapitel, forsok, godkand, anmarkningar}], avvisade: {kapitel: orsak}}`. `text` har platshållare (`{{matt:<adress>}}`), aldrig ifyllda tal. Gäller bara när `pastaenden_sha256` stämmer med rapportens påståenden. Se `docs/RAPPORTER.md` och `src/rapport/resonemang.py` |
 | `installningar` | Valfritt (tillagt 2026-11-22, ingen versionsökning: äldre rapporter utan fältet läses med förvalen). `{sprakprofil ("sbk" \| "neutral"), numrerade_rubriker, numrerade_figurer, avsandare, diarienummer, handlaggare, accentfarg (hex utan #), logotyp, typsnitt_brodtext, typsnitt_rubriker, separat_bilaga, disposition ("utredning" \| "protokoll"; tillagt 2026-11-29, förval "utredning")}`; filerna som `{sha256, filtyp, familj}` eller null, aldrig sökvägar. Kopian ligger i `resurser/<sha256><filtyp>` i rapportmappen. Se `docs/RAPPORTER.md` |
 
 MCP-körloggens rader får fältet `rapport_id` (lista) när ett anrop rör en rapport
@@ -1236,6 +1237,14 @@ har `underlag`: `{slag, scenario, fragor (urvalet), demo}`. Rapportens K33 har `
 `src/rapport/korningsval.py`, `FlodenApiApp.korningsunderlag`, `KartverktygTjanst.scenarier_per_korning`. Mottagare och nämnare i
 rapportens belägg säger "inom projektets avgränsning (polygon)" i stället för "hela beräkningsområdet" för projekt med
 `avgransning_polygon_3011`. MCP `rapport_skapa` får valfria `korningar` och `forslag` och svaret `underlag` (samma urval).
+
+**AI-skriven löptext, additivt (2026-11-29).** `POST /api/projekt/<id>/rapporter` tar valfritt `ai_resonemang` (bool; annat ger 400).
+Med `true` krävs att den inloggade har en sparad nyckel för Anthropic och att funktionen är påslagen, annars **409** med förklaring.
+`GET .../rapporter` har `ai`: `{tillganglig, leverantor, skribent, granskare, forklaring}` för den som frågar. Jobbet har `ai`
+(null utan valet): `{begard, status ("vantar"|"skrivet"|"mall"), kapitel, orsak, avvisade, skribent, granskare, tokens}` och
+`steg_totalt` 5 i stället för 4 (steget `resonemang` före kontrollen). Misslyckas AI-steget blir `status` `mall` med `orsak`, och
+rapporten skapas med de fasta formuleringarna. Nyckel, konto och modellens text står aldrig i jobbet eller svaret.
+`GET .../rapporter/<id>` har `ai_resonemang` (`{skribent, granskare, kapitel}` eller null).
 
 **U5a, additivt (2026-11-24): läget idag utan förslag.** Tre anrop i kartverktygets API, bara för projekt som kartverktyget har mallar för (i dag
 demokvarteret; andra projekt ger 404 som övriga kartverktygsanrop). `POST /api/kartverktyg/<projekt>/lage-idag/plan` och

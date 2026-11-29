@@ -212,6 +212,9 @@ class Rapport:
     """Språk och layout (valfritt i K33/v1; saknas fältet gäller förvalen)."""
     bestallning: Bestallning | None = None
     """Beställningen (K30) som rapporten bygger på (valfritt i K33/v1, tillagt i R2)."""
+    resonemang: dict[str, Any] | None = None
+    """Löpande text skriven av en språkmodell ur påståendena (valfritt i K33/v1, tillagt
+    2026-11-29; se `rapport.resonemang`). None = de fasta formuleringarna."""
     kontrakt: str = KONTRAKT_K33
 
     def till_dict(self) -> dict[str, Any]:
@@ -242,6 +245,7 @@ class Rapport:
             "signering": self.signering,
             "installningar": self.installningar.till_dict(),
             "bestallning": None if self.bestallning is None else self.bestallning.till_dict(),
+            **({} if self.resonemang is None else {"resonemang": dict(self.resonemang)}),
         }
 
     @classmethod
@@ -277,6 +281,7 @@ class Rapport:
                 bestallning=(
                     None if not d.get("bestallning") else Bestallning.fran_dict(d["bestallning"])
                 ),
+                resonemang=dict(d["resonemang"]) if d.get("resonemang") else None,
             )
         except (KeyError, TypeError, ValueError, BestallningFel) as exc:
             raise RapportFel(f"rapport.json är ofullständig: {exc}.") from exc
@@ -342,8 +347,12 @@ def metodnotis_text(
     korningar: Sequence[str] = (),
     bilaga: str = "bilaga",
     separat: bool = False,
+    resonemang: str = "",
 ) -> str:
-    """Metodnotisen som den står i rapporten (saklig, ärlig metodnotis utan AI-jargong)."""
+    """Metodnotisen som den står i rapporten (saklig, ärlig metodnotis utan AI-jargong).
+
+    `resonemang` är meningarna om AI-skriven löptext (`rapport.resonemang.notistext`); de ersätter
+    då beskedet om att texten följer fasta formuleringar."""
     del korningar  # körnings-slugs redovisas i den tekniska spårbarhetsbilagan
     modeller = [m for m in notis.get("modeller", []) if m]
     ansvarig = notis.get("ansvarig_utredare")
@@ -354,7 +363,9 @@ def metodnotis_text(
             "inte formell kravprövning. Alla tal och kartor kommer direkt ur beräkningarna "
             "och har kontrollerats automatiskt mot dem."
         )
-        if notis.get("ai_stod", True):
+        if resonemang:
+            bas += " " + resonemang
+        elif notis.get("ai_stod", True):
             mod = f" ({', '.join(modeller)})" if modeller else ""
             bas += f" Textutkast och urval har sammanställts med AI-stöd{mod}."
         else:
@@ -1878,6 +1889,7 @@ class RapportTjanst:
             modeller.append(modell)
         ny = r.med(
             pastaenden=(*r.pastaenden, p),
+            resonemang=None,  # skrivet för andra påståenden; gäller inte längre
             kontroll=None,
             metodnotis={**r.metodnotis, "modeller": modeller},
             handelser=(
@@ -1903,6 +1915,7 @@ class RapportTjanst:
         self.arkiv.spara(
             r.med(
                 pastaenden=kvar,
+                resonemang=None,
                 kontroll=None,
                 handelser=(
                     *r.handelser,
@@ -1916,6 +1929,122 @@ class RapportTjanst:
                 ),
             )
         )
+
+    # ------------------------------------------------------------------ AI-skrivet resonemang
+
+    def skriv_resonemang(
+        self,
+        rapport_id: str,
+        modell: Any,
+        *,
+        skribent: str,
+        granskare: str,
+        max_token: int | None = None,
+        av: str | None = None,
+    ) -> dict[str, Any]:
+        """Låter en språkmodell (`rapport.resonemang.Sprakmodell`) skriva den löpande texten i
+        kapitlen Sammanfattning, Resultat, Analys och Diskussion ur rapportens påståenden.
+
+        Texten lagras bara om hela kontrollen inför export går igenom med den. Annars behåller
+        rapporten de fasta formuleringarna. Svaret säger vad som hände; det innehåller ingen text
+        ur modellen och ingen nyckel. Kastar `ResonemangFel` om rapporten inte får skickas ut
+        (dataklass, disposition) och `ModellFel` om modellen inte gick att nå alls."""
+        from rapport import resonemang as rs
+        from rapport.skisskontroll import kontrollera_skissrapport
+
+        r = self.hamta(rapport_id)
+        rs.kontrollera_forutsattningar(r)
+        klass = self.policy.klass_for(DataKlass.OPPET, r.projekt).value
+        if klass != DataKlass.OPPET.value:
+            raise rs.ResonemangFel(
+                f"Projektets data har dataklassen '{klass}'. Bara underlag i klassen 'oppet' "
+                "skickas till en extern språkmodell."
+            )
+        res = rs.skriv(
+            r,
+            modell,
+            skribent=skribent,
+            granskare=granskare,
+            max_token=rs.STANDARD_MAX_TOKEN if max_token is None else max_token,
+        )
+        svar: dict[str, Any] = {
+            "leverantor": res.leverantor,
+            "skribent": res.skribent,
+            "granskare": res.granskare,
+            "kapitel": [k for k in rs.KAPITEL if k in res.kapitel],
+            "avvisade": dict(res.avvisade),
+            "tokens": {"in": res.tokens_in, "ut": res.tokens_ut},
+        }
+        r = self.hamta(rapport_id)  # rapporten kan ha ändrats under anropen
+        if res.pastaenden_sha256 != rs.pastaendehash(r):
+            svar.update(status="avvisat", kapitel=[], fel=["Påståendena ändrades under skrivningen."])
+            return svar
+        ny = r.med(resonemang=res.till_dict() if res.kapitel else None, kontroll=None)
+        fel: list[str] = []
+        if res.kapitel:
+            # Hela kontrollen ska gå igenom med texten. Gör den inte det, men går igenom utan,
+            # är det texten som är felet: då behålls de fasta formuleringarna.
+            med = kontrollera_skissrapport(ny, self)
+            if not med["godkand"]:
+                utan = kontrollera_skissrapport(r.med(resonemang=None), self)
+                if utan["godkand"]:
+                    fel = [str(f) for p in med["punkter"] for f in p["fel"]][:10]
+                    ny = r.med(resonemang=None, kontroll=None)
+        skrivet = ny.resonemang is not None
+        svar["status"] = "skrivet" if skrivet else "avvisat"
+        if not skrivet:
+            svar["kapitel"] = []
+        if fel:
+            svar["fel"] = fel
+        detalj = (
+            f"{res.skribent}, granskad av {res.granskare}; kapitel: "
+            f"{', '.join(svar['kapitel']) or 'inga'}; mall i: {', '.join(res.avvisade) or 'inga'}; "
+            f"token in {res.tokens_in}, ut {res.tokens_ut}; prompt {res.prompt_sha256[:12]}"
+        )
+        modeller = list(ny.metodnotis.get("modeller", []))
+        if skrivet:
+            for mnamn in (res.skribent, res.granskare):
+                if mnamn not in modeller:
+                    modeller.append(mnamn)
+        self.arkiv.spara(
+            ny.med(
+                metodnotis={**ny.metodnotis, "modeller": modeller},
+                handelser=(
+                    *ny.handelser,
+                    {
+                        "tid": _nu(),
+                        "handelse": "resonemang_skrivet" if skrivet else "resonemang_avvisat",
+                        "av": av,
+                        "modell": res.skribent,
+                        "detalj": detalj,
+                    },
+                ),
+            )
+        )
+        return svar
+
+    def ta_bort_resonemang(self, rapport_id: str, av: str | None = None) -> bool:
+        """Tar bort det AI-skrivna resonemanget; rapporten följer då de fasta formuleringarna."""
+        r = self.hamta(rapport_id)
+        if r.resonemang is None:
+            return False
+        self.arkiv.spara(
+            r.med(
+                resonemang=None,
+                kontroll=None,
+                handelser=(
+                    *r.handelser,
+                    {
+                        "tid": _nu(),
+                        "handelse": "resonemang_borttaget",
+                        "av": av,
+                        "modell": None,
+                        "detalj": "",
+                    },
+                ),
+            )
+        )
+        return True
 
     # ------------------------------------------------------------------ kontroll och export
 

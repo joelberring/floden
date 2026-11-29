@@ -389,8 +389,8 @@ status ligger i bilagan.
 
 Varje påståendes ifyllda text står ordagrant i något av kapitlen Resultat, Analys eller Behov av
 fortsatt arbete; kontrollen inför export kräver det som tidigare. Texten mellan påståendena är
-fasta formuleringar (`src/rapport/amnestext.py`). Att en språkmodell skriver resonemanget via API
-är beslutat men inte byggt (se projektdokumentet `design/rapportmall-v2-beslut-och-ai.md`).
+fasta formuleringar (`src/rapport/amnestext.py`), om inte användaren väljer att låta en språkmodell
+skriva löptexten (nästa avsnitt).
 
 **Proportioner.** Brödtexten står i en spalt till höger (106 mm) med en fri yta till vänster (64 mm)
 som används sparsamt: nyckeltalen i sammanfattningen. Kartor, kartpar och tabeller går över hela
@@ -403,6 +403,55 @@ MCP hämtar den med `rapport_export_hamta(bilaga=true)`.
 
 **Äldre rapporter** saknar inställningen och läses med förvalet. De behöver kontrolleras och
 exporteras på nytt; den som vill ha kvar det gamla utseendet sätter `disposition = "protokoll"`.
+
+## Löptext skriven av en språkmodell (valfritt, sedan 2026-11-29)
+
+I Skapa rapport kan den som har en egen API-nyckel hos Anthropic sparad under Konto kryssa i
+"Låt en språkmodell skriva löptexten". Då skriver modellen kapitlen Sammanfattning, Resultat, Analys
+och inledningen till Diskussion ur rapportens påståenden. Utan valet, utan nyckel eller om något går
+fel följer rapporten de fasta formuleringarna; rapporten skapas alltid.
+
+**Vad som skickas.** Påståendenas text (med platshållare), frågans lydelse, status, beläggens
+adress, storhet, plats och värde samt kravtexterna för ämnet. Projektnamn, rapportens titel,
+diarienummer, handläggare och beställningens syfte skickas inte. Ingenting skickas om rapportens
+eller projektets dataklass är något annat än `oppet`. Anropen går från servern till
+`api.anthropic.com` med användarens nyckel och bekostas av användaren.
+
+**Vad som hindrar modellen från att lägga till något** (`src/rapport/resonemang.py`):
+
+| Regel | Hur den prövas |
+| --- | --- |
+| Modellen skriver inga tal | Texten får inte innehålla siffror. Tal står som `{{matt:<adress>}}` och fylls i av Floden ur belägget |
+| Varje stycke anger vilka påståenden det bygger på | Platshållarna måste höra till de påståendenas belägg. I Resultat och Analys ska varje påstående bäras av ett stycke, med minst ett av sina tal |
+| Samma regler som för påståenden | `mattfel` och `sprakfel`: ingen bedömning mot krav i ett skissunderlag, inga säkerhetsord om skissmetoder, vattendjup är inte vattennivå, ämnets egna regler, inga personuppgifter |
+| Ämnets fasta besked får inte försvinna | Luft- och ekologirapportens obligatoriska besked ska stå kvar i rapporten, inte bara i bilagan |
+| En annan modell granskar | Stycke för stycke mot påståendena: säger texten mer, har ett förbehåll fallit bort, bedöms ett krav, förväxlas något. Underkänt kapitel får ett försök till, sedan gäller mallen för det kapitlet |
+| Hela kontrollen inför export ska gå igenom | Gör den inte det med texten men utan, kastas texten |
+
+Reglerna ser inte om ett förbehåll har strukits ur en mening; det är granskarmodellens uppgift, och
+ingen människa har läst texten. Därför står påståendena ordagrant i den tekniska bilagan
+("Påståendenas lydelse"), tillsammans med vilka påståenden varje stycke bygger på, modellnamn och
+promptversion. Metodnotisen i rapporten säger vilken modell som skrivit och granskat.
+
+**Lagring.** Texten sparas i rapporten (K33, fältet `resonemang`) med platshållarna kvar, modellnamn,
+prompt-hash, antal token och en hash av påståendena. Exporten ritar den sparade texten och anropar
+aldrig modellen, så samma rapport ger samma fil. Ändras ett påstående gäller texten inte längre.
+
+**Modell och kostnad** (`src/rapport/aiklient.py`, beslut 2026-11-23 i `docs/BESLUT.md`): skribent
+`claude-opus-5-5` med medelhög ansträngning, granskare `claude-sonnet-5-5`. Högst två
+skrivförsök per kapitel. Tak per rapport 150 000 token (in och ut, alla anrop) och per konto och
+dygn 1 500 000; dygnstaket räknas i serverns minne och nollställs vid omstart. Miljövariabler:
+`FLODEN_AI_RESONEMANG=0` stänger av, `FLODEN_AI_SKRIBENT`, `FLODEN_AI_GRANSKARE`,
+`FLODEN_AI_MAX_TOKEN_PER_RAPPORT`, `FLODEN_AI_MAX_TOKEN_PER_DAG`. Bara Anthropic stöds än, fast
+Konto också kan spara nycklar för Gemini och OpenAI.
+
+**Prova lokalt.** `python tools/rapport_demo.py --amne skyfall --ut /tmp/r --visa-prompt` skriver ut
+exakt vad som skulle skickas, utan att skicka något. Med `--ai` och nyckeln i
+`FLODEN_ANTHROPIC_NYCKEL` skrivs texten på riktigt (kostar pengar). Samma miljövariabel gäller när
+webben körs utan inloggning på egen dator.
+
+**Inte prövat mot leverantören.** Anropet är skrivet efter Anthropics dokumentation och testat mot
+en låtsasmodell med samma svarsform. Det har inte körts mot det riktiga API:t.
 
 ## Inställningar: språkprofil och layout
 

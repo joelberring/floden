@@ -212,8 +212,8 @@ Att tänka på vid anslutningen:
 ## 10. Nycklar (`/konto/nycklar`, sidan Nycklar)
 
 Varje inloggad användare lägger in sina egna API-nycklar: `lantmateriet` (Lantmäteriets STAC/nedladdning: nyckel,
-hemlighet och metod `oauth2`/`basic`, samma som `lantmateriet.nycklar`) och `anthropic` (Claude, för framtida AI-körningar
-på servern; ingen kod anropar den än). Lagring och regler (`src/konto/nycklar.py`):
+hemlighet och metod `oauth2`/`basic`, samma som `lantmateriet.nycklar`) och `anthropic` (Claude; används när användaren
+låter en språkmodell skriva en rapports löptext, `docs/RAPPORTER.md`). Lagring och regler (`src/konto/nycklar.py`):
 
 - **Krypterat.** Fernet (`cryptography`) med hemligheten i miljövariabeln `FLODEN_NYCKELHEMLIGHET` (flera nycklar skiljs
   med komma, den första krypterar och alla läser, så att hemligheten kan bytas). En rad per konto och typ i

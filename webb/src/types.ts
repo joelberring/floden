@@ -907,8 +907,31 @@ export interface RapportVal {
   scenario?: string;
   fragor?: string[];
   luft?: LuftRapportIndata;
+  /** Låt en språkmodell skriva löptexten ur påståendena (användarens egen nyckel). */
+  ai_resonemang?: boolean;
   /** Valfri skyfallströskel (meter, 0,02–5,00) för extra riskkarta i skyfallsrapporten. */
   skyfall_troskel_m?: number | null;
+}
+
+/** Om den inloggade kan låta en språkmodell skriva rapportens löptext, och annars varför inte. */
+export interface RapportAiMojlighet {
+  tillganglig: boolean;
+  leverantor: string;
+  skribent: string;
+  granskare: string;
+  forklaring: string | null;
+}
+
+/** Hur det gick med den AI-skrivna löptexten i ett rapportjobb. */
+export interface RapportJobbAi {
+  begard: boolean;
+  status: "vantar" | "skrivet" | "mall";
+  kapitel: string[];
+  orsak: string | null;
+  avvisade?: Record<string, string>;
+  skribent?: string;
+  granskare?: string;
+  tokens?: { in: number; ut: number };
 }
 
 export interface RapportJobb {
@@ -930,6 +953,7 @@ export interface RapportJobb {
   lankar: { pdf: string; word: string; pdf_bilaga?: string; word_bilaga?: string } | null;
   fel: string | null;
   status_url: string;
+  ai?: RapportJobbAi | null;
 }
 
 /* ---------- Projektinställningar (/konto/projekt/<id>/installningar, /api/projekt/<id>/namn och /radera) ---------- */

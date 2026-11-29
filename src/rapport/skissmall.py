@@ -2159,10 +2159,21 @@ def _bygg_utredning(
     Planeringsfrågorna styr innehållet men syns inte som rubriker: varje frågas påståenden blir
     ett stycke i det kapitel där de hör hemma. Frågenummer, status, belägg och metodtabell står i
     den tekniska bilagan, som alltid är ett eget dokument i den här dispositionen."""
+    from rapport import resonemang as rs
     from rapport.korningsval import underlagstext
     from rapport.skissrapport import metodnotis_text
 
     inst = r.installningar
+    res = rs.gallande(r)
+
+    def ai_stycken(kapitel: str) -> bool:
+        """Skriver kapitlets AI-skrivna stycken (med talen ifyllda av Floden), om de finns."""
+        if res is None or kapitel not in res.kapitel:
+            return False
+        for s in res.kapitel[kapitel]:
+            dok.stycke(rs.fyllt(s, r, kapitel))
+        return True
+
     dok.titelhuvud = None
     dok.framsida = Framsida(
         etikett="Skissunderlag",
@@ -2214,6 +2225,7 @@ def _bygg_utredning(
             korningar=[k["korning_id"] for k in r.korningar],
             bilaga=bilref(2),
             separat=True,
+            resonemang="" if res is None else rs.notistext(res),
         )
     )
 
@@ -2222,8 +2234,9 @@ def _bygg_utredning(
     kpi = _bygg_nyckeltalsrad(r, pf, antal)
     if kpi is not None:
         dok.block.append(Marginaltal(kpi.kort[:3]))
-    for punkt in _bygg_faktaruta(r, pf, antal).punkter:
-        dok.stycke(_prosa(punkt))
+    if not ai_stycken("sammanfattning"):
+        for punkt in _bygg_faktaruta(r, pf, antal).punkter:
+            dok.stycke(_prosa(punkt))
 
     # ---------------------------------------------------------------- 1 Bakgrund
     dok.block.append(Sidbrytning())
@@ -2290,16 +2303,18 @@ def _bygg_utredning(
     rubrik(1, "3", "Resultat")
     dok.stycke(amnestext.resultatintro(r, True, bilref(1)))
     kartor_och_tabeller("")
-    for st in resultat:
-        dok.stycke(st)
+    if not ai_stycken("resultat"):
+        for st in resultat:
+            dok.stycke(st)
     _lagg_till_gyf_utci(dok, r, tj, sbk=True, rubrik=rubrik)
     _lagg_till_ekologi_skrivbord(dok, r, tj, sbk=True, rubrik=rubrik)
 
     # ---------------------------------------------------------------- 4 Analys
     rubrik(1, "4", "Analys")
     dok.stycke(amnestext.analysintro(r))
-    for st in analys:
-        dok.stycke(st)
+    if not ai_stycken("analys"):
+        for st in analys:
+            dok.stycke(st)
     if not analys:
         dok.stycke(
             "Beräkningen ger i det här skedet inga resultat som behöver vägas mot kraven "
@@ -2308,6 +2323,7 @@ def _bygg_utredning(
 
     # ---------------------------------------------------------------- 5 Diskussion
     rubrik(1, "5", "Diskussion")
+    ai_stycken("diskussion")
     start = len(dok.block)
     _lagg_till_begransningar(dok, r, sbk=True, bilaga1=bilaga(1), bilref1=bilref(1))
     # Begränsningarna skrivs som löpande text i stället för punktlista.
@@ -2412,6 +2428,60 @@ def _lagg_till_fragebilaga(dok: Dokument, r: Rapport, sbk: bool) -> None:
                 (0.09, 0.22, 0.17, 0.52),
                 liten=True,
             )
+        )
+    from rapport import resonemang as rs
+
+    res = rs.gallande(r)
+    if res is not None and res.kapitel:
+        # Löptexten är skriven av en språkmodell: då står påståendena ordagrant här, och det
+        # framgår vilka påståenden varje stycke bygger på.
+        dok.rubrik(2, "Påståendenas lydelse")
+        dok.stycke(
+            rs.notistext(res)
+            + " Tabellen visar påståendena som Floden har tagit fram och kontrollerat, och "
+            "därefter vilka påståenden varje stycke i löptexten bygger på.",
+            "liten",
+        )
+        fraga_for = {p.pastaende_id: p.fraga_id for p in r.pastaenden}
+        dok.block.append(
+            Tabell(
+                ("Fråga", "Påstående"),
+                tuple(
+                    (fid, p.fylld_text())
+                    for fid, ps in per_fraga.items()
+                    for p in ps
+                    if p.status != "ej_tillampligt"
+                ),
+                (0.09, 0.91),
+                liten=True,
+            )
+        )
+        dok.block.append(
+            Tabell(
+                ("Kapitel", "Stycke", "Bygger på påståenden för frågorna"),
+                tuple(
+                    (
+                        rs.KAPITELNAMN[k],
+                        str(i),
+                        ", ".join(dict.fromkeys(fraga_for.get(pid, pid) for pid in s.stoder)),
+                    )
+                    for k in rs.KAPITEL
+                    for i, s in enumerate(res.kapitel.get(k, ()), start=1)
+                ),
+                (0.22, 0.10, 0.68),
+                liten=True,
+            )
+        )
+        mall = [f"{rs.KAPITELNAMN[k]} ({orsak})" for k, orsak in res.avvisade.items()]
+        dok.stycke(
+            f"Skribentmodell: {res.skribent}. Granskarmodell: {res.granskare}. Promptversion "
+            f"{res.prompt_sha256[:12]}. Skrivet {res.tid[:10]}."
+            + (
+                " Följande kapitel följer de fasta formuleringarna: " + "; ".join(mall) + "."
+                if mall
+                else ""
+            ),
+            "liten",
         )
     if ej:
         dok.rubrik(2, "Frågor som inte prövas i detta skede")

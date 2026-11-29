@@ -1,0 +1,745 @@
+"""Löptext skriven av en språkmodell i utredningsdispositionen (valfritt, K33-fältet `resonemang`).
+
+Rapportens tal och påståenden kommer alltid ur Floden. Den här modulen låter en språkmodell
+skriva den löpande texten i kapitlen Sammanfattning, Resultat, Analys och Diskussion ur
+påståendena, och ser till att modellen inte kan lägga till något eget:
+
+- **Modellen äger inga tal.** Texten får inte innehålla en enda siffra. Varje tal skrivs som
+  platshållaren `{{matt:<adress>}}`, och Floden fyller i värdet ur belägget.
+- **Varje stycke pekar ut sina påståenden** (`stoder`). Platshållarna i stycket måste höra till
+  de påståendenas belägg, och i Resultat och Analys ska varje påstående bäras av något stycke.
+- **Samma regler som för påståenden** gäller texten (`skisskontroll.mattfel`, `sprakfel`): inga
+  bedömningar mot krav i ett skissunderlag, inga säkerhetsord om skissmetoder, vattendjup är inte
+  vattennivå och så vidare.
+- **En granskarmodell** läser stycke för stycke mot påståendena. Underkänns ett kapitel får
+  skribenten ett försök till; går det inte heller skrivs kapitlet med de fasta formuleringarna.
+- **Texten lagras** i rapporten med modellnamn, prompt-hash och påståendenas hash. Exporten ritar
+  den lagrade texten, så samma rapport ger alltid samma fil. Ändras påståendena gäller texten inte
+  längre.
+- **Bara öppna data lämnar servern.** Skrivningen vägras om rapportens dataklass inte är `oppet`.
+  Projektnamn, diarienummer, handläggare och beställningens syfte skickas aldrig.
+
+Modulen gör inga nätverksanrop själv; den får en `Sprakmodell` (se `rapport.aiklient`).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Final, Protocol
+
+from floden_mcp.korlogg import hash_av
+from rapport import amnestext
+from rapport.pastaende import (
+    Belagg,
+    Pastaende,
+    PastaendeFel,
+    formatera_tal,
+    fyll_text,
+    las_platshallare,
+    ordna_fordjupning,
+    siffror_utanfor_platshallare,
+    standardsteg,
+)
+
+if TYPE_CHECKING:
+    from rapport.skissrapport import Rapport
+
+KAPITEL: Final[tuple[str, ...]] = ("sammanfattning", "resultat", "analys", "diskussion")
+KAPITELNAMN: Final[dict[str, str]] = {
+    "sammanfattning": "Sammanfattning",
+    "resultat": "Resultat",
+    "analys": "Analys",
+    "diskussion": "Diskussion",
+}
+# Kapitel där varje påstående ska bäras av minst ett stycke.
+_TACKANDE: Final[frozenset[str]] = frozenset({"resultat", "analys"})
+
+PROMPTVERSION: Final = "1"
+MAX_STYCKEN: Final = 8
+MAX_TECKEN: Final = 1800
+MAX_FORSOK: Final = 2
+MAX_TOKEN_PER_ANROP: Final = 8000
+STANDARD_MAX_TOKEN: Final = 150_000
+"""Tak för summan av in- och uttoken per rapport. Nås taket skrivs resten med mallen."""
+
+
+class ResonemangFel(Exception):
+    """Resonemanget kan inte skrivas eller användas. Texten nämner aldrig en nyckel."""
+
+
+class ModellFel(Exception):
+    """Anropet till språkmodellen misslyckades. Texten nämner aldrig en nyckel."""
+
+
+@dataclass(frozen=True)
+class Modellsvar:
+    text: str
+    tokens_in: int = 0
+    tokens_ut: int = 0
+    modell: str = ""
+
+
+class Sprakmodell(Protocol):
+    """Det enda en språkmodell behöver kunna: svara med text på en system- och en användartext."""
+
+    leverantor: str
+
+    def fraga(self, *, modell: str, system: str, anvandare: str, max_tokens: int) -> Modellsvar: ...
+
+
+@dataclass(frozen=True)
+class Resonemangsstycke:
+    text: str
+    """Texten med platshållare (`{{matt:<adress>}}`), aldrig med ifyllda tal."""
+    stoder: tuple[str, ...]
+    """Påståendena (`pastaende_id`) som stycket bygger på."""
+
+    def till_dict(self) -> dict[str, Any]:
+        return {"text": self.text, "stoder": list(self.stoder)}
+
+
+@dataclass(frozen=True)
+class Resonemang:
+    kapitel: dict[str, tuple[Resonemangsstycke, ...]]
+    pastaenden_sha256: str
+    leverantor: str
+    skribent: str
+    granskare: str
+    prompt_sha256: str
+    tid: str
+    tokens_in: int = 0
+    tokens_ut: int = 0
+    granskning: tuple[dict[str, Any], ...] = ()
+    """Per kapitel: `{kapitel, forsok, godkand, anmarkningar}`."""
+    avvisade: dict[str, str] = field(default_factory=dict)
+    """Kapitel som skrivs med mallen i stället, med orsaken."""
+
+    def till_dict(self) -> dict[str, Any]:
+        return {
+            "version": 1,
+            "kapitel": {k: [s.till_dict() for s in v] for k, v in self.kapitel.items()},
+            "pastaenden_sha256": self.pastaenden_sha256,
+            "leverantor": self.leverantor,
+            "skribent": self.skribent,
+            "granskare": self.granskare,
+            "prompt_sha256": self.prompt_sha256,
+            "tid": self.tid,
+            "tokens": {"in": self.tokens_in, "ut": self.tokens_ut},
+            "granskning": [dict(g) for g in self.granskning],
+            "avvisade": dict(self.avvisade),
+        }
+
+    @classmethod
+    def fran_dict(cls, d: Mapping[str, Any]) -> Resonemang:
+        try:
+            if int(d["version"]) != 1:
+                raise ResonemangFel(f"Okänd version av resonemanget: {d['version']!r}.")
+            kapitel: dict[str, tuple[Resonemangsstycke, ...]] = {}
+            for namn, stycken in dict(d["kapitel"]).items():
+                if namn not in KAPITEL:
+                    raise ResonemangFel(f"Okänt kapitel i resonemanget: {namn!r}.")
+                kapitel[namn] = tuple(
+                    Resonemangsstycke(str(s["text"]), tuple(str(x) for x in s["stoder"]))
+                    for s in stycken
+                )
+            tokens = dict(d.get("tokens") or {})
+            return cls(
+                kapitel=kapitel,
+                pastaenden_sha256=str(d["pastaenden_sha256"]),
+                leverantor=str(d["leverantor"]),
+                skribent=str(d["skribent"]),
+                granskare=str(d["granskare"]),
+                prompt_sha256=str(d["prompt_sha256"]),
+                tid=str(d["tid"]),
+                tokens_in=int(tokens.get("in", 0)),
+                tokens_ut=int(tokens.get("ut", 0)),
+                granskning=tuple(dict(g) for g in d.get("granskning", [])),
+                avvisade={str(k): str(v) for k, v in dict(d.get("avvisade") or {}).items()},
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ResonemangFel(f"Resonemanget i rapporten är ofullständigt: {exc}.") from exc
+
+
+# ---------------------------------------------------------------------- kapitlens påståenden
+
+
+def pastaendehash(r: Rapport) -> str:
+    """Hash av rapportens påståenden. Resonemanget gäller bara för just de här påståendena."""
+    return hash_av([p.till_dict() for p in r.pastaenden])
+
+
+def kapitelpastaenden(r: Rapport) -> dict[str, list[Pastaende]]:
+    """Påståendena som varje kapitel får bygga på. Samma uppdelning som i `skissmall`:
+    Resultat = frågor med belägg utan behov av fördjupning, Analys = frågor med belägg i övrigt.
+    Sammanfattning och Diskussion får bygga på alla påståenden som prövas."""
+    per_fraga: dict[str, list[Pastaende]] = {f: [] for f in r.fragor}
+    for p in r.pastaenden:
+        per_fraga.setdefault(p.fraga_id, []).append(p)
+    ut: dict[str, list[Pastaende]] = {k: [] for k in KAPITEL}
+    for ps in per_fraga.values():
+        aktiva = [p for p in ps if p.status != "ej_tillampligt"]
+        if not aktiva:
+            continue
+        ut["sammanfattning"] += aktiva
+        ut["diskussion"] += aktiva
+        if not any(p.belagg for p in aktiva):
+            continue
+        if ordna_fordjupning([p.fordjupning for p in ps]) == "nej":
+            ut["resultat"] += aktiva
+        else:
+            ut["analys"] += aktiva
+    return ut
+
+
+def gallande(r: Rapport) -> Resonemang | None:
+    """Rapportens resonemang, om det finns och är skrivet för de påståenden rapporten har nu.
+    Annars None (då gäller de fasta formuleringarna). Fel i lagrad data ger också None; kontrollen
+    inför export rapporterar felet."""
+    ra = getattr(r, "resonemang", None)
+    if not ra or not r.installningar.utredning:
+        return None
+    try:
+        res = Resonemang.fran_dict(ra)
+    except ResonemangFel:
+        return None
+    return res if res.pastaenden_sha256 == pastaendehash(r) else None
+
+
+# ---------------------------------------------------------------------- kontroll av stycken
+
+
+def _belagg_for(stycke: Resonemangsstycke, tillatna: Mapping[str, Pastaende]) -> dict[str, Belagg]:
+    ut: dict[str, Belagg] = {}
+    for pid in stycke.stoder:
+        p = tillatna.get(pid)
+        if p is None:
+            continue
+        for b in p.belagg:
+            annan = ut.get(b.adress)
+            if annan is not None and annan != b:
+                raise PastaendeFel(
+                    f"Adressen {b.adress} betyder olika saker i påståendena stycket bygger på "
+                    "(olika körningar). Dela stycket."
+                )
+            ut[b.adress] = b
+    return ut
+
+
+def _platser(text: str) -> list[Any]:
+    try:
+        return list(las_platshallare(text))
+    except PastaendeFel:
+        return []
+
+
+def fyllt(stycke: Resonemangsstycke, r: Rapport, kapitel: str) -> str:
+    """Stycket med talen ifyllda ur beläggen."""
+    tillatna = {p.pastaende_id: p for p in kapitelpastaenden(r)[kapitel]}
+    return fyll_text(stycke.text, _belagg_for(stycke, tillatna))
+
+
+def styckefel(r: Rapport, kapitel: str, stycken: Sequence[Resonemangsstycke]) -> list[str]:
+    """Alla regler ett kapitel ska klara. Tom lista = texten får användas."""
+    from rapport.skisskontroll import mattfel, sprakfel  # cirkulär import undviks
+
+    namn = KAPITELNAMN[kapitel]
+    ps = kapitelpastaenden(r)[kapitel]
+    tillatna = {p.pastaende_id: p for p in ps}
+    fel: list[str] = []
+    if not stycken:
+        return [f"{namn}: inga stycken."]
+    if len(stycken) > MAX_STYCKEN:
+        fel.append(f"{namn}: {len(stycken)} stycken, högst {MAX_STYCKEN}.")
+    burna: set[str] = set()
+    for i, s in enumerate(stycken, start=1):
+        var = f"{namn}, stycke {i}"
+        text = s.text.strip()
+        if not text:
+            fel.append(f"{var}: tomt.")
+            continue
+        if len(text) > MAX_TECKEN:
+            fel.append(f"{var}: {len(text)} tecken, högst {MAX_TECKEN}.")
+        if "\n" in text or text.lstrip().startswith(("-", "•", "*", "#")):
+            fel.append(
+                f"{var}: ska vara ett stycke löpande text utan radbrytning, lista eller rubrik."
+            )
+        if not s.stoder:
+            fel.append(f"{var}: anger inget påstående som stycket bygger på.")
+        okanda = [pid for pid in s.stoder if pid not in tillatna]
+        if okanda:
+            fel.append(
+                f"{var}: bygger på {', '.join(okanda)}, som inte hör till kapitlet. "
+                f"Tillåtna: {', '.join(tillatna) or 'inga'}."
+            )
+        burna.update(pid for pid in s.stoder if pid in tillatna)
+        siffror = siffror_utanfor_platshallare(text)
+        if siffror:
+            fel.append(
+                f"{var}: talet {', '.join(repr(x) for x in siffror)} står som siffror. Tal skrivs "
+                "bara som platshållare {{matt:<adress>}}; Floden fyller i värdet."
+            )
+        try:
+            belagg = _belagg_for(s, tillatna)
+            for pl in las_platshallare(text):
+                if pl.adress not in belagg:
+                    fel.append(
+                        f"{var}: platshållaren för '{pl.adress}' hör inte till något belägg i "
+                        "påståendena stycket bygger på."
+                    )
+        except PastaendeFel as exc:
+            fel.append(f"{var}: {exc}")
+            continue
+        # Samma regler som för ett påstående: måttens betydelse, ämnets regler och språket.
+        prov = Pastaende(
+            pastaende_id=var,
+            fraga_id="resonemang",
+            status="visat",
+            text=text,
+            belagg=tuple(belagg.values()),
+            fordjupning="nej",
+        )
+        for f in mattfel(prov) + sprakfel(prov, r):
+            # mattfel upprepar fel om beläggens egna fält, som redan prövas per påstående
+            if "belägget" in f and "saknar" in f:
+                continue
+            fel.append(f.replace(f"{var} (resonemang)", var))
+    if kapitel in _TACKANDE:
+        saknas = [p.pastaende_id for p in ps if p.pastaende_id not in burna]
+        if saknas:
+            fel.append(
+                f"{namn}: påståendena {', '.join(saknas)} bärs inte av något stycke. Varje "
+                "påstående i kapitlet ska återges i sak."
+            )
+        # Att ett stycke säger sig bygga på ett påstående räcker inte: påståendets tal ska synas.
+        for p in ps:
+            if p.pastaende_id not in burna:
+                continue
+            try:
+                egna = {pl.adress for pl in las_platshallare(p.text)}
+            except PastaendeFel:
+                continue
+            anvanda = {
+                pl.adress
+                for s in stycken
+                if p.pastaende_id in s.stoder
+                for pl in _platser(s.text)
+            }
+            if egna and not egna & anvanda:
+                fel.append(
+                    f"{namn}: påståendet {p.pastaende_id} sägs bäras av texten, men inget av dess "
+                    "tal står där. Återge påståendet med minst ett av dess tal."
+                )
+    return list(dict.fromkeys(fel))
+
+
+def resonemangsfel(r: Rapport) -> tuple[list[str], list[str], int]:
+    """Kontrollen inför export: `(fel om tal och språk, fel om spårbarhet, antal stycken)`."""
+    ra = getattr(r, "resonemang", None)
+    if not ra:
+        return [], [], 0
+    try:
+        res = Resonemang.fran_dict(ra)
+    except ResonemangFel as exc:
+        return [], [str(exc)], 0
+    spar: list[str] = []
+    if not r.installningar.utredning:
+        spar.append(
+            "Rapporten har ett AI-skrivet resonemang, men dispositionen är inte 'utredning'. "
+            "Ta bort resonemanget eller byt disposition."
+        )
+    if r.dataklass != "oppet":
+        spar.append("Rapporten har ett AI-skrivet resonemang men dataklassen är inte 'oppet'.")
+    if res.pastaenden_sha256 != pastaendehash(r):
+        spar.append(
+            "Resonemanget är skrivet för andra påståenden än rapporten har nu. Skriv det på nytt "
+            "eller ta bort det."
+        )
+        return [], spar, sum(len(v) for v in res.kapitel.values())
+    matt: list[str] = []
+    for kapitel, stycken in res.kapitel.items():
+        matt += styckefel(r, kapitel, stycken)
+    return matt, spar, sum(len(v) for v in res.kapitel.values())
+
+
+# ---------------------------------------------------------------------- underlag och promptar
+
+
+def _vardetext(b: Belagg) -> str:
+    return formatera_tal(b.varde, b.enhet, standardsteg(b.enhet, b.varde, b.upplosning))
+
+
+def underlag(r: Rapport, kapitel: str) -> dict[str, Any]:
+    """Faktaunderlaget som skickas till modellen för ett kapitel. Bara det som redan står i
+    rapportens påståenden, plus kravtexterna. Inga projektnamn, inga personer, inga rådata."""
+    fragor = dict(r.katalog.get("fragor", {}))
+    pastaenden = []
+    for p in kapitelpastaenden(r)[kapitel]:
+        pastaenden.append(
+            {
+                "id": p.pastaende_id,
+                "fraga": str(dict(fragor.get(p.fraga_id, {})).get("fraga", "")),
+                "status": p.status,
+                "behover_fordjupas": p.fordjupning,
+                "text": p.text,
+                "belagg": [
+                    {
+                        "adress": b.adress,
+                        "vad": b.storhet,
+                        "statistik": b.statistik,
+                        "tid": b.tidsdefinition,
+                        "plats": b.mottagare,
+                        "lage": list(b.scenarier),
+                        "varde_for_din_forstaelse": _vardetext(b),
+                    }
+                    for b in p.belagg
+                ],
+                "forutsattning": p.forutsattning,
+                "saknat_underlag": list(p.saknat_underlag),
+            }
+        )
+    return {
+        "amne": amnestext.amnesnamn(r),
+        "skede": "skiss, tidig sållning inför detaljplan",
+        "krav_och_utgangspunkter": list(amnestext.krav(r)) if kapitel != "resultat" else [],
+        "pastaenden": pastaenden,
+    }
+
+
+_UPPDRAG: Final[dict[str, str]] = {
+    "sammanfattning": (
+        "Skriv rapportens sammanfattning i två eller tre stycken: vad beräkningen visar, vad "
+        "förslaget förändrar jämfört med i dag och vad som behöver utredas vidare. Ta bara med det "
+        "viktigaste. Använd högst ett fåtal tal."
+    ),
+    "resultat": (
+        "Skriv kapitlet Resultat som löpande text. Redovisa vad beräkningen visar, plats för plats "
+        "eller fråga för fråga i en ordning som går att följa. Varje påstående i underlaget ska "
+        "återges i sak, med sina förbehåll. Tolka inte resultaten här; det görs i nästa kapitel."
+    ),
+    "analys": (
+        "Skriv kapitlet Analys som löpande text. Resonera om vad resultaten tyder på i "
+        "förhållande till kraven och utgångspunkterna, vad som talar för att en fråga behöver "
+        "utredas vidare och vad underlaget inte räcker till för. Varje påstående i underlaget ska "
+        "bäras av texten. Avgör inte om ett krav uppfylls."
+    ),
+    "diskussion": (
+        "Skriv ett eller två stycken som inleder kapitlet Diskussion: vad resultaten sammantaget "
+        "betyder för det fortsatta planarbetet och var osäkerheten ligger. Metodens begränsningar "
+        "räknas upp direkt efter din text; upprepa dem inte."
+    ),
+}
+
+_SYSTEM_SKRIBENT: Final = """\
+Du skriver löpande text i en svensk utredning till en detaljplan, åt en kommunal \
+planhandläggare. Underlaget du får är påståenden som ett beräkningsprogram (Floden) har tagit \
+fram och kontrollerat. Du formulerar; du lägger inte till något.
+
+Regler som alltid gäller:
+1. Skriv aldrig en siffra. Varje tal skrivs som platshållaren {{matt:<adress>}} med en adress \
+ur påståendenas belägg, exakt som den står. Programmet fyller i värde och enhet. Du får \
+kopiera en platshållare ur ett påståendes text precis som den står, med dess tillval. Fältet \
+varde_for_din_forstaelse är bara till för att du ska förstå storleken; skriv aldrig av det. \
+Det gäller också årtal, paragrafer, återkomsttider och procent: skriv dem med ord eller \
+utelämna dem. Enda undantaget är en vedertagen beteckning som står i ett påstående, till exempel \
+ett regns namn eller en tabellhänvisning; den får du återge exakt som den står.
+2. Påstå bara det som står i påståendena. Inga egna slutsatser om orsaker, risker, åtgärder \
+eller lämplighet. Inga uppgifter om platsen som inte står i underlaget.
+3. Behåll förbehållen. Om ett påstående säger att något är en skiss, ett antagande, osäkert \
+eller inte beräknat ska det framgå i din text.
+4. Det här är ett skissunderlag för tidig sållning. Bedöm aldrig om ett krav eller riktvärde \
+uppfylls, och skriv inte att något är godkänt, lämpligt, säkerställt, verifierat eller \
+riskfritt. Skriv vad beräkningen visar och om frågan behöver utredas vidare.
+5. Skriv saklig, enkel svenska i hela meningar och aktiv form. Ingen punktlista, ingen rubrik, \
+ingen fetstil, inga tankstreck som utfyllnad. Nämn inte frågornas eller påståendenas id, och \
+skriv inte om dig själv eller om hur texten kom till.
+6. Varje stycke anger i "stoder" id för de påståenden det bygger på. En platshållare får bara \
+användas i ett stycke som bygger på påståendet som har belägget.
+
+Svara med enbart JSON i den här formen, utan text före eller efter:
+{"stycken": [{"text": "…", "stoder": ["p-001"]}]}"""
+
+_SYSTEM_GRANSKARE: Final = """\
+Du granskar text i en svensk utredning till en detaljplan. Texten är skriven av en språkmodell \
+ur påståenden som ett beräkningsprogram har tagit fram. Din uppgift är att stoppa text som \
+säger mer eller annat än påståendena.
+
+Underkänn ett stycke om det
+a) påstår något som inte står i påståendena det bygger på (en orsak, en risk, en åtgärd, en \
+uppgift om platsen, en jämförelse),
+b) utelämnar eller försvagar ett förbehåll som påståendet har (skiss, antagande, osäkert, inte \
+beräknat),
+c) bedömer om ett krav eller riktvärde uppfylls, eller kallar något godkänt, lämpligt, \
+säkerställt eller riskfritt,
+d) säger emot ett påstående eller förväxlar platser, lägen (före och efter) eller mått,
+e) säger sig bygga på ett påstående utan att återge vad påståendet säger.
+
+Godkänn annars. Språklig stil bedömer du inte. Var konkret och kort i anmärkningen.
+
+Svara med enbart JSON i den här formen, utan text före eller efter:
+{"stycken": [{"nr": 1, "godkand": true, "anmarkning": ""}]}"""
+
+
+def prompthash() -> str:
+    """Hash av promptarna och reglerna (lagras i rapporten: vilken version som skrev)."""
+    return hash_av(
+        {
+            "version": PROMPTVERSION,
+            "skribent": _SYSTEM_SKRIBENT,
+            "granskare": _SYSTEM_GRANSKARE,
+            "uppdrag": _UPPDRAG,
+        }
+    )
+
+
+def skribentprompt(
+    r: Rapport, kapitel: str, anmarkningar: Sequence[str] = (), forra: str | None = None
+) -> tuple[str, str]:
+    delar = [
+        f"Uppdrag: {_UPPDRAG[kapitel]}",
+        f"Högst {MAX_STYCKEN} stycken, vart och ett högst {MAX_TECKEN} tecken.",
+        "Underlag (JSON):",
+        json.dumps(underlag(r, kapitel), ensure_ascii=False, indent=1),
+    ]
+    if anmarkningar:
+        delar += [
+            "Ditt förra svar kunde inte användas. Rätta det här och svara med hela kapitlet "
+            "på nytt:",
+            "\n".join(f"- {a}" for a in list(anmarkningar)[:12]),
+        ]
+        if forra:
+            delar += ["Ditt förra svar:", forra[:6000]]
+    return _SYSTEM_SKRIBENT, "\n\n".join(delar)
+
+
+def granskarprompt(
+    r: Rapport, kapitel: str, stycken: Sequence[Resonemangsstycke]
+) -> tuple[str, str]:
+    alla = {p.pastaende_id: p for p in kapitelpastaenden(r)[kapitel]}
+    rader = []
+    for i, s in enumerate(stycken, start=1):
+        rader.append(
+            {
+                "nr": i,
+                "text": fyllt(s, r, kapitel),
+                "bygger_pa": [
+                    {"id": pid, "pastaende": alla[pid].fylld_text()}
+                    for pid in s.stoder
+                    if pid in alla
+                ],
+            }
+        )
+    return _SYSTEM_GRANSKARE, "\n\n".join(
+        [
+            f"Kapitel: {KAPITELNAMN[kapitel]}. Granska varje stycke mot påståendena det bygger på.",
+            json.dumps({"stycken": rader}, ensure_ascii=False, indent=1),
+        ]
+    )
+
+
+_JSON_RE: Final[re.Pattern[str]] = re.compile(r"\{.*\}", re.S)
+
+
+def tolka_json(text: str) -> dict[str, Any]:
+    """Modellens svar som JSON-objekt. Tål kodstaket och text runt omkring."""
+    m = _JSON_RE.search(text or "")
+    if m is None:
+        raise ResonemangFel("Svaret innehåller ingen JSON.")
+    try:
+        d = json.loads(m.group(0))
+    except ValueError as exc:
+        raise ResonemangFel(f"Svaret är inte giltig JSON ({exc.__class__.__name__}).") from exc
+    if not isinstance(d, dict):
+        raise ResonemangFel("Svaret är inte ett JSON-objekt.")
+    return d
+
+
+def tolka_stycken(text: str) -> tuple[Resonemangsstycke, ...]:
+    d = tolka_json(text)
+    ra = d.get("stycken")
+    if not isinstance(ra, list) or not ra:
+        raise ResonemangFel('Svaret saknar listan "stycken".')
+    ut = []
+    for s in ra:
+        if not isinstance(s, dict) or not isinstance(s.get("text"), str):
+            raise ResonemangFel('Varje stycke ska ha "text" och "stoder".')
+        stoder = s.get("stoder")
+        if not isinstance(stoder, list) or not all(isinstance(x, str) for x in stoder):
+            raise ResonemangFel('"stoder" ska vara en lista med påståendenas id.')
+        ut.append(Resonemangsstycke(" ".join(s["text"].split()), tuple(dict.fromkeys(stoder))))
+    return tuple(ut)
+
+
+def tolka_granskning(text: str, antal: int) -> list[str]:
+    """Granskarens anmärkningar på underkända stycken. Tom lista = allt godkänt. Ett svar som inte
+    går att tolka, eller som inte täcker varje stycke, räknas som underkänt."""
+    try:
+        d = tolka_json(text)
+    except ResonemangFel as exc:
+        return [f"Granskarens svar gick inte att tolka: {exc}"]
+    ra = d.get("stycken")
+    if not isinstance(ra, list):
+        return ['Granskarens svar saknar listan "stycken".']
+    sedda: dict[int, tuple[bool, str]] = {}
+    for s in ra:
+        if not isinstance(s, dict):
+            continue
+        nr, ok = s.get("nr"), s.get("godkand")
+        if isinstance(nr, int) and isinstance(ok, bool):
+            sedda[nr] = (ok, " ".join(str(s.get("anmarkning") or "").split())[:400])
+    fel = []
+    for nr in range(1, antal + 1):
+        if nr not in sedda:
+            fel.append(f"Stycke {nr}: granskaren lämnade inget besked.")
+        elif not sedda[nr][0]:
+            fel.append(f"Stycke {nr}: {sedda[nr][1] or 'underkänt utan anmärkning'}")
+    return fel
+
+
+# ---------------------------------------------------------------------- skrivflödet
+
+
+def kontrollera_forutsattningar(r: Rapport) -> None:
+    """Vägrar skriva om rapporten inte får lämna servern eller inte har något att skriva om."""
+    if not r.installningar.utredning:
+        raise ResonemangFel(
+            "AI-skrivet resonemang finns bara i dispositionen 'utredning'."
+        )
+    if r.dataklass != "oppet":
+        raise ResonemangFel(
+            f"Rapporten har dataklassen '{r.dataklass}'. Bara underlag i klassen 'oppet' skickas "
+            "till en extern språkmodell."
+        )
+    if not any(p.belagg for p in r.pastaenden):
+        raise ResonemangFel("Rapporten har inga påståenden med belägg att skriva om.")
+
+
+def skriv(
+    r: Rapport,
+    modell: Sprakmodell,
+    *,
+    skribent: str,
+    granskare: str,
+    max_token: int = STANDARD_MAX_TOKEN,
+) -> Resonemang:
+    """Låter skribentmodellen skriva kapitel för kapitel och granskarmodellen granska.
+
+    Ett kapitel som inte klarar reglerna eller granskningen efter `MAX_FORSOK` försök hamnar i
+    `avvisade` och skrivs med de fasta formuleringarna. Kastar `ResonemangFel` om förutsättningarna
+    brister och `ModellFel` om första anropet misslyckas (då är ingenting skrivet)."""
+    kontrollera_forutsattningar(r)
+    per_kapitel = kapitelpastaenden(r)
+    kapitel: dict[str, tuple[Resonemangsstycke, ...]] = {}
+    avvisade: dict[str, str] = {}
+    granskning: list[dict[str, Any]] = []
+    tin = tut = 0
+    anrop = 0
+
+    def fraga(modellnamn: str, system: str, anvandare: str) -> Modellsvar:
+        nonlocal tin, tut, anrop
+        svar = modell.fraga(
+            modell=modellnamn, system=system, anvandare=anvandare, max_tokens=MAX_TOKEN_PER_ANROP
+        )
+        anrop += 1
+        tin += max(0, int(svar.tokens_in))
+        tut += max(0, int(svar.tokens_ut))
+        return svar
+
+    for kap in KAPITEL:
+        if not any(p.belagg for p in per_kapitel[kap]):
+            continue  # inget att skriva om; mallen har en egen mening för det
+        anm: list[str] = []
+        forra: str | None = None
+        klart = False
+        forsok = 0
+        while forsok < MAX_FORSOK and not klart:
+            if tin + tut >= max_token:
+                avvisade[kap] = "kostnadstaket för rapporten nåddes"
+                break
+            forsok += 1
+            try:
+                svar = fraga(skribent, *skribentprompt(r, kap, anm, forra))
+            except ModellFel as exc:
+                if anrop == 0:
+                    raise
+                avvisade[kap] = f"anropet till språkmodellen misslyckades ({exc})"
+                break
+            forra = svar.text
+            try:
+                stycken = tolka_stycken(svar.text)
+                anm = styckefel(r, kap, stycken)
+            except ResonemangFel as exc:
+                anm = [str(exc)]
+                continue
+            if anm:
+                continue
+            try:
+                gsvar = fraga(granskare, *granskarprompt(r, kap, stycken))
+            except ModellFel as exc:
+                avvisade[kap] = f"granskningen kunde inte göras ({exc})"
+                break
+            anm = tolka_granskning(gsvar.text, len(stycken))
+            granskning.append(
+                {"kapitel": kap, "forsok": forsok, "godkand": not anm, "anmarkningar": anm[:8]}
+            )
+            if not anm:
+                kapitel[kap] = stycken
+                klart = True
+        if not klart and kap not in avvisade:
+            avvisade[kap] = "texten klarade inte reglerna eller granskningen: " + "; ".join(anm[:3])
+    return Resonemang(
+        kapitel=kapitel,
+        pastaenden_sha256=pastaendehash(r),
+        leverantor=modell.leverantor,
+        skribent=skribent,
+        granskare=granskare,
+        prompt_sha256=prompthash(),
+        tid=datetime.now(UTC).isoformat(timespec="seconds"),
+        tokens_in=tin,
+        tokens_ut=tut,
+        granskning=tuple(granskning),
+        avvisade=avvisade,
+    )
+
+
+def notistext(res: Resonemang) -> str:
+    """Meningarna i metodnotisen om vem som skrivit och granskat."""
+    namn = [KAPITELNAMN[k] for k in KAPITEL if k in res.kapitel]
+    if not namn:
+        return ""
+    vilka = namn[0] if len(namn) == 1 else ", ".join(namn[:-1]) + " och " + namn[-1]
+    samma = res.skribent == res.granskare
+    return (
+        f"Den löpande texten i {'kapitlet' if len(namn) == 1 else 'kapitlen'} {vilka} är skriven "
+        f"av en språkmodell ({res.skribent}) ur Flodens påståenden och granskad av "
+        f"{'samma modell' if samma else f'en annan modell ({res.granskare})'}, inte av en "
+        "människa. Modellen har inte skrivit några tal; de fylls i av Floden. Påståendena står "
+        "ordagrant i den tekniska bilagan."
+    )
+
+
+__all__ = [
+    "KAPITEL",
+    "KAPITELNAMN",
+    "STANDARD_MAX_TOKEN",
+    "ModellFel",
+    "Modellsvar",
+    "Resonemang",
+    "ResonemangFel",
+    "Resonemangsstycke",
+    "Sprakmodell",
+    "fyllt",
+    "gallande",
+    "kapitelpastaenden",
+    "kontrollera_forutsattningar",
+    "notistext",
+    "pastaendehash",
+    "prompthash",
+    "resonemangsfel",
+    "skriv",
+    "styckefel",
+    "underlag",
+]

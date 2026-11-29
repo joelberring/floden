@@ -85,7 +85,10 @@ Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskninga
   - Granska och fastställ föreslagna gränser för skarvkontrollen vid redigering av ny mark (bandbredd `10 m`, djup `0,05 m`, djupökning `0,03 m`).
 - [ ] **E2-regeln och öppna beslut i `docs/BESLUT.md`:**
   - Bekräfta E2-regeln om organisationsroller och delning per projekt (`organisation_synlig`, `docs/BESLUT.md` rad 30 / `PLAN.md`) samt se över listan *Öppna beslut (Joel)* nederst i `docs/BESLUT.md` (bl.a. `prov1.gpkg`, K7-trösklar med räddningstjänsten, prioritetsordning för markslag, preliminära tabeller i `data/markklasser.toml`, samt ev. mejl till Kunskapscentrum om buller och Referenslaboratoriet).
-- [ ] **Öppen PR `#211` (`rapport/ai-resonemang`):**
-  - Avgör om [PR #211](https://github.com/joelberring/floden/pull/211) (*"Rapport: valfri löptext skriven av en språkmodell (egen nyckel, inga egna tal, granskarmodell)"*) ska granskas och köras mot riktigt API nu eller hållas vilande tills skyfall/dagsljus har extern fackgranskning.
+- [x] **PR #211 (`rapport/ai-resonemang`):** Joel beslutade 2026-11-29 att slå ihop den. AI-skriven löptext är valfri per rapport och kräver egen nyckel för Anthropic.
+- [ ] **Första riktiga körningen av AI-skriven löptext:**
+  - Koppla en organisation i Claude Console till planen, skapa en API-nyckel och spara den under Konto (leverantör Anthropic).
+  - Skapa en skyfallsrapport på demokvarteret med "Låt en språkmodell skriva löptexten" och läs texten. Anropet är inte kört mot Anthropics riktiga API förut; promptarna är ett första utkast (`docs/RAPPORTER.md`).
+  - Stängs av på servern med `FLODEN_AI_RESONEMANG=0`.
 - [ ] **Övriga parkerade val (inga åtgärder före klartecken):**
   - Dagsljus fas 5 (dagsljusfaktor i typrum + reflekterat ljus), eventuellt nytt K-kontrakt för UTCI/$T_{\text{mrt}}$, OAuth mot Claude-appen (parkerat 2026-11-23), och tidpunkt för skarp mappning av Hägersten-Älvsjö (`S7`) / hela Stockholm (`S8`) efter `B2`.

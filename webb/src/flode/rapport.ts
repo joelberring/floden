@@ -9,7 +9,7 @@ import { hamtaRapportJobb, lasJson, startaRapportJobb } from "../api.ts";
 import { esc } from "../sidor.ts";
 import { felBeskedHtml, kopplaLaddaOm, sidFel } from "./felhandling.ts";
 import { kontoLage } from "../konto.ts";
-import type { RapportAmne, RapportJobb, RapportRad } from "../types.ts";
+import type { RapportAiMojlighet, RapportAmne, RapportJobb, RapportRad } from "../types.ts";
 import type { Avslutbar } from "./projektlista.ts";
 import { flodeAdress } from "./adress.ts";
 import { hamtaFragelista } from "./fragor.ts";
@@ -144,6 +144,8 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
   const ac = new AbortController();
   kopplaLaddaOm(rot, ac.signal);
   let amnen: RapportAmne[] = [];
+  let ai: RapportAiMojlighet | null = null;
+  let aiVald = false;
   let valtAmne = "skyfall";
   let jobb: RapportJobb | null = null;
   let jobbFel: string | null = null;
@@ -205,6 +207,8 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
         fel: jobbFel,
         luftForm,
         skyfallTroskel: t.troskel,
+        ai,
+        aiVald,
       });
     if (oppen) {
       const det = m.querySelector<HTMLDetailsElement>("#rp-frageurval");
@@ -303,8 +307,9 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
   const efterJobb = async (): Promise<void> => {
     // Läs in listan på nytt och visa den nya rapporten (med export om kontrollen godkände den).
     try {
-      const svar = await lasJson<{ rapporter: RapportRad[]; amnen?: RapportAmne[] }>(bas);
+      const svar = await lasJson<{ rapporter: RapportRad[]; amnen?: RapportAmne[]; ai?: RapportAiMojlighet }>(bas);
       amnen = svar.amnen ?? amnen;
+      ai = svar.ai ?? ai;
       const nyId = jobb?.rapport_id ?? svar.rapporter[0]?.rapport_id;
       if (nyId && !avslutad) await ladda(nyId, svar.rapporter);
     } catch (e) {
@@ -349,7 +354,7 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
         projekt,
         valtAmne,
         { syfte: t.bestallning.syfte, skede: t.bestallning.skede, mottagare_roll: t.bestallning.mottagare },
-        valRes.val,
+        aiVald && ai?.tillganglig ? { ...valRes.val, ai_resonemang: true } : valRes.val,
       );
     } catch (e) {
       jobbFel = e instanceof Error ? e.message : String(e);
@@ -390,6 +395,8 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
       if (m.id === "rp-mottagare") {
         t.bestallning.mottagare = m.value;
         sparaTillstand(t);
+      } else if (m.id === "rp-ai") {
+        aiVald = (m as HTMLInputElement).checked;
       } else if (m.id === "rp-skyfall-troskel") {
         t.troskel = { ...t.troskel, taMedIRapport: (m as HTMLInputElement).checked };
         sparaTillstand(t);
@@ -458,9 +465,10 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
       .catch(() => undefined);
     let lista: RapportRad[];
     try {
-      const svar = await lasJson<{ rapporter: RapportRad[]; amnen?: RapportAmne[] }>(bas);
+      const svar = await lasJson<{ rapporter: RapportRad[]; amnen?: RapportAmne[]; ai?: RapportAiMojlighet }>(bas);
       lista = svar.rapporter;
       amnen = svar.amnen ?? [];
+      ai = svar.ai ?? null;
       valtAmne = amnen.find((a) => a.kan_skapas)?.id ?? amnen[0]?.id ?? "skyfall";
     } catch (e) {
       if (!avslutad) ritaTom(felBeskedHtml(sidFel(e, "Rapporterna", kontoLage(), `/#/p/${encodeURIComponent(projekt)}/rapport`), esc), true, true);

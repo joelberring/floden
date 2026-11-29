@@ -614,7 +614,17 @@ def hantera_http(
             if not kontroll.tillaten:
                 assert kontroll.svar is not None
                 return kontroll.svar
-    status, headers, kropp = app.hantera_forfragan(verb, ra_sokvag, kropp_in)
+    # Kontot följer med till de få anrop som behöver det (AI-skriven löptext använder kontots
+    # egen nyckel); det skickas aldrig vidare i svar eller loggar.
+    from webb.aktuellt_konto import aterstall_aktuellt_konto, satt_aktuellt_konto
+
+    marke = satt_aktuellt_konto(
+        kontroll.inloggad.konto_id if kontroll.inloggad is not None else None
+    )
+    try:
+        status, headers, kropp = app.hantera_forfragan(verb, ra_sokvag, kropp_in)
+    finally:
+        aterstall_aktuellt_konto(marke)
     ut = list(headers.items())
     if app.konto.aktiv:
         ut = [(k, v) for k, v in ut if not k.lower().startswith("access-control-")]
