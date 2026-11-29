@@ -29,8 +29,13 @@ from tests.webb.test_inloggning import _app
 BO = {"sub": "sub-bo-x2", "email": "bo@example.test", "email_verified": True, "name": "Bo Exempel"}
 
 
-def _skapa_token(webb: Webblasare, namn: str = "Laptop") -> dict[str, Any]:
-    status, svar = _skriv(webb, "POST", "/konto/mcp-token", {"namn": namn})
+def _skapa_token(
+    webb: Webblasare, namn: str = "Laptop", *, omfang: str | None = None
+) -> dict[str, Any]:
+    kropp: dict[str, Any] = {"namn": namn}
+    if omfang is not None:
+        kropp["omfang"] = omfang
+    status, svar = _skriv(webb, "POST", "/konto/mcp-token", kropp)
     assert status == 201
     return svar
 
