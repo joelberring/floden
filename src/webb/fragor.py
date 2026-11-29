@@ -403,8 +403,28 @@ class FragaTjanst:
         except ValueError:
             return str(sokvag)
 
+    _PROJEKT_GRUNDFRAGOR = frozenset({"skyfall", "dagsljus", "ekologi", "luft"})
+
+    def _projekt_slug_for_grundfil(self, fil: Path, stem: str) -> str | None:
+        """Returnerar projektets slug för en projektbunden grundfråga (`skyfall`/`dagsljus`/
+        `ekologi`/`luft`), så att `fragor_lista` ger `<projekt_slug>-skyfall` i stället för
+        anonyma `skyfall-2..skyfall-9`-dubbletter (F21)."""
+        if stem not in self._PROJEKT_GRUNDFRAGOR:
+            return None
+        ren = fil.resolve()
+        if self.projektrot is not None:
+            ren_rot = self.projektrot.resolve()
+            if ren.is_relative_to(ren_rot):
+                rel = ren.relative_to(ren_rot)
+                if len(rel.parts) == 3 and rel.parts[1] == "fragor":
+                    return re.sub(r"[^a-z0-9_\-]+", "-", rel.parts[0].lower()).strip("-") or None
+        if ren.parent.name == "fragor" and (ren.parent.parent / "projekt.json").is_file():
+            return re.sub(r"[^a-z0-9_\-]+", "-", ren.parent.parent.name.lower()).strip("-") or None
+        return None
+
     def _fragefiler(self) -> dict[str, Path]:
-        """ref -> fil. Ref är filnamnet utan ändelse (med -2, -3 vid krock mellan mappar)."""
+        """ref -> fil. Projektets grundfrågor får projektbunden ref `<projekt>-<namn>` (F21);
+        övriga använder filnamnet utan ändelse (med -2, -3 endast vid faktisk krock)."""
         ut: dict[str, Path] = {}
         mappar = list(self.fragemappar)
         if self.projektrot is not None and self.projektrot.is_dir():
@@ -417,7 +437,9 @@ class FragaTjanst:
                 if fil.resolve() in sedda:
                     continue
                 sedda.add(fil.resolve())
-                bas = re.sub(r"[^a-z0-9_\-]+", "-", fil.stem.lower()).strip("-") or "fraga"
+                stem = re.sub(r"[^a-z0-9_\-]+", "-", fil.stem.lower()).strip("-") or "fraga"
+                proj_slug = self._projekt_slug_for_grundfil(fil, stem)
+                bas = f"{proj_slug}-{stem}" if proj_slug else stem
                 ref, n = bas, 2
                 while ref in ut:
                     ref = f"{bas}-{n}"
@@ -425,9 +447,21 @@ class FragaTjanst:
                 ut[ref] = fil
         return ut
 
+    def _uppslag_fragefil(self, ref: str) -> Path | None:
+        filer = self._fragefiler()
+        fil = filer.get(ref)
+        if fil is not None:
+            return fil
+        # Bakåtkompatibel entydig upplösning när det bara finns en enda grundfråga av slaget.
+        if ref in self._PROJEKT_GRUNDFRAGOR:
+            kandidater = [f for f in filer.values() if f.stem.lower() == ref]
+            if len(kandidater) == 1:
+                return kandidater[0]
+        return None
+
     def _fil_for(self, ref: str) -> Path:
         _kontrollera_id(ref, "frågereferens")
-        fil = self._fragefiler().get(ref)
+        fil = self._uppslag_fragefil(ref)
         if fil is None:
             raise FlodenWebbFel(f"Okänd fråga '{ref}'.", status_kod=404)
         return fil
@@ -435,7 +469,7 @@ class FragaTjanst:
     def fragefil_eller_none(self, ref: str) -> Path | None:
         """Frågefilen för `ref`, eller `None` om frågan inte finns (kastar 400 vid ogiltigt id)."""
         _kontrollera_id(ref, "frågereferens")
-        return self._fragefiler().get(ref)
+        return self._uppslag_fragefil(ref)
 
     def _projekt_id_i_mapp(self, pmapp: Path, *, kraver_registerid: bool) -> str | None:
         """Projektets id ur `<projektmapp>/projekt.json` (`register_id` när inloggning är aktiv)."""
@@ -470,7 +504,7 @@ class FragaTjanst:
         - Övriga frågor utanför projekt ger `None` (endast superadmin när inloggning är på).
         """
         if fil is None:
-            fil = self._fragefiler().get(ref)
+            fil = self._uppslag_fragefil(ref)
         if fil is not None:
             ren = fil.resolve()
             if self.projektrot is not None:
