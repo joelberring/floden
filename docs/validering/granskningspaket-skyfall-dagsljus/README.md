@@ -74,11 +74,11 @@ Joels förhandsbestämda godkännandegränser (`A13`, fastställda 2026-11-29 f�
 | Område | Profil | Regn | Max djup (m) | Max v (m/s) | Spikar `>15` | Max fara (m²/s) | In (m³) | Avtappat (m³) | Initial (m³)\* | Infiltrerat (m³)\*\* | Rel. volymfel | Artefaktflaggor | K37 JSON |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | Haga | `konservativ` | 60 m, kf 1,25 (`68,19 mm`) | 10,561 | 3,022 | 0 | 0,484 | 68 190,9 | 0,0 | 0,0 | 0,0 | `4,21e-15` | 26 | `e4_skyfall_haga_konservativ.json` |
-| Haga | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 10,540 | 3,027 | 0 | 0,453 | 68 190,9 | 3 324,2 | 9,2 | 0,0 | `3,52e-15` | 26 | `e4_skyfall_haga_mike21_matchad.json` |
+| Haga | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 10,540 | 3,027 | 0 | 0,452 | 68 190,9 | 3 324,2 | 9,2 | 0,0 | `3,52e-15` | 26 | `e4_skyfall_haga_mike21_matchad.json` |
 | Haga | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 15,693 | 3,009 | 0 | 0,634 | 101 441,3 | 0,0 | 163,1 | 0,0 | `6,81e-15` | 30 | `e4_skyfall_haga_smhi_lik.json` |
 | Lindholmen | `konservativ` | 60 m, kf 1,25 (`68,19 mm`) | 3,359 | 2,304 | 0 | 0,117 | 68 190,9 | 0,0 | 0,0 | 0,0 | `8,62e-15` | 3 | `e4_skyfall_lindholmen_konservativ.json` |
 | Lindholmen | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 3,356 | 2,263 | 0 | 0,114 | 68 190,9 | 2 397,0 | 10,9 | 0,0 | `2,27e-16` | 3 | `e4_skyfall_lindholmen_mike21_matchad.json` |
-| Lindholmen | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 3,370 | 2,357 | 0 | 0,117 | 101 441,3 | 0,0 | 190,9 | 0,0 | `6,74e-16` | 4 | `e4_skyfall_lindholmen_smhi_lik.json` |
+| Lindholmen | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 3,370 | 2,357 | 0 | 0,116 | 101 441,3 | 0,0 | 190,9 | 0,0 | `6,74e-16` | 4 | `e4_skyfall_lindholmen_smhi_lik.json` |
 | Guldheden | `konservativ` | 60 m, kf 1,25 (`68,19 mm`) | 12,455 | 3,902 | 0 | 0,824 | 68 190,9 | 0,0 | 0,0 | 0,0 | `5,33e-17` | 10 | `e4_skyfall_guldheden_konservativ.json` |
 | Guldheden | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 12,434 | 3,893 | 0 | 0,821 | 68 190,9 | 1 559,5 | 9,8 | 0,0 | `2,61e-15` | 9 | `e4_skyfall_guldheden_mike21_matchad.json` |
 | Guldheden | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 18,510 | 3,898 | 0 | 0,813 | 101 441,3 | 0,0 | 175,3 | 0,0 | `1,26e-14` | 10 | `e4_skyfall_guldheden_smhi_lik.json` |

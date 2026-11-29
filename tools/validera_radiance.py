@@ -77,6 +77,19 @@ RADIANCE_SKY_AVSTAND_TROSKEL_M = 1e6
 VSC_OSKYMD_PCT = 100.0 * VSC_OSKYMD
 
 
+def _sanitera_maskininfo(maskin: Mapping[str, Any]) -> dict[str, Any]:
+    """Tar bort absoluta lokala arbetsmappssökvägar ur K37 `maskin` (A12-hygien)."""
+    ut = dict(maskin)
+    rust = ut.get("rust_karna")
+    if isinstance(rust, Mapping):
+        rust_ren = dict(rust)
+        sokvag = rust_ren.get("sokvag")
+        if isinstance(sokvag, str) and sokvag:
+            rust_ren["sokvag"] = Path(sokvag).name
+        ut["rust_karna"] = rust_ren
+    return ut
+
+
 def _rent_tal(varde: float | int | None) -> float | None:
     if varde is None:
         return None
@@ -735,6 +748,8 @@ def kor_rtrace_skarpt(
             str(as_param),
             "-aa",
             "0",
+            "-lw",
+            "0.0001",
             vsc_oct.name,
         ],
         arbetskatalog=ut_mapp,
@@ -1415,7 +1430,7 @@ def kor_radiance_validering(
 
     repro_kommandon = {
         "oconv_vsc": "oconv sky_vsc.rad scen.rad > scen_vsc.oct",
-        "rtrace_vsc": "rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 scen_vsc.oct < sensorer_vsc.pts > rtrace_vsc.txt",
+        "rtrace_vsc": "rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 -lw 0.0001 scen_vsc.oct < sensorer_vsc.pts > rtrace_vsc.txt",
         "oconv_geom": "oconv scen.rad > scen_geom.oct",
         "rtrace_sol": {
             d: f"rtrace -h -w -oL scen_geom.oct < sensorer_sol_{d}.pts > rtrace_sol_{d}.txt"
@@ -1424,7 +1439,7 @@ def kor_radiance_validering(
         "docker_exempel": (
             f"docker run --rm -v \"$PWD:/work\" -w /work {docker_image} "
             "sh -c 'oconv sky_vsc.rad scen.rad > scen_vsc.oct && "
-            "rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 scen_vsc.oct < sensorer_vsc.pts > rtrace_vsc.txt'"
+            "rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 -lw 0.0001 scen_vsc.oct < sensorer_vsc.pts > rtrace_vsc.txt'"
         ),
     }
 
@@ -1488,7 +1503,7 @@ def kor_radiance_validering(
     return skapa_dokument(
         kalla="server",
         kodversion=hamta_kodversion(),
-        maskin=maskininfo(),
+        maskin=_sanitera_maskininfo(maskininfo()),
         installning={
             "verktyg": "validera_radiance",
             "omrade": omrade,

@@ -1774,6 +1774,19 @@ def formatera_rapport_md(dok: Mapping[str, Any]) -> str:
     return "\n".join(rader)
 
 
+def _sanitera_maskininfo(maskin: Mapping[str, Any]) -> dict[str, Any]:
+    """Tar bort absoluta lokala arbetsmappssökvägar ur K37 `maskin` (A12-hygien)."""
+    ut = dict(maskin)
+    rust = ut.get("rust_karna")
+    if isinstance(rust, Mapping):
+        rust_ren = dict(rust)
+        sokvag = rust_ren.get("sokvag")
+        if isinstance(sokvag, str) and sokvag:
+            rust_ren["sokvag"] = Path(sokvag).name
+        ut["rust_karna"] = rust_ren
+    return ut
+
+
 def kor_jamforelse(
     *,
     floden_raster: Path,
@@ -1901,7 +1914,7 @@ def kor_jamforelse(
     return skapa_dokument(
         kalla="server",
         kodversion=hamta_kodversion(),
-        maskin=maskininfo(),
+        maskin=_sanitera_maskininfo(maskininfo()),
         installning={
             "verktyg": "jamfor_smhi_skyfall",
             "omrade": omrade,

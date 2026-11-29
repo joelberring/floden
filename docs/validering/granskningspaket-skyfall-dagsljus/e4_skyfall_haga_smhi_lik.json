@@ -13,7 +13,7 @@
     "numpy": "2.1.3",
     "rust_karna": {
       "tillganglig": true,
-      "sokvag": "/private/tmp/floden-wt-e4-validering/rust/tvad_karna/target/release/tvad_karna",
+      "sokvag": "tvad_karna",
       "anvands_i_svit": false
     },
     "gpu": null,

@@ -347,6 +347,10 @@ def test_kor_radiance_validering_utan_och_med_extern_rtrace(
     assert det["jamford_mot_radiance"] is False
     assert det["metodstatus"] == "skiss"
     assert det["a13_utvardering"]["komplett_a13_uppfylld"] is None
+    assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["rtrace_vsc"]
+    assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["docker_exempel"]
+    sokvag_rad = dok["maskin"]["rust_karna"]["sokvag"]
+    assert sokvag_rad is None or "/" not in sokvag_rad
     assert (ut_kat / "scen.rad").is_file()
     assert (ut_kat / "sensorer_vsc.pts").is_file()
     assert (ut_kat / "vsc_jamforelse.csv").is_file()
@@ -648,6 +652,8 @@ def test_skyfall_a13_och_tredelad_referensuppdelning(tmp_path: Path) -> None:
     assert rc == 0
     dok_cli = json.loads(ut_json.read_text(encoding="utf-8"))
     kontrollera(dok_cli)
+    sokvag_cli = dok_cli["maskin"]["rust_karna"]["sokvag"]
+    assert sokvag_cli is None or "/" not in sokvag_cli
     md_text = formatera_rapport_md(dok_cli)
     assert "GODKÄND (100 %)" not in md_text
     assert "0 spikar" in md_text
@@ -693,8 +699,13 @@ def test_granskningspaket_k37_och_a12_integritet() -> None:
     json_filer = sorted(paket.glob("*.json"))
     assert len(json_filer) == 10
     for jf in json_filer:
-        dok = json.loads(jf.read_text(encoding="utf-8"))
+        ra_text = jf.read_text(encoding="utf-8")
+        for forbjuden in ("/private/", "/tmp/", "/Users/"):
+            assert forbjuden not in ra_text, f"Lokal sökväg {forbjuden!r} läckte i {jf.name}"
+        dok = json.loads(ra_text)
         kontrollera(dok)
+        rust_sok = dok["maskin"]["rust_karna"]["sokvag"]
+        assert rust_sok is None or "/" not in rust_sok
         if "skyfall" in dok["delar"]:
             det = dok["delar"]["skyfall"]["fall"][0]["detaljer"]
             sim = det["simulering_2d"]
@@ -709,4 +720,6 @@ def test_granskningspaket_k37_och_a12_integritet() -> None:
             assert det["rad_export"]["rad_validering"]["giltig"] is True
             assert det["rad_export"]["rad_validering"]["float32_saker_forskjutning"] is True
             assert det["jamford_mot_radiance"] is False
+            assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["rtrace_vsc"]
+            assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["docker_exempel"]
 
