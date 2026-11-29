@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextvars
 import heapq
 import json
 import logging
@@ -1102,6 +1103,16 @@ def _binart_svar(
         },
         innehall,
     )
+
+
+_AKTUELLT_KONTO: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "floden_aktuellt_konto", default=None
+)
+
+
+def aktuellt_konto_id() -> str | None:
+    """Kontot som gör den pågående förfrågan (None utan inloggning eller utanför en förfrågan)."""
+    return _AKTUELLT_KONTO.get()
 
 
 class FlodenApiApp:
@@ -4941,7 +4952,15 @@ class FlodenApiApp:
                 if not kontroll.tillaten:
                     assert kontroll.svar is not None
                     return kontroll.svar
-        status, headers, kropp = self.hantera_forfragan(verb, ra_sokvag, kropp_in)
+        # Kontot följer med till de få anrop som behöver det (AI-skrivet resonemang använder
+        # kontots egen nyckel); det skickas aldrig vidare i svar eller loggar.
+        marke = _AKTUELLT_KONTO.set(
+            kontroll.inloggad.konto_id if kontroll.inloggad is not None else None
+        )
+        try:
+            status, headers, kropp = self.hantera_forfragan(verb, ra_sokvag, kropp_in)
+        finally:
+            _AKTUELLT_KONTO.reset(marke)
         ut = list(headers.items())
         if self.konto.aktiv:
             ut = [(k, v) for k, v in ut if not k.lower().startswith("access-control-")]

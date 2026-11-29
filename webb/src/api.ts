@@ -21,6 +21,7 @@ import type {
   RapportBegaran,
   GeografierSvar,
   LuftRapportIndata,
+  RapportAiMojlighet,
   RapportAmne,
   RapportBestallningBegaran,
   RapportVal,
@@ -157,8 +158,10 @@ export function skapaProjekt(begaran: SkapaProjektBegaran): Promise<SkapaProjekt
 }
 
 /** Ämnen som en rapport kan skapas för (med förklaring när den inte kan det). */
-export function hamtaRapportAmnen(projekt: string): Promise<{ amnen: RapportAmne[] }> {
-  return lasJson<{ amnen: RapportAmne[] }>(`${API_BAS}/projekt/${encodeURIComponent(projekt)}/rapporter`);
+export function hamtaRapportAmnen(
+  projekt: string,
+): Promise<{ amnen: RapportAmne[]; ai?: RapportAiMojlighet }> {
+  return lasJson<{ amnen: RapportAmne[]; ai?: RapportAiMojlighet }>(`${API_BAS}/projekt/${encodeURIComponent(projekt)}/rapporter`);
 }
 
 export interface RapportJobbKropp {
@@ -169,6 +172,7 @@ export interface RapportJobbKropp {
   scenario?: string;
   fragor?: string[];
   luft?: LuftRapportIndata;
+  ai_resonemang?: boolean;
 }
 
 /** Bygger JSON-kroppen för `POST /api/projekt/<id>/rapporter` (bakåtkompatibel med äldre ämnen). */
@@ -185,6 +189,7 @@ export function byggRapportJobbKropp(
     ...(val.scenario && !val.luft ? { scenario: val.scenario } : {}),
     ...(val.fragor && val.fragor.length > 0 ? { fragor: val.fragor } : {}),
     ...(val.luft ? { luft: val.luft } : {}),
+    ...(val.ai_resonemang ? { ai_resonemang: true } : {}),
   };
 }
 

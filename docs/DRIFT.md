@@ -48,7 +48,7 @@ docker compose -f docker-compose.prod.yml logs -f floden
 ## Nyckelhemligheten (`FLODEN_NYCKELHEMLIGHET`)
 
 Varje inloggad användare kan lägga in egna API-nycklar på sidan **Nycklar** (Lantmäteriets STAC/nedladdning samt
-AI-leverantörerna Gemini, OpenAI och Anthropic/Claude med primärväljare för framtida AI-körningar på servern; ingen kod anropar AI-nycklarna än). Nycklarna lagras **krypterade**
+AI-leverantörerna Gemini, OpenAI och Anthropic/Claude med primärväljare; nyckeln för Anthropic används när användaren låter en språkmodell skriva en rapports löptext, se `docs/RAPPORTER.md`, och servern anropar då `api.anthropic.com`. Stäng av med `FLODEN_AI_RESONEMANG=0` i `.env`; övriga inställningar är `FLODEN_AI_SKRIBENT`, `FLODEN_AI_GRANSKARE`, `FLODEN_AI_MAX_TOKEN_PER_RAPPORT` och `FLODEN_AI_MAX_TOKEN_PER_DAG`). Nycklarna lagras **krypterade**
 (Fernet ur `cryptography`) i kontodatabasen, en rad per konto och typ. Krypteringsnyckeln, *nyckelhemligheten*, läses
 ur miljövariabeln `FLODEN_NYCKELHEMLIGHET` och ligger aldrig i databasen, i git eller i `config.local.toml`.
 

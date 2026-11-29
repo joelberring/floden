@@ -3,8 +3,8 @@
 Typer: `lantmateriet` (Lantmäteriets STAC/nedladdning: klient-id, hemlighet och metod, samma som
 `lantmateriet.nycklar`; svaret har också tabellen över produkter att beställa på Geotorget ur
 `data/lantmateriet/produkter.toml`; metoden är förvald till `basic`, men en redan sparad nyckel
-behåller sin metod) och `anthropic` (för framtida AI-körningar på servern; ingen kod anropar
-den än). Så här skyddas nycklarna:
+behåller sin metod) och `anthropic` (används av `webb.rapportjobb` när användaren låter en
+språkmodell skriva en rapports löptext). Så här skyddas nycklarna:
 
 - Krypteringen är Fernet (`cryptography`, följer med PyJWT[crypto]). Hemligheten kommer ur
   miljövariabeln `FLODEN_NYCKELHEMLIGHET` (flera nycklar skiljs med komma; den första krypterar,
@@ -136,7 +136,8 @@ NYCKELTYPER: dict[str, NyckelTyp] = {
         id="anthropic",
         namn="Anthropic (Claude)",
         beskrivning=(
-            "API-nyckel till Claude, sparad krypterad för AI-körningar på servern."
+            "API-nyckel till Claude. Används när du låter en språkmodell skriva löptexten i en "
+            "rapport; anropen går på din nyckel. Sparas krypterad."
         ),
         falt=(NyckelFalt("nyckel", "API-nyckel"),),
         identifierande="nyckel",

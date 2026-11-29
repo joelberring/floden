@@ -47,7 +47,18 @@ STEG: Final[tuple[tuple[str, str], ...]] = (
     ("kontrollerar", "Kontrollerar rapporten"),
     ("exporterar", "Exporterar PDF och Word"),
 )
+STEG_RESONEMANG: Final = ("resonemang", "Låter språkmodellen skriva löptexten och granskar den")
+LOKAL_NYCKEL_MILJO: Final = "FLODEN_ANTHROPIC_NYCKEL"
+"""Bara utan inloggning (egen dator): nyckeln läses ur miljön i stället för ur kontot."""
 _JOBB_RE = re.compile(r"^j-[0-9a-f]{12}$")
+
+
+def _steg_for(p: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
+    """Jobbets steg. Med AI-skrivet resonemang tillkommer ett steg före kontrollen."""
+    ai = p.get("ai")
+    if isinstance(ai, dict) and ai.get("begard"):
+        return (*STEG[:2], STEG_RESONEMANG, *STEG[2:])
+    return STEG
 _BEST_FALT = {"syfte", "skede", "mottagare_roll", "amnen", "villkor", "fragor", "bara_med_underlag", "scenario", "projekt"}
 _LUFT_FALT = {
     "serie_fore_csv",
@@ -354,6 +365,123 @@ class RapportJobbTjanst:
         self._stangd = False
         self._exekutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floden-rapport")
         self._rt: RapportTjanst | None = None
+        # Vem som bad om AI-skrivet resonemang, per jobb. Bara i minnet: kontot skrivs inte i
+        # jobbfilen, och nyckeln läses först när steget körs.
+        self._ai_konto: dict[str, str | None] = {}
+        self._ai_dygn: dict[tuple[str, str], int] = {}  # (dygn UTC, konto) -> token använda
+        self.ai_skicka: Any = None
+        """Utbytbar sändare för anropet till språkmodellen (tester); None = riktigt nätanrop."""
+
+    # ------------------------------------------------------------------ AI-skrivet resonemang
+
+    def _ai_nyckel(self, konto_id: str | None) -> str | None:
+        """Kontots nyckel hos Anthropic, eller None. Utan inloggning (egen dator) ur miljön."""
+        konto = self.app.konto
+        if not konto.aktiv:
+            return os.environ.get(LOKAL_NYCKEL_MILJO, "").strip() or None
+        if konto_id is None or konto.nycklar is None or not konto.nycklar.paslagen:
+            return None
+        varden = konto.nycklar.las(konto_id, "anthropic")
+        return (varden or {}).get("nyckel") or None
+
+    def ai_mojlighet(self, konto_id: str | None) -> dict[str, Any]:
+        """Om den som frågar kan låta en språkmodell skriva löptexten, och annars varför inte."""
+        from rapport.aiklient import installning
+
+        inst = installning()
+        ut: dict[str, Any] = {
+            "tillganglig": False,
+            "leverantor": "anthropic",
+            "skribent": inst["skribent"],
+            "granskare": inst["granskare"],
+            "forklaring": None,
+        }
+        konto = self.app.konto
+        if not inst["paslagen"]:
+            ut["forklaring"] = "AI-skriven löptext är avstängd på servern."
+        elif not konto.aktiv:
+            har = bool(os.environ.get(LOKAL_NYCKEL_MILJO, "").strip())
+            ut["tillganglig"] = har
+            if not har:
+                ut["forklaring"] = (
+                    f"Sätt miljövariabeln {LOKAL_NYCKEL_MILJO} för att låta en språkmodell skriva "
+                    "löptexten."
+                )
+        elif konto.nycklar is None or not konto.nycklar.paslagen:
+            ut["forklaring"] = "Nyckelhanteringen är inte påslagen på servern."
+        elif konto_id is None:
+            ut["forklaring"] = "Logga in för att använda din egen nyckel."
+        else:
+            har = konto.nycklar.status(konto_id, "anthropic").get("sparad") is not None
+            ut["tillganglig"] = har
+            if not har:
+                ut["forklaring"] = (
+                    "Spara en API-nyckel för Anthropic under Konto för att låta en språkmodell "
+                    "skriva löptexten. Anropen går på din nyckel."
+                )
+        return ut
+
+    def _skriv_resonemang(self, jid: str, rapport_id: str) -> dict[str, Any]:
+        """Steget i jobbet. Misslyckas det följer rapporten de fasta formuleringarna; rapporten
+        skapas ändå. Svaret (till jobbposten) har aldrig någon nyckel eller text ur modellen."""
+        from konto.nycklar import NyckelForradFel
+        from rapport.aiklient import installning, klient_for
+        from rapport.resonemang import ModellFel, ResonemangFel
+
+        inst = installning()
+        ut: dict[str, Any] = {"begard": True, "status": "mall", "kapitel": [], "orsak": None}
+        with self._lock:
+            kand = jid in self._ai_konto
+            konto_id = self._ai_konto.pop(jid, None)
+        try:
+            if not kand:
+                raise ResonemangFel("servern startades om innan texten hann skrivas")
+            nyckel = self._ai_nyckel(konto_id)
+            if nyckel is None:
+                raise ResonemangFel("det finns ingen sparad nyckel för Anthropic")
+            klient = klient_for("anthropic", nyckel, skicka=self.ai_skicka)
+            del nyckel
+            dygn = (datetime.now(UTC).strftime("%Y-%m-%d"), konto_id or "")
+            with self._lock:
+                self._ai_dygn = {k: n for k, n in self._ai_dygn.items() if k[0] == dygn[0]}
+                kvar = int(inst["max_token_dag"]) - self._ai_dygn.get(dygn, 0)
+            if kvar <= 0:
+                raise ResonemangFel("dygnets tak för AI-anrop på servern är nått; försök i morgon")
+            svar = self.rt.skriv_resonemang(
+                rapport_id,
+                klient,
+                skribent=inst["skribent"],
+                granskare=inst["granskare"],
+                max_token=min(int(inst["max_token"]), kvar),
+                av="webb",
+            )
+            anvant = int(svar["tokens"]["in"]) + int(svar["tokens"]["ut"])
+            with self._lock:
+                self._ai_dygn[dygn] = self._ai_dygn.get(dygn, 0) + anvant
+            # modell och token loggas per rapport; aldrig nyckel, konto eller text
+            _logg.info(
+                "rapportjobb resonemang jobb=%s status=%s skribent=%s granskare=%s token_in=%s token_ut=%s",
+                jid, svar["status"], svar["skribent"], svar["granskare"],
+                svar["tokens"]["in"], svar["tokens"]["ut"],
+            )  # fmt: skip
+        except (ResonemangFel, ModellFel) as exc:
+            ut["orsak"] = str(exc)[:300]
+            return ut
+        except NyckelForradFel as exc:
+            ut["orsak"] = exc.text[:300]
+            return ut
+        ut.update(
+            status="skrivet" if svar["status"] == "skrivet" else "mall",
+            kapitel=list(svar["kapitel"]),
+            avvisade={k: str(v)[:300] for k, v in svar["avvisade"].items()},
+            skribent=svar["skribent"],
+            granskare=svar["granskare"],
+            tokens=svar["tokens"],
+        )
+        if svar["status"] != "skrivet":
+            fel = svar.get("fel") or list(svar["avvisade"].values())
+            ut["orsak"] = "; ".join(str(f) for f in fel[:3])[:300] or "texten klarade inte kontrollen"
+        return ut
 
     def stang(self, *, vanta: bool = True) -> None:
         """Stänger bakgrundsexekutorn rent vid serveravstängning (idempotent)."""
@@ -433,7 +561,9 @@ class RapportJobbTjanst:
                     "korningar": kor,
                 }
             )
-        return {"amnen": amnen}
+        from webb.api import aktuellt_konto_id
+
+        return {"amnen": amnen, "ai": self.ai_mojlighet(aktuellt_konto_id())}
 
     # ------------------------------------------------------------------ starta
 
@@ -444,7 +574,9 @@ class RapportJobbTjanst:
             raise FlodenWebbFel("Kroppen ska vara JSON.", status_kod=400) from exc
         if not isinstance(d, dict):
             raise FlodenWebbFel("Kroppen ska vara ett JSON-objekt.", status_kod=400)
-        okanda = set(d) - {"amne", "amnen", "korning_id", "bestallning", "fragor", "scenario", "luft"}
+        okanda = set(d) - {
+            "amne", "amnen", "korning_id", "bestallning", "fragor", "scenario", "luft", "ai_resonemang",
+        }  # fmt: skip
         if okanda:
             raise FlodenWebbFel(f"Okända fält: {', '.join(sorted(okanda))}.", status_kod=400)
         return d
@@ -561,6 +693,16 @@ class RapportJobbTjanst:
     def starta(self, projekt: str, kropp: bytes) -> dict[str, Any]:
         d = self._tolka(kropp)
         amne = self._valj_amne(d)
+        from webb.api import aktuellt_konto_id
+
+        vill_ai = d.get("ai_resonemang", False)
+        if not isinstance(vill_ai, bool):
+            raise FlodenWebbFel("ai_resonemang ska vara true eller false.", status_kod=400)
+        konto_id = aktuellt_konto_id()
+        if vill_ai:
+            mojl = self.ai_mojlighet(konto_id)
+            if not mojl["tillganglig"]:
+                raise FlodenWebbFel(str(mojl["forklaring"]), status_kod=409)
         from rapport.bestallning import BestallningFel
         from rapport.skissrapport import RapportFel
         from rapport.webbflode import saknad_mall
@@ -688,9 +830,13 @@ class RapportJobbTjanst:
         }
         if luft_fraga_ref is not None:
             post["luft_fraga_ref"] = luft_fraga_ref
+        if vill_ai:
+            post["ai"] = {"begard": True, "status": "vantar", "kapitel": [], "orsak": None}
         with self._lock:
             if self._stangd:
                 raise FlodenWebbFel("Rapporttjänsten håller på att stängas.", status_kod=503)
+            if vill_ai:
+                self._ai_konto[jobb_id] = konto_id
             self._skriv(post)
             self._aktiva.add(jobb_id)
             self._exekutor.submit(self._kor, jobb_id)
@@ -718,7 +864,8 @@ class RapportJobbTjanst:
 
     def _svar(self, p: Mapping[str, Any]) -> dict[str, Any]:
         steg_id = p.get("steg")
-        nr = next((i + 1 for i, (s, _) in enumerate(STEG) if s == steg_id), 0)
+        steg = _steg_for(p)
+        nr = next((i + 1 for i, (s, _) in enumerate(steg) if s == steg_id), 0)
         klar = p["status"] == "klar"
         lankar: dict[str, str] | None = None
         k = p.get("kontroll")
@@ -738,7 +885,7 @@ class RapportJobbTjanst:
             text = (
                 ("Klar." if not k or k.get("exporterad") else "Rapporten är skapad men kontrollen underkände den.")
                 if klar
-                else dict(STEG).get(str(steg_id), "Startar.")
+                else dict(steg).get(str(steg_id), "Startar.")
             )
         return {
             "kontrakt": "K48/v1",
@@ -751,7 +898,8 @@ class RapportJobbTjanst:
             "status": p["status"],
             "steg": steg_id,
             "steg_nr": nr,
-            "steg_totalt": len(STEG),
+            "steg_totalt": len(steg),
+            "ai": p.get("ai"),
             "text": text,
             "rapport_id": p.get("rapport_id"),
             "kontroll": k,
@@ -824,6 +972,10 @@ class RapportJobbTjanst:
         self._satt(jid, rapport_id=r.rapport_id, steg="paastaenden")
         for kw in pastaenden_for(rt, r):
             rt.lagg_till_pastaende(r.rapport_id, forfattare="referensflode", av="webb", **kw)
+        ai = p.get("ai")
+        if isinstance(ai, dict) and ai.get("begard"):
+            self._satt(jid, steg="resonemang")
+            self._satt(jid, ai=self._skriv_resonemang(jid, r.rapport_id))
         self._satt(jid, steg="kontrollerar")
         k = rt.kontrollera(r.rapport_id, av="webb")
         antal_fel = sum(len(x.get("fel", [])) for x in k["punkter"])

@@ -74,6 +74,9 @@ def rapport_innehall(r: Rapport, arkiv: RapportArkiv) -> dict[str, Any]:
             }
         )
     k = r.kontroll or {}
+    from rapport.resonemang import gallande, notistext
+
+    res = gallande(r)
     return {
         **sammanfattning(r, arkiv),
         "skede": r.skede,
@@ -87,5 +90,10 @@ def rapport_innehall(r: Rapport, arkiv: RapportArkiv) -> dict[str, Any]:
             r.metodnotis,
             sbk=r.installningar.sprakprofil == "sbk",
             korningar=[str(k["korning_id"]) for k in r.korningar],
+            resonemang="" if res is None else notistext(res),
         ),
+        # Löptexten i exporten är skriven av en språkmodell; förhandsvisningen visar påståendena.
+        "ai_resonemang": None
+        if res is None
+        else {"skribent": res.skribent, "granskare": res.granskare, "kapitel": list(res.kapitel)},
     }

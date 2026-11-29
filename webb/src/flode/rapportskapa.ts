@@ -7,7 +7,7 @@
  */
 import { esc } from "../sidor.ts";
 import { formateraHogst } from "../tal.ts";
-import type { KorningSlag, LuftRapportIndata, RapportAmne, RapportJobb, RapportVal } from "../types.ts";
+import type { KorningSlag, LuftRapportIndata, RapportAiMojlighet, RapportAmne, RapportJobb, RapportVal } from "../types.ts";
 import { flodeAdress } from "./adress.ts";
 import type { FlodeFraga } from "./status.ts";
 import { MOTTAGARE, type Bestallning } from "./tillstand.ts";
@@ -275,13 +275,32 @@ export function framsteg(j: RapportJobb): number {
   return Math.round((Math.max(0, j.steg_nr - 1) / Math.max(1, j.steg_totalt)) * 100);
 }
 
+const KAPITELNAMN: Record<string, string> = {
+  sammanfattning: "Sammanfattning",
+  resultat: "Resultat",
+  analys: "Analys",
+  diskussion: "Diskussion",
+};
+
+/** Beskedet om den AI-skrivna löptexten när jobbet är klart (tom text om den inte begärdes). */
+export function aiText(j: RapportJobb): string {
+  const ai = j.ai;
+  if (!ai?.begard) return "";
+  if (ai.status === "skrivet") {
+    const kap = ai.kapitel.map((k) => KAPITELNAMN[k] ?? k).join(", ");
+    const mall = Object.keys(ai.avvisade ?? {}).map((k) => KAPITELNAMN[k] ?? k);
+    return ` Språkmodellen skrev löptexten i ${kap}.${mall.length > 0 ? ` ${mall.join(", ")} följer de fasta formuleringarna.` : ""} Läs texten innan du använder rapporten; den är granskad av en annan modell, inte av en människa.`;
+  }
+  return ` Löptexten följer de fasta formuleringarna, eftersom AI-texten inte kunde användas: ${ai.orsak ?? "okänd orsak"}.`;
+}
+
 export function jobbText(j: RapportJobb): string {
   if (j.status === "fel") return `Rapporten kunde inte skapas: ${j.fel ?? "okänt fel"}`;
   if (j.status === "klar") {
     if (j.kontroll && !j.kontroll.exporterad) {
       return `Rapporten är skapad men kontrollen hittade ${j.kontroll.antal_fel} fel, så PDF och Word är inte exporterade. ${(j.kontroll.fel ?? []).join(" ")}`.trim();
     }
-    return "Rapporten är klar. PDF och Word är exporterade.";
+    return `Rapporten är klar. PDF och Word är exporterade.${aiText(j)}`;
   }
   if (j.status === "ko") return "Väntar på sin tur …";
   return `${j.text} (steg ${j.steg_nr} av ${j.steg_totalt}) …`;
@@ -370,6 +389,23 @@ export interface SkapaPanelIn {
   jobb: RapportJobb | null;
   fel: string | null;
   luftForm?: LuftFormTillstand;
+  /** Om AI-skriven löptext går att välja; saknas fältet visas inget val. */
+  ai?: RapportAiMojlighet | null;
+  aiVald?: boolean;
+}
+
+/** Valet att låta en språkmodell skriva löptexten. Säger alltid vad som skickas och vems nyckel som används. */
+export function aiValHtml(ai: RapportAiMojlighet | null | undefined, vald: boolean, pagar: boolean): string {
+  if (!ai) return "";
+  if (!ai.tillganglig) {
+    return `<p class="flode-liten flode-dampad" id="rp-ai-forklaring">AI-skriven löptext: ${esc(ai.forklaring ?? "inte tillgänglig.")}</p>`;
+  }
+  return `
+    <fieldset class="flode-fieldset" ${pagar ? "disabled" : ""}>
+      <legend>Löptext</legend>
+      <label class="ar-rapport-fragarad"><input type="checkbox" id="rp-ai"${vald ? " checked" : ""} /><span>Låt en språkmodell skriva löptexten</span></label>
+      <p class="flode-liten flode-dampad">Rapportens påståenden skickas till Anthropic (${esc(ai.skribent)}, granskas av ${esc(ai.granskare)}) med din egen nyckel, och anropen bekostas av dig. Projektnamn, diarienummer och handläggare skickas inte. Alla tal fylls i av Floden. Utan valet följer texten fasta formuleringar.</p>
+    </fieldset>`;
 }
 
 export function skapaPanelHtml(i: SkapaPanelIn): string {
@@ -417,6 +453,7 @@ export function skapaPanelHtml(i: SkapaPanelIn): string {
         <select id="rp-mottagare"${pagar ? " disabled" : ""}>${MOTTAGARE.map((m) => `<option value="${m.id}"${m.id === i.best.mottagare ? " selected" : ""}>${esc(m.namn)}</option>`).join("")}</select></div>
       <div class="flode-falt"><label for="rp-syfte">Syfte</label>
         <textarea id="rp-syfte" rows="3"${pagar ? " disabled" : ""}>${esc(i.best.syfte)}</textarea></div>
+      ${amne?.mall ? aiValHtml(i.ai, i.aiVald ?? false, pagar) : ""}
       ${i.fel ? `<p class="flode-fel" role="alert">${esc(i.fel)}</p>` : ""}
       <div class="flode-skapa-rad">
         <p class="flode-liten flode-dampad" id="rp-knapp-not" role="status">${esc(lage.text)}</p>
