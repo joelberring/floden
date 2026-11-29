@@ -242,7 +242,9 @@ def bygg_geografikalla(
         except (FragaFel, ScenarioFel) as exc:
             problem.append(f"{fil.name}: {exc}")
             continue
-        standard_ref = f"{re.sub(r'[^a-z0-9_\\-]+', '-', pid_slug.lower()).strip('-')}-{fil.stem}"
+        slug_p = re.sub(r"[^a-z0-9_\-]+", "-", pid_slug.lower()).strip("-") or "projekt"
+        stem_ren = re.sub(r"[^a-z0-9_\-]+", "-", fil.stem.lower()).strip("-") or "fraga"
+        standard_ref = stem_ren if stem_ren.startswith(f"{slug_p}-") else f"{slug_p}-{stem_ren}"
         mallar[kort] = Mall(ref_for.get(fil.resolve(), standard_ref), kort, fraga, fore.bas, rutor, fore.id)
     if not mallar:
         detalj = f" ({'; '.join(problem)})" if problem else ""

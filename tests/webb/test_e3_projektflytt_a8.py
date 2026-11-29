@@ -23,12 +23,13 @@ from kommuner.projekt import (
     skriv_fragor,
 )
 from markmodell.byggnadsregister import ByggnadsPost, skriv_byggnader_gpkg
+from sankgraf.typer import MARKSLAG_BYGGNAD
 from tests.konto.conftest import Miljo, miljo  # noqa: F401
 from tests.webb.test_skapa_projekt import Varld, skapa
 from testsvit.k1_io import skriv_geotiff
 from webb.fragor import FragaTjanst
 from webb.projektflytt import ProjektflyttFel, flytta_projekt, torrkor_projektflytt
-from webb.projektkalla import bygg_geografikalla, hitta_projektmapp
+from webb.projektkalla import bygg_geografikalla, hitta_projektmapp, projekt_oppenhet
 
 REPO = Path(__file__).resolve().parents[2]
 E0, N0 = 150_000.0, 6_580_000.0
@@ -517,8 +518,157 @@ def test_f21_deduplicerade_projektfragor_inga_skyfall_2_dubbletter(tmp_path: Pat
         assert not (projekt_res[0].mapp / "fragor" / "skyfall.toml").exists()
         kalla2 = bygg_geografikalla("haga", projekt_res[0].mapp, geomapp=geo_rot, fragor=tjanst)
         assert kalla2.mallar["vatten"].ref == "haga-skyfall"
+
+        # Fallback-ref utan match i _fragefiler() ger aldrig dubbelprefix (`haga-haga-skyfall`).
+        tom_tjanst = FragaTjanst(
+            rot=tmp_path,
+            fragemappar=[],
+            cachemapp=tmp_path / "cache_tom",
+            korningsmapp=tmp_path / "korningar_tom",
+            projektrot=None,
+        )
+        try:
+            kalla_fallback = bygg_geografikalla(
+                "haga", projekt_res[0].mapp, geomapp=geo_rot, fragor=tom_tjanst
+            )
+            assert kalla_fallback.mallar["vatten"].ref == "haga-skyfall"
+            assert kalla_fallback.mallar["dagsljus"].ref == "haga-dagsljus"
+        finally:
+            tom_tjanst.stang()
+
         kor = kor_projekt(projekt_res[0].mapp, rot=tmp_path, skriv=lambda _: None, tjanst=tjanst)
         assert kor["skyfall"]["status"] == "klar"
         assert kor["dagsljus"]["status"] == "klar"
     finally:
         tjanst.stang()
+
+
+def test_k1_v1_byggnad_markslag_9_raknas_och_maskas_i_skyfall_diff(tmp_path: Path) -> None:
+    """K1 v1 med `MARKSLAG_BYGGNAD = 9` räknar byggnader korrekt och maskar bort dem i skyfall."""
+    geo_rot = tmp_path / "geo"
+    proj_rot = tmp_path / "projekt"
+    konfig_fil = tmp_path / "config.toml"
+    konfig_fil.write_text("", encoding="utf-8")
+    kommun = _kommun_konfig()
+
+    def _skapa_v1_geo(version: str, med_hus2: bool) -> str:
+        n = 40
+        dx = 1.0
+        y_max = N0 + n * dx
+        xs = E0 + (np.arange(n, dtype=np.float32) + 0.5) * dx
+        ys = y_max - (np.arange(n, dtype=np.float32) + 0.5) * dx
+        xx, yy = np.meshgrid(xs, ys)
+        dist = np.hypot(xx - (E0 + 20.0), yy - (N0 + 20.0))
+        mark = (12.0 + 0.02 * dist).astype(np.float32)
+        mark[dist <= 5.0] -= np.float32(0.4)
+        ms = np.full((n, n), 1, dtype=np.uint8)
+        ms[8:12, 8:12] = np.uint8(MARKSLAG_BYGGNAD)
+        if med_hus2:
+            ms[26:30, 26:30] = np.uint8(MARKSLAG_BYGGNAD)
+        osak = np.full((n, n), 0.02, dtype=np.float32)
+        tmp_k1 = geo_rot / f"_tmp_v1_{version}"
+        rid = f"mm_{int(E0)}_{int(N0)}"
+        rm = tmp_k1 / rid
+        rm.mkdir(parents=True, exist_ok=True)
+        kw = {"x_min": E0, "y_max": y_max, "pixelstorlek": dx}
+        skriv_geotiff(rm / "mark.tif", mark, **kw)
+        skriv_geotiff(rm / "osakerhet.tif", osak, **kw)
+        skriv_geotiff(rm / "markslag.tif", ms, **kw)
+        (rm / "recept.json").write_text(
+            json.dumps({"ruta_id": rid, "overlapp_m": 0.0}) + "\n", encoding="utf-8"
+        )
+        lager_k1 = lagra(geo_rot, tmp_k1)
+        manifest: dict[str, Any] = {
+            "kontrakt": KONTRAKT_GEOGRAFI,
+            "id": "goteborg-test",
+            "version": version,
+            "kommun": "goteborg",
+            "oppen_for_mcp": True,
+            "karna_3011": [E0 + 4.0, N0 + 4.0, E0 + 36.0, N0 + 36.0],
+            "gransen_3011": [E0, N0, E0 + 40.0, N0 + 40.0],
+            "buffert": {"vald_m": 4.0, "tillrinning_nar_kanten": False},
+            "kallor": {
+                "hojd": {"kalla": "lantmateriet", "licens": "CC0-1.0"},
+                "byggnader": {"kalla": "osm", "licens": "ODbL-1.0", "stangd": False},
+            },
+            "forberakningar": {"tillrinning": {"nar_kanten": False}},
+            "lager": {"k1_rutnat": {"sha256": lager_k1.sha256, "filer": len(lager_k1.filer)}},
+        }
+        skriv_manifest(geo_rot, manifest)
+        return f"goteborg-test@{version}"
+
+    ref1 = _skapa_v1_geo("v1", med_hus2=False)
+    ref2 = _skapa_v1_geo("v2", med_hus2=True)
+    avgr = (E0 + 6.0, N0 + 6.0, E0 + 34.0, N0 + 34.0)
+    res = skapa_projekt(
+        kommun,
+        ref=ref1,
+        avgransning=avgr,
+        namn="V1 Byggnadstest",
+        konto_id=None,
+        geo_rot=geo_rot,
+        projektrot=proj_rot,
+        konfig={},
+        konfig_fil=konfig_fil,
+        skriv=lambda _: None,
+    )
+    diff = torrkor_projektflytt(res.mapp, geo_rot, ref2, regn_mm=60.0)
+    assert diff.byggnader.fore == 1
+    assert diff.byggnader.efter == 2
+    assert diff.byggnader.delta == 1
+    assert diff.skyfall.beraknad is True
+
+
+def test_flytt_oppen_till_stangd_eller_kallos_geografi_stanger_oppenhet_k38(
+    tmp_path: Path,
+) -> None:
+    """K38 fail-closed: flytt från öppen geografi till stängd geografi eller manifest utan
+    `kallor` måste skriva över `oppenhet.toml` till `oppen = false`."""
+    geo_rot = tmp_path / "geo"
+    proj_rot = tmp_path / "projekt"
+    konfig_fil = tmp_path / "config.toml"
+    konfig_fil.write_text("", encoding="utf-8")
+    kommun = _kommun_konfig()
+
+    hus1 = _hus("b-1", E0 + 10.0, N0 + 10.0)
+    ref_oppen, _ = _skapa_geografi_version(geo_rot, version="v1", byggnader=(hus1,))
+    # Skapa v2 utan `kallor` och med oppen_for_mcp=False (stängd / saknad källmetadata).
+    m_v1, _ = las_manifest(geo_rot, ref_oppen, verifiera=False)
+    m_stangd_utan_kallor = json.loads(json.dumps(m_v1))
+    m_stangd_utan_kallor["version"] = "v2"
+    m_stangd_utan_kallor["oppen_for_mcp"] = False
+    m_stangd_utan_kallor.pop("kallor", None)
+    skriv_manifest(geo_rot, m_stangd_utan_kallor)
+
+    # Skapa v3 med lokal_fil-baskarta (alltid stängd även om oppen_for_mcp=True).
+    m_lokal = json.loads(json.dumps(m_v1))
+    m_lokal["version"] = "v3"
+    m_lokal["oppen_for_mcp"] = True
+    m_lokal["kallor"]["byggnader"] = {"kalla": "lokal_fil", "licens": "intern", "stangd": False}
+    skriv_manifest(geo_rot, m_lokal)
+
+    avgr = (E0 + 6.0, N0 + 6.0, E0 + 34.0, N0 + 34.0)
+    res = skapa_projekt(
+        kommun,
+        ref=ref_oppen,
+        avgransning=avgr,
+        namn="K38 Flytt",
+        konto_id=None,
+        geo_rot=geo_rot,
+        projektrot=proj_rot,
+        konfig={},
+        konfig_fil=konfig_fil,
+        skriv=lambda _: None,
+    )
+    # Före flytt: öppet projekt.
+    assert projekt_oppenhet(res.mapp)[0] is True
+
+    # 1. Flytt till stängd geografi utan `kallor` -> oppenhet.toml blir stängd!
+    flytta_projekt(res.mapp, geo_rot, "goteborg-test@v2", kommun=kommun, inkluder_skyfall=False)
+    assert projekt_oppenhet(res.mapp)[0] is False
+
+    # 2. Flytta tillbaka till öppen v1 -> öppet igen; sedan till lokal_fil v3 -> stängt!
+    flytta_projekt(res.mapp, geo_rot, "goteborg-test@v1", kommun=kommun, inkluder_skyfall=False)
+    assert projekt_oppenhet(res.mapp)[0] is True
+    flytta_projekt(res.mapp, geo_rot, "goteborg-test@v3", kommun=kommun, inkluder_skyfall=False)
+    assert projekt_oppenhet(res.mapp)[0] is False

@@ -63,11 +63,14 @@ from kommuner.projekt import (
     skriv_fragor,
 )
 from kommuner.skapa import SkapaFel, skriv_oppenhet_toml
+from sankgraf.typer import MARKSLAG_BYGGNAD
 from webb.fel import FlodenWebbFel
 
 MAX_TORRKOR_SKYFALL_CELLER = 400_000
 STANDARD_TORRKOR_REGN_MM = 50.0
 SKYFALL_TROSKEL_M = 0.20
+_MARKSLAG_TAK = 2
+_MARKSLAG_BYGGNAD_KODER = (int(MARKSLAG_BYGGNAD), _MARKSLAG_TAK)
 
 
 class ProjektflyttFel(FlodenWebbFel):
@@ -342,7 +345,9 @@ def _berakna_byggnads_diff(
                 continue
             sc = np.clip(np.floor((xs[c_idx] - geo.x_min) / t_px).astype(np.int64), 0, geo.bredd - 1)
             sr = np.clip(np.floor((geo.y_max - ys[r_idx]) / t_px).astype(np.int64), 0, geo.hojd - 1)
-            bygg_mask[np.ix_(r_idx, c_idx)] |= arr[np.ix_(sr, sc)] == 2
+            bygg_mask[np.ix_(r_idx, c_idx)] |= np.isin(
+                arr[np.ix_(sr, sc)], _MARKSLAG_BYGGNAD_KODER
+            )
         xx, yy = np.meshgrid(xs, ys)
         inom = np.asarray(contains_xy(form, xx, yy), dtype=bool)
         _, antal = label(bygg_mask & inom)
@@ -521,7 +526,7 @@ def _kor_snabb_skyfall(
     ys = float(geo.y_max) - (np.arange(ny, dtype=np.float64) + 0.5) * dx
     xx, yy = np.meshgrid(xs, ys)
     inom = np.asarray(contains_xy(form, xx, yy), dtype=bool)
-    mask = inom & (markslag != 2) & np.isfinite(djup)
+    mask = inom & ~np.isin(markslag, _MARKSLAG_BYGGNAD_KODER) & np.isfinite(djup)
     if not np.any(mask):
         return (0.0, 0.0)
     d_inom = djup[mask]
@@ -823,31 +828,40 @@ def flytta_projekt(
             f"Projektets frågefiler kunde inte regenereras mot {ny_ref}: {exc}", status_kod=409
         ) from exc
 
-    # Uppdatera oppenhet.toml när målgeografin anger källmetadata.
+    # Uppdatera alltid oppenhet.toml efter målgeografin (K38 fail-closed när källmetadata saknas).
     kallor = ny_manifest.get("kallor")
-    if (
-        isinstance(kallor, Mapping)
-        and isinstance(kallor.get("byggnader"), Mapping)
-        and isinstance(kallor.get("hojd") or kallor.get("lantmateriet"), Mapping)
-    ):
-        oppen = bool(ny_manifest.get("oppen_for_mcp")) and not bool(
-            kallor["byggnader"].get("stangd")
-        )
-        oppen = oppen and kallor["byggnader"].get("kalla") != "lokal_fil"
-        skriv_oppenhet_toml(
-            pmapp,
-            oppen=oppen,
-            licens=str(_licens(pmapp, grot, ny_manifest)),
-            kalla=f"Projekt i geografin {ny_ref} (härlett ur Lantmäteriet och {kommun_konfig.namn}).",
-            anledning=(
-                "Följer geografin: "
-                + (
-                    "villkoren är kontrollerade."
-                    if oppen
-                    else "villkoren är inte kontrollerade, stängt för MCP."
-                )
-            ),
-        )
+    bygg_kalla = kallor.get("byggnader") if isinstance(kallor, Mapping) else None
+    hojd_kalla = (
+        (kallor.get("hojd") or kallor.get("lantmateriet"))
+        if isinstance(kallor, Mapping)
+        else None
+    )
+    oppen = (
+        isinstance(bygg_kalla, Mapping)
+        and isinstance(hojd_kalla, Mapping)
+        and bool(ny_manifest.get("oppen_for_mcp"))
+        and not bool(bygg_kalla.get("stangd"))
+        and bygg_kalla.get("kalla") != "lokal_fil"
+    )
+    licens_str = (
+        str(_licens(pmapp, grot, ny_manifest))
+        if isinstance(bygg_kalla, Mapping) and isinstance(hojd_kalla, Mapping)
+        else "intern"
+    )
+    skriv_oppenhet_toml(
+        pmapp,
+        oppen=oppen,
+        licens=licens_str,
+        kalla=f"Projekt i geografin {ny_ref} (härlett ur Lantmäteriet och {kommun_konfig.namn}).",
+        anledning=(
+            "Följer geografin: "
+            + (
+                "villkoren är kontrollerade."
+                if oppen
+                else "villkoren är inte kontrollerade, stängt för MCP."
+            )
+        ),
+    )
 
     return {
         "status": "flyttat",
