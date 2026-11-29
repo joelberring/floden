@@ -55,8 +55,8 @@ def test_vatten_2d_registrerad_i_lista_losare() -> None:
     los = hamta_losare("vatten.2d")
     assert isinstance(los, TvadLokalTroghet)
     assert los.doman == "vatten"
-    assert los.version == "1"
-    assert los.utdataroller == ("max_djup", "hastighet", "ankomsttid")
+    assert los.version == "2"
+    assert los.utdataroller == ("max_djup", "hastighet", "fara", "ankomsttid")
 
 
 def test_vatten_2d_korning_och_kontrakt_med_kant_massbalansfacit(tmp_path: Path) -> None:
@@ -90,13 +90,15 @@ def test_vatten_2d_korning_och_kontrakt_med_kant_massbalansfacit(tmp_path: Path)
     ut_mapp = tmp_path / "ut" / "tvad" / "bas"
     fil_djup = ut_mapp / "max_djup.tif"
     fil_hast = ut_mapp / "hastighet.tif"
+    fil_fara = ut_mapp / "fara.tif"
     fil_ank = ut_mapp / "ankomsttid.tif"
     assert fil_djup.is_file()
     assert fil_hast.is_file()
+    assert fil_fara.is_file()
     assert fil_ank.is_file()
 
     # Verifiera ZSTD/DEFLATE COG och EPSG:3011 (SWEREF 99 18 00)
-    for fil in (fil_djup, fil_hast, fil_ank):
+    for fil in (fil_djup, fil_hast, fil_fara, fil_ank):
         with rasterio.open(fil) as ds:
             assert ds.crs.to_epsg() == 3011
             assert ds.compression is not None
@@ -105,10 +107,12 @@ def test_vatten_2d_korning_och_kontrakt_med_kant_massbalansfacit(tmp_path: Path)
 
     djup, geo = las_geotiff(fil_djup)
     hast, _ = las_geotiff(fil_hast)
+    fara, _ = las_geotiff(fil_fara)
     ank, _ = las_geotiff(fil_ank)
     assert geo.epsg == 3011
     assert djup.shape == (16, 16)
     assert hast.shape == (16, 16)
+    assert fara.shape == (16, 16)
     assert ank.shape == (16, 16)
 
     # Analytiskt massbalansfacit (slutna ränder): in_m3 = 16*16 m² * 0.030 m = 7.68 m³
@@ -128,10 +132,10 @@ def test_vatten_2d_korning_och_kontrakt_med_kant_massbalansfacit(tmp_path: Path)
 
     # Kontrollera K21 utdata.json och run.json
     utdata = las_jobbutdata(cache, jobb["nyckel"])
-    assert set(utdata["filer"]) == {"max_djup", "hastighet", "ankomsttid"}
+    assert set(utdata["filer"]) == {"max_djup", "hastighet", "fara", "ankomsttid"}
     run = json.loads((ut_mapp / "run.json").read_text(encoding="utf-8"))
     ut_roller = {u["roll"] for u in run["utdata"]}
-    assert {"max_djup", "hastighet", "ankomsttid"} <= ut_roller
+    assert {"max_djup", "hastighet", "fara", "ankomsttid"} <= ut_roller
 
 
 def test_vatten_2d_med_idf_och_1d_rannsten(tmp_path: Path) -> None:

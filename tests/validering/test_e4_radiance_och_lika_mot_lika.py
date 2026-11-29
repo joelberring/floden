@@ -512,13 +512,13 @@ def test_2d_lika_mot_lika_profiler_och_rimlighetskontroll_pa_brant_kant(tmp_path
     assert res_s["fysik"]["initial_forlust_m3"] > 0.0
     assert res_s["fysik"]["infiltrerat_m3"] > 0.0
     assert res_s["fysik"]["max_djup_m"] <= res_k["fysik"]["max_djup_m"] + 1e-6
-    assert any("vat_area" in v for v in res_s["varningar"])
+    assert not any("vat_area" in v for v in res_s["varningar"])
 
     # mike21_matchad ska ge både avtappning och Green–Ampt-infiltration
     assert res_m["fysik"]["avtappat_m3"] > 0.0
     assert res_m["fysik"]["infiltrerat_m3"] > 0.0
     assert res_m["fysik"]["max_djup_m"] <= res_k["fysik"]["max_djup_m"] + 1e-6
-    assert any("vat_area" in v for v in res_m["varningar"])
+    assert not any("vat_area" in v for v in res_m["varningar"])
 
 
 def test_rimlighetskontroll_stoppar_hastighetsspik() -> None:

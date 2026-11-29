@@ -1,8 +1,8 @@
 {
   "format": "floden-benchmark/v1",
   "kalla": "server",
-  "skapad_utc": "2026-11-29T11:29:55Z",
-  "kodversion": "3e668e2a7bc0-smutsig",
+  "skapad_utc": "2026-11-29T14:37:44Z",
+  "kodversion": "057ac76b33ee-smutsig",
   "maskin": {
     "cpu": "arm",
     "karnor": 10,
@@ -12,8 +12,8 @@
     "python": "3.12.16",
     "numpy": "2.1.3",
     "rust_karna": {
-      "tillganglig": true,
-      "sokvag": "tvad_karna",
+      "tillganglig": false,
+      "sokvag": null,
       "anvands_i_svit": false
     },
     "gpu": null,
@@ -40,14 +40,14 @@
           "id": "t09b-lindholmen-smhi_lik",
           "status": "ok",
           "tid_s": {
-            "median": 0.014479
+            "median": 0.01902
           },
           "minne": {
             "rss_topp_mb": null,
             "tracemalloc_topp_mb": 20.269
           },
           "avvikelse": {
-            "varde": 0.1865792170166969,
+            "varde": 0.1869049961368243,
             "enhet": "m",
             "godkand": false
           },
@@ -59,7 +59,7 @@
               "indata_sha256": {
                 "floden_raster": {
                   "fil": "max_djup.tif",
-                  "sha256": "a5d05e4fba23f463a8240419a2b49601af89aa4781c9489e9713bbfc994336b1"
+                  "sha256": "9e90e6e4ba31411f55e15898a0e27a694b30eb19ba083f849704f77380a29067"
                 },
                 "ref_punkter": {
                   "fil": "goteborg_checkpoints.json",
@@ -106,6 +106,20 @@
                   "mm_-211500_6414500",
                   "mm_-211500_6415000"
                 ],
+                "yttre_rutor": [
+                  "mm_-210500_6414000",
+                  "mm_-210500_6414500",
+                  "mm_-210500_6415000",
+                  "mm_-210500_6415500",
+                  "mm_-211000_6414000",
+                  "mm_-211000_6415500",
+                  "mm_-211500_6414000",
+                  "mm_-211500_6415500",
+                  "mm_-212000_6414000",
+                  "mm_-212000_6414500",
+                  "mm_-212000_6415000",
+                  "mm_-212000_6415500"
+                ],
                 "hojd_celler": 1000,
                 "bredd_celler": 1000,
                 "cellstorlek_fin_m": 1.0,
@@ -145,22 +159,23 @@
               },
               "fysik": {
                 "losare": "vatten.2d",
-                "max_djup_m": 3.3701977729797363,
-                "max_hastighet_m_s": 2.3574020862579346,
+                "max_djup_m": 3.357299327850342,
+                "max_hastighet_m_s": 2.276254892349243,
                 "max_hastighet_e_m": -211139.5,
                 "max_hastighet_n_m": 6414549.5,
-                "max_fara_m2_s": 0.11648521572351456,
-                "antal_tidssteg": 22229,
-                "kortid_s": 93.3937,
+                "max_fara_m2_s": 0.2982175052165985,
+                "antal_tidssteg": 22311,
+                "kortid_s": 458.4339,
                 "anvande_rust": false,
                 "berakningsplats": "cpu_f64",
-                "in_m3": 101441.3341,
-                "ut_m3": 93975.6422,
-                "lagrat_m3": 7274.7782,
+                "in_m3": 199008.4147,
+                "rand_in_m3": 97567.0805,
+                "ut_m3": 182570.5936,
+                "lagrat_m3": 8506.6791,
                 "avtappat_m3": 0.0,
                 "infiltrerat_m3": 0.0,
-                "initial_forlust_m3": 190.9138,
-                "volymfel_rel": 6.738299703863211e-16,
+                "initial_forlust_m3": 7931.142,
+                "volymfel_rel": 1.654387743407353e-15,
                 "sanktermer": {
                   "avtappning": "saknas – körd utan avtappning",
                   "infiltration": {
@@ -168,6 +183,18 @@
                     "kalla": "smhi_lik:moran"
                   },
                   "tvingat_djup": false
+                },
+                "uppstroms_inflode": {
+                  "metod": "tid_area_manning",
+                  "antal_punkter": 45,
+                  "min_tillrinning_m2": 500.0,
+                  "total_yttre_tillrinning_m2": 1413764.4157059214,
+                  "max_q_m3_s": 7.240045536002103,
+                  "planerad_volym_m3": 97567.08051507529,
+                  "nar_yttre_kant": true,
+                  "varningar": [
+                    "Uppströms rand öppen utanför mappad geografi: det yttre tillrinningsområdet når kanten av tillgänglig höjdmodell; inga flöden utanför kartlagd geografi antas."
+                  ]
                 }
               },
               "rimlighet": {
@@ -178,51 +205,52 @@
                 "artefakt_flaggor": [
                   {
                     "slag": "schakt_under_havsniva",
-                    "max_djup_m": 3.3701977729797363,
+                    "max_djup_m": 3.357299327850342,
                     "min_mark_z_m": -1.0983625650405884,
                     "yta_m2": 8.0,
                     "e_m": -211146.5,
                     "n_m": 6414810.5,
                     "antal_celler": 8,
-                    "beskrivning": "Möjligt schakt/artefakt under -1.0 m RH 2000 (utanför vattenyta): lägsta marknivå -1.10 m, största djup 3.37 m på 8.0 m² vid E=-211146.5, N=6414810.5."
+                    "beskrivning": "Möjligt schakt/artefakt under -1.0 m RH 2000 (utanför vattenyta): lägsta marknivå -1.10 m, största djup 3.36 m på 8.0 m² vid E=-211146.5, N=6414810.5."
                   },
                   {
                     "slag": "extremt_djup_utanfor_vatten",
-                    "max_djup_m": 3.2687759399414062,
+                    "max_djup_m": 3.2558774948120117,
                     "min_mark_z_m": -0.9969408512115479,
-                    "yta_m2": 38.0,
+                    "yta_m2": 37.0,
                     "e_m": -211149.5,
                     "n_m": 6414811.5,
-                    "antal_celler": 38,
-                    "beskrivning": "Extremt vattendjup över 2.0 m utanför vattenyta: största djup 3.27 m (min marknivå -1.00 m RH 2000) på 38.0 m² vid E=-211149.5, N=6414811.5."
+                    "antal_celler": 37,
+                    "beskrivning": "Extremt vattendjup över 2.0 m utanför vattenyta: största djup 3.26 m (min marknivå -1.00 m RH 2000) på 37.0 m² vid E=-211149.5, N=6414811.5."
                   },
                   {
                     "slag": "extremt_djup_utanfor_vatten",
-                    "max_djup_m": 2.217580795288086,
+                    "max_djup_m": 2.12722110748291,
                     "min_mark_z_m": -0.7321565747261047,
-                    "yta_m2": 13.0,
+                    "yta_m2": 9.0,
                     "e_m": -210783.5,
                     "n_m": 6414853.5,
-                    "antal_celler": 13,
-                    "beskrivning": "Extremt vattendjup över 2.0 m utanför vattenyta: största djup 2.22 m (min marknivå -0.73 m RH 2000) på 13.0 m² vid E=-210783.5, N=6414853.5."
+                    "antal_celler": 9,
+                    "beskrivning": "Extremt vattendjup över 2.0 m utanför vattenyta: största djup 2.13 m (min marknivå -0.73 m RH 2000) på 9.0 m² vid E=-210783.5, N=6414853.5."
                   },
                   {
                     "slag": "schakt_under_havsniva",
-                    "max_djup_m": 1.8411180973052979,
+                    "max_djup_m": 1.787009835243225,
                     "min_mark_z_m": -3.0144805908203125,
                     "yta_m2": 55.0,
                     "e_m": -210992.5,
                     "n_m": 6414874.5,
                     "antal_celler": 55,
-                    "beskrivning": "Möjligt schakt/artefakt under -1.0 m RH 2000 (utanför vattenyta): lägsta marknivå -3.01 m, största djup 1.84 m på 55.0 m² vid E=-210992.5, N=6414874.5."
+                    "beskrivning": "Möjligt schakt/artefakt under -1.0 m RH 2000 (utanför vattenyta): lägsta marknivå -3.01 m, största djup 1.79 m på 55.0 m² vid E=-210992.5, N=6414874.5."
                   }
                 ]
               },
               "varningar": [
-                "Möjligt schakt/artefakt under -1.0 m RH 2000 (utanför vattenyta): lägsta marknivå -1.10 m, största djup 3.37 m på 8.0 m² vid E=-211146.5, N=6414810.5.",
-                "Extremt vattendjup över 2.0 m utanför vattenyta: största djup 3.27 m (min marknivå -1.00 m RH 2000) på 38.0 m² vid E=-211149.5, N=6414811.5.",
-                "Extremt vattendjup över 2.0 m utanför vattenyta: största djup 2.22 m (min marknivå -0.73 m RH 2000) på 13.0 m² vid E=-210783.5, N=6414853.5.",
-                "Möjligt schakt/artefakt under -1.0 m RH 2000 (utanför vattenyta): lägsta marknivå -3.01 m, största djup 1.84 m på 55.0 m² vid E=-210992.5, N=6414874.5.",
+                "Uppströms rand öppen utanför mappad geografi: det yttre tillrinningsområdet når kanten av tillgänglig höjdmodell; inga flöden utanför kartlagd geografi antas.",
+                "Möjligt schakt/artefakt under -1.0 m RH 2000 (utanför vattenyta): lägsta marknivå -1.10 m, största djup 3.36 m på 8.0 m² vid E=-211146.5, N=6414810.5.",
+                "Extremt vattendjup över 2.0 m utanför vattenyta: största djup 3.26 m (min marknivå -1.00 m RH 2000) på 37.0 m² vid E=-211149.5, N=6414811.5.",
+                "Extremt vattendjup över 2.0 m utanför vattenyta: största djup 2.13 m (min marknivå -0.73 m RH 2000) på 9.0 m² vid E=-210783.5, N=6414853.5.",
+                "Möjligt schakt/artefakt under -1.0 m RH 2000 (utanför vattenyta): lägsta marknivå -3.01 m, största djup 1.79 m på 55.0 m² vid E=-210992.5, N=6414874.5.",
                 "K1-rutornas markslag.tif saknar klassade genomsläppliga ytor (gräs/skog/grus, kod 4/5/7): Green–Ampt-infiltrationen ger därför 0 m³ trots att profilen aktiverat den; endast initialförlust och/eller ledningsavdrag verkar på hårdgjorda celler."
               ]
             },
@@ -239,12 +267,12 @@
               "andel_inom_intervall_plus_minus_5cm_3x3": 0.0,
               "antal_inom_intervall_plus_minus_5cm_5x5": 0,
               "andel_inom_intervall_plus_minus_5cm_5x5": 0.0,
-              "antal_inom_intervall_plus_minus_5cm_15m": 1,
-              "andel_inom_intervall_plus_minus_5cm_15m": 0.3333333333333333,
-              "medel_abs_avvikelse_cell_m": 0.1865792170166969,
+              "antal_inom_intervall_plus_minus_5cm_15m": 0,
+              "andel_inom_intervall_plus_minus_5cm_15m": 0.0,
+              "medel_abs_avvikelse_cell_m": 0.1869049961368243,
               "median_abs_avvikelse_cell_m": 0.2,
               "antal_djup_exkl_vatten_byggnad": 1,
-              "median_abs_avvikelse_exkl_vatten_byggnad_m": 0.2597376510500908,
+              "median_abs_avvikelse_exkl_vatten_byggnad_m": 0.26071498841047286,
               "andel_inom_intervall_plus_minus_5cm_exkl_vatten_byggnad": 0.0,
               "punkter": [
                 {
@@ -268,8 +296,8 @@
                   "floden_cell_m": 0.0,
                   "floden_max_3x3_m": 0.0,
                   "floden_max_5x5_m": 0.0,
-                  "floden_max_15m_m": 0.1660529226064682,
-                  "floden_max_30m_m": 0.23801842331886292,
+                  "floden_max_15m_m": 0.14818890392780304,
+                  "floden_max_30m_m": 0.2134976089000702,
                   "avvikelse_cell_m": -0.2,
                   "avvikelse_3x3_m": -0.2,
                   "inom_intervall": false,
@@ -278,7 +306,7 @@
                   "inom_intervall_plus_minus_5cm": false,
                   "inom_intervall_plus_minus_5cm_3x3": false,
                   "inom_intervall_plus_minus_5cm_5x5": false,
-                  "inom_intervall_plus_minus_5cm_15m": true
+                  "inom_intervall_plus_minus_5cm_15m": false
                 },
                 {
                   "id": "lindholmen_planomrade_max",
@@ -298,13 +326,13 @@
                   "ref_djup_m": null,
                   "ref_djup_min_m": 0.3,
                   "ref_djup_max_m": 0.4,
-                  "floden_cell_m": 0.04026234894990921,
-                  "floden_max_3x3_m": 0.0559624508023262,
-                  "floden_max_5x5_m": 0.0654684379696846,
-                  "floden_max_15m_m": 0.1369217038154602,
-                  "floden_max_30m_m": 0.3338510990142822,
-                  "avvikelse_cell_m": -0.2597376510500908,
-                  "avvikelse_3x3_m": -0.2440375491976738,
+                  "floden_cell_m": 0.03928501158952713,
+                  "floden_max_3x3_m": 0.05498511344194412,
+                  "floden_max_5x5_m": 0.06449110060930252,
+                  "floden_max_15m_m": 0.13573460280895233,
+                  "floden_max_30m_m": 0.3323281705379486,
+                  "avvikelse_cell_m": -0.26071498841047286,
+                  "avvikelse_3x3_m": -0.24501488655805587,
                   "inom_intervall": false,
                   "inom_intervall_3x3": false,
                   "inom_intervall_5x5": false,
@@ -356,9 +384,9 @@
                 "antal_djup_utvarderade": 3,
                 "median_abs_avvikelse_cell_m": 0.2,
                 "andel_inom_intervall_plus_minus_5cm_cell": 0.0,
-                "andel_inom_intervall_plus_minus_5cm_15m": 0.3333333333333333,
+                "andel_inom_intervall_plus_minus_5cm_15m": 0.0,
                 "antal_djup_exkl_vatten_byggnad": 1,
-                "median_abs_avvikelse_exkl_vatten_byggnad_m": 0.2597376510500908,
+                "median_abs_avvikelse_exkl_vatten_byggnad_m": 0.26071498841047286,
                 "uppfyller_a13": false
               },
               "smhi_2026_lisflood_10m": {
@@ -389,13 +417,13 @@
               "krav": {
                 "volymfel_rel": {
                   "grans": "< 0.1 %",
-                  "uppmatt": 6.738299703863211e-16,
+                  "uppmatt": 1.654387743407353e-15,
                   "uppfylld": true
                 },
                 "hastighetsspikar": {
                   "grans": "0 spikar (<= 15.0 m/s)",
                   "uppmatt_spikar": 0,
-                  "uppmatt_max_hastighet_m_s": 2.3574020862579346,
+                  "uppmatt_max_hastighet_m_s": 2.276254892349243,
                   "uppfylld": true
                 },
                 "mike21_median_avvikelse_m": {

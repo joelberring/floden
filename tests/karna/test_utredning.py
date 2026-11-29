@@ -6,11 +6,12 @@ import json
 import shutil
 import tempfile
 import unittest
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
+import pytest
 
 from gemensamt.hash import sha256_fil
 from karna.analyslosare import (
@@ -81,8 +82,20 @@ class Trasig(Analyslosare):
         raise RuntimeError("avsiktligt fel")
 
 
-registrera_losare(Raknare())
-registrera_losare(Trasig())
+@pytest.fixture(autouse=True)
+def _isolerat_losarregister() -> Iterator[None]:
+    """Registrerar testlösare isolerat per test och återställer globala K21-registret i finally."""
+    from karna import analyslosare as _losar_reg
+
+    _losar_reg._upptack_losare()  # noqa: SLF001 - ögonblicksbild av produktionsregistret
+    snapshot = dict(_losar_reg._REGISTER)  # noqa: SLF001
+    try:
+        registrera_losare(Raknare(), ersatt=True)
+        registrera_losare(Trasig(), ersatt=True)
+        yield
+    finally:
+        _losar_reg._REGISTER.clear()  # noqa: SLF001
+        _losar_reg._REGISTER.update(snapshot)  # noqa: SLF001
 
 
 class TestKanonisk(unittest.TestCase):

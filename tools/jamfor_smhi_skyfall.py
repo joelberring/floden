@@ -38,7 +38,7 @@ import time
 import tracemalloc
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import rasterio
@@ -480,6 +480,61 @@ def sammanfoga_k1_rutor(
     return z_mosaik, ms_mosaik, mosaik_geo, takpolygoner
 
 
+def _hitta_yttre_rutor_for_jamforelse(
+    rutor: Sequence[Path],
+    mal_geo: GeoTransformInfo,
+    *,
+    buffert_rutor: int = 1,
+) -> list[Path]:
+    """Hittar angränsande yttre K1-rutor i samma lagermapp för `uppstroms_inflode`."""
+    valda_abs = {p.resolve() for p in rutor}
+    valda_namn = {p.name for p in rutor}
+    rotter: list[Path] = []
+    for p in rutor:
+        par = p.parent
+        if par.is_dir() and par not in rotter:
+            rotter.append(par)
+    if not rotter:
+        return []
+    rut_b = float(mal_geo.x_max - mal_geo.x_min)
+    rut_h = float(mal_geo.y_max - mal_geo.y_min)
+    with rasterio.open(rutor[0] / "mark.tif") as ds0:
+        b0 = ds0.bounds
+        steg_x = max(1.0, float(b0.right - b0.left))
+        steg_y = max(1.0, float(b0.top - b0.bottom))
+    max_gap_x = (max(1, int(buffert_rutor)) - 0.5) * steg_x + 1e-3
+    max_gap_y = (max(1, int(buffert_rutor)) - 0.5) * steg_y + 1e-3
+    del rut_b, rut_h
+
+    funna: list[Path] = []
+    sedda: set[Path] = set()
+    for rot in rotter:
+        for cand in sorted(rot.iterdir()):
+            if not (cand.is_dir() and (cand / "mark.tif").is_file()):
+                continue
+            c_abs = cand.resolve()
+            if c_abs in valda_abs or c_abs in sedda or cand.name in valda_namn:
+                continue
+            try:
+                with rasterio.open(cand / "mark.tif") as ds:
+                    px = abs(float(ds.transform.a))
+                    py = abs(float(ds.transform.e))
+                    if (
+                        abs(px - float(mal_geo.pixelstorlek_x)) > 1e-6
+                        or abs(py - float(mal_geo.pixelstorlek_y)) > 1e-6
+                    ):
+                        continue
+                    b = ds.bounds
+                    gap_x = max(0.0, max(float(b.left) - float(mal_geo.x_max), float(mal_geo.x_min) - float(b.right)))
+                    gap_y = max(0.0, max(float(b.bottom) - float(mal_geo.y_max), float(mal_geo.y_min) - float(b.top)))
+            except (OSError, rasterio.errors.RasterioError):
+                continue
+            if gap_x <= max_gap_x and gap_y <= max_gap_y:
+                sedda.add(c_abs)
+                funna.append(cand)
+    return funna
+
+
 def kor_2d_skyfall_for_jamforelse(
     rutor: Sequence[Path],
     *,
@@ -496,8 +551,18 @@ def kor_2d_skyfall_for_jamforelse(
     efterrinning_s: float = 0.0,
     takvatten: bool = True,
     max_fysikalisk_hastighet_m_s: float = MAX_FYSIKALISK_HASTIGHET_M_S,
+    uppstroms_inflode: bool = False,
+    uppstroms_metod: Literal["tid_area_manning", "grov_2d"] = "tid_area_manning",
+    uppstroms_buffert_rutor: int = 1,
+    yttre_rutor: Sequence[Path] | None = None,
 ) -> dict[str, Any]:
     """Kör spikfri `vatten.2d` (`kor_2d_lokal_troghet`) med vald profil + hård rimlighetskontroll."""
+    from tvad.uppstroms_inflode import (
+        UPPSTROMS_RAND_OPPEN_VARNING,
+        RandInflode,
+        extrahera_uppstroms_inflode,
+    )
+
     ut_katalog.mkdir(parents=True, exist_ok=True)
     profil_konfig = bygg_profil_konfig(
         profil,
@@ -533,6 +598,61 @@ def kor_2d_skyfall_for_jamforelse(
 
     kalltermer = bygg_profil_kalltermer(markslag, profil_konfig)
 
+    rand_inflode_obj: RandInflode | None = None
+    yttre_rutor_namn: list[str] = []
+    if uppstroms_inflode:
+        valda_yttre = (
+            list(yttre_rutor)
+            if yttre_rutor is not None
+            else _hitta_yttre_rutor_for_jamforelse(
+                rutor, geo, buffert_rutor=int(uppstroms_buffert_rutor)
+            )
+        )
+        yttre_rutor_namn = [p.name for p in valda_yttre]
+        if valda_yttre:
+            y_z, y_ms, y_geo, y_takpoly = sammanfoga_k1_rutor([*valda_yttre, *rutor])
+            y_tak_extra = None
+            if bool(profil_konfig["takvatten"]):
+                y_tak = bygg_takvatten(
+                    y_z, y_ms, y_geo, byggnader=y_takpoly, andel_ledning=0.0
+                )
+                y_tak_extra = y_tak.extra_area_m2
+            y_init_map: dict[int, float] | None = None
+            if bool(profil_konfig["infiltration_aktiv"]):
+                init_hard = float(profil_konfig.get("initial_hardgjort_mm", 0.0))
+                init_genom = float(profil_konfig.get("initial_genomslapplig_mm", 2.0))
+                jord_str = str(profil_konfig["jordart"])
+                y_init_map = {}
+                for kod in np.unique(y_ms):
+                    ki = int(kod)
+                    if ki in (HARDGJORT, TAK):
+                        y_init_map[ki] = init_hard
+                    elif ki in (VATTEN, BYGGNAD):
+                        y_init_map[ki] = 0.0
+                    else:
+                        mp = effektiv_markparametrar(ki, jord_str)
+                        y_init_map[ki] = init_genom * mp.initial_faktor
+            rand_inflode_obj = extrahera_uppstroms_inflode(
+                y_z,
+                y_ms,
+                y_geo,
+                geo,
+                regn.tid_s,
+                regn.intensitet_mm_h,
+                slut_tid_s=slut_tid_s,
+                metod=uppstroms_metod,
+                avtappning_mm_h=float(profil_konfig.get("avtappning_mm_h", 0.0)),
+                initialforlust_mm=y_init_map,
+                takvatten_extra_area_m2=y_tak_extra,
+            )
+        else:
+            rand_inflode_obj = RandInflode(
+                punkter=(),
+                nar_yttre_kant=True,
+                metod=uppstroms_metod,
+                varningar=(UPPSTROMS_RAND_OPPEN_VARNING,),
+            )
+
     res = kor_2d_lokal_troghet(
         mark_z,
         markslag,
@@ -544,6 +664,7 @@ def kor_2d_skyfall_for_jamforelse(
         oppna_rander=True,
         kalltermer=kalltermer,
         takvatten=tak_ford,
+        rand_inflode=rand_inflode_obj,
     )
 
     # Hård deterministisk rimlighetskontroll (max_hastighet <= 15 m/s, 0 spikar!).
@@ -609,13 +730,6 @@ def kor_2d_skyfall_for_jamforelse(
             "Green–Ampt-infiltrationen ger därför 0 m³ trots att profilen aktiverat den; endast "
             "initialförlust och/eller ledningsavdrag verkar på hårdgjorda celler."
         )
-    if int(subgrid_faktor) > 1 and kalltermer is not None:
-        varningar.append(
-            f"Subgrid-faktor {int(subgrid_faktor)}× kombinerad med sänktermer "
-            "(initialförlust/infiltration/avtappning): i nuvarande tvad.kalltermer verkar "
-            "sänktermer bara över momentan våt delarea (vat_area) per grov cell, vilket på "
-            "sluttande terräng kraftigt underskattar borttagen volym jämfört med subgrid_faktor=1."
-        )
 
     return {
         "profil_konfig": profil_konfig,
@@ -631,6 +745,7 @@ def kor_2d_skyfall_for_jamforelse(
         },
         "doman": {
             "rutor": [p.name for p in rutor],
+            "yttre_rutor": yttre_rutor_namn,
             "hojd_celler": int(geo.hojd),
             "bredd_celler": int(geo.bredd),
             "cellstorlek_fin_m": float(geo.pixelstorlek_x),
@@ -651,6 +766,7 @@ def kor_2d_skyfall_for_jamforelse(
             "anvande_rust": bool(res.anvande_rust),
             "berakningsplats": str(res.berakningsplats),
             "in_m3": round(float(res.in_m3), 4),
+            "rand_in_m3": round(float(res.rand_in_m3), 4),
             "ut_m3": round(float(res.ut_m3), 4),
             "lagrat_m3": round(float(res.lagrat_m3), 4),
             "avtappat_m3": round(float(res.avtappat_m3), 4),
@@ -658,6 +774,11 @@ def kor_2d_skyfall_for_jamforelse(
             "initial_forlust_m3": round(float(res.initial_forlust_m3), 4),
             "volymfel_rel": float(res.volymfel_rel),
             "sanktermer": kalltermer.beskrivning() if kalltermer is not None else None,
+            "uppstroms_inflode": (
+                rand_inflode_obj.sammanfattning(float(regn.tid_s[0]), slut_tid_s)
+                if rand_inflode_obj is not None
+                else None
+            ),
         },
         "rimlighet": {
             "rimlighet_ok": bool(rimlighet.rimlighet_ok),
@@ -790,6 +911,23 @@ def bygg_parser() -> argparse.ArgumentParser:
         "--utan-takvatten",
         action="store_true",
         help="Stäng av takavrinning i 2D-körningen (förval: på).",
+    )
+    ap.add_argument(
+        "--uppstroms-inflode",
+        action="store_true",
+        help="Extrahera uppströms randinflöde Q(t) från yttre angränsande K1-rutor.",
+    )
+    ap.add_argument(
+        "--uppstroms-metod",
+        choices=("tid_area_manning", "grov_2d"),
+        default="tid_area_manning",
+        help="Metod för uppströms randinflöde (förval: tid_area_manning).",
+    )
+    ap.add_argument(
+        "--uppstroms-buffert-rutor",
+        type=int,
+        default=1,
+        help="Antal yttre rutringar att söka uppströms tillrinning inom (förval: 1).",
     )
     ap.add_argument(
         "--ut-katalog",
@@ -2008,6 +2146,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 subgrid_faktor=int(args.subgrid_faktor),
                 efterrinning_s=float(args.efterrinning_s),
                 takvatten=not bool(args.utan_takvatten),
+                uppstroms_inflode=bool(args.uppstroms_inflode),
+                uppstroms_metod=args.uppstroms_metod,
+                uppstroms_buffert_rutor=int(args.uppstroms_buffert_rutor),
             )
             floden_raster = sim_res["filer"]["max_djup"]
             if mask_vatten is None:

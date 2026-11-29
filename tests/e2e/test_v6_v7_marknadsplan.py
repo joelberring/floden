@@ -353,13 +353,13 @@ def test_e2e_v6_u14_webb_2d_rannsten_fara_status_och_b11_sektion(tmp_path: Path)
     roller = {la["roll"]: la for la in res["lager"] if la["typ"] == "bas"}
     assert {"max_djup", "hastighet", "ankomsttid", "fara"}.issubset(roller)
     assert roller["fara"]["enhet"] == "m²/s"
-    assert roller["fara"]["harledd"] is True
+    assert roller["fara"]["harledd"] is False
 
     st_png, _, png_bytes = app.hantera_forfragan("GET", roller["fara"]["png"], b"")
     assert st_png == 200
     assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
 
-    # 4. Verifiera fara == max_djup * hastighet inom 1e-5 med exakt NaN-bevarande
+    # 4. Verifiera sann tidssammanfallande `fara.tif` (`max_t(h·v)`) med exakt NaN-bevarande
     k_post = app.fragor._hamta(kid)  # noqa: SLF001 - direkt verifiering mot råa GeoTIFF/npy
     samm = app.fragor._sammanstallning(k_post)  # noqa: SLF001
     j0 = next(j for j in samm["jobb"] if j["losare"] == "vatten.2d")
@@ -367,19 +367,22 @@ def test_e2e_v6_u14_webb_2d_rannsten_fara_status_och_b11_sektion(tmp_path: Path)
     with (
         rasterio.open(jmapp / "max_djup.tif") as ds_h,
         rasterio.open(jmapp / "hastighet.tif") as ds_v,
+        rasterio.open(jmapp / "fara.tif") as ds_f,
     ):
         h_arr = ds_h.read(1).astype(np.float64)
         v_arr = ds_v.read(1).astype(np.float64)
+        f_tif = ds_f.read(1).astype(np.float64)
         if ds_h.nodata is not None:
             h_arr[h_arr == ds_h.nodata] = np.nan
         if ds_v.nodata is not None:
             v_arr[v_arr == ds_v.nodata] = np.nan
+        if ds_f.nodata is not None:
+            f_tif[f_tif == ds_f.nodata] = np.nan
         tr = ds_h.transform
 
     fara_arr = np.load(k_post.mapp / "webb" / f"{roller['fara']['id']}.npy").astype(np.float64)
-    forvantad = np.where(np.isfinite(h_arr) & np.isfinite(v_arr), h_arr * v_arr, np.nan)
-    assert fara_arr.shape == forvantad.shape
-    np.testing.assert_allclose(fara_arr, forvantad, rtol=0.0, atol=1e-5, equal_nan=True)
+    assert fara_arr.shape == f_tif.shape
+    np.testing.assert_allclose(fara_arr, f_tif, rtol=0.0, atol=1e-5, equal_nan=True)
 
     # Pröva även explicit NaN-bevarande i `fara_mosaik` på de verkliga 2D-rastren
     h_med_nan = h_arr.astype(np.float32).copy()
@@ -399,7 +402,7 @@ def test_e2e_v6_u14_webb_2d_rannsten_fara_status_och_b11_sektion(tmp_path: Path)
         fara_nan.raster.astype(np.float64), forv_nan, rtol=0.0, atol=1e-5, equal_nan=True
     )
 
-    giltiga = np.isfinite(fara_arr) & (h_arr > 0.005) & (v_arr > 0.0)
+    giltiga = np.isfinite(fara_arr) & (fara_arr > 0.0) & (h_arr > 0.005)
     assert int(np.sum(giltiga)) > 0, "2D-körningen ska ge våta celler med positiv fara"
     idx_r, idx_c = np.argwhere(giltiga)[0]
     e_pt, n_pt = rasterio.transform.xy(tr, int(idx_r), int(idx_c))
@@ -411,9 +414,7 @@ def test_e2e_v6_u14_webb_2d_rannsten_fara_status_och_b11_sektion(tmp_path: Path)
     assert st_avl == 200, avl
     v_fara = next(x for x in avl["varden"] if x["lager_id"] == roller["fara"]["id"])
     assert v_fara["inom"] is True
-    assert v_fara["varde"] == pytest.approx(
-        float(h_arr[idx_r, idx_c] * v_arr[idx_r, idx_c]), abs=1e-4
-    )
+    assert v_fara["varde"] == pytest.approx(float(f_tif[idx_r, idx_c]), abs=1e-4)
 
     # 5. Verifiera 1D-rännsten (`rannsten_flode` vektorlager + GeoJSON utan påhittat `id`-fält)
     vektor_poster = [v for v in res.get("vektorlager", []) if v["roll"] == "rannsten_flode"]

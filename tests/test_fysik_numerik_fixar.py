@@ -354,7 +354,7 @@ def test_2d_brytlinje_stoppar_flode() -> None:
 
 
 def test_subgrid_kalltermer_skalar_med_vat_area() -> None:
-    """Sänkor i delvis våt subgrid-cell ska bara avtappa över den våta delarean."""
+    """K4: sänkor i subgrid-cell verkar konsekvent över aktiv grovcellsyta begränsat av volymen."""
     kap = np.array([[36.0]], dtype=np.float64)  # 36 mm/h = 1e-5 m/s
     sank = SanktermTillstand.bygg(
         Kalltermer(avtappning=Avtappning(kap)),
@@ -362,11 +362,11 @@ def test_subgrid_kalltermer_skalar_med_vat_area() -> None:
     )
     volym = np.array([[1.0]], dtype=np.float64)
     area = np.array([[16.0]], dtype=np.float64)
-    vat_area = np.array([[4.0]], dtype=np.float64)  # 25 % våt
+    vat_area = np.array([[4.0]], dtype=np.float64)  # momentan subgrid-pölarea krymper ej avtappning
     sank.tillampa(volym, area, dt=100.0, vat_area=vat_area)
-    # 1e-5 m/s * 100 s * 4.0 m² = 0.004 m³ (inte 0.016 m³)
-    assert math.isclose(sank.avtappat_m3, 0.004, rel_tol=1e-12)
-    assert math.isclose(float(volym[0, 0]), 0.996, rel_tol=1e-12)
+    # 1e-5 m/s * 100 s * 16.0 m² = 0.016 m³ (konsekvent med aktiv grovcellsyta, exakt massbalans)
+    assert math.isclose(sank.avtappat_m3, 0.016, rel_tol=1e-12)
+    assert math.isclose(float(volym[0, 0]), 0.984, rel_tol=1e-12)
 
 
 def test_rutt_risk_expm1_utan_kancellation() -> None:
