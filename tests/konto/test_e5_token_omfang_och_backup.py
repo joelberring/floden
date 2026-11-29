@@ -25,8 +25,8 @@ _SYNTETISK_EPOST = "test.utredare@exempel.test"
 _SYNTETISKT_NAMN = "Test Utredare"
 
 
-def _bygg_v8_databas_med_gammal_token(sokvag: Path) -> tuple[str, str, str]:
-    """Bygger en v8-kontodatabas utan `mcp_token.omfang`-kolumn med ett superadmin-konto och en token."""
+def _bygg_v8_databas_med_gamla_tokens(sokvag: Path) -> tuple[str, str, str, str, str, str]:
+    """Bygger en v8-kontodatabas utan `mcp_token.omfang`-kolumn med både superadmin- och vanligt konto."""
     c = sqlite3.connect(sokvag)
     c.execute("PRAGMA foreign_keys = ON")
     for skript in db_modul.MIGRERINGAR[:8]:
@@ -37,42 +37,85 @@ def _bygg_v8_databas_med_gammal_token(sokvag: Path) -> tuple[str, str, str]:
     kolumner_fore = {r[1] for r in c.execute("PRAGMA table_info(mcp_token)").fetchall()}
     assert "omfang" not in kolumner_fore
 
-    konto_id = "a" * 32
-    token_id = "b" * 32
-    gammal_token = ny_token()
+    sup_konto_id = "a" * 32
+    sup_token_id = "b" * 32
+    sup_token = ny_token()
+    vanlig_konto_id = "d" * 32
+    vanlig_token_id = "e" * 32
+    vanlig_token = ny_token()
     c.execute(
         "INSERT INTO konto (id, epost, epost_verifierad, namn, skapad, superadmin)"
         " VALUES (?, ?, 1, ?, 100, 1)",
-        (konto_id, _SYNTETISK_EPOST, _SYNTETISKT_NAMN),
+        (sup_konto_id, _SYNTETISK_EPOST, _SYNTETISKT_NAMN),
+    )
+    c.execute(
+        "INSERT INTO konto (id, epost, epost_verifierad, namn, skapad, superadmin)"
+        " VALUES (?, ?, 1, ?, 100, 0)",
+        (vanlig_konto_id, "vanlig.utredare@exempel.test", "Vanlig Utredare"),
     )
     c.execute(
         "INSERT INTO mcp_token (id, konto_id, namn, token_hash, slutar_pa, skapad)"
         " VALUES (?, ?, ?, ?, ?, 101)",
-        (token_id, konto_id, "Gammal drifts-token", hash_token(gammal_token), gammal_token[-4:]),
+        (sup_token_id, sup_konto_id, "Gammal drifts-token", hash_token(sup_token), sup_token[-4:]),
+    )
+    c.execute(
+        "INSERT INTO mcp_token (id, konto_id, namn, token_hash, slutar_pa, skapad)"
+        " VALUES (?, ?, ?, ?, ?, 102)",
+        (
+            vanlig_token_id,
+            vanlig_konto_id,
+            "Gammal utredar-token",
+            hash_token(vanlig_token),
+            vanlig_token[-4:],
+        ),
     )
     c.commit()
     c.close()
-    return konto_id, token_id, gammal_token
+    return sup_konto_id, sup_token_id, sup_token, vanlig_konto_id, vanlig_token_id, vanlig_token
 
 
 def test_sqlite_migrering_v8_till_v9_ar_idempotent_och_ger_sakra_forval(tmp_path: Path) -> None:
-    """Äldre DB utan `omfang`: befintlig rad får `'superadmin'`, nyutfärdade får `'utredare'`."""
+    """Äldre DB utan `omfang`: superadmin-kontos token får `'superadmin'`, vanligt kontos token
+    får `'utredare'` (aldrig latent privilegieeskalering), och nyutfärdade får alltid `'utredare'`."""
     db_fil = tmp_path / "gammal_v8.sqlite"
-    konto_id, token_id, gammal_token = _bygg_v8_databas_med_gammal_token(db_fil)
+    (
+        konto_id,
+        token_id,
+        gammal_token,
+        vanlig_konto_id,
+        vanlig_token_id,
+        vanlig_gammal_token,
+    ) = _bygg_v8_databas_med_gamla_tokens(db_fil)
 
     # 1. Första öppning: migrerar v8 -> v9
     db = Databas(db_fil)
     with db.lasning() as c:
         assert int(c.execute("PRAGMA user_version").fetchone()[0]) == 9
-        rad = c.execute("SELECT omfang FROM mcp_token WHERE id = ?", (token_id,)).fetchone()
-        assert rad is not None and rad["omfang"] == "superadmin"
+        rad_sup = c.execute("SELECT omfang FROM mcp_token WHERE id = ?", (token_id,)).fetchone()
+        rad_van = c.execute(
+            "SELECT omfang FROM mcp_token WHERE id = ?", (vanlig_token_id,)
+        ).fetchone()
+        assert rad_sup is not None and rad_sup["omfang"] == "superadmin"
+        assert rad_van is not None and rad_van["omfang"] == "utredare"
         assert c.execute("PRAGMA foreign_key_check").fetchall() == []
 
     reg = Register(db)
     forrad = McpTokenForrad(reg)
 
-    # Befintlig token före migreringen fortsätter fungera som 'superadmin'.
+    # Befintlig superadmin-token -> 'superadmin'; vanligt kontos befintliga token -> 'utredare'!
     assert forrad.verifiera_med_omfang(gammal_token) == (konto_id, token_id, "superadmin")
+    assert forrad.verifiera_med_omfang(vanlig_gammal_token) == (
+        vanlig_konto_id,
+        vanlig_token_id,
+        "utredare",
+    )
+    # Även om det vanliga kontot senare befordras till superadmin förblir dess gamla token 'utredare'!
+    reg.ge_superadmin(vanlig_konto_id)
+    assert forrad.verifiera_med_omfang(vanlig_gammal_token) == (
+        vanlig_konto_id,
+        vanlig_token_id,
+        "utredare",
+    )
 
     # Nyutfärdad token utan angivet omfang får säkert förval 'utredare'!
     ny_utr = forrad.skapa(konto_id, "Ny agent")
@@ -111,6 +154,7 @@ def test_sqlite_migrering_v8_till_v9_ar_idempotent_och_ger_sakra_forval(tmp_path
             for r in c.execute("SELECT id, omfang FROM mcp_token").fetchall()
         }
     assert omfang_map[token_id] == "superadmin"
+    assert omfang_map[vanlig_token_id] == "utredare"
     assert omfang_map[ny_utr["id"]] == "utredare"
     assert omfang_map[ny_las["id"]] == "lasare"
     assert omfang_map["c1"] == "utredare"

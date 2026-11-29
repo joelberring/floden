@@ -431,7 +431,7 @@ Varje personlig MCP-token bär ett omfång (`lasare` | `utredare` | `superadmin`
 
 - **`lasare`:** får endast köra läsande MCP-verktyg; alla skrivverktyg (`SKRIVVERKTYG`, `projekt_skapa`) och alla `utv_*`-verktyg nekas med `403` även om kontot har högre roll.
 - **`utredare` (säkert förval för alla nyutfärdade tokens):** får köra normala projekt- och rapportverktyg enligt kontots projektroller, men får alltid hård `403` på samtliga `utv_*`-verktyg (inkl. `utv_projekt_radera`, `utv_lagring_stada`, `utv_disk_stada`, `utv_projekt_roll_satt`), även om token ägs av ett superadmin-konto. Samma `utredare`-begränsning gäller OAuth-anslutningar (t.ex. Claude-appen).
-- **`superadmin`:** kan endast skapas av superadmin-konton och krävs för `utv_*` när utvecklingsläget är på. Befintliga tokens skapade före schemaversion 9 migreras idempotent till `superadmin` så pågående inloggning inte bryts vid uppgradering och roteras manuellt till en begränsad agent-token (`--omfang utredare`).
+- **`superadmin`:** kan endast skapas av superadmin-konton och krävs för `utv_*` när utvecklingsläget är på. Befintliga tokens skapade före schemaversion 9 migreras idempotent till `superadmin` endast för konton med `superadmin = 1` (övriga kontons äldre tokens får `utredare`) så pågående driftsinloggning inte bryts vid uppgradering och roteras manuellt till en begränsad agent-token (`--omfang utredare`).
 
 ```bash
 # Skapa begränsad agent-token (förval --omfang utredare; token visas en gång)
