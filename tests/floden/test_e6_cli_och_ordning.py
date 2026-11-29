@@ -55,7 +55,8 @@ def _skapa_geografi(
     terr = (12.0 + z_offset_m + 0.02 * dist).astype(np.float32)
     terr[dist <= 6.0] -= np.float32(sanka_djup_m)
     if nan_i_terrang:
-        terr[4:7, 4:7] = np.nan
+        # Katastrofal lucka (>= 50 % av kärnan saknar höjddata -> hård blockering i grinden)
+        terr[:12, :] = np.nan
 
     ms = np.full((n, n), 1, dtype=np.uint8)
     osak = np.full((n, n), 0.02, dtype=np.float32)
