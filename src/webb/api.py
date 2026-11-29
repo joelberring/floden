@@ -57,6 +57,11 @@ from geografi.forberaknad_lager import (
     forberaknad_lager_fran_miljo,
 )
 from geografi.modell import STANDARD_GEOROT
+from karna.korplan import (
+    ForhandsgranskningFel,
+    ForhandsgranskningResultat,
+    forhandsgranska,
+)
 from konto import Forfragan, KontoAdapter, KontoKonfig, las_konto_konfig
 from lapp.experiment import (
     ExperimentAtgarder,
@@ -145,7 +150,9 @@ from webb.kartverktyg import LAGE_IDAG_PREFIX, STANDARD_MAX_2D_CELLER, Kartverkt
 from webb.moduler import lista_moduler
 from webb.projekt import PROJEKT_ID as PROJEKT_ID_DEMO
 from webb.projekt import ProjektTjanst
+from webb.projektflytt import flytta_projekt, torrkor_projektflytt
 from webb.projektinstallningar import ProjektInstallningarTjanst
+from webb.projektkalla import hitta_projektmapp
 from webb.projektskapa import ProjektSkapaTjanst
 from webb.prov import PREFIX as PROV_PREFIX
 from webb.prov import prov_svar
@@ -4114,6 +4121,140 @@ class FlodenApiApp:
             return agarprojekt
         return begart
 
+    def _forhandsgranska_fraga_ref(self, ref: str) -> ForhandsgranskningResultat:
+        """Kör deterministisk förhandsgranskning (A9) mot serverns RAM- och tidsgräns."""
+        _, fraga = self.fragor._las(ref)  # noqa: SLF001 - samma paket
+        plan = self.fragor._planera(fraga)  # noqa: SLF001 - samma paket
+        return forhandsgranska(
+            plan,
+            ram_grans_mb=self.fragor.jobb_max_ram_mb,
+            tid_grans_s=self.fragor.jobb_max_tid_s,
+        )
+
+    def _rensa_cache_efter_flytt(self, projekt_id: str) -> None:
+        """Ogiltigförklarar minnescacher för projektet efter en lyckad geografiflytt (A8)."""
+        with self._lock:
+            nycklar = [k for k in list(self._projektmodell_cache) if k[0] == projekt_id]
+            for nyckel in nycklar:
+                self._projektmodell_cache.pop(nyckel, None)
+        if self._kartverktyg is not None:
+            self._kartverktyg.glom_projekt(projekt_id)
+        if self._vy3d is not None:
+            vy_lock = getattr(self._vy3d, "_lock", None)
+            if vy_lock is not None:
+                with vy_lock:
+                    terrang = getattr(self._vy3d, "_terrang_per_projekt", None)
+                    if isinstance(terrang, dict):
+                        terrang.pop(projekt_id, None)
+                    minne = getattr(self._vy3d, "_minne", None)
+                    if isinstance(minne, dict):
+                        minne.clear()
+
+    def flytta_projekt_endpoint(
+        self,
+        projekt_id: str,
+        kropp: bytes,
+        *,
+        utford_av: str | None = None,
+    ) -> dict[str, Any]:
+        """`POST /api/projekt/<id>/flytta`: torrkör eller genomför projektflytt (A8)."""
+        if projekt_id in (PROJEKT_ID_DEMO, self.konto.konfig.demoprojekt):
+            raise FlodenWebbFel(
+                "Demokvarteret kan inte flyttas till en annan geografi.", status_kod=409
+            )
+        try:
+            payload = json.loads(kropp.decode("utf-8") or "null")
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            raise FlodenWebbFel("Kroppen ska vara giltig JSON.", status_kod=400) from exc
+        if not isinstance(payload, Mapping):
+            raise FlodenWebbFel("Kroppen ska vara ett JSON-objekt.", status_kod=400)
+
+        tillatna = {"geografi", "ny_geografi", "till", "torrkor", "inkluder_skyfall", "regn_mm"}
+        okanda = sorted(set(payload) - tillatna)
+        if okanda:
+            raise FlodenWebbFel(f"Okända fält: {', '.join(okanda)}.", status_kod=400)
+
+        ny_ref = payload.get("geografi") or payload.get("ny_geografi") or payload.get("till")
+        if not isinstance(ny_ref, str) or not ny_ref.strip():
+            raise FlodenWebbFel(
+                "Ange målgeografi i fältet 'geografi' (t.ex. goteborg-test@v2).", status_kod=400
+            )
+        torrkor = payload.get("torrkor", False)
+        if not isinstance(torrkor, bool):
+            raise FlodenWebbFel("Fältet 'torrkor' måste vara true eller false.", status_kod=400)
+        inkluder_skyfall = payload.get("inkluder_skyfall", True)
+        if not isinstance(inkluder_skyfall, bool):
+            raise FlodenWebbFel(
+                "Fältet 'inkluder_skyfall' måste vara true eller false.", status_kod=400
+            )
+        regn_mm = payload.get("regn_mm")
+        if regn_mm is not None and (
+            isinstance(regn_mm, bool) or not isinstance(regn_mm, int | float)
+        ):
+            raise FlodenWebbFel("Fältet 'regn_mm' måste vara ett positivt tal.", status_kod=400)
+
+        mapp = hitta_projektmapp(
+            self.projektmapp, projekt_id, tillat_projektid=not self.konto.aktiv
+        )
+        if mapp is None:
+            raise FlodenWebbFel(f"Okänt projekt '{projekt_id}'.", status_kod=404)
+
+        if torrkor:
+            diff = torrkor_projektflytt(
+                mapp,
+                self.geomapp,
+                ny_ref.strip(),
+                inkluder_skyfall=inkluder_skyfall,
+                regn_mm=float(regn_mm) if regn_mm is not None else None,
+            )
+            return {
+                "status": "torrkort",
+                "torrkor": True,
+                "projekt_id": projekt_id,
+                "fran_geografi": diff.fran_geografi,
+                "till_geografi": diff.till_geografi,
+                "fran_sha256": diff.fran_sha256,
+                "till_sha256": diff.till_sha256,
+                "diff": diff.till_dict(),
+                "varningar": list(diff.varningar),
+            }
+
+        korningar = self.fragor.korningar_for_projekt(projekt_id)
+        if any(k.status in ("ko", "kor") for k in korningar):
+            raise FlodenWebbFel(
+                "Projektet har en pågående körning. Vänta tills den är klar innan flytt.",
+                status_kod=409,
+            )
+
+        kommun_override = None
+        if self._projektskapa is not None and self._projektskapa.kommun_for is not None:
+            from geografi.modell import GeografiFel, tolka_ref
+
+            try:
+                gid, _ = tolka_ref(ny_ref.strip())
+                kommun_override = self._projektskapa.kommun_for(gid)
+            except GeografiFel:
+                pass
+
+        res = flytta_projekt(
+            mapp,
+            self.geomapp,
+            ny_ref.strip(),
+            utford_av=utford_av,
+            kommun=kommun_override,
+            konfig_rot=self.konfig_fil.resolve().parent,
+            inkluder_skyfall=inkluder_skyfall,
+            regn_mm=float(regn_mm) if regn_mm is not None else None,
+        )
+        self._rensa_cache_efter_flytt(projekt_id)
+        _logg.info(
+            "projekt flyttat projekt=%s fran=%s till=%s",
+            projekt_id,
+            res["fran_geografi"],
+            res["till_geografi"],
+        )
+        return {**res, "projekt_id": projekt_id}
+
     def _hantera_fragor(
         self, verb: str, sokvag: str, kropp: bytes = b""
     ) -> tuple[int, dict[str, str], bytes]:
@@ -4123,9 +4264,26 @@ class FlodenApiApp:
         if verb == "GET" and len(delar) == 1:
             return _json_svar(200, self.fragor.hamta_fraga(delar[0]))
         if verb == "POST" and len(delar) == 2 and delar[1] == "plan":
-            return _json_svar(200, self.fragor.planera_fraga(delar[0]))
+            plan_svar = self.fragor.planera_fraga(delar[0])
+            granskning = self._forhandsgranska_fraga_ref(delar[0])
+            return _json_svar(200, {**plan_svar, "forhandsgranskning": granskning.till_dict()})
         if verb == "POST" and len(delar) == 2 and delar[1] == "kor":
-            svar = self.fragor.starta_korning(delar[0], self.projekt_for_start(delar[0], kropp))
+            projekt_id = self.projekt_for_start(delar[0], kropp)
+            self.fragor._kontrollera_diskutrymme()  # noqa: SLF001 - 507 före cachemapp skapas
+            granskning = self._forhandsgranska_fraga_ref(delar[0])
+            if not granskning.godkand:
+                fel = ForhandsgranskningFel(granskning)
+                return _json_svar(
+                    422,
+                    {
+                        "fel": str(fel),
+                        "status": 422,
+                        "hinder": list(granskning.hinder),
+                        "atgarder": list(granskning.atgarder),
+                        "forhandsgranskning": granskning.till_dict(),
+                    },
+                )
+            svar = self.fragor.starta_korning(delar[0], projekt_id)
             return _json_svar(202, svar)
         return _json_svar(404, {"fel": f"Okänd endpoint: {verb} {sokvag}", "status": 404})
 
@@ -4609,6 +4767,8 @@ class FlodenApiApp:
                 delar_p = [urllib.parse.unquote(d) for d in ren_sokvag.split("/") if d][2:]
                 if verb == "POST" and len(delar_p) == 2 and delar_p[1] == "rapporter":
                     return _json_svar(202, self.rapportjobb.starta(delar_p[0], kropp))
+                if verb == "POST" and len(delar_p) == 2 and delar_p[1] == "flytta":
+                    return _json_svar(200, self.flytta_projekt_endpoint(delar_p[0], kropp))
                 if verb == "POST" and len(delar_p) == 2 and delar_p[1] == "trafik":
                     return _json_svar(200, self.spara_projekt_trafik_endpoint(delar_p[0], kropp))
                 if (
@@ -4832,6 +4992,29 @@ class FlodenApiApp:
                 assert kontroll.svar is not None
                 return kontroll.svar
             return self._hantera_projektinstallning(inst, kontroll.inloggad.konto_id, las_kropp)
+        flytt_pid = _ar_projektflytt_sokvag(verb, req.sokvag) if self.konto.aktiv else None
+        if flytt_pid is not None:
+            # RBAC + IDOR + CSRF för `POST /api/projekt/<id>/flytta`: kräver utredare/ägare/admin.
+            kontroll = self.konto.kraver_inloggning(req)
+            if not kontroll.tillaten or kontroll.inloggad is None:
+                assert kontroll.svar is not None
+                return kontroll.svar
+            flytt_konto_id = kontroll.inloggad.konto_id
+            if not (
+                self.konto.har_roll(flytt_konto_id, flytt_pid, "utredare")
+                or self.konto.ar_superadmin(flytt_konto_id)
+            ):
+                return _utan_cors(
+                    _json_svar(
+                        403,
+                        {
+                            "fel": "Saknar behörighet att flytta projektet "
+                            "(rollen utredare, ägare eller administratör krävs).",
+                            "status": 403,
+                        },
+                    )
+                )
+            return self._hantera_projektflytt_http(flytt_pid, flytt_konto_id, las_kropp)
         projekt_krav = _projekt_krav(verb, req.sokvag) if self.konto.aktiv else None
         if projekt_krav is not None:
             if _ar_cad_eller_buller_projekt_sokvag(req.sokvag):
@@ -5124,6 +5307,18 @@ class FlodenApiApp:
             ut = [(k, v) for k, v in ut if not k.lower().startswith("access-control-")]
         return status, ut, kropp
 
+    def _hantera_projektflytt_http(
+        self, projekt_id: str, konto_id: str, las_kropp: Callable[[], bytes]
+    ) -> tuple[int, list[tuple[str, str]], bytes]:
+        """`POST /api/projekt/<id>/flytta` med inloggad aktör registrerad i `flyttlogg`."""
+        try:
+            svar = self.flytta_projekt_endpoint(projekt_id, las_kropp(), utford_av=konto_id)
+            return _utan_cors(_json_svar(200, svar))
+        except FlodenWebbFel as exc:
+            return _utan_cors(
+                _json_svar(exc.status_kod, {"fel": str(exc), "status": exc.status_kod})
+            )
+
     def _hantera_projektinstallning(
         self, inst: tuple[str, str], konto_id: str, las_kropp: Callable[[], bytes]
     ) -> tuple[int, list[tuple[str, str]], bytes]:
@@ -5278,6 +5473,19 @@ def _utan_cors(
     status, headers, kropp = svar
     ut = [(k, v) for k, v in headers.items() if not k.lower().startswith("access-control-")]
     return status, ut, kropp
+
+
+def _ar_projektflytt_sokvag(verb: str, sokvag: str) -> str | None:
+    """Returnerar `projekt_id` för `POST /api/projekt/<id>/flytta`, annars None."""
+    delar = [urllib.parse.unquote(d) for d in sokvag.split("/") if d]
+    if (
+        verb == "POST"
+        and len(delar) == 4
+        and delar[:2] == ["api", "projekt"]
+        and delar[3] == "flytta"
+    ):
+        return delar[2]
+    return None
 
 
 def _projektinstallning_krav(verb: str, sokvag: str) -> tuple[str, str] | None:

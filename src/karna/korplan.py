@@ -12,15 +12,19 @@ redan finns i cachen körs inte igen.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
 import os
 import shutil
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from gemensamt.hash import sha256_fil
 from gemensamt.manifest import FilPost, RunManifest, skapa_manifest
@@ -39,6 +43,127 @@ from karna.rutscenario import Ruta, RutScenario, materialisera_scenario
 from karna.utredning import Analys, KorbarFraga
 
 KONTRAKT_SAMMANSTALLNING = "K20/v1-sammanstallning"
+
+# Deterministiska resursmodeller för förhandsgranskning (A9).
+_BAS_RAM_MB = 24.0
+_STANDARD_NAN_TROSKEL_ANDEL = 0.05
+_MAX_EKOLOGI_FLACK_RASTER_CELLER = 2_000_000
+_STANDARD_EKOLOGI_MAX_CELLER = 250_000
+_STANDARD_EKOLOGI_MAX_FLACKAR = 40
+_ADAPTIV_KRETS_MAL_CELLER = 30_000
+
+
+class TidsgransFel(TimeoutError):
+    """Körningen nådde sin tidsgräns; tidigare slutförda jobb ligger säkert i `ResultatCache`."""
+
+    def __init__(
+        self,
+        meddelande: str,
+        *,
+        sparade_jobb: int,
+        totalt_jobb: int,
+        forfluten_s: float,
+        tidsgrans_s: float,
+        avbrutet_jobb: str | None = None,
+    ) -> None:
+        super().__init__(meddelande)
+        self.sparade_jobb = int(sparade_jobb)
+        self.totalt_jobb = int(totalt_jobb)
+        self.forfluten_s = float(forfluten_s)
+        self.tidsgrans_s = float(tidsgrans_s)
+        self.avbrutet_jobb = avbrutet_jobb
+
+
+@dataclass(frozen=True)
+class ForhandsgranskningGranser:
+    """Gränser för förhandsgranskning av en `Plan` före körning (A9)."""
+
+    ram_grans_mb: float | None = None
+    tid_grans_s: float | None = None
+    max_ekologi_flackar: int | None = None
+    kontrollera_indata_nan: bool = True
+
+
+@dataclass(frozen=True)
+class JobbForhandsgranskning:
+    """Deterministisk resurs- och kvalitetsbedömning för ett enskilt planerat jobb."""
+
+    etikett: str
+    analys_id: str
+    losare: str
+    scenario_id: str
+    ruta_id: str | None
+    i_cache: bool
+    uppskattat_celler: int
+    uppskattad_ram_mb: float
+    uppskattad_tid_s: float
+    ekologi_flackar: int | None = None
+    rekommenderad_cellstorlek_m: float | None = None
+    nan_celler: int = 0
+    hinder: tuple[str, ...] = ()
+    atgarder: tuple[str, ...] = ()
+
+    def till_dict(self) -> dict[str, Any]:
+        return {
+            "jobb": self.etikett,
+            "analys_id": self.analys_id,
+            "losare": self.losare,
+            "scenario_id": self.scenario_id,
+            "ruta_id": self.ruta_id,
+            "i_cache": self.i_cache,
+            "uppskattat_celler": self.uppskattat_celler,
+            "uppskattad_ram_mb": self.uppskattad_ram_mb,
+            "uppskattad_tid_s": self.uppskattad_tid_s,
+            "ekologi_flackar": self.ekologi_flackar,
+            "rekommenderad_cellstorlek_m": self.rekommenderad_cellstorlek_m,
+            "nan_celler": self.nan_celler,
+            "hinder": list(self.hinder),
+            "atgarder": list(self.atgarder),
+        }
+
+
+@dataclass(frozen=True)
+class ForhandsgranskningResultat:
+    """Samlad förhandsgranskning av en `Plan` (A9)."""
+
+    godkand: bool
+    jobb: tuple[JobbForhandsgranskning, ...]
+    hinder: tuple[str, ...]
+    atgarder: tuple[str, ...]
+    total_uppskattad_tid_s: float
+    max_uppskattad_ram_mb: float
+    ram_grans_mb: float | None = None
+    tid_grans_s: float | None = None
+    max_ekologi_flackar: int | None = None
+
+    def till_dict(self) -> dict[str, Any]:
+        return {
+            "godkand": self.godkand,
+            "hinder": list(self.hinder),
+            "atgarder": list(self.atgarder),
+            "total_uppskattad_tid_s": self.total_uppskattad_tid_s,
+            "max_uppskattad_ram_mb": self.max_uppskattad_ram_mb,
+            "ram_grans_mb": self.ram_grans_mb,
+            "tid_grans_s": self.tid_grans_s,
+            "max_ekologi_flackar": self.max_ekologi_flackar,
+            "jobb": [j.till_dict() for j in self.jobb],
+        }
+
+
+class ForhandsgranskningFel(LosarFel):
+    """Körplanen nekades i förväg av `forhandsgranska` (A9)."""
+
+    def __init__(self, resultat: ForhandsgranskningResultat) -> None:
+        self.resultat = resultat
+        hinder_text = "; ".join(resultat.hinder) or "Körplanen överskrider serverns gränser."
+        if resultat.atgarder:
+            atgard_text = " ".join(resultat.atgarder)
+            meddelande = (
+                f"Körningen nekades i förväg: {hinder_text} Rekommenderad åtgärd: {atgard_text}"
+            )
+        else:
+            meddelande = f"Körningen nekades i förväg: {hinder_text}"
+        super().__init__(meddelande)
 
 
 def _skriv_text_atomiskt(mal: Path, text: str) -> Path:
@@ -261,7 +386,9 @@ def _beroende_resultat(j: Jobb, cache: ResultatCache, plan: Plan) -> dict[str, B
     return ut
 
 
-def _kor_jobb(j: Jobb, cache: ResultatCache, plan: Plan) -> None:
+def _skriv_jobb_atomiskt_i_cache(j: Jobb, cache: ResultatCache, plan: Plan) -> None:
+    """Kör ett jobb och committar dess utdata + `run.json` atomiskt till `ResultatCache` direkt."""
+
     def skrivare(tmp: Path) -> dict[str, Any]:
         utmapp = tmp / "utdata"
         utmapp.mkdir()
@@ -334,8 +461,535 @@ def _kor_jobb(j: Jobb, cache: ResultatCache, plan: Plan) -> None:
         return {"kortid_s": kortid}
 
     t0 = time.perf_counter()
-    cache.skapa("jobb", j.nyckel, skrivare)
+    jobbmapp = cache.skapa("jobb", j.nyckel, skrivare)
+    if not (jobbmapp / ".klar").is_file() or not (jobbmapp / "run.json").is_file():
+        raise LosarFel(f"Jobbet {j.etikett} kunde inte sparas komplett i resultatcachen.")
     j.kortid_s = time.perf_counter() - t0
+
+
+def _kor_jobb(j: Jobb, cache: ResultatCache, plan: Plan) -> None:
+    _skriv_jobb_atomiskt_i_cache(j, cache, plan)
+
+
+@dataclass(frozen=True)
+class _RutaMeta:
+    pixelstorlek_m: float
+    bredd: int
+    hojd: int
+    nan_mark: int
+    totalt_mark: int
+    nan_terrang: int
+    totalt_terrang: int
+    over_troskel_recept: bool
+
+
+def _validera_grans_positiv(varde: float | None, namn: str) -> float | None:
+    if varde is None:
+        return None
+    if isinstance(varde, bool) or not isinstance(varde, int | float):
+        raise LosarFel(f"{namn} måste vara ett tal, fick {varde!r}.")
+    tal = float(varde)
+    if not math.isfinite(tal) or tal <= 0.0:
+        raise LosarFel(f"{namn} måste vara ett ändligt tal > 0, fick {varde!r}.")
+    return tal
+
+
+def _las_raster_nan(fil: Path) -> tuple[float, int, int, int, int]:
+    """Returnerar `(pixelstorlek_m, bredd, hojd, nan_celler, totalt_celler)` för en GeoTIFF."""
+    import rasterio
+
+    with rasterio.open(fil) as ds:
+        px = abs(float(ds.transform.a)) or 1.0
+        bredd = int(ds.width)
+        hojd = int(ds.height)
+        totalt = bredd * hojd
+        if totalt <= 0:
+            return px, bredd, hojd, 0, 0
+        arr = ds.read(1)
+        nan_antal = int(arr.size - np.count_nonzero(np.isfinite(arr)))
+        return px, bredd, hojd, nan_antal, totalt
+
+
+def _las_ruta_meta(mapp: Path, memo: dict[Path, _RutaMeta]) -> _RutaMeta:
+    nyckel = mapp.resolve()
+    if nyckel in memo:
+        return memo[nyckel]
+    px, bredd, hojd, nan_m, tot_m = 1.0, 1, 1, 0, 0
+    mark = mapp / "mark.tif"
+    if mark.is_file():
+        with contextlib.suppress(Exception):
+            px, bredd, hojd, nan_m, tot_m = _las_raster_nan(mark)
+    nan_t, tot_t = 0, 0
+    terrang = mapp / "terrang.tif"
+    if terrang.is_file():
+        with contextlib.suppress(Exception):
+            _, _, _, nan_t, tot_t = _las_raster_nan(terrang)
+    over_troskel = False
+    recept_fil = mapp / "recept.json"
+    if recept_fil.is_file():
+        try:
+            rec = json.loads(recept_fil.read_text(encoding="utf-8"))
+            if isinstance(rec, Mapping):
+                over_troskel = bool(rec.get("over_troskel"))
+                hk = rec.get("hojdmodell_kvalitet")
+                if isinstance(hk, Mapping) and bool(hk.get("hog_nan_flagga")):
+                    over_troskel = True
+        except (OSError, ValueError):
+            pass
+    meta = _RutaMeta(
+        pixelstorlek_m=px,
+        bredd=bredd,
+        hojd=hojd,
+        nan_mark=nan_m,
+        totalt_mark=tot_m,
+        nan_terrang=nan_t,
+        totalt_terrang=tot_t,
+        over_troskel_recept=over_troskel,
+    )
+    memo[nyckel] = meta
+    return meta
+
+
+def _manifest_over_troskel_rutor(j: Jobb, synliga_rutor: tuple[Ruta, ...]) -> list[str]:
+    """Hittar rutor i jobbet som markerats `over_troskel` i indata `geografi`."""
+    geo_fil = j.analys.indata.get("geografi")
+    if geo_fil is None or not geo_fil.is_file():
+        return []
+    try:
+        manifest = json.loads(geo_fil.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(manifest, Mapping):
+        return []
+    forb = manifest.get("forberakningar")
+    hk = forb.get("hojdmodell_kvalitet") if isinstance(forb, Mapping) else None
+    if not isinstance(hk, Mapping):
+        return []
+    rutor_set = {r.ruta_id for r in synliga_rutor}
+    flagga_rutor: list[str] = []
+    raw_over = hk.get("rutor_over_troskel")
+    if isinstance(raw_over, list):
+        for rid in raw_over:
+            rid_s = str(rid)
+            if not rutor_set or rid_s in rutor_set:
+                flagga_rutor.append(rid_s)
+    luckor = hk.get("luckor")
+    if isinstance(luckor, list):
+        for post in luckor:
+            if isinstance(post, Mapping) and bool(post.get("over_troskel")):
+                rid_s = str(post.get("ruta", ""))
+                if rid_s and (not rutor_set or rid_s in rutor_set) and rid_s not in flagga_rutor:
+                    flagga_rutor.append(rid_s)
+    return flagga_rutor
+
+
+def _ekologi_detaljer(
+    j: Jobb,
+    synliga_rutor: tuple[Ruta, ...],
+    *,
+    max_ekologi_flackar: int | None,
+) -> tuple[int, float, int | None, float | None, list[str], list[str]]:
+    """Beräknar cellantal, uppskattat fläckantal och rekommenderad cellstorlek för ekologi."""
+    p = j.parametrar
+    x0 = min(r.x_min for r in synliga_rutor)
+    y0 = min(r.y_min for r in synliga_rutor)
+    x1 = max(r.x_max for r in synliga_rutor)
+    y1 = max(r.y_max for r in synliga_rutor)
+
+    cell_angiven = p.get("cellstorlek_m")
+    cell_m = float(cell_angiven) if cell_angiven is not None else 10.0
+    max_celler = int(p.get("max_celler") or _STANDARD_EKOLOGI_MAX_CELLER)
+    effektiv_max_flackar = (
+        int(max_ekologi_flackar)
+        if max_ekologi_flackar is not None
+        else int(p.get("max_flackar") or _STANDARD_EKOLOGI_MAX_FLACKAR)
+    )
+    celler = max(1, math.ceil((x1 - x0) / cell_m)) * max(1, math.ceil((y1 - y0) / cell_m))
+    flackar: int | None = None
+
+    try:
+        from ekologi import (
+            STANDARD_ARTPROFILER,
+            extrahera_habitatflackar,
+            hamta_natverk,
+            till_artprofil,
+        )
+
+        natverk_id = p.get("natverk")
+        if natverk_id is not None:
+            nv = hamta_natverk(str(natverk_id))
+            geo_fil = j.analys.indata.get("geografi")
+            nmd_fil = j.analys.indata.get("nmd")
+            lager = None
+            if geo_fil is not None and geo_fil.is_file():
+                from geografi.markunderlag import las_markunderlag
+
+                troskel = max(
+                    (s_.troskel_m for s_ in nv.scenarier if s_.troskel_m is not None),
+                    default=0.0,
+                )
+                geo_mark = las_markunderlag(geo_fil, (x0, y0, x1, y1), troskel)
+                lager = geo_mark.nmd
+            elif nmd_fil is not None and nmd_fil.is_file():
+                from data_inlasning.nmd import las_nmd
+
+                lager = las_nmd(nmd_fil)
+            if lager is not None:
+                eff_cell = float(cell_angiven) if cell_angiven is not None else float(lager.cell_m)
+                cell_m = eff_cell
+                celler = max(
+                    1, int(round(lager.klasser.shape[0] * lager.cell_m / eff_cell))
+                ) * max(1, int(round(lager.klasser.shape[1] * lager.cell_m / eff_cell)))
+                if lager.klasser.size <= _MAX_EKOLOGI_FLACK_RASTER_CELLER:
+                    profil = till_artprofil(nv, nv.scenario().scenario_id)
+                    hab = extrahera_habitatflackar(
+                        lager.klasser,
+                        profil,
+                        cell_m=float(lager.cell_m),
+                        x_min_m=lager.x_min_m,
+                        y_max_m=lager.y_max_m,
+                    )
+                    flackar = len(hab.flackar)
+        elif (
+            p.get("artprofil") in STANDARD_ARTPROFILER
+            and celler <= _MAX_EKOLOGI_FLACK_RASTER_CELLER
+        ):
+            from karna.ekologi_losare import las_markslagskonfig
+            from karna.geometri.mosaik import bygg_ytmosaik
+
+            profil = STANDARD_ARTPROFILER[str(p["artprofil"])]
+            konfig = las_markslagskonfig()
+            mos = bygg_ytmosaik(
+                [r.mapp for r in synliga_rutor],
+                cell_m,
+                omsampling="max",
+                vegetation=False,
+                tillat_saknad_vegetation=True,
+            )
+            slag, _ = konfig.oversatt(mos.markslag, None)
+            hab = extrahera_habitatflackar(
+                slag,
+                profil,
+                cell_m=cell_m,
+                x_min_m=mos.x_min_m,
+                y_max_m=mos.y_max_m,
+            )
+            flackar = len(hab.flackar)
+            celler = int(slag.size)
+    except Exception:  # noqa: BLE001 - förhandsgranskning faller aldrig på valfri fläckuppskattning
+        pass
+
+    rek_cell: float | None = None
+    hinder: list[str] = []
+    atgarder: list[str] = []
+
+    if celler > max_celler:
+        faktor = max(2, math.ceil(math.sqrt(celler / max_celler)))
+        rek_cell = float(cell_m * faktor)
+        if cell_angiven is not None:
+            hinder.append(
+                f"{j.etikett}: {celler} celler vid cellstorlek_m={cell_m:g} m överstiger "
+                f"celltaket ({max_celler})."
+            )
+            atgarder.append(
+                f"Öka cellstorlek_m till minst {rek_cell:g} m eller minska fokusområdet."
+            )
+    if flackar is not None and flackar > effektiv_max_flackar:
+        faktor_f = max(2, math.ceil(math.sqrt(flackar / effektiv_max_flackar)))
+        cand = float(cell_m * faktor_f)
+        rek_cell = cand if rek_cell is None else max(rek_cell, cand)
+        hinder.append(
+            f"{j.etikett}: {flackar} habitatfläckar överstiger gränsen ({effektiv_max_flackar})."
+        )
+        atgarder.append(
+            f"Öka cellstorlek_m till minst {rek_cell:g} m (adaptiv cellstorlek), höj max_flackar "
+            "eller minska fokusområdet."
+        )
+    elif rek_cell is None and celler > _ADAPTIV_KRETS_MAL_CELLER:
+        faktor_k = max(2, math.ceil(math.sqrt(celler / _ADAPTIV_KRETS_MAL_CELLER)))
+        rek_cell = float(cell_m * faktor_k)
+
+    return celler, cell_m, flackar, rek_cell, hinder, atgarder
+
+
+def _atgard_for_losare(losare: str, rek_cell: float | None) -> str:
+    if losare == "vatten.2d":
+        return "Minska fokusområdet eller välj subgrid_faktor=2 (eller högre) för vatten.2d."
+    if losare.startswith("vatten."):
+        return "Minska fokusområdet (vatten_ruta_3011) eller kör via bakgrundsarbetare."
+    if losare.startswith("dagsljus."):
+        return (
+            "Minska fokusområdet, öka cellstorlek_m (t.ex. från 1 m till 2 m) eller minska "
+            "azimutriktningar."
+        )
+    if losare.startswith("ekologi."):
+        if rek_cell is not None:
+            return f"Öka cellstorlek_m till minst {rek_cell:g} m eller minska fokusområdet."
+        return "Öka cellstorlek_m eller minska fokusområdet."
+    return "Minska fokusområdet eller kör via bakgrundsarbetare."
+
+
+def forhandsgranska(
+    plan: Plan,
+    *,
+    ram_grans_mb: float | None = None,
+    tid_grans_s: float | None = None,
+    max_ekologi_flackar: int | None = None,
+    kontrollera_indata_nan: bool = True,
+) -> ForhandsgranskningResultat:
+    """Deterministisk förhandsgranskning av en `Plan` före start (A9).
+
+    Beräknar per jobb uppskattat antal celler (ur K1-rutor och fokus), uppskattad topp-RAM (MB),
+    uppskattad körtid (s), samt för ekologi fläckantal och rekommenderad adaptiv cellstorlek.
+    Nekar körningen i förväg (`godkand = False`) om RAM-gräns, tidsgräns, ekologi-fläckgräns
+    eller kända blockerande luckor (`over_troskel`/NaN i indata) överskrids.
+    """
+    ram_grans = _validera_grans_positiv(ram_grans_mb, "ram_grans_mb")
+    tid_grans = _validera_grans_positiv(tid_grans_s, "tid_grans_s")
+    if max_ekologi_flackar is not None:
+        if isinstance(max_ekologi_flackar, bool) or not isinstance(max_ekologi_flackar, int):
+            raise LosarFel(
+                f"max_ekologi_flackar måste vara ett heltal >= 2, fick {max_ekologi_flackar!r}."
+            )
+        if max_ekologi_flackar < 2:
+            raise LosarFel(
+                f"max_ekologi_flackar måste vara >= 2, fick {max_ekologi_flackar}."
+            )
+
+    ruta_memo: dict[Path, _RutaMeta] = {}
+    jobb_ut: list[JobbForhandsgranskning] = []
+    alla_hinder: list[str] = []
+    alla_atgarder: list[str] = []
+
+    def _lagg_till(mal: list[str], text: str) -> None:
+        if text not in mal:
+            mal.append(text)
+
+    for j in plan.jobb:
+        synliga_rutor = j.rutor or (
+            j.scenario.rutor if j.ruta is None else (j.ruta, *j.grannar)
+        )
+        losare = j.losare.namn
+        hinder: list[str] = []
+        atgarder: list[str] = []
+
+        if synliga_rutor:
+            metas = [_las_ruta_meta(r.mapp, ruta_memo) for r in synliga_rutor]
+            dx_base = min((m.pixelstorlek_m for m in metas if m.pixelstorlek_m > 0), default=1.0)
+            ux0 = min(r.x_min for r in synliga_rutor)
+            uy0 = min(r.y_min for r in synliga_rutor)
+            ux1 = max(r.x_max for r in synliga_rutor)
+            uy1 = max(r.y_max for r in synliga_rutor)
+            nan_mark = sum(m.nan_mark for m in metas)
+            tot_mark = sum(m.totalt_mark for m in metas)
+            nan_terrang = sum(m.nan_terrang for m in metas)
+            over_recept = [
+                r.ruta_id
+                for r, m in zip(synliga_rutor, metas, strict=True)
+                if m.over_troskel_recept
+            ]
+        else:
+            dx_base = 1.0
+            ux0 = uy0 = ux1 = uy1 = 0.0
+            nan_mark = tot_mark = nan_terrang = 0
+            over_recept = []
+
+        nan_celler = (
+            nan_terrang if (losare.startswith("dagsljus.") and nan_terrang > 0) else nan_mark
+        )
+        ekologi_flackar: int | None = None
+        rek_cell: float | None = None
+
+        if losare.startswith("ekologi.") and synliga_rutor:
+            celler, _cell_m, ekologi_flackar, rek_cell, e_hinder, e_atg = _ekologi_detaljer(
+                j, synliga_rutor, max_ekologi_flackar=max_ekologi_flackar
+            )
+            if not j.i_cache:
+                for h in e_hinder:
+                    _lagg_till(hinder, h)
+                for a in e_atg:
+                    _lagg_till(atgarder, a)
+            par_faktor = 1.0
+            if ekologi_flackar is not None and ekologi_flackar >= 2:
+                n_par = min(60, ekologi_flackar * (ekologi_flackar - 1) // 2)
+                par_faktor = max(1.0, n_par / 10.0)
+            bytes_per_cell = 600.0
+            s_per_cell = 1.5e-4 * par_faktor
+        elif losare.startswith("dagsljus.") and synliga_rutor:
+            cell_m = max(dx_base, float(j.parametrar.get("cellstorlek_m", 1.0)))
+            if j.ruta is not None and j.radie_m is not None:
+                mx0 = max(ux0, j.ruta.x_min - j.radie_m)
+                my0 = max(uy0, j.ruta.y_min - j.radie_m)
+                mx1 = min(ux1, j.ruta.x_max + j.radie_m)
+                my1 = min(uy1, j.ruta.y_max + j.radie_m)
+            else:
+                mx0, my0, mx1, my1 = ux0, uy0, ux1, uy1
+            celler = max(1, round((mx1 - mx0) / cell_m)) * max(1, round((my1 - my0) / cell_m))
+            az = int(j.parametrar.get("azimutriktningar", 36))
+            bytes_per_cell = 48.0 + 4.0 * az
+            s_per_cell = (8.0e-5 if "vsc" in losare else 6.0e-5) * (az / 36.0)
+        elif losare == "vatten.2d" and synliga_rutor:
+            base_celler = max(1, round((ux1 - ux0) / dx_base)) * max(
+                1, round((uy1 - uy0) / dx_base)
+            )
+            subgrid = max(1, int(j.parametrar.get("subgrid_faktor", 1)))
+            celler = max(1, math.ceil(base_celler / (subgrid * subgrid)))
+            varakt_min = float(j.parametrar.get("varaktighet_min", 60.0))
+            dx_eff = max(0.25, dx_base * subgrid)
+            bytes_per_cell = 280.0
+            s_per_cell = 1.8e-4 * max(0.25, varakt_min / 60.0) / dx_eff
+        elif losare == "vatten.dynamik" and synliga_rutor:
+            celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
+            bytes_per_cell = 200.0
+            s_per_cell = 4.0e-5
+        elif losare.startswith("vatten.") and synliga_rutor:
+            celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
+            bytes_per_cell = 160.0
+            s_per_cell = 2.5e-5
+        elif losare.startswith("luft.") and synliga_rutor:
+            dx_luft = max(dx_base, float(j.parametrar.get("dx_m", 4.0)))
+            celler = max(1, round((ux1 - ux0) / dx_luft)) * max(1, round((uy1 - uy0) / dx_luft))
+            bytes_per_cell = 320.0
+            s_per_cell = 1.2e-4
+        elif losare.startswith("buller.") and synliga_rutor:
+            celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
+            bytes_per_cell = 220.0
+            s_per_cell = 8.0e-5
+        elif synliga_rutor:
+            celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
+            bytes_per_cell = 96.0
+            s_per_cell = 1.0e-5
+        else:
+            celler = 0
+            bytes_per_cell = 0.0
+            s_per_cell = 0.0
+
+        if j.i_cache:
+            ram_mb = 0.0
+            tid_s = 0.0
+        else:
+            ram_mb = round(_BAS_RAM_MB + (celler * bytes_per_cell) / (1024.0 * 1024.0), 2)
+            tid_s = round(celler * s_per_cell, 3)
+
+            if kontrollera_indata_nan:
+                over_manifest = _manifest_over_troskel_rutor(j, synliga_rutor)
+                alla_over = sorted(set(over_recept) | set(over_manifest))
+                if alla_over:
+                    _lagg_till(
+                        hinder,
+                        f"{j.etikett}: blockerande höjdmodellluckor (over_troskel) i "
+                        f"{', '.join(alla_over[:5])}.",
+                    )
+                    _lagg_till(
+                        atgarder,
+                        "Fyll eller mappa om de trasiga K1-rutorna innan körning, eller flytta "
+                        "projektet till en godkänd geografiversion.",
+                    )
+                elif losare.startswith("dagsljus.") and (nan_terrang > 0 or nan_mark > 0):
+                    n_bad = nan_terrang if nan_terrang > 0 else nan_mark
+                    _lagg_till(
+                        hinder,
+                        f"{j.etikett}: {n_bad} NaN-celler i terräng-/höjdmodellen "
+                        "(dagsljus vägrar rutor med höjdluckor).",
+                    )
+                    _lagg_till(
+                        atgarder,
+                        "Mappa om geografin utan NaN-hål i kärna och dagsljusbuffert eller "
+                        "flytta projektet till en godkänd geografiversion.",
+                    )
+                elif losare == "vatten.2d" and nan_mark > 0:
+                    _lagg_till(
+                        hinder,
+                        f"{j.etikett}: {nan_mark} NaN-celler i mark.tif (vatten.2d kräver "
+                        "fullständig höjdmodell inom fokusområdet).",
+                    )
+                    _lagg_till(
+                        atgarder,
+                        "Minska fokusområdet så att NaN-luckorna hamnar utanför, eller mappa om "
+                        "geografin.",
+                    )
+                elif (
+                    losare.startswith("vatten.")
+                    and nan_mark > 0
+                    and tot_mark > 0
+                    and (nan_mark / tot_mark) > _STANDARD_NAN_TROSKEL_ANDEL
+                ):
+                    andel_pct = 100.0 * nan_mark / tot_mark
+                    _lagg_till(
+                        hinder,
+                        f"{j.etikett}: {nan_mark} NaN-celler ({andel_pct:.1f} %) i mark.tif "
+                        f"överstiger tröskeln ({100.0 * _STANDARD_NAN_TROSKEL_ANDEL:.0f} %).",
+                    )
+                    _lagg_till(
+                        atgarder,
+                        "Mappa om geografin med komplett höjddata eller begränsa fokusområdet.",
+                    )
+
+            if ram_grans is not None and ram_mb > ram_grans:
+                _lagg_till(
+                    hinder,
+                    f"{j.etikett}: uppskattad topp-RAM {ram_mb:.1f} MB ({celler} celler) "
+                    f"överstiger gränsen {ram_grans:.1f} MB.",
+                )
+                _lagg_till(atgarder, _atgard_for_losare(losare, rek_cell))
+
+            if tid_grans is not None and tid_s > tid_grans:
+                _lagg_till(
+                    hinder,
+                    f"{j.etikett}: uppskattad körtid {tid_s:.1f} s ({celler} celler) "
+                    f"överstiger gränsen {tid_grans:.1f} s.",
+                )
+                _lagg_till(atgarder, _atgard_for_losare(losare, rek_cell))
+
+        for h in hinder:
+            _lagg_till(alla_hinder, h)
+        for a in atgarder:
+            _lagg_till(alla_atgarder, a)
+
+        jobb_ut.append(
+            JobbForhandsgranskning(
+                etikett=j.etikett,
+                analys_id=j.analys.id,
+                losare=losare,
+                scenario_id=j.scenario.id,
+                ruta_id=None if j.ruta is None else j.ruta.ruta_id,
+                i_cache=j.i_cache,
+                uppskattat_celler=int(celler),
+                uppskattad_ram_mb=ram_mb,
+                uppskattad_tid_s=tid_s,
+                ekologi_flackar=ekologi_flackar,
+                rekommenderad_cellstorlek_m=rek_cell,
+                nan_celler=int(nan_celler),
+                hinder=tuple(hinder),
+                atgarder=tuple(atgarder),
+            )
+        )
+
+    total_tid = round(sum(j.uppskattad_tid_s for j in jobb_ut), 3)
+    max_ram = round(max((j.uppskattad_ram_mb for j in jobb_ut), default=0.0), 2)
+    if tid_grans is not None and total_tid > tid_grans and len(jobb_ut) > 1:
+        _lagg_till(
+            alla_hinder,
+            f"Total uppskattad körtid för {len(jobb_ut)} jobb är {total_tid:.1f} s, "
+            f"över tidsgränsen {tid_grans:.1f} s.",
+        )
+        _lagg_till(
+            alla_atgarder,
+            "Dela upp frågan i färre analyser/scenarier, minska fokusområdet eller kör via "
+            "bakgrundsarbetare.",
+        )
+
+    return ForhandsgranskningResultat(
+        godkand=not alla_hinder,
+        jobb=tuple(jobb_ut),
+        hinder=tuple(alla_hinder),
+        atgarder=tuple(alla_atgarder),
+        total_uppskattad_tid_s=total_tid,
+        max_uppskattad_ram_mb=max_ram,
+        ram_grans_mb=ram_grans,
+        tid_grans_s=tid_grans,
+        max_ekologi_flackar=max_ekologi_flackar,
+    )
 
 
 def las_jobbutdata(cache: ResultatCache, nyckel: str) -> dict[str, Any]:
@@ -361,18 +1015,91 @@ def kor_utredning(
     utmapp: str | Path,
     *,
     plan: Plan | None = None,
+    tidsgrans_s: float | None = None,
+    forhandsgranska_granser: ForhandsgranskningGranser | None = None,
+    on_jobb_klart: Callable[[Jobb, int, int], None] | None = None,
 ) -> Korresultat:
-    """Kör alla jobb som inte finns i cachen och sammanställer resultatet i `utmapp`."""
+    """Kör alla jobb som inte finns i cachen och sammanställer resultatet i `utmapp`.
+
+    Varje färdigt jobb skrivs atomiskt till `ResultatCache` omedelbart när just det jobbet
+    blir klart (A10), så att ett avbrott vid `tidsgrans_s` eller fel lämnar alla tidigare
+    färdiga jobb komplett sparade i cachen med `run.json`. En omstart räknar därmed bara de
+    återstående jobben.
+
+    Om `forhandsgranska_granser` anges körs `forhandsgranska` före start (A9) och kastar
+    `ForhandsgranskningFel` innan något jobb startas om en gräns överskrids.
+    """
     from karna.jamfor import kor_jamforelse
 
+    tidsgrans = _validera_grans_positiv(tidsgrans_s, "tidsgrans_s")
     t_start = time.perf_counter()
     plan = plan or planera(fraga, cache)
-    for j in plan.jobb:
-        if j.i_cache:
+
+    if forhandsgranska_granser is not None:
+        granskning = forhandsgranska(
+            plan,
+            ram_grans_mb=forhandsgranska_granser.ram_grans_mb,
+            tid_grans_s=forhandsgranska_granser.tid_grans_s,
+            max_ekologi_flackar=forhandsgranska_granser.max_ekologi_flackar,
+            kontrollera_indata_nan=forhandsgranska_granser.kontrollera_indata_nan,
+        )
+        if not granskning.godkand:
+            raise ForhandsgranskningFel(granskning)
+
+    totalt = len(plan.jobb)
+    sparade = 0
+    for idx, j in enumerate(plan.jobb):
+        if j.i_cache or cache.finns("jobb", j.nyckel):
+            if not j.i_cache:
+                j.i_cache = True
             j.kortid_s = 0.0
-        else:
-            _kor_jobb(j, cache, plan)
+            j.utdata = las_jobbutdata(cache, j.nyckel)
+            sparade += 1
+            if on_jobb_klart is not None:
+                on_jobb_klart(j, idx + 1, totalt)
+            continue
+
+        if tidsgrans is not None:
+            forfluten = time.perf_counter() - t_start
+            if forfluten >= tidsgrans:
+                raise TidsgransFel(
+                    f"Körningen avbröts vid tidsgränsen ({forfluten:.2f} s >= {tidsgrans:.2f} s) "
+                    f"före jobb {idx + 1}/{totalt} ({j.etikett}). "
+                    f"{sparade} av {totalt} jobb är redan sparade i resultatcachen; "
+                    "starta om för att bara räkna de återstående jobben.",
+                    sparade_jobb=sparade,
+                    totalt_jobb=totalt,
+                    forfluten_s=forfluten,
+                    tidsgrans_s=tidsgrans,
+                    avbrutet_jobb=j.etikett,
+                )
+
+        # Varje jobb skrivs atomiskt till ResultatCache direkt när det blir klart (A10).
+        _skriv_jobb_atomiskt_i_cache(j, cache, plan)
         j.utdata = las_jobbutdata(cache, j.nyckel)
+        sparade += 1
+        if on_jobb_klart is not None:
+            on_jobb_klart(j, idx + 1, totalt)
+
+        if tidsgrans is not None and idx + 1 < totalt:
+            har_kvar_att_kora = any(
+                not (k.i_cache or cache.finns("jobb", k.nyckel)) for k in plan.jobb[idx + 1 :]
+            )
+            if har_kvar_att_kora:
+                forfluten = time.perf_counter() - t_start
+                if forfluten >= tidsgrans:
+                    nasta = plan.jobb[idx + 1]
+                    raise TidsgransFel(
+                        f"Körningen nådde tidsgränsen ({forfluten:.2f} s >= {tidsgrans:.2f} s) "
+                        f"efter jobb {idx + 1}/{totalt} ({j.etikett}). "
+                        f"{sparade} av {totalt} jobb är redan sparade i resultatcachen; "
+                        "starta om för att bara räkna de återstående jobben.",
+                        sparade_jobb=sparade,
+                        totalt_jobb=totalt,
+                        forfluten_s=forfluten,
+                        tidsgrans_s=tidsgrans,
+                        avbrutet_jobb=nasta.etikett,
+                    )
 
     ut = Path(utmapp)
     if ut.exists():
