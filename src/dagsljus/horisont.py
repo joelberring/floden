@@ -649,7 +649,18 @@ def kvantisera_horisont_uint16(h_rad: NDArray[np.float32]) -> NDArray[np.uint16]
     arr = np.asarray(h_rad, dtype=np.float64)
     if not np.isfinite(arr).all():
         raise HorisontFel("Horisontprofilen innehåller icke-ändliga värden (NaN/inf).")
-    return np.asarray(np.rint(np.degrees(arr) * 100.0), dtype=np.uint16)
+    if arr.size > 0:
+        min_v = float(arr.min())
+        max_v = float(arr.max())
+        if min_v < -1e-6 or max_v > math.pi / 2.0 + 1e-4:
+            raise HorisontFel(
+                f"Horisontvinklar utanför giltigt intervall [0, pi/2] rad: "
+                f"min={min_v:.6f}, max={max_v:.6f}."
+            )
+    return np.asarray(
+        np.clip(np.rint(np.degrees(arr) * 100.0), 0.0, 9000.0),
+        dtype=np.uint16,
+    )
 
 
 def avkvantisera_horisont_uint16(h_centideg: NDArray[np.uint16]) -> NDArray[np.float32]:

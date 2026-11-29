@@ -29,6 +29,7 @@ from dagsljus.exempelkvarter import bygg_ruta, rektangel
 from dagsljus.floden_losare import rensa_forberaknad_horisont, rensa_horisont_cache
 from dagsljus.horisont import (
     HORISONT_PROFIL_FIL,
+    HorisontFel,
     kvantisera_horisont_uint16,
     las_horisont_profil,
     skriv_horisont_profil,
@@ -588,6 +589,18 @@ def test_horisont_profil_komprimerad_uint16_och_deterministisk_sha256(tmp_path: 
     f_u16 = skriv_horisont_profil(tmp_path / "hu16.npz", h, lagra_exakt_f32=False)
     h_u16, _ = las_horisont_profil(f_u16)
     np.testing.assert_allclose(np.degrees(h_u16), np.degrees(h), atol=0.01)
+
+    # Intervallskydd (inga tysta uint16-överslag): negativa och > pi/2 vinklar avvisas,
+    # medan litet flyttalsbrus kring 0 och pi/2 klipps rent till [0, 9000].
+    brus = np.array([[[-5e-7, 0.0, float(np.pi / 2.0) + 5e-5]]], dtype=np.float32)
+    np.testing.assert_array_equal(
+        kvantisera_horisont_uint16(brus),
+        np.array([[[0, 0, 9000]]], dtype=np.uint16),
+    )
+    with pytest.raises(HorisontFel, match="intervall"):
+        kvantisera_horisont_uint16(np.array([[[-1e-3]]], dtype=np.float32))
+    with pytest.raises(HorisontFel, match="intervall"):
+        kvantisera_horisont_uint16(np.array([[[float(np.pi / 2.0) + 1e-2]]], dtype=np.float32))
 
 
 def test_forberaknad_horisont_bitidentisk_och_noll_omrakning_for_horisont_svf_och_sol(
