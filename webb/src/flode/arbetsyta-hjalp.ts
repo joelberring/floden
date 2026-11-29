@@ -4,6 +4,7 @@
  */
 import type { AvlasningSvar, LagerPost, ResultatSvar } from "../fragor-typer.ts";
 import type { ProjektInfo, Utbredning } from "../karta/kartapi.ts";
+import type { RasterLager } from "../karta/kartmotor.ts";
 import { tolkaLangdOchBaring, tolkaSwerefKoordinat } from "../karta/linjeverktyg.ts";
 import { OSM_ID } from "../karta/osm.ts";
 import type { PlanDok } from "../karta/plandok.ts";
@@ -14,7 +15,14 @@ import { esc } from "../sidor.ts";
 import { swerefTillWgs84, wgs84TillSweref } from "../sweref.ts";
 import { formatera, talFormat } from "../tal.ts";
 import type { ProjektVy } from "../types.ts";
-import type { VektorSlag } from "./analyslager.ts";
+import {
+  OSAKER_DATA_KLASS2_FARG,
+  hittaOsakerDataLager,
+  osakerDataAvlasningText,
+  osakerDataTeckenHtml,
+  type AvlasningVardeMedOsaker,
+  type VektorSlag,
+} from "./analyslager.ts";
 import type {
   EkologiFaltchecklistaRad,
   EkologiFaltlagerOversikt,
@@ -701,6 +709,105 @@ export function nulageEkologiTalHtml(u: Underlag): string {
   return talListaHtml(poster);
 }
 
+/** Rött osäkerhetsraster (`osaker_data`) visas i alla 2D-resultatlägen samt i redigera-läge när underlag visas. */
+export function osakerLagerSynligtIArbetslage(lage: ArbetsLage, visaVattenUnder: boolean): boolean {
+  return lage !== "3d" && (lage !== "redigera" || visaVattenUnder);
+}
+
+/** Matchande `osaker_data`-överlägg för aktivt raster i Steg 4 (null i 3D eller när osäkra celler saknas). */
+export function resultatOsakerLager(
+  lager: readonly LagerPost[] | undefined,
+  visad: LagerPost | null,
+  lage: Lage,
+): LagerPost | null {
+  return lage === "3d" ? null : hittaOsakerDataLager(lager, visad);
+}
+
+/** Bygger kartrasterposten för rött `osaker_data`-överlägg i Steg 4. */
+export function resultatOsakerRasterLager(
+  id: string,
+  osakerLager: LagerPost | null,
+  synlig: boolean,
+): RasterLager[] {
+  return osakerLager && synlig
+    ? [
+        {
+          id,
+          opacitet: 1,
+          synlig: true,
+          kalla: { slag: "bild", url: osakerLager.png, utbredning: osakerLager.utbredning, skarpa: true },
+        },
+      ]
+    : [];
+}
+
+/** Teckenförklaringsblock + växlingskryssruta för rött `osaker_data`-raster i Steg 4. */
+export function resultatOsakerTeckenBlockHtml(osakerLager: LagerPost | null, synlig: boolean): string {
+  if (!osakerLager) return "";
+  const kryss =
+    `<label class="flode-kryss">` +
+    `<input type="checkbox" id="rs-osaker-data"${synlig ? " checked" : ""}/> ` +
+    `<span style="color:${OSAKER_DATA_KLASS2_FARG};font-weight:600">Visa osäker data (rött raster)</span>` +
+    `</label>`;
+  return synlig
+    ? `<div class="flode-vektortecken rs-osaker-tecken">${kryss}${osakerDataTeckenHtml(osakerLager)}</div>`
+    : `<div class="flode-vektortecken rs-osaker-tecken">${kryss}</div>`;
+}
+
+/** Bygger pekaravläsnings-HTML i Steg 4 med ren osäkerhetsvarning på NaN/klass-2- och klass-1-celler. */
+export function resultatAvlasningHtml(indata: {
+  svar: AvlasningSvar | null;
+  vy: Pick<ProjektVy, "fore_lager" | "efter_lager" | "skillnad_lager" | "lage_idag" | "efter_namn"> | null;
+  lage: Lage;
+  visaTak: boolean;
+  sankaHtml?: string | null;
+  sankaSynlig?: boolean;
+  hojdText?: string | null;
+}): string {
+  const { svar, vy, lage, visaTak, sankaHtml, sankaSynlig, hojdText } = indata;
+  const delar: string[] = [];
+  if (svar && vy && lage !== "3d" && !svar.varden.every((x) => !x.inom)) {
+    const rader: Array<[string, string | null]> = vy.lage_idag
+      ? [["Läget idag", vy.fore_lager]]
+      : [
+          ["Före", vy.fore_lager],
+          [`Efter: ${vy.efter_namn.toLowerCase()}`, vy.efter_lager],
+          ["Skillnad", vy.skillnad_lager],
+        ];
+    for (const [namn, id] of rader) {
+      const x = svar.varden.find((v) => v.lager_id === id && v.inom) as AvlasningVardeMedOsaker | undefined;
+      if (!x) continue;
+      const osakKlass =
+        typeof x.osaker_klass === "number"
+          ? x.osaker_klass
+          : svar.roll === "osaker_data" && x.varde !== null
+            ? Math.round(x.varde)
+            : 0;
+      const osakText = osakerDataAvlasningText(osakKlass, x.osaker_text);
+      if (osakKlass >= 2 && osakText) {
+        delar.push(
+          `<span><span class="flode-dampad">${esc(namn)}</span> <strong style="color:${OSAKER_DATA_KLASS2_FARG}">${esc(osakText)}</strong></span>`,
+        );
+        continue;
+      }
+      let text: string;
+      if (x.tak && !visaTak) text = "tak, inte mark";
+      else if (x.varde === null) text = "inget värde";
+      else {
+        text = `${x.typ === "skillnad" && x.varde > 0 ? "+" : ""}${formatera(x.varde, 2)}${x.enhet ? ` ${x.enhet}` : ""}${x.tak ? " (tak)" : ""}`;
+      }
+      const klass1Not =
+        osakKlass === 1 && osakText
+          ? ` <span class="ar-avl-osaker" style="color:${OSAKER_DATA_KLASS2_FARG}">(${esc(osakText)})</span>`
+          : "";
+      delar.push(`<span><span class="flode-dampad">${esc(namn)}</span> <strong>${esc(text)}</strong>${klass1Not}</span>`);
+    }
+  }
+  if (sankaHtml && lage !== "3d" && sankaSynlig) delar.push(sankaHtml);
+  if (hojdText && lage !== "3d") delar.push(`<span class="flode-dampad" id="rs-hojd">${esc(hojdText)}</span>`);
+  return delar.join("");
+}
+
 /** Uppdaterar avläsningsrutan `#ar-avl` för 2D, 3D och tangentbordsavläsning (markvärden, 3D-objekttext och markhöjd, W-B4 / U5c). */
 export function renderaAvlasningElement(
   ruta: Pick<HTMLElement, "hidden" | "innerHTML">,
@@ -732,8 +839,24 @@ export function renderaAvlasningElement(
             ["Skillnad", vy.skillnad_lager],
           ];
     for (const [namn, id] of rader) {
-      const x = senasteAvl.varden.find((v) => v.lager_id === id && v.inom);
+      const x = senasteAvl.varden.find((v) => v.lager_id === id && v.inom) as
+        | AvlasningVardeMedOsaker
+        | undefined;
       if (!x) continue;
+      const osakKlass =
+        typeof x.osaker_klass === "number"
+          ? x.osaker_klass
+          : senasteAvl.roll === "osaker_data" && x.varde !== null
+            ? Math.round(x.varde)
+            : 0;
+      const osakText = osakerDataAvlasningText(osakKlass, x.osaker_text);
+      if (osakKlass >= 2 && osakText) {
+        delar.push(
+          `<span><span class="flode-dampad">${esc(namn)}</span> <strong style="color:${OSAKER_DATA_KLASS2_FARG}">${esc(osakText)}</strong></span>`,
+        );
+        antalVarden += 1;
+        continue;
+      }
       let text: string;
       if (x.tak && !visaTak) text = "tak, inte mark";
       else if (x.varde === null) text = amne === "vatten" ? "torr mark (0 cm)" : "inget värde";
@@ -742,7 +865,11 @@ export function renderaAvlasningElement(
       } else {
         text = `${x.typ === "skillnad" && x.varde > 0 ? "+" : ""}${formatera(x.varde, 2)}${x.enhet ? ` ${x.enhet}` : ""}${x.tak ? " (tak)" : ""}`;
       }
-      delar.push(`<span><span class="flode-dampad">${esc(namn)}</span> <strong>${esc(text)}</strong></span>`);
+      const klass1Not =
+        osakKlass === 1 && osakText
+          ? ` <span class="ar-avl-osaker" style="color:${OSAKER_DATA_KLASS2_FARG}">(${esc(osakText)})</span>`
+          : "";
+      delar.push(`<span><span class="flode-dampad">${esc(namn)}</span> <strong>${esc(text)}</strong>${klass1Not}</span>`);
       antalVarden += 1;
     }
   }

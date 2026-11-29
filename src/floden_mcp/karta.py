@@ -41,6 +41,7 @@ def rendera_karta(
     utsnitt: tuple[float, float, float, float] | None = None,
     max_px: int = 900,
     rubrik: str | None = None,
+    osaker_data: NDArray[np.uint8] | NDArray[np.integer[Any]] | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """Ritar lagret som PNG via ``rapport.figurer``.
 
@@ -62,6 +63,11 @@ def rendera_karta(
 
     sub = raster[r0:r1, c0:c1]
     tak_sub = None if tak is None else tak[r0:r1, c0:c1]
+    osak_sub = (
+        None
+        if osaker_data is None or osaker_data.shape != raster.shape
+        else osaker_data[r0:r1, c0:c1]
+    )
 
     faktor = max(1, math.ceil(max(sub.shape) / _MAX_RASTER_PX))
     sub_vis = sub[::faktor, ::faktor] if faktor > 1 else sub
@@ -69,6 +75,11 @@ def rendera_karta(
         None
         if tak_sub is None
         else (tak_sub[::faktor, ::faktor] if faktor > 1 else tak_sub)
+    )
+    osak_vis = (
+        None
+        if osak_sub is None
+        else (osak_sub[::faktor, ::faktor] if faktor > 1 else osak_sub)
     )
     px_bild = px * faktor
 
@@ -122,6 +133,9 @@ def rendera_karta(
         metodstatus="Skissunderlag" if skiss else "Rapportmetod",
         geo=geo,
         byggnad_mask=tak_vis,
+        osaker_data_mask=(
+            osak_vis if (osak_vis is not None and bool(np.any(osak_vis > 0))) else None
+        ),
         byggnader_3011=byggnader,
         anmarkning=anmarkning,
         kalla=f"Floden {kodversion} · Ritad ur körningens GeoTIFF",

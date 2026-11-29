@@ -1080,6 +1080,33 @@ def _kor_lokal_troghet_xp(
     )
 
 
+def _maskera_nan_tvad_resultat(
+    res: TvadResultat, mark_z: NDArray[np.float32]
+) -> TvadResultat:
+    """Maskerar celler där `mark.tif` saknar höjddata (NaN) till `np.nan` i 2D-utdata."""
+    nan_mark = ~np.isfinite(mark_z)
+    if not bool(np.any(nan_mark)):
+        return res
+    nan_f32 = np.float32(np.nan)
+    if res.max_djup_m.shape == nan_mark.shape:
+        res.max_djup_m = np.where(nan_mark, nan_f32, res.max_djup_m).astype(np.float32)
+    if res.slut_djup_m.shape == nan_mark.shape:
+        res.slut_djup_m = np.where(nan_mark, nan_f32, res.slut_djup_m).astype(np.float32)
+    if res.max_hastighet_m_s.shape == nan_mark.shape:
+        res.max_hastighet_m_s = np.where(nan_mark, nan_f32, res.max_hastighet_m_s).astype(
+            np.float32
+        )
+    if res.fara_m2_s.shape == nan_mark.shape:
+        res.fara_m2_s = np.where(nan_mark, nan_f32, res.fara_m2_s).astype(np.float32)
+    if res.tid_till_0_1m_s.shape == nan_mark.shape:
+        res.tid_till_0_1m_s = np.where(nan_mark, nan_f32, res.tid_till_0_1m_s).astype(np.float32)
+    if res.tid_till_0_2m_s.shape == nan_mark.shape:
+        res.tid_till_0_2m_s = np.where(nan_mark, nan_f32, res.tid_till_0_2m_s).astype(np.float32)
+    if res.infiltration_m is not None and res.infiltration_m.shape == nan_mark.shape:
+        res.infiltration_m = np.where(nan_mark, nan_f32, res.infiltration_m).astype(np.float32)
+    return res
+
+
 def kor_2d_lokal_troghet(
     mark_z: NDArray[np.float32],
     markslag: NDArray[np.uint8],
@@ -1224,7 +1251,7 @@ def kor_2d_lokal_troghet(
                 **rust_extra,
             )
             res_rust.anvande_rust = True
-            return res_rust
+            return _maskera_nan_tvad_resultat(res_rust, mark_z)
 
     subgrid: SubgridTabell | None = None
     if subgrid_faktor > 1:
@@ -1362,7 +1389,8 @@ def kor_2d_lokal_troghet(
                 kor_varningar.append(v_txt)
                 warnings.warn(v_txt, UserWarning, stacklevel=2)
         else:
-            return _kor_lokal_troghet_xp(
+            return _maskera_nan_tvad_resultat(
+                _kor_lokal_troghet_xp(
                 xp=xp,
                 enhet_namn=enhet_namn,
                 dtyp=dtyp_val,
@@ -1400,7 +1428,9 @@ def kor_2d_lokal_troghet(
                 vatten_mal_vol_np=vatten_mal_vol if har_vatten_rand else None,
                 forberett_inflode=forberett_inflode,
                 kor_varningar=kor_varningar,
-            )
+            ),
+            mark_z,
+        )
 
     volym = np.zeros((hojd, bredd), dtype=np.float64)
     h_eff = np.zeros((hojd, bredd), dtype=np.float64)
@@ -1860,38 +1890,41 @@ def kor_2d_lokal_troghet(
         tid_02_ut = tid_02_fin
 
     kortid_s = time.perf_counter() - t_klocka_0
-    return TvadResultat(
-        max_djup_m=max_djup_ut,
-        max_hastighet_m_s=max_hast_ut,
-        fara_m2_s=fara_ut,
-        tid_till_0_1m_s=tid_01_ut,
-        tid_till_0_2m_s=tid_02_ut,
-        slut_djup_m=slut_djup_ut,
-        in_m3=in_m3,
-        lagrat_m3=lagrat_m3,
-        ut_m3=ut_m3,
-        volymfel_rel=volymfel_rel,
-        antal_tidssteg=antal_steg,
-        kortid_s=kortid_s,
-        niva="full2d",
-        aktiv_cell_andel=aktiv_cell_andel,
-        avtappat_m3=sank.avtappat_m3 if sank is not None else 0.0,
-        infiltrerat_m3=sank.infiltrerat_m3 if sank is not None else 0.0,
-        initial_forlust_m3=sank.initial_m3 if sank is not None else 0.0,
-        infiltration_m=(
-            np.asarray(sank.infiltrerat_m, dtype=np.float32)
-            if sank is not None and sank.ksat_m_s is not None
-            else None
+    return _maskera_nan_tvad_resultat(
+        TvadResultat(
+            max_djup_m=max_djup_ut,
+            max_hastighet_m_s=max_hast_ut,
+            fara_m2_s=fara_ut,
+            tid_till_0_1m_s=tid_01_ut,
+            tid_till_0_2m_s=tid_02_ut,
+            slut_djup_m=slut_djup_ut,
+            in_m3=in_m3,
+            lagrat_m3=lagrat_m3,
+            ut_m3=ut_m3,
+            volymfel_rel=volymfel_rel,
+            antal_tidssteg=antal_steg,
+            kortid_s=kortid_s,
+            niva="full2d",
+            aktiv_cell_andel=aktiv_cell_andel,
+            avtappat_m3=sank.avtappat_m3 if sank is not None else 0.0,
+            infiltrerat_m3=sank.infiltrerat_m3 if sank is not None else 0.0,
+            initial_forlust_m3=sank.initial_m3 if sank is not None else 0.0,
+            infiltration_m=(
+                np.asarray(sank.infiltrerat_m, dtype=np.float32)
+                if sank is not None and sank.ksat_m_s is not None
+                else None
+            ),
+            sanktermer=kalltermer.beskrivning() if kalltermer is not None else None,
+            regn_mark_m3=total_aktiv_area * regn_summa_m,
+            regn_tak_m3=tak_m2 * regn_summa_m,
+            takvatten=takvatten is not None,
+            takvatten_ut_rand_m3=tak_ut_m2 * regn_summa_m,
+            takvatten_till_ledning_m3=tak_ledning_m2 * regn_summa_m,
+            rand_in_m3=rand_in_m3,
+            courant_hast_max=courant_hast_max,
+            varningar=tuple(kor_varningar),
         ),
-        sanktermer=kalltermer.beskrivning() if kalltermer is not None else None,
-        regn_mark_m3=total_aktiv_area * regn_summa_m,
-        regn_tak_m3=tak_m2 * regn_summa_m,
-        takvatten=takvatten is not None,
-        takvatten_ut_rand_m3=tak_ut_m2 * regn_summa_m,
-        takvatten_till_ledning_m3=tak_ledning_m2 * regn_summa_m,
-        rand_in_m3=rand_in_m3,
-        courant_hast_max=courant_hast_max,
-        varningar=tuple(kor_varningar),
+        mark_z,
     )
 
 
@@ -1960,14 +1993,20 @@ def skriv_tvad_resultat_k6(
         param_dict.update(parametrar)
 
     max_djup_val = (
-        float(np.nanmax(resultat.max_djup_m)) if resultat.max_djup_m.size > 0 else 0.0
+        float(np.nanmax(resultat.max_djup_m))
+        if bool(np.any(np.isfinite(resultat.max_djup_m)))
+        else 0.0
     )
     max_hast_val = (
         float(np.nanmax(resultat.max_hastighet_m_s))
-        if resultat.max_hastighet_m_s.size > 0
+        if bool(np.any(np.isfinite(resultat.max_hastighet_m_s)))
         else 0.0
     )
-    max_fara_val = float(np.nanmax(resultat.fara_m2_s)) if resultat.fara_m2_s.size > 0 else 0.0
+    max_fara_val = (
+        float(np.nanmax(resultat.fara_m2_s))
+        if bool(np.any(np.isfinite(resultat.fara_m2_s)))
+        else 0.0
+    )
 
     matvarden_dict: dict[str, Any] = {
         "in_m3": float(resultat.in_m3),

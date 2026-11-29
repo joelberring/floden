@@ -46,7 +46,8 @@ KONTRAKT_SAMMANSTALLNING = "K20/v1-sammanstallning"
 
 # Deterministiska resursmodeller för förhandsgranskning (A9).
 _BAS_RAM_MB = 24.0
-_STANDARD_NAN_TROSKEL_ANDEL = 0.05
+MAX_TILLATEN_KARNA_NAN_ANDEL = 0.50
+_STANDARD_NAN_TROSKEL_ANDEL = MAX_TILLATEN_KARNA_NAN_ANDEL
 _MAX_EKOLOGI_FLACK_RASTER_CELLER = 2_000_000
 _STANDARD_EKOLOGI_MAX_CELLER = 250_000
 _STANDARD_EKOLOGI_MAX_FLACKAR = 40
@@ -102,6 +103,7 @@ class JobbForhandsgranskning:
     nan_celler: int = 0
     hinder: tuple[str, ...] = ()
     atgarder: tuple[str, ...] = ()
+    varningar: tuple[str, ...] = ()
 
     def till_dict(self) -> dict[str, Any]:
         return {
@@ -119,6 +121,7 @@ class JobbForhandsgranskning:
             "nan_celler": self.nan_celler,
             "hinder": list(self.hinder),
             "atgarder": list(self.atgarder),
+            "varningar": list(self.varningar),
         }
 
 
@@ -135,12 +138,14 @@ class ForhandsgranskningResultat:
     ram_grans_mb: float | None = None
     tid_grans_s: float | None = None
     max_ekologi_flackar: int | None = None
+    varningar: tuple[str, ...] = ()
 
     def till_dict(self) -> dict[str, Any]:
         return {
             "godkand": self.godkand,
             "hinder": list(self.hinder),
             "atgarder": list(self.atgarder),
+            "varningar": list(self.varningar),
             "total_uppskattad_tid_s": self.total_uppskattad_tid_s,
             "max_uppskattad_ram_mb": self.max_uppskattad_ram_mb,
             "ram_grans_mb": self.ram_grans_mb,
@@ -481,6 +486,7 @@ class _RutaMeta:
     nan_terrang: int
     totalt_terrang: int
     over_troskel_recept: bool
+    recept_nan_andel: float | None = None
 
 
 def _validera_grans_positiv(varde: float | None, namn: str) -> float | None:
@@ -525,15 +531,27 @@ def _las_ruta_meta(mapp: Path, memo: dict[Path, _RutaMeta]) -> _RutaMeta:
         with contextlib.suppress(Exception):
             _, _, _, nan_t, tot_t = _las_raster_nan(terrang)
     over_troskel = False
+    recept_nan_andel: float | None = None
     recept_fil = mapp / "recept.json"
     if recept_fil.is_file():
         try:
             rec = json.loads(recept_fil.read_text(encoding="utf-8"))
             if isinstance(rec, Mapping):
                 over_troskel = bool(rec.get("over_troskel"))
+                raw_andel = rec.get("nan_efter_andel")
+                if isinstance(raw_andel, int | float) and not isinstance(raw_andel, bool):
+                    recept_nan_andel = float(raw_andel)
                 hk = rec.get("hojdmodell_kvalitet")
-                if isinstance(hk, Mapping) and bool(hk.get("hog_nan_flagga")):
-                    over_troskel = True
+                if isinstance(hk, Mapping):
+                    if bool(hk.get("hog_nan_flagga")):
+                        over_troskel = True
+                    hk_andel = hk.get("max_nan_andel")
+                    if (
+                        recept_nan_andel is None
+                        and isinstance(hk_andel, int | float)
+                        and not isinstance(hk_andel, bool)
+                    ):
+                        recept_nan_andel = float(hk_andel)
         except (OSError, ValueError):
             pass
     meta = _RutaMeta(
@@ -545,41 +563,52 @@ def _las_ruta_meta(mapp: Path, memo: dict[Path, _RutaMeta]) -> _RutaMeta:
         nan_terrang=nan_t,
         totalt_terrang=tot_t,
         over_troskel_recept=over_troskel,
+        recept_nan_andel=recept_nan_andel,
     )
     memo[nyckel] = meta
     return meta
 
 
-def _manifest_over_troskel_rutor(j: Jobb, synliga_rutor: tuple[Ruta, ...]) -> list[str]:
-    """Hittar rutor i jobbet som markerats `over_troskel` i indata `geografi`."""
+def _manifest_over_troskel_rutor(
+    j: Jobb, synliga_rutor: tuple[Ruta, ...]
+) -> dict[str, float | None]:
+    """Hittar rutor i jobbet som markerats `over_troskel` i indata `geografi` (+ ev. NaN-andel)."""
     geo_fil = j.analys.indata.get("geografi")
     if geo_fil is None or not geo_fil.is_file():
-        return []
+        return {}
     try:
         manifest = json.loads(geo_fil.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
+        return {}
     if not isinstance(manifest, Mapping):
-        return []
+        return {}
     forb = manifest.get("forberakningar")
     hk = forb.get("hojdmodell_kvalitet") if isinstance(forb, Mapping) else None
     if not isinstance(hk, Mapping):
-        return []
+        return {}
     rutor_set = {r.ruta_id for r in synliga_rutor}
-    flagga_rutor: list[str] = []
+    flagga_rutor: dict[str, float | None] = {}
+    for list_nyckel in ("rutor", "luckor"):
+        poster = hk.get(list_nyckel)
+        if isinstance(poster, list):
+            for post in poster:
+                if isinstance(post, Mapping) and bool(post.get("over_troskel")):
+                    rid_s = str(post.get("ruta", ""))
+                    if rid_s and (not rutor_set or rid_s in rutor_set):
+                        andel_raw = post.get("nan_efter_andel")
+                        andel_val = (
+                            float(andel_raw)
+                            if isinstance(andel_raw, int | float)
+                            and not isinstance(andel_raw, bool)
+                            else None
+                        )
+                        flagga_rutor[rid_s] = andel_val
     raw_over = hk.get("rutor_over_troskel")
     if isinstance(raw_over, list):
         for rid in raw_over:
             rid_s = str(rid)
-            if not rutor_set or rid_s in rutor_set:
-                flagga_rutor.append(rid_s)
-    luckor = hk.get("luckor")
-    if isinstance(luckor, list):
-        for post in luckor:
-            if isinstance(post, Mapping) and bool(post.get("over_troskel")):
-                rid_s = str(post.get("ruta", ""))
-                if rid_s and (not rutor_set or rid_s in rutor_set) and rid_s not in flagga_rutor:
-                    flagga_rutor.append(rid_s)
+            if (not rutor_set or rid_s in rutor_set) and rid_s not in flagga_rutor:
+                flagga_rutor[rid_s] = None
     return flagga_rutor
 
 
@@ -760,6 +789,7 @@ def forhandsgranska(
     jobb_ut: list[JobbForhandsgranskning] = []
     alla_hinder: list[str] = []
     alla_atgarder: list[str] = []
+    alla_varningar: list[str] = []
 
     def _lagg_till(mal: list[str], text: str) -> None:
         if text not in mal:
@@ -772,6 +802,8 @@ def forhandsgranska(
         losare = j.losare.namn
         hinder: list[str] = []
         atgarder: list[str] = []
+        varningar: list[str] = []
+        metas: list[_RutaMeta] = []
 
         if synliga_rutor:
             metas = [_las_ruta_meta(r.mapp, ruta_memo) for r in synliga_rutor]
@@ -783,16 +815,11 @@ def forhandsgranska(
             nan_mark = sum(m.nan_mark for m in metas)
             tot_mark = sum(m.totalt_mark for m in metas)
             nan_terrang = sum(m.nan_terrang for m in metas)
-            over_recept = [
-                r.ruta_id
-                for r, m in zip(synliga_rutor, metas, strict=True)
-                if m.over_troskel_recept
-            ]
+            tot_terrang = sum(m.totalt_terrang for m in metas)
         else:
             dx_base = 1.0
             ux0 = uy0 = ux1 = uy1 = 0.0
-            nan_mark = tot_mark = nan_terrang = 0
-            over_recept = []
+            nan_mark = tot_mark = nan_terrang = tot_terrang = 0
 
         nan_celler = (
             nan_terrang if (losare.startswith("dagsljus.") and nan_terrang > 0) else nan_mark
@@ -872,57 +899,92 @@ def forhandsgranska(
             tid_s = round(celler * s_per_cell, 3)
 
             if kontrollera_indata_nan:
+                karna_ids = (
+                    {j.ruta.ruta_id}
+                    if j.ruta is not None
+                    else {r.ruta_id for r in synliga_rutor}
+                )
                 over_manifest = _manifest_over_troskel_rutor(j, synliga_rutor)
-                alla_over = sorted(set(over_recept) | set(over_manifest))
-                if alla_over:
+                katastrof_rutor: list[tuple[str, int, int, float]] = []
+                over_block_rutor: list[str] = []
+                for r, m in zip(synliga_rutor, metas, strict=True):
+                    if losare.startswith("dagsljus."):
+                        a_t = (m.nan_terrang / m.totalt_terrang) if m.totalt_terrang > 0 else -1.0
+                        a_m = (m.nan_mark / m.totalt_mark) if m.totalt_mark > 0 else -1.0
+                        if a_t >= a_m and m.totalt_terrang > 0:
+                            nan_r, tot_r = m.nan_terrang, m.totalt_terrang
+                        else:
+                            nan_r, tot_r = m.nan_mark, m.totalt_mark
+                    else:
+                        nan_r, tot_r = (
+                            (m.nan_mark, m.totalt_mark)
+                            if m.totalt_mark > 0
+                            else (m.nan_terrang, m.totalt_terrang)
+                        )
+                    andel_r = (nan_r / tot_r) if tot_r > 0 else 0.0
+                    ar_hel_nan = tot_r > 0 and nan_r >= tot_r
+                    ar_karna_over_grans = (
+                        r.ruta_id in karna_ids
+                        and tot_r > 0
+                        and andel_r >= MAX_TILLATEN_KARNA_NAN_ANDEL
+                    )
+                    if ar_hel_nan or ar_karna_over_grans:
+                        katastrof_rutor.append((r.ruta_id, nan_r, tot_r, andel_r))
+                        continue
+                    har_over_flagga = m.over_troskel_recept or (r.ruta_id in over_manifest)
+                    if har_over_flagga:
+                        rapp_andel = over_manifest.get(r.ruta_id)
+                        if rapp_andel is None:
+                            rapp_andel = m.recept_nan_andel
+                        if rapp_andel is not None:
+                            if rapp_andel >= MAX_TILLATEN_KARNA_NAN_ANDEL:
+                                over_block_rutor.append(r.ruta_id)
+                        elif tot_r > 0 and nan_r > 0:
+                            if andel_r >= MAX_TILLATEN_KARNA_NAN_ANDEL:
+                                over_block_rutor.append(r.ruta_id)
+                        else:
+                            over_block_rutor.append(r.ruta_id)
+
+                if over_block_rutor:
                     _lagg_till(
                         hinder,
                         f"{j.etikett}: blockerande höjdmodellluckor (over_troskel) i "
-                        f"{', '.join(alla_over[:5])}.",
+                        f"{', '.join(sorted(set(over_block_rutor))[:5])}.",
                     )
                     _lagg_till(
                         atgarder,
                         "Fyll eller mappa om de trasiga K1-rutorna innan körning, eller flytta "
                         "projektet till en godkänd geografiversion.",
                     )
-                elif losare.startswith("dagsljus.") and (nan_terrang > 0 or nan_mark > 0):
-                    n_bad = nan_terrang if nan_terrang > 0 else nan_mark
+                if katastrof_rutor:
+                    detalj = ", ".join(
+                        f"{rid} ({100.0 * andel:.1f} % NaN, {n_bad}/{n_tot})"
+                        for rid, n_bad, n_tot, andel in katastrof_rutor[:5]
+                    )
                     _lagg_till(
                         hinder,
-                        f"{j.etikett}: {n_bad} NaN-celler i terräng-/höjdmodellen "
-                        "(dagsljus vägrar rutor med höjdluckor).",
+                        f"{j.etikett}: katastrofala höjdluckor (>= "
+                        f"{100.0 * MAX_TILLATEN_KARNA_NAN_ANDEL:.0f} % NaN i kärnruta eller "
+                        f"100 % NaN): {detalj}.",
                     )
                     _lagg_till(
                         atgarder,
-                        "Mappa om geografin utan NaN-hål i kärna och dagsljusbuffert eller "
-                        "flytta projektet till en godkänd geografiversion.",
+                        "Mappa om de trasiga K1-rutorna med komplett höjddata, begränsa "
+                        "fokusområdet till rutor med giltig höjddata eller flytta projektet "
+                        "till en godkänd geografiversion.",
                     )
-                elif losare == "vatten.2d" and nan_mark > 0:
-                    _lagg_till(
-                        hinder,
-                        f"{j.etikett}: {nan_mark} NaN-celler i mark.tif (vatten.2d kräver "
-                        "fullständig höjdmodell inom fokusområdet).",
+                elif not over_block_rutor and nan_celler > 0:
+                    tot_for_pct = (
+                        tot_terrang
+                        if (losare.startswith("dagsljus.") and tot_terrang > 0)
+                        else tot_mark
                     )
+                    andel_pct = 100.0 * nan_celler / max(1, tot_for_pct)
                     _lagg_till(
-                        atgarder,
-                        "Minska fokusområdet så att NaN-luckorna hamnar utanför, eller mappa om "
-                        "geografin.",
-                    )
-                elif (
-                    losare.startswith("vatten.")
-                    and nan_mark > 0
-                    and tot_mark > 0
-                    and (nan_mark / tot_mark) > _STANDARD_NAN_TROSKEL_ANDEL
-                ):
-                    andel_pct = 100.0 * nan_mark / tot_mark
-                    _lagg_till(
-                        hinder,
-                        f"{j.etikett}: {nan_mark} NaN-celler ({andel_pct:.1f} %) i mark.tif "
-                        f"överstiger tröskeln ({100.0 * _STANDARD_NAN_TROSKEL_ANDEL:.0f} %).",
-                    )
-                    _lagg_till(
-                        atgarder,
-                        "Mappa om geografin med komplett höjddata eller begränsa fokusområdet.",
+                        varningar,
+                        f"{j.etikett}: {nan_celler} celler ({andel_pct:.1f} %) saknar höjddata "
+                        "(NaN); körningen tillåts utan gissade höjder och osäkra delar markeras "
+                        "med rött osäkerhetsraster (osaker_data).",
                     )
 
             if ram_grans is not None and ram_mb > ram_grans:
@@ -945,6 +1007,8 @@ def forhandsgranska(
             _lagg_till(alla_hinder, h)
         for a in atgarder:
             _lagg_till(alla_atgarder, a)
+        for v in varningar:
+            _lagg_till(alla_varningar, v)
 
         jobb_ut.append(
             JobbForhandsgranskning(
@@ -962,6 +1026,7 @@ def forhandsgranska(
                 nan_celler=int(nan_celler),
                 hinder=tuple(hinder),
                 atgarder=tuple(atgarder),
+                varningar=tuple(varningar),
             )
         )
 
@@ -984,6 +1049,7 @@ def forhandsgranska(
         jobb=tuple(jobb_ut),
         hinder=tuple(alla_hinder),
         atgarder=tuple(alla_atgarder),
+        varningar=tuple(alla_varningar),
         total_uppskattad_tid_s=total_tid,
         max_uppskattad_ram_mb=max_ram,
         ram_grans_mb=ram_grans,

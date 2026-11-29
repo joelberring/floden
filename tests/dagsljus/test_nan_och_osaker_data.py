@@ -406,3 +406,240 @@ def test_kvalitetsgrind_tillater_partiell_lucka_och_blockerar_katastrofal(tmp_pa
     )
     assert res_fel.godkand is False
     assert res_fel.fel
+
+
+def test_s3_vy_horisont_aterupptacks_efter_omstart_utan_registrering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1.4: `_kandidat_horisont_mappar` hittar `<vy_rot>/horisont` när rutan ligger under `<vy_rot>/k1/<rut_id>`."""
+    import shutil
+    from dataclasses import dataclass
+
+    import dagsljus.floden_losare as floden_losare_mod
+    from dagsljus.floden_losare import rensa_forberaknad_horisont, rensa_horisont_cache
+
+    @dataclass(frozen=True)
+    class _Ref:
+        ruta_id: str
+        mapp: Path
+
+    bas_full = tmp_path / "bas_full"
+    hus_i_b = [rektangel(150068.0, 150082.0, 6576015.0, 6576045.0, 16.0, "grannhus")]
+    m_a = bygg_ruta(bas_full, 150000.0, 6576000.0, 60.0, [])
+    m_b = bygg_ruta(bas_full, 150060.0, 6576000.0, 60.0, hus_i_b)
+
+    par = {"hojd_max_m": 16.0, "h_min_grader": 10.0, "azimutriktningar": 16, "cellstorlek_m": 1.0}
+    vy_rot = tmp_path / "_s3_vy"
+    shutil.copytree(m_a, vy_rot / "k1" / "mm_150000_6576000")
+    berakna_horisont_for_ruta(
+        _Ref("mm_150000_6576000", m_a),
+        [_Ref("mm_150060_6576000", m_b)],
+        vy_rot / "horisont" / "mm_150000_6576000",
+        azimutriktningar=16,
+        hojd_max_m=16.0,
+        h_min_grader=10.0,
+        cellstorlek_m=1.0,
+        enhet="cpu",
+    )
+
+    anrop_raycast = 0
+    orig_ray = floden_losare_mod.horisont_riktning_ruta
+
+    def _spion(*args: Any, **kwargs: Any) -> Any:
+        nonlocal anrop_raycast
+        anrop_raycast += 1
+        return orig_ray(*args, **kwargs)
+
+    monkeypatch.setattr(floden_losare_mod, "horisont_riktning_ruta", _spion)
+    rensa_horisont_cache()
+    rensa_forberaknad_horisont()  # Simulerar ren serveromstart (ingen manuell registrering!)
+    res = kor_utredning(
+        _fraga(vy_rot / "k1", [{"id": "svf", "losare": "dagsljus.svf_mark", "parametrar": par}]),
+        ResultatCache(tmp_path / "cache_s3"),
+        tmp_path / "ut_s3",
+    )
+    assert anrop_raycast == 0
+    assert res.sammanstallning["jobb"][0]["matvarden"]["inkrementell_orsak"] == (
+        "forberaknad_horisont_genvag"
+    )
+    svf_arr, _ = las_geotiff(tmp_path / "ut_s3" / "svf" / "s" / "mm_150000_6576000" / "svf.tif")
+    assert float(svf_arr[30, 58]) < 0.90
+
+
+def test_horisont_genvag_bevarar_buffert_nan_klass1_och_varning(tmp_path: Path) -> None:
+    """4.4: När `horisont.json` har `buffert_nan_celler > 0` utan lokala grannrutor behålls klass-1-indikator & varning."""
+    import shutil
+    from dataclasses import dataclass
+
+    from dagsljus.floden_losare import rensa_forberaknad_horisont, rensa_horisont_cache
+
+    @dataclass(frozen=True)
+    class _Ref:
+        ruta_id: str
+        mapp: Path
+
+    bas_full = tmp_path / "bas_full"
+    m_a = bygg_ruta(bas_full, 150000.0, 6576000.0, 40.0, [])
+    m_b = bygg_ruta(bas_full, 150040.0, 6576000.0, 40.0, [])
+    zb, geob = las_geotiff(m_b / "terrang.tif")
+    zb[10:15, 1:4] = np.nan
+    skriv_geotiff(m_b / "terrang.tif", zb, x_min=geob.x_min, y_max=geob.y_max, pixelstorlek=1.0)
+
+    par = {"hojd_max_m": 12.0, "h_min_grader": 15.0, "azimutriktningar": 8, "cellstorlek_m": 1.0}
+    vy_rot = tmp_path / "_s3_vy_bnan"
+    shutil.copytree(m_a, vy_rot / "k1" / "mm_150000_6576000")
+    berakna_horisont_for_ruta(
+        _Ref("mm_150000_6576000", m_a),
+        [_Ref("mm_150040_6576000", m_b)],
+        vy_rot / "horisont" / "mm_150000_6576000",
+        azimutriktningar=8,
+        hojd_max_m=12.0,
+        h_min_grader=15.0,
+        cellstorlek_m=1.0,
+        enhet="cpu",
+    )
+
+    rensa_horisont_cache()
+    rensa_forberaknad_horisont()
+    ut = tmp_path / "ut_bnan"
+    kor_utredning(
+        _fraga(vy_rot / "k1", [{"id": "svf", "losare": "dagsljus.svf_mark", "parametrar": par}]),
+        ResultatCache(tmp_path / "cache_bnan"),
+        ut,
+    )
+    rm = ut / "svf" / "s" / "mm_150000_6576000"
+    osak, _ = las_geotiff(rm / "osaker_data.tif")
+    assert int(np.count_nonzero(np.asarray(osak, dtype=np.uint8) == 1)) > 0
+    run = json.loads((rm / "run.json").read_text(encoding="utf-8"))
+    assert run["matvarden"]["buffert_nan_celler"] >= 15
+    assert run["matvarden"]["paverkad_av_lucka_celler"] > 0
+    assert any("osaker_data.tif" in w for w in run["varningar"])
+
+
+def test_horisont_skuggmask_vsc_och_soltimmar_fasad_hanterar_nan_och_skriver_osaker_data(
+    tmp_path: Path,
+) -> None:
+    """4.4: Horisont, SkuggmaskKlockslag, VscFasad och SoltimmarFasad gissar aldrig och skriver osaker_data.tif."""
+    bas = tmp_path / "bas_fasad"
+    hus = [rektangel(150012.0, 150020.0, 6576012.0, 6576020.0, 8.0, "h1")]
+    rm_k1 = bygg_ruta(bas, 150000.0, 6576000.0, 30.0, hus)
+    z, geo = las_geotiff(rm_k1 / "terrang.tif")
+    z[2:5, 2:5] = np.nan  # 9 NaN-celler i nordväst
+    skriv_geotiff(rm_k1 / "terrang.tif", z, x_min=geo.x_min, y_max=geo.y_max, pixelstorlek=1.0)
+
+    ut = tmp_path / "ut_alla"
+    kor_utredning(
+        _fraga(
+            bas,
+            [
+                {"id": "hor", "losare": "dagsljus.horisont", "parametrar": PAR},
+                {
+                    "id": "skugga",
+                    "losare": "dagsljus.skuggmask_vid_klockslag",
+                    "parametrar": {**PAR, "datum": "2026-06-21", "klockslag": [12.0]},
+                },
+                {"id": "vsc", "losare": "dagsljus.vsc_fasad", "parametrar": PAR},
+                {
+                    "id": "solf",
+                    "losare": "dagsljus.soltimmar_fasad",
+                    "parametrar": {**PAR, "datum": ["2026-06-21"], "steg_min": 60},
+                },
+            ],
+        ),
+        ResultatCache(tmp_path / "cache_alla"),
+        ut,
+    )
+
+    # 1. Horisont: NaN på egen_nan_mask i horisont.npy och rimlig horisont_max_grader (aldrig 89.71° från -1000 m!)
+    hor_rm = ut / "hor" / "s" / "mm_150000_6576000"
+    hor_npy = np.load(hor_rm / "horisont.npy")
+    assert np.all(np.isnan(hor_npy[:, 2:5, 2:5]))
+    hor_run = json.loads((hor_rm / "run.json").read_text(encoding="utf-8"))
+    assert hor_run["matvarden"]["horisont_max_grader"] < 89.0
+    assert (hor_rm / "osaker_data.tif").is_file()
+
+    # 2. SkuggmaskKlockslag: nodata 255 på NaN-celler (aldrig falsk 1/0), osaker_data.tif och varning
+    sk_rm = ut / "skugga" / "s" / "mm_150000_6576000"
+    sk_arr = np.load(sk_rm / "skuggmask.npy")
+    assert np.all(np.asarray(sk_arr, dtype=np.uint8)[:, 2:5, 2:5] == 255)
+    sk_meta = json.loads((sk_rm / "skuggmask.json").read_text(encoding="utf-8"))
+    assert sk_meta["nodata"] == 255
+    assert (sk_rm / "osaker_data.tif").is_file()
+    sk_run = json.loads((sk_rm / "run.json").read_text(encoding="utf-8"))
+    assert sk_run["matvarden"]["saknar_hojd_celler"] == 9
+    assert any("osaker_data.tif" in w for w in sk_run["varningar"])
+
+    # 3. VscFasad & SoltimmarFasad: skriver osaker_data.tif + NaN-mätvärden + varning
+    for aid in ("vsc", "solf"):
+        f_rm = ut / aid / "s" / "mm_150000_6576000"
+        assert (f_rm / "osaker_data.tif").is_file()
+        f_osak, _ = las_geotiff(f_rm / "osaker_data.tif")
+        assert np.all(np.asarray(f_osak, dtype=np.uint8)[2:5, 2:5] == 2)
+        f_run = json.loads((f_rm / "run.json").read_text(encoding="utf-8"))
+        assert f_run["matvarden"]["saknar_hojd_celler"] == 9
+        assert any("osaker_data.tif" in w for w in f_run["varningar"])
+
+
+def test_skyfall_statisk_och_2d_bevarar_nan_aldrig_falskt_noll(tmp_path: Path) -> None:
+    """4.2: Vatten (statisk fyllning & 2D lokal tröghet, Python + ev. Rust) ger np.nan på NaN-mark, inte 0.0."""
+    from sankgraf.fyllning import statisk_fyllning
+    from sankgraf.hierarki import bygg_sankgraf
+    from testsvit.k1_io import GeoTransformInfo
+    from tvad.lokal_troghet import kor_2d_lokal_troghet
+    from tvad.rust_backend import hitta_tvad_karna
+
+    z = np.full((24, 24), 10.0, dtype=np.float32)
+    z[4:10, 4:10] = 9.5  # sänka som ska fyllas med vatten
+    z[18:22, 18:22] = np.nan  # 16 celler utan höjddata
+    slag = np.full((24, 24), HARDGJORT, dtype=np.uint8)
+    geo = GeoTransformInfo(
+        x_min=150000.0,
+        y_max=6576024.0,
+        pixelstorlek_x=1.0,
+        pixelstorlek_y=1.0,
+        bredd=24,
+        hojd=24,
+        epsg=3011,
+        dtype="float32",
+    )
+
+    # 1. Statisk sänkgraf-fyllning
+    graf = bygg_sankgraf(z, np.zeros_like(z), slag, geo)
+    fyll = statisk_fyllning(graf, regn_m=0.05)
+    assert np.all(np.isnan(fyll.djup_m[18:22, 18:22]))
+    assert np.all(np.isnan(fyll.vattenniva_rh2000[18:22, 18:22]))
+    assert float(np.nanmax(fyll.djup_m[4:10, 4:10])) > 0.04
+    assert abs(fyll.volymfel_rel) < 1e-12
+
+    # Även vid 0 mm regn ska NaN bevaras som NaN
+    fyll0 = statisk_fyllning(graf, regn_m=0.0)
+    assert np.all(np.isnan(fyll0.djup_m[18:22, 18:22]))
+
+    # 2. 2D lokal tröghet (Python CPU och, om byggd, Rust-vägen)
+    from tvad.lokal_troghet import TvadFel
+
+    regn_tid_s = np.array([0.0, 60.0, 120.0], dtype=np.float64)
+    regn_mm_h = np.array([1200.0, 1200.0, 0.0], dtype=np.float64)
+    vagar = [False]
+    try:
+        hitta_tvad_karna()
+    except TvadFel:
+        pass
+    else:
+        vagar.append(True)
+    for anvand_rust in vagar:
+        res_2d = kor_2d_lokal_troghet(
+            z,
+            slag,
+            geo,
+            regn_tid_s=regn_tid_s,
+            regn_intensitet_mm_h=regn_mm_h,
+            slut_tid_s=150.0,
+            anvand_rust=anvand_rust,
+        )
+        assert np.all(np.isnan(res_2d.max_djup_m[18:22, 18:22]))
+        assert np.all(np.isnan(res_2d.slut_djup_m[18:22, 18:22]))
+        assert np.all(np.isnan(res_2d.max_hastighet_m_s[18:22, 18:22]))
+        assert np.all(np.isnan(res_2d.fara_m2_s[18:22, 18:22]))
+        assert float(np.nanmax(res_2d.max_djup_m[4:10, 4:10])) > 0.02
+        assert abs(res_2d.volymfel_rel) < 1e-4

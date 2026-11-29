@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
@@ -713,21 +713,86 @@ def _lufttext(r: Rapport, text: str) -> list[str]:
     return fel
 
 
-def _osakerhet(r: Rapport, dokumenttext: Callable[[], str] | None = None) -> tuple[list[str], int]:
+def _osaker_data_notis_for_korning(
+    k: Mapping[str, Any], tj: RapportTjanst | None
+) -> str | None:
+    """Returnerar en tydlig osäkerhetsnotis om körningen har höjdluckor (`osaker_data` klass 1/2)."""
+    od = k.get("osaker_data")
+    if isinstance(od, Mapping) and bool(od.get("har_osaker_data")):
+        k2 = int(od.get("saknar_hojd_celler") or 0)
+        k1 = int(od.get("paverkad_av_lucka_celler") or 0)
+        if k2 > 0 or k1 > 0:
+            return str(
+                od.get("notis")
+                or f"Körningen {k['korning_id']} har osäker höjddata "
+                f"(klass 2: {k2} celler, klass 1: {k1} celler)."
+            )
+    if tj is None:
+        return None
+    try:
+        utmapp = tj.kalla.utmapp(str(k["korning_id"]))
+    except BelaggFel:
+        return None
+    from rapport.skissrapport import _sammanfatta_osaker_data_i_korning
+
+    try:
+        res = tj.kalla._resultat(str(k["korning_id"]))  # noqa: SLF001
+    except BelaggFel:
+        res = {}
+    info = _sammanfatta_osaker_data_i_korning(
+        utmapp, getattr(tj.tjanst, "fragor", None), str(k["korning_id"]), res
+    )
+    return None if info is None else str(info["notis"])
+
+
+def _osakerhet(
+    r: Rapport,
+    dokumenttext: Callable[[], str] | None = None,
+    tj: RapportTjanst | None = None,
+) -> tuple[list[str], int, list[str]]:
     fel: list[str] = []
+    varningar: list[str] = []
+    dok_text: str | None = None
     if r.amne == "ekologi" and dokumenttext is not None:
-        fel += _ekologitext(r, dokumenttext())
+        dok_text = dokumenttext()
+        fel += _ekologitext(r, dok_text)
     if r.amne == "luft" and dokumenttext is not None:
-        fel += _lufttext(r, dokumenttext())
+        dok_text = dok_text if dok_text is not None else dokumenttext()
+        fel += _lufttext(r, dok_text)
     for k in r.korningar:
-        if not k.get("antaganden"):
+        antag = list(k.get("antaganden") or ())
+        if not antag:
             fel.append(
                 f"Körningen {k['korning_id']} saknar antaganden (regn, takvatten, avtappning) i "
                 "rapporten."
             )
+        osak_notis = _osaker_data_notis_for_korning(k, tj)
+        if osak_notis is not None:
+            varningar.append(f"Körningen {k['korning_id']}: {osak_notis}")
+            har_i_antag = any(
+                nyckel in str(a).lower()
+                for a in antag
+                for nyckel in ("osaker_data", "höjddata", "höjdlucka")
+            )
+            if not har_i_antag:
+                fel.append(
+                    f"Körningen {k['korning_id']} har osäker höjddata (osaker_data klass 1/2), "
+                    "men rapportens antaganden saknar osäkerhetsnotis om höjdluckorna."
+                )
+            if dokumenttext is not None:
+                if dok_text is None:
+                    dok_text = dokumenttext()
+                low_dok = dok_text.lower()
+                if not any(
+                    nyckel in low_dok for nyckel in ("osaker_data", "höjddata", "höjdlucka")
+                ):
+                    fel.append(
+                        f"Körningen {k['korning_id']} har osäker höjddata (osaker_data klass 1/2), "
+                        "men rapportdokumentet saknar osäkerhetsnotis om höjdluckorna."
+                    )
     for p in r.pastaenden:
         fel += [f for f in sprakfel(p, r) if "skiss" in f]
-    return fel, len(r.korningar)
+    return fel, len(r.korningar), varningar
 
 
 def _metodstatus(
@@ -805,6 +870,7 @@ def kontrollera_skissrapport(r: Rapport, tj: RapportTjanst) -> dict[str, Any]:
         except (PastaendeFel, KeyError, ValueError, LookupError):
             pass  # ett dokument som inte går att bygga rapporteras av de andra punkterna
 
+    osak_fel, osak_antal, osak_varningar = _osakerhet(r, dokumenttext, tj)
     resultat: dict[str, tuple[list[str], int]] = {
         "sparbarhet": med(_sparbarhet(r, tj), res_spar),
         "scenario": _scenario(r, tj),
@@ -815,19 +881,29 @@ def kontrollera_skissrapport(r: Rapport, tj: RapportTjanst) -> dict[str, Any]:
         "matt": med(
             ([f for p in r.pastaenden for f in mattfel(p)], len(r.pastaenden)), res_matt, res_antal
         ),
-        "osakerhet": med(_osakerhet(r, dokumenttext), res_text),
+        "osakerhet": med((osak_fel, osak_antal), res_text),
         "karta": _karta(r, tj),
         "status": _status(r),
         "dataskydd": _dataskydd(r, tj),
         "metodstatus": _metodstatus(r, tj, dokumenttext),
     }
+    varningar_per_punkt: dict[str, list[str]] = {
+        "osakerhet": list(dict.fromkeys(osak_varningar)),
+    }
     punkter = []
     for pid, rubrik in PUNKTER:
         fel, antal = resultat[pid]
         unika = list(dict.fromkeys(fel))
-        punkter.append(
-            {"id": pid, "rubrik": rubrik, "godkand": not unika, "granskat": antal, "fel": unika}
-        )
+        post: dict[str, Any] = {
+            "id": pid,
+            "rubrik": rubrik,
+            "godkand": not unika,
+            "granskat": antal,
+            "fel": unika,
+        }
+        if varningar_per_punkt.get(pid):
+            post["varningar"] = varningar_per_punkt[pid]
+        punkter.append(post)
     return {
         "godkand": all(p["godkand"] for p in punkter),
         "tid": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -839,8 +915,16 @@ def kontroll_text(resultat: dict[str, Any]) -> str:
     """Kontrollresultatet som klartext (för felmeddelanden och CLI)."""
     rader = ["Kontrollen inför export: " + ("godkänd." if resultat["godkand"] else "UNDERKÄND.")]
     for p in resultat["punkter"]:
-        rader.append(f"- {p['rubrik']}: {'ok' if p['godkand'] else 'FEL'}")
+        varn = list(p.get("varningar") or ())
+        if not p["godkand"]:
+            status_txt = "FEL"
+        elif varn:
+            status_txt = "VARNING (osäker höjddata)"
+        else:
+            status_txt = "ok"
+        rader.append(f"- {p['rubrik']}: {status_txt}")
         rader.extend(f"    {f}" for f in p["fel"])
+        rader.extend(f"    ANMÄRKNING: {v}" for v in varn)
     return "\n".join(rader)
 
 

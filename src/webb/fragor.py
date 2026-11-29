@@ -725,36 +725,17 @@ class FragaTjanst:
     ) -> ForhandsgranskningResultat:
         """Deterministisk A9-förhandsgranskning av frågan `ref` mot serverns RAM-/tidsgräns.
 
-        Med `tillat_isolerad_2d_nan=True` (Steg 2 i kartverktyget) tillåts enstaka isolerade
-        NaN-celler (<= 5 %, utan `over_troskel`) för `vatten.2d`, eftersom 2D-lösaren maskar och
-        bevarar enstaka NaN-pixlar rent (medan RAM-, tids-, ekologi-, `over_troskel`- och
-        dagsljus-NaN-hinder alltid stoppas).
+        Partiella höjdluckor (`0 < andel < 50 %` NaN i synliga kärnrutor och `> 0` giltiga celler)
+        tillåts för samtliga lösare med tydlig varning (`osaker_data`-raster), medan katastrofala
+        luckor (`>= 50 %` NaN i kärnruta, 100 % NaN eller blockerande `over_troskel`) stoppas hårt
+        tillsammans med RAM-, tids- och ekologi-fläckgränser.
         """
+        _ = tillat_isolerad_2d_nan  # behållen signatur för bakåtkompatibilitet med kartverktyget
         _, fraga = self._las(ref)
         plan = self._planera(fraga)
         ram_grans = self._effektiv_jobb_max_ram_mb()
         tid_grans = self._effektiv_jobb_max_tid_s()
-        res = forhandsgranska(plan, ram_grans_mb=ram_grans, tid_grans_s=tid_grans)
-        if res.godkand or not tillat_isolerad_2d_nan:
-            return res
-        bara_2d_nan = bool(res.hinder) and all(
-            "vatten.2d kräver fullständig höjdmodell" in h for h in res.hinder
-        )
-        if not bara_2d_nan:
-            return res
-        alla_isolerade = all(
-            (j.nan_celler / max(1, j.uppskattat_celler)) <= 0.05
-            for j in res.jobb
-            if j.losare == "vatten.2d" and j.nan_celler > 0
-        )
-        if not alla_isolerade:
-            return res
-        return forhandsgranska(
-            plan,
-            ram_grans_mb=ram_grans,
-            tid_grans_s=tid_grans,
-            kontrollera_indata_nan=False,
-        )
+        return forhandsgranska(plan, ram_grans_mb=ram_grans, tid_grans_s=tid_grans)
 
     def _jobbko(self) -> Any:
         """Öppnar SQLite-pullkön `drift.jobbko.JobbKo` för opt-in `FLODEN_EXEKUTOR=jobbko` (K5)."""
@@ -2793,12 +2774,20 @@ class FragaTjanst:
                     takfil = k.mapp / "webb" / f"{la['id']}.tak.npy"
                     if takfil.is_file():
                         tak = bool(np.load(takfil, mmap_mode="r")[rad, kol])
-                la_osak = (
-                    la
-                    if la.get("roll") == "osaker_data"
-                    else osaker_per_as.get((str(la["analys"]), str(la["scenario"])))
-                )
-                if la_osak is not None:
+                osak_kandidater: list[dict[str, Any]] = []
+                if la.get("roll") == "osaker_data":
+                    osak_kandidater.append(la)
+                elif la.get("typ") == "skillnad":
+                    for sc_namn in (la.get("fore"), la.get("efter"), la.get("scenario")):
+                        if sc_namn:
+                            cand = osaker_per_as.get((str(la["analys"]), str(sc_namn)))
+                            if cand is not None and cand not in osak_kandidater:
+                                osak_kandidater.append(cand)
+                else:
+                    cand = osaker_per_as.get((str(la["analys"]), str(la["scenario"])))
+                    if cand is not None:
+                        osak_kandidater.append(cand)
+                for la_osak in osak_kandidater:
                     ou = la_osak["utbredning"]
                     opx = la_osak["pixelstorlek_m"]
                     if ou["x_min"] <= e < ou["x_max"] and ou["y_min"] < n <= ou["y_max"]:
@@ -2808,7 +2797,7 @@ class FragaTjanst:
                         if 0 <= orad < oarr.shape[0] and 0 <= okol < oarr.shape[1]:
                             ov = float(oarr[orad, okol])
                             if np.isfinite(ov) and round(ov) >= 1:
-                                osaker_klass = int(round(ov))
+                                osaker_klass = max(osaker_klass, int(round(ov)))
             rad_post: dict[str, Any] = {
                 "lager_id": la["id"],
                 "namn": la["namn"],
@@ -2939,8 +2928,59 @@ class FragaTjanst:
                         return str(p["sha256"])
         return sha256_fil(fil)
 
+    def _osaker_data_for_lager(
+        self,
+        k: Korning,
+        lager: Sequence[Mapping[str, Any]],
+        la: Mapping[str, Any],
+        mal_form: tuple[int, ...],
+    ) -> np.ndarray[Any, Any] | None:
+        """Hämtar matchande `osaker_data`-mask (uint8: 0/1/2) när minst 1 osäker cell finns."""
+        if la.get("roll") == "osaker_data":
+            return None
+        analys = str(la.get("analys") or "")
+        if not analys:
+            return None
+        scenarier: list[str] = []
+        if la.get("typ") == "skillnad":
+            for nyckel in ("fore", "efter", "scenario"):
+                val = la.get(nyckel)
+                if val and str(val) not in scenarier:
+                    scenarier.append(str(val))
+        else:
+            val = la.get("scenario")
+            if val:
+                scenarier.append(str(val))
+        komb: np.ndarray[Any, Any] | None = None
+        for sc in scenarier:
+            osak_la = next(
+                (
+                    x
+                    for x in lager
+                    if x.get("roll") == "osaker_data"
+                    and x.get("typ") != "skillnad"
+                    and str(x.get("analys") or "") == analys
+                    and str(x.get("scenario") or "") == sc
+                ),
+                None,
+            )
+            if osak_la is None:
+                continue
+            fil = k.mapp / "webb" / f"{osak_la['id']}.npy"
+            if not fil.is_file():
+                continue
+            arr = np.load(fil)
+            if arr.shape != mal_form:
+                continue
+            arr_u8 = np.where(np.isfinite(arr), np.clip(np.rint(arr), 0, 2), 0).astype(np.uint8)
+            komb = arr_u8 if komb is None else np.maximum(komb, arr_u8)
+        if komb is None or not bool(np.any(komb > 0)):
+            return None
+        return komb
+
     def lager_raster(self, korning_id: str, lager_id: str) -> dict[str, Any]:
-        """Lagrets raster (rad 0 = norr, NaN där värde saknas), utbredning, cellstorlek och takmask.
+        """Lagrets raster (rad 0 = norr, NaN där värde saknas), utbredning, cellstorlek, takmask
+        och valfri `osaker_data`-mask (uint8: 0/1/2).
 
         Samma raster som visas i kartan; inget räknas om."""
         k = self._hamta(korning_id)
@@ -2950,10 +2990,12 @@ class FragaTjanst:
         if la is None:
             raise FlodenWebbFel(f"Okänt lager '{lager_id}'.", status_kod=404)
         takfil = k.mapp / "webb" / f"{lager_id}.tak.npy"
+        raster = np.load(k.mapp / "webb" / f"{lager_id}.npy")
         return {
             "lager": la,
-            "raster": np.load(k.mapp / "webb" / f"{lager_id}.npy"),
+            "raster": raster,
             "tak": np.load(takfil) if takfil.is_file() else None,
+            "osaker_data": self._osaker_data_for_lager(k, lager, la, raster.shape),
         }
 
     def _projektomrade_polygon(

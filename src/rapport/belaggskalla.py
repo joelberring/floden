@@ -165,6 +165,8 @@ class TroskelMatning:
     cellstorlek_m: float
     fil: str
     fil_sha256: str | None
+    antal_giltiga_markceller: int | None = None
+    antal_saknar_hojd_celler: int = 0
 
 
 @dataclass(frozen=True)
@@ -1374,6 +1376,14 @@ class FlodenBelaggKalla:
             tak_mask=tak,
             projekt_mask=mask,
         )
+        mark_omr = np.ones(raster.shape, dtype=bool)
+        if mask is not None and mask.shape == raster.shape:
+            mark_omr &= mask
+        if tak is not None and tak.shape == raster.shape:
+            mark_omr &= ~tak
+        n_mark_tot = int(np.count_nonzero(mark_omr))
+        n_giltiga = int(np.count_nonzero(mark_omr & np.isfinite(raster)))
+        n_saknar_hojd = max(0, n_mark_tot - n_giltiga)
         byggnader: Sequence[Mapping[str, Any]] | None = None
         try:
             res = self._resultat(korning_id)
@@ -1400,6 +1410,8 @@ class FlodenBelaggKalla:
             cellstorlek_m=geo.pixelstorlek_x,
             fil=fil_rel,
             fil_sha256=fil_sha,
+            antal_giltiga_markceller=n_giltiga,
+            antal_saknar_hojd_celler=n_saknar_hojd,
         )
 
     def skyfall_trosklar(
@@ -1573,6 +1585,19 @@ class FlodenBelaggKalla:
             )
             if mat is None:
                 raise BelaggFel(f"Körningen '{korning_id}' saknar läsbart max_djup-raster för '{lager_id}'.")
+            if mat.antal_giltiga_markceller == 0:
+                raise BelaggFel(
+                    f"Mottagaren '{mottagarnamn}' har inga markceller med värde i lagret "
+                    "(saknar höjddata/NaN)."
+                )
+            tackning_suffix = ""
+            if mat.antal_saknar_hojd_celler > 0 and mat.antal_giltiga_markceller is not None:
+                n_tot = mat.antal_giltiga_markceller + mat.antal_saknar_hojd_celler
+                tackning_pct = 100.0 * mat.antal_giltiga_markceller / max(1, n_tot)
+                tackning_suffix = (
+                    f" (täckningsgrad {tackning_pct:.1f} %; "
+                    f"{mat.antal_saknar_hojd_celler} markceller saknar höjddata och uteslöts)"
+                )
             tr_txt = _sv(troskel_v)
             if ar_bygg:
                 return Belagg(
@@ -1591,7 +1616,7 @@ class FlodenBelaggKalla:
                     storhet=f"antal berörda byggnader inom 1 m från vattendjup ≥ {tr_txt} m",
                     enhet="st",
                     tidsdefinition=grund.tidsdefinition,
-                    statistik=f"antal byggnader med vattendjup ≥ {tr_txt} m inom 1 m",
+                    statistik=f"antal byggnader med vattendjup ≥ {tr_txt} m inom 1 m{tackning_suffix}",
                     varde=float(mat.antal_byggnader),
                     upplosning=1.0,
                     jamforbarhet=self._jamforbarhet(korning_id, str(la["analys"]), scen),
@@ -1613,7 +1638,7 @@ class FlodenBelaggKalla:
                 storhet=f"översvämmad markyta med vattendjup ≥ {tr_txt} m",
                 enhet="m²",
                 tidsdefinition=grund.tidsdefinition,
-                statistik=f"summa över {mat.antal_celler} markceller med vattendjup ≥ {tr_txt} m",
+                statistik=f"summa över {mat.antal_celler} markceller med vattendjup ≥ {tr_txt} m{tackning_suffix}",
                 varde=float(mat.yta_m2),
                 upplosning=mat.cellstorlek_m ** 2,
                 jamforbarhet=self._jamforbarhet(korning_id, str(la["analys"]), scen),
@@ -1663,6 +1688,20 @@ class FlodenBelaggKalla:
             "yta_minskning_m2": "yta där värdet minskat mer än tröskeln",
             "yta_m2": "markyta med värde",
         }[stat]
+        n_varde = int(st["antal_celler_med_varde"])
+        n_mark_tot = max(
+            0,
+            int(st.get("antal_celler_i_omradet", n_varde))
+            - int(st.get("antal_celler_tak_uteslutna", 0)),
+        )
+        n_saknar = max(0, n_mark_tot - n_varde)
+        tackning_del = ""
+        if n_saknar > 0 and n_mark_tot > 0 and not str(la.get("roll", "")).startswith("tid_till_"):
+            tackning_pct = 100.0 * n_varde / n_mark_tot
+            tackning_del = (
+                f" (täckningsgrad {tackning_pct:.1f} %; "
+                f"{n_saknar} markceller saknar höjddata och uteslöts)"
+            )
         return Belagg(
             adress=adress,
             korning_id=korning_id,
@@ -1679,7 +1718,7 @@ class FlodenBelaggKalla:
             storhet=("skillnad i " if la["typ"] == "skillnad" else "") + grund.storhet,
             enhet=v["enhet"],
             tidsdefinition=grund.tidsdefinition,
-            statistik=f"{stat_text} över {st['antal_celler_med_varde']} celler",
+            statistik=f"{stat_text} över {n_varde} celler{tackning_del}",
             varde=float(v["varde"]),
             upplosning=px * px if stat.startswith("yta") else float(grund.upplosning or 0.001),
             jamforbarhet=self._jamforbarhet(korning_id, str(la["analys"]), scen),

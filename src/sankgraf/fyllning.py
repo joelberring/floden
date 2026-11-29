@@ -98,7 +98,8 @@ def statisk_fyllning(
     """
     hojd, bredd = graf.mark_z.shape
     z64 = np.asarray(graf.mark_z, dtype=np.float64)
-    aktiv = np.asarray((graf.markslag != MARKSLAG_BYGGNAD) & np.isfinite(z64), dtype=np.bool_)
+    nan_mark = ~np.isfinite(z64)
+    aktiv = np.asarray((graf.markslag != MARKSLAG_BYGGNAD) & (~nan_mark), dtype=np.bool_)
 
     if isinstance(regn_m, np.ndarray):
         regn_arr = np.asarray(regn_m, dtype=np.float64)
@@ -143,6 +144,8 @@ def statisk_fyllning(
 
     if not graf.noder or in_m3 == 0.0:
         noll_djup = np.zeros((hojd, bredd), dtype=np.float32)
+        if bool(np.any(nan_mark)):
+            noll_djup[nan_mark] = np.nan
         wse = np.asarray(graf.mark_z, dtype=np.float32).copy()
         nod_niva = {nid: n.botten_rh2000 for nid, n in graf.noder.items()}
         nod_vol = {nid: 0.0 for nid in graf.noder}
@@ -369,6 +372,10 @@ def statisk_fyllning(
     slutsankor, slut_mask = slutsanka_sammanstallning(
         graf, djup_f64, nod_niva_rh2000, over_hinder
     )
+    # Bevara strikt NaN där mark.tif saknar höjddata (aldrig falskt torr mark 0,0 m).
+    if bool(np.any(nan_mark)):
+        djup_f64[nan_mark] = np.nan
+        wse_f64[nan_mark] = np.nan
 
     return StatiskFyllningResultat(
         djup_m=np.asarray(djup_f64, dtype=np.float32),
@@ -446,11 +453,12 @@ def slutsanka_sammanstallning(
     rot_per_cell[giltig] = lov_till_rot[ct[giltig]]
     mask = rot_per_cell >= 0
     djup = np.asarray(djup_m, dtype=np.float64)
+    djup_andlig = np.where(np.isfinite(djup), djup, 0.0)
     ids = rot_per_cell[mask]
     antal = np.bincount(ids, minlength=max_id + 1)
-    volym = np.bincount(ids, weights=djup[mask], minlength=max_id + 1) * cell_area_m2
+    volym = np.bincount(ids, weights=djup_andlig[mask], minlength=max_id + 1) * cell_area_m2
     maxdjup = np.zeros(max_id + 1, dtype=np.float64)
-    np.maximum.at(maxdjup, ids, djup[mask])
+    np.maximum.at(maxdjup, ids, djup_andlig[mask])
     ut = tuple(
         SlutsankaResultat(
             nod_id=r.nod_id,

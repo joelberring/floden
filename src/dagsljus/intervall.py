@@ -47,6 +47,7 @@ def horisont_1d_konvext_holje(
     dx_m: float,
     *,
     riktning: int = 1,
+    tillat_nan: bool = False,
 ) -> Falt:
     """Dozier–Frews O(N)-algoritm (övre konvext hölje) för 1D-horisontvinklar (rad).
 
@@ -67,8 +68,16 @@ def horisont_1d_konvext_holje(
     n = int(z.size)
     if n == 0:
         return np.zeros(0, dtype=np.float64)
-    if not np.all(np.isfinite(z)):
-        raise HorisontFel("z_m innehåller NaN eller inf.")
+    nan_mask = ~np.isfinite(z)
+    if bool(np.any(nan_mask)):
+        if not tillat_nan:
+            raise HorisontFel("z_m innehåller NaN eller inf.")
+        if bool(np.all(nan_mask)):
+            return np.full(n, np.nan, dtype=np.float64)
+        under = float(np.nanmin(z)) - 1000.0
+        z_saker = np.where(nan_mask, under, z)
+        h_saker = horisont_1d_konvext_holje(z_saker, dx_m, riktning=riktning, tillat_nan=False)
+        return np.where(nan_mask, np.nan, h_saker)
 
     if riktning == -1:
         return horisont_1d_konvext_holje(z[::-1], dx_m, riktning=1)[::-1].copy()
@@ -128,9 +137,20 @@ def kor_monoton_svf_intervall(
     if np.any(sigma < 0.0) or not np.all(np.isfinite(sigma)):
         raise HorisontFel("osakerhet_byggnad_m måste vara ändligt och >= 0.")
 
-    ar_bygg = bygg > 0.0
-    z_lo = mark + np.where(ar_bygg, np.maximum(0.0, bygg - sigma), 0.0)
-    z_hi = mark + np.where(ar_bygg, bygg + sigma, 0.0)
+    nan_mask = ~np.isfinite(mark)
+    if bool(np.all(nan_mask)):
+        raise HorisontFel("mark_z_m saknar ändliga höjdvärden.")
+
+    ar_bygg = (bygg > 0.0) & (~nan_mask)
+    if bool(np.any(nan_mask)):
+        # Icke-skymmande golv enbart i strålkastningen (samma fysikprincip som dagsljus.ruta):
+        # gissa aldrig höjder och återställ strikt NaN i utdatarastret.
+        under = float(np.nanmin(mark)) - 1000.0
+        mark_ray = np.where(nan_mask, under, mark)
+    else:
+        mark_ray = mark
+    z_lo = mark_ray + np.where(ar_bygg, np.maximum(0.0, bygg - sigma), 0.0)
+    z_hi = mark_ray + np.where(ar_bygg, bygg + sigma, 0.0)
 
     hf_lo = Hojdfalt(z_m=z_lo, cell_m=cell_m, x_min_m=x_min_m, y_max_m=y_max_m)
     hf_hi = Hojdfalt(z_m=z_hi, cell_m=cell_m, x_min_m=x_min_m, y_max_m=y_max_m)
@@ -146,14 +166,18 @@ def kor_monoton_svf_intervall(
     # Lägre hus -> högre SVF (svf_max); högre hus -> lägre SVF (svf_min)
     svf_max = svf_fran_horisont(h_lo, axel=0)
     svf_min = svf_fran_horisont(h_hi, axel=0)
-    mark_mask = ~ar_bygg
+    if bool(np.any(nan_mask)):
+        svf_min = np.where(nan_mask, np.nan, svf_min)
+        svf_max = np.where(nan_mask, np.nan, svf_max)
+    mark_mask = (~ar_bygg) & (~nan_mask)
     bredd = float(np.max(svf_max[mark_mask] - svf_min[mark_mask])) if np.any(mark_mask) else 0.0
 
     osaker_mask: NDArray[np.bool_] | None = None
     antal_osakra = 0
     if svf_troskel is not None:
-        osaker_mask = mark_mask & (svf_min < float(svf_troskel)) & (svf_max >= float(svf_troskel))
-        antal_osakra = int(np.count_nonzero(osaker_mask))
+        om = mark_mask & (svf_min < float(svf_troskel)) & (svf_max >= float(svf_troskel))
+        osaker_mask = om
+        antal_osakra = int(np.count_nonzero(om))
 
     return SvfIntervallResultat(
         svf_min=svf_min,

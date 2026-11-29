@@ -270,6 +270,10 @@ def kor_svf_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str,
 
     omrade = app._ladda_analys_omrade(omrade_id)
     mark_ren_m, bygg_hojd_m, bygg_mask = _extrakt_svf_terrang_och_byggnader(omrade)
+    nan_mask = ~np.isfinite(mark_ren_m)
+    saknar_hojd_celler = int(np.count_nonzero(nan_mask))
+    totalt_celler = int(mark_ren_m.size)
+    saknar_hojd_andel_pct = round(100.0 * saknar_hojd_celler / max(1, totalt_celler), 2)
 
     cell_m = float(omrade.geo.pixelstorlek_x)
     try:
@@ -284,14 +288,19 @@ def kor_svf_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str,
             svf_troskel=svf_troskel,
         )
         mitt_rad = (mark_ren_m + bygg_hojd_m)[mark_ren_m.shape[0] // 2, :]
-        horisont_ost = horisont_1d_konvext_holje(mitt_rad, cell_m, riktning=1)
+        horisont_ost = horisont_1d_konvext_holje(
+            mitt_rad, cell_m, riktning=1, tillat_nan=saknar_hojd_celler > 0
+        )
     except HorisontFel as exc:
         raise FlodenWebbFel(f"Dagsljusintervallfel: {exc}", status_kod=400) from exc
 
-    mark_celler = ~bygg_mask
+    mark_celler = (
+        (~bygg_mask) & (~nan_mask) & np.isfinite(svf_iv.svf_min) & np.isfinite(svf_iv.svf_max)
+    )
     svf_min_medel = float(np.mean(svf_iv.svf_min[mark_celler])) if np.any(mark_celler) else 0.0
     svf_max_medel = float(np.mean(svf_iv.svf_max[mark_celler])) if np.any(mark_celler) else 0.0
-    return {
+    andliga_hor = horisont_ost[np.isfinite(horisont_ost)]
+    svar: dict[str, Any] = {
         "format": "floden-dagsljus-svf-intervall/v1",
         "omrade_id": omrade_id,
         "osakerhet_byggnad_m": float(osakerhet_m),
@@ -300,10 +309,20 @@ def kor_svf_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str,
         "svf_max_medel": svf_max_medel,
         "bredd_max": float(svf_iv.bredd_max),
         "antal_osakra_celler": int(svf_iv.antal_osakra_celler),
-        "mittlinje_max_horisont_rad": float(np.max(horisont_ost))
-        if horisont_ost.size > 0
-        else 0.0,
+        "mittlinje_max_horisont_rad": float(np.max(andliga_hor)) if andliga_hor.size > 0 else 0.0,
     }
+    if saknar_hojd_celler > 0:
+        svar["varningar"] = [
+            f"{saknar_hojd_celler} celler ({saknar_hojd_andel_pct:.1f} %) saknar höjddata (NaN); "
+            "inga höjder har extrapolerats eller gissats, och saknade celler lämnas som NaN "
+            "och utesluts ur SVF-statistiken."
+        ]
+        svar["osaker_data"] = {
+            "saknar_hojd_celler": saknar_hojd_celler,
+            "totalt_celler": totalt_celler,
+            "saknar_hojd_andel_pct": saknar_hojd_andel_pct,
+        }
+    return svar
 
 
 def hamta_ekologi_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> dict[str, Any]:
