@@ -13,7 +13,6 @@ import type {
   OauthSvar,
   NycklarSvar,
   OmradenSvar,
-  ProjektInstallningar,
   ProjektListaSvar,
   RaderaSvar,
   ProjektSvar,
@@ -36,6 +35,10 @@ import type {
   RuttSvar,
 } from "./types.ts";
 import type { MarkhojdSvar } from "./flode/markhojd.ts";
+import type {
+  ProjektFlyttSvar,
+  ProjektInstallningarMedTillagg,
+} from "./flode/projektinstallningar-logik.ts";
 import { csrfHuvud, settKontoLage } from "./konto.ts";
 import { ApiFel, OinloggadFel } from "./apifel.ts";
 
@@ -446,8 +449,20 @@ export function bytOrganisationsnamn(orgId: string, namn: string): Promise<{ sta
 
 const projektUrl = (id: string, del: string): string => `/konto/projekt/${encodeURIComponent(id)}/${del}`;
 
-export function hamtaProjektInstallningar(id: string): Promise<ProjektInstallningar> {
-  return lasJson<ProjektInstallningar>(projektUrl(id, "installningar"));
+export function hamtaProjektInstallningar(id: string): Promise<ProjektInstallningarMedTillagg> {
+  return lasJson<ProjektInstallningarMedTillagg>(`${API_BAS}/projekt/${encodeURIComponent(id)}/installningar`);
+}
+
+export function flyttaProjekt(
+  id: string,
+  geografi: string,
+  torrkor = false,
+): Promise<ProjektFlyttSvar> {
+  return lasJson<ProjektFlyttSvar>(`${API_BAS}/projekt/${encodeURIComponent(id)}/flytta`, {
+    method: "POST",
+    headers: JSON_HUVUD,
+    body: JSON.stringify({ geografi, torrkor }),
+  });
 }
 
 export function bytProjektNamn(id: string, namn: string): Promise<{ status: string; namn: string }> {

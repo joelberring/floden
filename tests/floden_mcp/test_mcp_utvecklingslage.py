@@ -62,6 +62,7 @@ ALLA_UTV_VERKTYG = frozenset(
         "utv_geografi_lista",
         "utv_geografi_planera",
         "utv_geografi_mappa",
+        "utv_geografi_komplettera",
         "utv_lagring_lista",
         "utv_lagring_stada",
         "utv_lagring_synka_k1",

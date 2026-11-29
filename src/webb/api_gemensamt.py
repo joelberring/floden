@@ -1044,12 +1044,12 @@ def _ar_projektflytt_sokvag(verb: str, sokvag: str) -> str | None:
 
 
 def _projektinstallning_krav(verb: str, sokvag: str) -> tuple[str, str] | None:
-    """`(projekt_id, "namn"/"radera")` för `PUT .../namn` och `POST .../radera`."""
+    """`(projekt_id, "installningar"/"namn"/"radera")` för projektinställningar."""
     delar = [urllib.parse.unquote(d) for d in sokvag.split("/") if d]
     if (
         len(delar) == 4
         and delar[:2] == ["api", "projekt"]
-        and (verb, delar[3]) in (("PUT", "namn"), ("POST", "radera"))
+        and (verb, delar[3]) in (("GET", "installningar"), ("PUT", "namn"), ("POST", "radera"))
     ):
         return delar[2], delar[3]
     return None

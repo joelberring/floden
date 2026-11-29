@@ -2078,6 +2078,128 @@ def _registrera_geografi_och_projekt_tillagg(subparsers: Any) -> None:
             help="Skriv ut resultatet som JSON.",
         )
 
+        komp = geo_sub.add_parser(
+            "komplettera",
+            help=(
+                "Fyll på nya tilläggslager (trafik/ekologi/väder/träd) "
+                "utan omräkning av K1/sänkgraf/horisont."
+            ),
+            description=(
+                "Skapar ny oföränderlig geografiversion v(N+1) ur en publicerad <id>@vN genom att "
+                "enbart bygga begärda tilläggslager och kopiera oförändrade SHA-256-pekare för "
+                "k1_rutnat, sankgraf_k2, horisont och radata (0 omräkning)."
+            ),
+        )
+        komp.add_argument(
+            "ref",
+            metavar="id@vN",
+            help="Befintlig publicerad geografi att komplettera, t.ex. goteborg-centrum@v1.",
+        )
+        komp.add_argument(
+            "--georot",
+            default=STANDARD_GEOROT,
+            help=f"Rotmapp för geografier (standard: {STANDARD_GEOROT}).",
+        )
+        komp.add_argument(
+            "--ny-version",
+            default=None,
+            help="Valfri målversion (t.ex. v2); annars väljs nästa lediga vN automatiskt.",
+        )
+        komp.add_argument(
+            "--trafik-fil",
+            default=None,
+            help="Valfri trafikfil (GeoPackage eller CSV) för lager.trafik.",
+        )
+        komp.add_argument(
+            "--hamta-trafikverket",
+            action="store_true",
+            help="Hämta NVDB-vägnät från Trafikverket Öppet API till lager.trafik.",
+        )
+        komp.add_argument(
+            "--trafik-fran-baskarta",
+            action="store_true",
+            help="Bygg klickbara väglänkar utan påhittat ÅDT ur geografins gator.gpkg.",
+        )
+        komp.add_argument(
+            "--trafikverket-nyckel",
+            default=None,
+            help="Valfri API-nyckel för Trafikverket (annars miljö/konfig/nyckelförråd).",
+        )
+        komp.add_argument(
+            "--hamta-skyddad-natur",
+            action="store_true",
+            help=(
+                "Hämta Naturvårdsverket WFS + Skogsstyrelsen ArcGIS REST "
+                "(+ VMI) till lager.skyddad_natur."
+            ),
+        )
+        komp.add_argument(
+            "--nmd",
+            dest="nmd_fil",
+            default=None,
+            help="Lokal NMD-GeoTIFF (Naturvårdsverket CC0) för lager.nmd.",
+        )
+        komp.add_argument(
+            "--vmi",
+            dest="vmi_fil",
+            default=None,
+            help="Lokal VMI-fil (.gpkg/.shp) för lager.vmi.",
+        )
+        komp.add_argument(
+            "--vmi-lan",
+            default=None,
+            help="VMI-länskatalog på Naturvårdsverket (t.ex. O_Goteborg_Bohus).",
+        )
+        komp.add_argument(
+            "--hamta-vader-luft",
+            action="store_true",
+            help="Hämta SMHI MetObs/STRÅNG och urban bakgrundsluft till lager.vader_luft.",
+        )
+        komp.add_argument(
+            "--luft-bakgrund-fil",
+            default=None,
+            help="Lokal bakgrundsluftfil för urban bakgrund i lager.vader_luft.",
+        )
+        komp.add_argument(
+            "--hamta-artfynd",
+            action="store_true",
+            help="Hämta publika artfynd via SLU Artdatabanken SOS med hård OSL-spärr.",
+        )
+        komp.add_argument(
+            "--artdatabanken-nyckel",
+            default=None,
+            help="Valfri API-nyckel för SLU Artdatabanken (annars miljö/konfig/nyckelförråd).",
+        )
+        komp.add_argument(
+            "--trad",
+            dest="trad_fil",
+            default=None,
+            help="Lokal trädpunktsfil (.gpkg/.shp/.geojson) för lager.tradpunkter.",
+        )
+        komp.add_argument(
+            "--trad-natverk",
+            default=None,
+            help=(
+                "Nätverk vars fältkonfiguration används vid inläsning av --trad "
+                "(standard: adellov-nacka)."
+            ),
+        )
+        komp.add_argument(
+            "--konto",
+            default=None,
+            help="Valfritt konto-id för nyckelförråd (Trafikverket/SLU Artdatabanken).",
+        )
+        komp.add_argument(
+            "--villkor-kontrollerade",
+            action="store_true",
+            help="Bekräfta att villkoren för nya tilläggslager är kontrollerade (K38).",
+        )
+        komp.add_argument(
+            "--json",
+            action="store_true",
+            help="Skriv ut resultatet som JSON.",
+        )
+
     proj_parser = choices.get("projekt")
     if isinstance(proj_parser, argparse.ArgumentParser):
         proj_sub = _hitta_underparser_action(proj_parser)
@@ -2187,6 +2309,75 @@ def _kor_geografi_publicera_kommando(args: argparse.Namespace) -> int:
     return 0
 
 
+def _kor_geografi_komplettera_kommando(args: argparse.Namespace) -> int:
+    """Tunt CLI-steg för `floden geografi komplettera <id@vN>`."""
+    from geografi.komplettera import komplettera_geografi
+    from geografi.modell import GeografiFel
+    from lantmateriet.nycklar import _lokal_konfig_och_rot
+
+    try:
+        geo_rot = _los_cli_rot(args.georot)
+        konfig, konfig_rot = _lokal_konfig_och_rot()
+        res = komplettera_geografi(
+            geo_rot,
+            args.ref,
+            trafik_fil=Path(args.trafik_fil) if args.trafik_fil else None,
+            hamta_trafikverket=bool(args.hamta_trafikverket),
+            trafik_fran_baskarta=bool(args.trafik_fran_baskarta),
+            trafikverket_nyckel=args.trafikverket_nyckel,
+            nmd_fil=Path(args.nmd_fil) if args.nmd_fil else None,
+            vmi_fil=Path(args.vmi_fil) if args.vmi_fil else None,
+            vmi_lan=args.vmi_lan,
+            hamta_skyddad_natur=bool(args.hamta_skyddad_natur),
+            hamta_artfynd=bool(args.hamta_artfynd),
+            artdatabanken_nyckel=args.artdatabanken_nyckel,
+            hamta_vader_luft=bool(args.hamta_vader_luft),
+            luft_bakgrund_fil=Path(args.luft_bakgrund_fil) if args.luft_bakgrund_fil else None,
+            trad_fil=Path(args.trad_fil) if args.trad_fil else None,
+            trad_natverk=args.trad_natverk,
+            villkor_kontrollerade=bool(args.villkor_kontrollerade),
+            ny_version=args.ny_version,
+            konto_id=args.konto,
+            konfig=konfig,
+            konfig_fil=(konfig_rot / "config.toml") if konfig_rot is not None else None,
+            konfig_rot=konfig_rot,
+            skriv=(lambda _rad: None) if args.json else print,
+        )
+    except (GeografiFel, ValueError, OSError) as exc:
+        print(f"Fel vid komplettering av geografi: {exc}", file=sys.stderr)
+        return 2
+
+    payload: dict[str, Any] = {
+        "ref": res.ref,
+        "bas_ref": res.bas_ref,
+        "bas_version": res.bas_version,
+        "version": res.version,
+        "status": res.status,
+        "manifest_fil": str(res.manifest_fil),
+        "manifest_sha256": res.manifest_sha256,
+        "andrade_lager": list(res.andrade_lager),
+        "bevarade_lager": list(res.bevarade_lager),
+        "arkiverade_versioner": list(res.arkiverade_versioner),
+        "oppen_for_mcp": res.oppen_for_mcp,
+        "varningar": list(res.varningar),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+
+    ark_text = ", ".join(res.arkiverade_versioner) if res.arkiverade_versioner else "inga"
+    print(f"Kompletterad geografi: {res.ref} (bas: {res.bas_ref}, 0 omräkning)")
+    print(f"Ändrade tilläggslager: {', '.join(res.andrade_lager)}")
+    print(f"Bevarade lager (oförändrad SHA-256): {', '.join(res.bevarade_lager)}")
+    print(f"Manifestfil: {res.manifest_fil}")
+    print(f"Manifest SHA-256: {res.manifest_sha256}")
+    print(f"Öppen för MCP: {'ja' if res.oppen_for_mcp else 'nej'}")
+    print(f"Arkiverade tidigare versioner: {ark_text}")
+    for varning in res.varningar:
+        print(f"Varning: {varning}")
+    return 0
+
+
 def _formatera_valfritt_m(varde: Any) -> str:
     if isinstance(varde, int | float) and math.isfinite(float(varde)):
         return f"{float(varde):.4f} m"
@@ -2211,6 +2402,10 @@ def _skriv_projektflytt_diff(
     print(f"Manifest SHA-256: {fran_sha} → {till_sha}")
     if diff_dict.get("samma_geografi"):
         print("Status: projektet pekar redan på samma geografiversion och manifest-SHA256.")
+    if diff_dict.get("geometri_oforandrad"):
+        print("Snabbspår: K1-rutnät och geometri oförändrade (0 omräkning, cacher bevaras).")
+        for post in diff_dict.get("andrade_tillaggslager", ()):
+            print(f"  Tilläggslager {post['lager']} ({post['status']}): {post['sammanfattning']}")
 
     bygg = diff_dict["byggnader"]
     b_delta = int(bygg["delta"])
@@ -2370,6 +2565,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return kor_demo(args)
     if args.kommando == "geografi" and getattr(args, "geografi_kommando", None) == "publicera":
         return _kor_geografi_publicera_kommando(args)
+    if args.kommando == "geografi" and getattr(args, "geografi_kommando", None) == "komplettera":
+        return _kor_geografi_komplettera_kommando(args)
     if args.kommando == "projekt" and getattr(args, "projekt_kommando", None) == "flytta":
         return _kor_projekt_flytta_kommando(args)
     if args.kommando in ("projekt", "geografi"):

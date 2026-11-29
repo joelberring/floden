@@ -30,6 +30,7 @@ from webb.projekt import PROJEKT_ID as PROJEKT_ID_DEMO
 from webb.projektflytt import (
     STATUS_TORRKORT,
     flytta_projekt,
+    hitta_nyare_tillaggs_geografi,
     torrkor_projektflytt,
 )
 from webb.projektkalla import hitta_projektmapp
@@ -222,6 +223,8 @@ def flytta_projekt_endpoint(
             "till_geografi": diff.till_geografi,
             "fran_sha256": diff.fran_sha256,
             "till_sha256": diff.till_sha256,
+            "geometri_oforandrad": diff.geometri_oforandrad,
+            "andrade_tillaggslager": [dict(p) for p in diff.andrade_tillaggslager],
             "diff": diff.till_dict(),
             "varningar": list(diff.varningar),
         }
@@ -253,12 +256,20 @@ def flytta_projekt_endpoint(
         inkluder_skyfall=inkluder_skyfall,
         regn_mm=float(regn_mm) if regn_mm is not None else None,
     )
-    app._rensa_cache_efter_flytt(projekt_id)
+    if res.get("geometri_oforandrad"):
+        # Ren tilläggsuppdatering: bevara K1-/sänkgraf-/3D-cacher orörda, uppdatera källpekaren.
+        if app._kartverktyg is not None:
+            kallor_cache = getattr(app._kartverktyg, "_kallor", None)
+            if isinstance(kallor_cache, dict):
+                kallor_cache.pop(projekt_id, None)
+    else:
+        app._rensa_cache_efter_flytt(projekt_id)
     _logg.info(
-        "projekt flyttat projekt=%s fran=%s till=%s",
+        "projekt flyttat projekt=%s fran=%s till=%s ren_tillagg=%s",
         projekt_id,
         res["fran_geografi"],
         res["till_geografi"],
+        bool(res.get("geometri_oforandrad")),
     )
     return {**res, "projekt_id": projekt_id}
 
@@ -755,11 +766,68 @@ def _hantera_projektflytt_http(
         )
 
 
+def _las_projekt_geografi_ref(mapp: Path | None) -> str | None:
+    if mapp is None:
+        return None
+    try:
+        data = json.loads((mapp / "projekt.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    ref = data.get("geografi") if isinstance(data, Mapping) else None
+    return str(ref).strip() if isinstance(ref, str) and ref.strip() else None
+
+
+def projekt_installningar_lokalt(app: FlodenApiApp, projekt_id: str) -> dict[str, Any]:
+    """`GET /api/projekt/<id>/installningar` i lokalt läge utan inloggning."""
+    mapp = hitta_projektmapp(app.projektmapp, projekt_id, tillat_projektid=True)
+    if mapp is None:
+        raise FlodenWebbFel(f"Okänt projekt '{projekt_id}'.", status_kod=404)
+    return {
+        "projekt_id": projekt_id,
+        "geografi": _las_projekt_geografi_ref(mapp),
+        "nyare_tillaggs_geografi": hitta_nyare_tillaggs_geografi(mapp, app.geomapp),
+    }
+
+
+def _hantera_projektinstallning_las(
+    app: FlodenApiApp, projekt_id: str, konto_id: str
+) -> tuple[int, list[tuple[str, str]], bytes]:
+    """`GET /api/projekt/<id>/installningar` (`nyare_tillaggs_geografi` bara för utredare+)."""
+    from konto.register import BehorighetFel, RegisterFel
+
+    reg = app.konto.register
+    if not app.konto.aktiv or reg is None:
+        return _utan_cors(
+            _json_svar(
+                403,
+                {"fel": "Projektinställningar kräver inloggning.", "status": 403},
+            )
+        )
+    try:
+        svar = reg.projektinstallningar(konto_id, projekt_id)
+    except (BehorighetFel, RegisterFel):
+        return _utan_cors(_json_svar(404, {"fel": "Okänt projekt", "status": 404}))
+
+    far_flytta = bool(
+        app.konto.har_roll(konto_id, projekt_id, "utredare")
+        or app.konto.ar_superadmin(konto_id)
+    )
+    if far_flytta:
+        mapp = hitta_projektmapp(app.projektmapp, projekt_id, tillat_projektid=False)
+        svar["geografi"] = _las_projekt_geografi_ref(mapp)
+        svar["nyare_tillaggs_geografi"] = (
+            hitta_nyare_tillaggs_geografi(mapp, app.geomapp) if mapp is not None else None
+        )
+    return _utan_cors(_json_svar(200, svar))
+
+
 def _hantera_projektinstallning(
     app: FlodenApiApp, inst: tuple[str, str], konto_id: str, las_kropp: Callable[[], bytes]
 ) -> tuple[int, list[tuple[str, str]], bytes]:
-    """`PUT /api/projekt/<id>/namn` och `POST /api/projekt/<id>/radera`."""
+    """`GET /api/projekt/<id>/installningar`, `PUT .../namn` och `POST .../radera`."""
     projekt_id, atgard = inst
+    if atgard == "installningar":
+        return _hantera_projektinstallning_las(app, projekt_id, konto_id)
     try:
         try:
             payload = json.loads(las_kropp().decode("utf-8") or "null")
