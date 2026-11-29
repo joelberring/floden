@@ -68,7 +68,8 @@ _TILLAGGSLAGER_ORDNING: tuple[str, ...] = (
     "nmd",
     "vmi",
     "skyddad_natur",
-    "artfynd",
+    "artfynd_publika",
+    "tradpunkter",
     "vader_luft",
     "trafik",
 )
@@ -121,9 +122,11 @@ def _s3_geografi_sammanfattning(
         narvarande.add("horisont")
     if har_sg:
         narvarande.add("sankgraf_k2")
-    for namn in ("nmd", "vmi", "skyddad_natur", "artfynd", "vader_luft", "trafik"):
+    for namn in ("nmd", "vmi", "skyddad_natur", "artfynd_publika", "tradpunkter", "vader_luft", "trafik"):
         if isinstance(lager.get(namn), Mapping):
             narvarande.add(namn)
+    if isinstance(lager.get("artfynd"), Mapping):
+        narvarande.add("artfynd_publika")
     luft_obj = manifest.get("luft")
     if isinstance(luft_obj, Mapping) and str(luft_obj.get("vader_fil", "")).strip():
         narvarande.add("vader_luft")

@@ -382,6 +382,16 @@ def _bygg_25_rutors_s3_stadsgeografi(
         (trafik_tmp / "trafik.json").write_text('{"strackor": 37}\n', encoding="utf-8")
         lag_tr = lagra(geo_rot, trafik_tmp)
         lager["trafik"] = {"sha256": lag_tr.sha256, "antal_strackor": 37}
+        art_tmp = bygge / "artfynd_lager"
+        art_tmp.mkdir(parents=True, exist_ok=True)
+        (art_tmp / "artfynd.json").write_text('{"observationer": 12}\n', encoding="utf-8")
+        lag_art = lagra(geo_rot, art_tmp)
+        lager["artfynd_publika"] = {"sha256": lag_art.sha256, "antal": 12}
+        trad_tmp = bygge / "tradpunkter_lager"
+        trad_tmp.mkdir(parents=True, exist_ok=True)
+        (trad_tmp / "tradpunkter.json").write_text('{"trad": 5}\n', encoding="utf-8")
+        lag_trad = lagra(geo_rot, trad_tmp)
+        lager["tradpunkter"] = {"sha256": lag_trad.sha256, "antal": 5}
 
     manifest: dict[str, Any] = {
         "kontrakt": KONTRAKT_GEOGRAFI,
@@ -922,7 +932,7 @@ def test_api_geografier_och_projekt_skapa_for_s3_stadsgeografi(
     g_s3 = per_ref[setup["ref"]]
     assert g_s3["lagring"] == "s3"
     assert g_s3["antal_rutor"] == 25
-    assert g_s3["tillaggslager"] == ["horisont", "sankgraf_k2", "trafik"]
+    assert g_s3["tillaggslager"] == ["horisont", "sankgraf_k2", "artfynd_publika", "tradpunkter", "trafik"]
 
     g_lok = per_ref["goteborg-lokal@v1"]
     assert g_lok["lagring"] == "lokal"

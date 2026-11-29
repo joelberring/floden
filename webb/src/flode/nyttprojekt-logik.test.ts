@@ -146,7 +146,12 @@ test("C5-etiketter visar S3-stadsgeografi, antal rutor och tilläggslager tydlig
     geografiValEtikett({ namn: "Göteborg test", version: "v1", lagring: "lokal", antal_rutor: 4 }),
     "Göteborg test (v1)",
   );
-  assert.deepEqual(tillaggslagerEtiketter(["horisont", "skyddad_natur"]), ["Förberäknad horisont", "Skyddad natur"]);
+  assert.deepEqual(tillaggslagerEtiketter(["horisont", "skyddad_natur", "artfynd_publika", "tradpunkter"]), [
+    "Förberäknad horisont",
+    "Skyddad natur",
+    "Artfynd",
+    "Trädpunkter",
+  ]);
   assert.deepEqual(tillaggslagerEtiketter(["sankgraf_k2"]), ["Förberäknad sänkgraf"]);
   assert.equal(geografiEtiketterText({}), null);
 });

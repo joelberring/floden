@@ -270,7 +270,9 @@ const TILLAGGSLAGER_ETIKETTER: Readonly<Record<string, string>> = {
   nmd: "NMD",
   vmi: "VMI",
   skyddad_natur: "Skyddad natur",
+  artfynd_publika: "Artfynd",
   artfynd: "Artfynd",
+  tradpunkter: "Trädpunkter",
   vader_luft: "Luft",
   trafik: "Trafik",
 };
