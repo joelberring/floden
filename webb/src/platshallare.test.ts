@@ -69,7 +69,7 @@ function menyLankar(html: string): string[] {
 
 test("ett skal: samma sidhuvud och meny på alla sidor, med samma punkter", () => {
   settKontoLage({ lage: "av" });
-  const forvantat = ["Frågekatalog #/fragor", "Om Floden #/om", "Matematik och forskning #/matematik"];
+  const forvantat = ["Frågekatalog #/fragor", "Hjälp #/hjalp", "Om Floden #/om", "Matematik och forskning #/matematik"];
   const huvuden = [flodeHuvudHtml(null, null), flodeHuvudHtml("demokvarteret", "resultat"), ...(Object.keys(SKALSIDOR) as SkalSida[]).map((s) => flodeHuvudHtml(null, null, s))];
   for (const h of huvuden) {
     assert.deepEqual(menyLankar(h), forvantat);

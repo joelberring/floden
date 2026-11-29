@@ -22,6 +22,7 @@ med redovisad osäkerhet och färdiga rapporter.
 
 ## Bakgrundsdokument (för människor)
 
+- **Hjälpen för användare:** `docs/HJALP.md` (samma innehåll som sidan *Hjälp*, `#/hjalp`, och MCP-verktyget `hjalp`): hur Floden används, hur det fungerar och begränsningarna just nu. Källan är `data/hjalp/*.toml`; ändra där och kör `python tools/generera_hjalp.py`.
 - Ansökan med teknisk plan som bilaga (Claude-dokument, delas av Joel).
 - Den tekniska planen är sammanfattad i `docs/ARKITEKTUR.md` och `tasks/`.
 
@@ -71,7 +72,7 @@ verktygslagret.
 3. `claude mcp list` ska visa `floden`. Be Claude Code: "lista mina Floden-projekt" (verktyget `projekt_lista`).
 4. Tappade du tokenen, eller ska en dator inte ha tillgång längre: återkalla den på samma sida och skapa en ny. Högst 5 token.
 
-**Claude-appen (egen koppling, OAuth).** Ingen token behövs.
+**Claude-appen (egen koppling, OAuth).** *Parkerat sedan 2026-11-23 och fungerar inte än: flödet stannar efter godkännandet (`PLAN.md`, avsnittet "Sist – OAuth för Claude-appen"). Koppla tills vidare Claude-appen med en personlig MCP-token som begärandehuvud, som Claude Code ovan.* Stegen nedan gäller när flödet är klart.
 
 1. I Claude-appen (claude.ai, Desktop eller mobil): *Inställningar > Kopplingar > Lägg till egen koppling*. Namn: Floden. Adress:
    `https://floden.berring.se/mcp`. Lämna OAuth-klient-id och hemlighet tomma (Floden registrerar appen själv).

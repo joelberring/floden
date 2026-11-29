@@ -1,7 +1,7 @@
 /*
  * Enkel hash-router. Ett skal: flödets sidhuvud (flode/huvud.ts) på alla sidor, stegraden bara i ett projekt.
  *   Flödet:   #/ (projektlistan) · #/nytt · #/p/<projekt>/<steg>
- *   Sidor:    #/fragor (frågekatalogen) · #/om · #/matematik · #/forvaltning (bara med inloggning och kontodata) ·
+ *   Sidor:    #/fragor (frågekatalogen) · #/hjalp · #/om · #/matematik · #/forvaltning (bara med inloggning och kontodata) ·
  *             #/nycklar (inloggade) · #/administration (admin) · #/prov/webgpu · #/arbetsbank/<omrade>
  *   Omdirigeras: #/karta, #/projekt/<id>, #/oversikt, #/fragor/<ref> och okända adresser (se `omdirigering` i rutter.ts).
  * Arbetsbänken är den äldre kartan i index.html (main.ts) och göms i stället för att ritas om,
@@ -25,6 +25,7 @@ import { ritaFlodeHuvud, type SkalSida } from "./flode/huvud";
 import { visaMatematik } from "./matematik/sida";
 import { avslutaProv, visaProvWebgpu } from "./prov/webgpuProv";
 import { visaAdministration, visaNycklar } from "./kontosidor";
+import { hjalpHtml, kopplaHjalp } from "./hjalp/sida";
 import { kopplaOm, sidaOmFloden } from "./om/sida";
 import { sidaForvaltning, sidaInloggning } from "./sidor";
 import { omdirigering, SIDTITLAR, tolkaHash, type RuttSida } from "./rutter";
@@ -170,6 +171,10 @@ export function startaRouter(krokar: RouterKrokar): void {
         break;
       case "administration":
         void visaAdministration(vySida);
+        break;
+      case "hjalp":
+        vySida.innerHTML = hjalpHtml(undefined, rutt.parametrar.get("steg"));
+        kopplaHjalp(vySida, rutt.id); // hoppar till avsnittet i #/hjalp/<id> efter scrollTo nedan
         break;
       case "om":
         vySida.innerHTML = sidaOmFloden(moduler, omraden);

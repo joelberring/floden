@@ -1,0 +1,368 @@
+[del]
+id = "anvanda"
+rubrik = "Så använder du Floden"
+uppdaterad = "2026-11-29"
+ingress = "Hur du loggar in, skapar och öppnar ett projekt, ritar ett förslag, räknar och läser resultatet, och tar fram en rapport. Knapparnas namn står som i webben."
+
+# ---------------------------------------------------------------- kom igång
+
+[[avsnitt]]
+id = "kom-igang"
+rubrik = "Kom igång"
+steg = ["projekt"]
+text = [
+  "Floden räknar vad ett planförslag gör med skyfall, dagsljus och sol, ekologi och luft på gatunivå. Du ritar förslaget på kartan, Floden räknar läget idag och läget med förslaget, och du jämför. Alla tal kommer ur beräkningarna; ingenting uppskattas för hand eller av en språkmodell.",
+  "På servern loggar du in med ”Logga in med Google”. Floden är bara för inbjudna: saknar du konto eller projekt, be din organisations administratör om en inbjudan. Kör du Floden på din egen dator (`floden demo` och `floden webb`, sedan `http://localhost:8765`) finns ingen inloggning och resultaten ligger på din disk.",
+  "Projektet Demokvarteret är påhittat: fyra kvarter, gator och en sänka som är byggda för att visa hur Floden fungerar. Inga verkliga data och inga verkliga byggnader. Använd det för att lära dig verktygen, inte för att dra slutsatser.",
+]
+punkter = [
+  "1 Projekt: välj eller skapa ett projekt.",
+  "2 Karta & analys: rita förslaget, räkna och läs resultatet på kartan.",
+  "3 Rapport: välj ämne och frågor och skapa ett skissunderlag i Word och PDF.",
+  "Inställningar (bredvid stegen) är projektets namn, delning och medlemmar.",
+]
+tips = [
+  "”Hjälp” i sidhuvudet, bredvid kontoknappen, öppnar den här hjälpen med avsnitten för steget du står i överst.",
+  "Stegraden överst går att klicka i. Ordmärket ”Floden” tar dig alltid tillbaka till projektlistan.",
+  "Kontomenyn (knappen längst till höger) har Nycklar, Frågekatalog, Hjälp, Om Floden och Matematik och forskning, för administratörer Administration och för medlemmar i en organisation Förvaltning.",
+]
+kallor = ["webb/src/flode/adress.ts", "webb/src/flode/huvud.ts", "webb/src/sidor.ts", "docs/KOM-IGANG.md"]
+
+# ---------------------------------------------------------------- steg 1
+
+[[avsnitt]]
+id = "projektlistan-och-nytt-projekt"
+rubrik = "Projektlistan och nytt projekt"
+steg = ["projekt"]
+text = [
+  "Projektlistan visar de projekt där du har en roll. Varje rad säger om projektet är påhittat eller verkligt, vad som är beräknat, organisationen, din roll och om projektet är delat med organisationen. Första klicket på en rad visar projektet på kartan bredvid (”Visa på kartan”), andra klicket öppnar det (”Öppna projektet →”). Kartkortet har också knapparna ”Öppna projektet” och ”Projektinställningar”. Arkiverade projekt når du med länken ”Visa arkiverade”.",
+  "Ett nytt projekt skapar du med ”Nytt projekt”. Det kräver att du är superadmin, organisationsadmin eller ägare i en organisation; annars säger sidan vem du ska fråga. Lokalt utan inloggning skapas projekt i stället med `floden projekt skapa`.",
+]
+punkter = [
+  "Välj ”Geografi”. Grönt på kartan är geografins giltiga kärna, streckat dess yttre gräns. ”OpenStreetMap-bakgrund” kan slås av och på.",
+  "Under ”Rita avgränsningen”: välj ”Rektangel” (klicka två motstående hörn) eller ”Polygon” (klicka varje hörn och dubbelklicka eller tryck ”Klar”). ”Rensa” börjar om.",
+  "En polygon avgör vad som räknas till projektet; beräkningsrutan är rektangeln runt den. Sidan visar avgränsningens yta och om den ligger inom kärnan.",
+  "Ange ”Namn”, och ”Organisation” om du hör till flera.",
+  "”Synligt för organisationen” delar projektet: organisationens administratörer och ägare får utredarrätt, ledare läsrätt. Utan krysset ser bara de som har en roll i projektet det.",
+  "Tryck ”Skapa”. Är knappen grå står skälet bredvid. När projektet är skapat är du utredare i det, och ”Öppna projektet (steg 2)” tar dig till kartan.",
+]
+tips = [
+  "Rollerna i ett projekt: läsare får läsa, utredare får även rita och räkna, ägare ändrar dessutom inställningarna.",
+  "Varningar från geografin (till exempel byggnader som utelämnats) står samlade i en hopfälld lista. Läs dem innan du räknar.",
+  "Långt från SWEREF 99 18 00:s mittmeridian ser rutorna vridna ut på kartan. Det är väntat och påverkar inte beräkningen.",
+]
+kallor = [
+  "webb/src/flode/projektlista.ts",
+  "webb/src/flode/projektlogik.ts",
+  "webb/src/flode/nyttprojekt.ts",
+  "webb/src/flode/felhandling.ts",
+  "webb/src/flode/projektinstallningar-logik.ts",
+]
+
+# ---------------------------------------------------------------- inställningar
+
+[[avsnitt]]
+id = "projektinstallningar"
+rubrik = "Projektets inställningar"
+steg = ["installningar"]
+text = [
+  "”Inställningar” i sidhuvudet, eller ”Projektinställningar” i projektlistan, öppnar sidan Projektinställningar. Överst står organisationen och din roll. Har du inte rätt att ändra något kan du ändå se inställningarna.",
+  "Demokvarteret har inga inställningar: det har inga medlemmar och kan inte arkiveras eller raderas.",
+]
+punkter = [
+  "Namn och synlighet: byt namn med ”Byt namn” och dela projektet med kryssrutan ”Synligt för organisationen”. Delningen ändras av projektets utredare, ägare och den som skapade det.",
+  "Medlemmar: ändra roll eller ”Ta bort”. Bjud in med e-postadress och roll och ”Bjud in”; inbjudan tas emot när personen loggar in med den adressen. Öppna inbjudningar kan återkallas. Medlemmar ändras av projektets ägare och organisationens administratörer.",
+  "Nya tilläggsdata tillgängliga: syns bara när geografin har fått nya lager med samma höjdmodell och byggnader. ”Aktivera nya tilläggsdata utan omräkning” behåller beräkningar och ritade förslag.",
+  "Arkivera och radera: ”Arkivera projektet” döljer projektet i listan, ”Återställ projektet” tar tillbaka det. ”Radera projektet” kräver att du skriver projektets namn och tar bort förslag, beräkningar, rapporter, beställningar och roller. Det går inte att ångra. Bara ägaren och superadmin arkiverar och raderar.",
+]
+kallor = [
+  "webb/src/flode/projektinstallningar.ts",
+  "webb/src/flode/projektinstallningar-logik.ts",
+  "webb/src/flode/huvud.ts",
+]
+
+# ---------------------------------------------------------------- steg 2: karta och ritverktyg
+
+[[avsnitt]]
+id = "kartan-och-ritverktygen"
+rubrik = "Karta & analys: kartan och ritverktygen"
+steg = ["karta"]
+text = [
+  "Steg 2 är en enda kartsida. Raden med kartlägen överst bestämmer vad du gör: ”Nuläge” visar läget idag, ”Redigera förslag” öppnar ritverktygen, och ”Efter”, ”Skillnad”, ”Svep” och ”3D” visar resultatet. Efter, Skillnad och Svep är gråa tills ett förslag är beräknat.",
+  "Till vänster på kartan ligger ämnesflikarna: Skyfall, Sol & Dagsljus, Mikroklimat, Ekologi & GYF, Vind & Luft och Buller. Varje flik har en status (Klar, Kör eller Skiss). Under det valda ämnet finns ”Kartlager” (OpenStreetMap, Höjdkurvor, Byggnader och, när de finns, Flödesvägar och Sänkor) och ”Opacitet” för analyslagret. Grundkartan väljs i en egen rad (Ren, OSM, Orto, Terräng, Höjdkurvor; bara det som finns för projektet).",
+  "Kartverktygen uppe till höger: ”Mät bredd” mäter avstånd i meter, ”Sektion” ritar en profil genom mark, hus och vatten, ”Läs av kartcentrum” (Alt+I) läser värde och markhöjd mitt i kartan, och ”Anpassa” zoomar till projektet. Panelen till höger kan döljas med pilknappen.",
+  "I ”Redigera förslag” ritar du direkt ovanpå läget idag. ”Visa nulägets vatten under” låter dig se vattnet medan du ritar.",
+]
+punkter = [
+  "”Flytta / markera” (Q): markera och dra hus, ytor och hörn.",
+  "”Nytt hus” (W): klicka hörnen, dubbelklicka eller tryck Enter för att avsluta. Ange ”Höjd (m)” och ”Tak” (Brutet tak, Platt tak, Sadeltak, Pulpettak, Mansardtak) i panelen.",
+  "Markera ett befintligt hus för att ändra höjd eller välja ”Riv byggnad”.",
+  "”Höj / sänk mark”: rita en yta och välj en snabbändring eller ange höjden under ”Egenskaper”.",
+  "”Mur / vall” (E) och ”Öppning / dike”: linjer som stoppar eller släpper igenom vatten.",
+  "”Fri yta”: välj Hårdgjort, Vegetation eller Vatten och rita ytan.",
+  "”Ta bort” (Delete) tar bort det markerade. ”Ångra” (Z eller Ctrl/Cmd+Z) och ”Gör om” (Skift+Z). Medan du ritar finns ”Klar” och ”Backa”.",
+  "Under ”Fler ▾”: Lägg till hörn, Ta bort hörn, Klipp, Slå ihop, Vänd, Förenkla, ”Fäst” (påslaget från början; fäster mot hörn och kanter), Följ kant, ”Rät vinkel”, Avbryt och ”Läs in GeoJSON”.",
+  "”Exakta mått (CAD)” lägger till punkter med ”Längd + bäring” eller med koordinater ”E, N (SWEREF)” och ”Lägg till punkt”.",
+  "”3D-vy” visar en liten 3D-förhandsvisning medan du ritar.",
+]
+tips = [
+  "Förslaget sparas av sig självt när det är giltigt. Ge det ett namn i ”Förslagets namn” och tryck ”Spara” när du vill vara säker; raden under knappen säger om det är sparat.",
+  "”Sparade förslag” öppnar, byter namn på och tar bort förslag. ”Nytt tomt förslag” börjar om.",
+  "Takformen påverkar 3D-vyn. Takvattnet räknas för sadeltak, pulpettak och mansardtak som för brutet tak.",
+  "”Tangenter” i panelen visar och byter kortkommandona; ”Återställ förval” tar tillbaka dem.",
+  "”Lager och underlag” har projektets lager och ”Lägg till underlag från en tjänst” för en egen WMS-tjänst. ”CAD / BIM (import & export)” läser in GeoPackage, DXF, IFC och LandXML till ritlagren och exporterar förslaget.",
+  "Markhöjden under pekaren står i meter i RH 2000. ”Ordlista och begrepp” längst ned i panelen förklarar förkortningarna.",
+]
+kallor = [
+  "webb/src/flode/arbetsyta.ts",
+  "webb/src/flode/arbetsyta-html.ts",
+  "webb/src/flode/arbetsyta-hjalp.ts",
+  "webb/src/flode/arbetsyta-redigera.ts",
+  "webb/src/flode/panelhtml.ts",
+  "webb/src/flode/grundkartval.ts",
+  "webb/src/flode/cadbim.ts",
+  "webb/src/flode/tillstand.ts",
+  "webb/src/kartforklaring.ts",
+  "webb/src/karta/tangenter.ts",
+  "webb/src/flode/markhojd.ts",
+]
+
+# ---------------------------------------------------------------- steg 2: räkna
+
+[[avsnitt]]
+id = "berakna-och-fragor"
+rubrik = "Karta & analys: att räkna"
+steg = ["karta"]
+text = [
+  "Beräkningarna startas i panelen till höger, för det ämne du har valt. Utan förslag heter knappen ”Beräkna nuläge” (läget idag); med ett ritat förslag ”Beräkna förslag”. Har projektet flera ämnen står ämnet i knappen, till exempel ”Beräkna skyfall (förslag)”, och ”Beräkna alla ämnen” räknar alla på en gång. Floden räknar på servern; du kan byta steg medan det pågår.",
+  "För skyfall väljer du regn och metod ovanför knappen. Ändrar du regnet efter en beräkning säger panelen att det visade resultatet gäller ett annat regn, och du räknar om. För Sol & Dagsljus väljer du på samma sätt under ”Solstudie”.",
+  "Innan något räknas gör servern en plan: vilka rutor som berörs, ungefär hur många celler, och om något redan finns i cachen. Samma indata och samma version ger samma resultat, så det som redan är räknat räknas inte igen. För skyfall visar panelen omfattningen som en rad med rutor och celler, och en förvarning när området närmar sig serverns gräns.",
+  "En beräkning kan nekas i förväg. Det händer när planen överskrider serverns gränser för celler, arbetsminne eller tid, när ett ekologinätverk har fler habitatfläckar än gränsen, eller när indata har för stora luckor i höjdmodellen. Beskedet börjar med ”Körningen nekades i förväg” och säger vad du kan göra, oftast att rita en mindre avgränsning eller räkna ett ämne i taget.",
+]
+punkter = [
+  "Regn: Standard (projektets förval), 10-årsregn, 100-årsregn, Extremregn eller Eget (”Återkomsttid (IDF)” med återkomsttid, varaktighet och klimatfaktor, eller ”Direkt (mm)”).",
+  "Metod: ”Graf (snabb)” eller ”2D lokal tröghet (fördjupad)”. I grafen väljer du ”Maxdjup (statisk)” eller ”Flöde i tid (dynamisk)”; den dynamiska och 2D ger också regntyp, ”CDS-regn (topp)” eller ”Blockregn (jämnt)”.",
+  "”Ledningsavdrag & infiltration”: Konservativ (förval, fullt ledningsnät), P110 schablon, SMHI-lik eller Eget. Källan till varje förval står under knapparna.",
+  "Solstudie: ”Soltimmar” eller ”Ögonblicksskugga”, datum (Vårdagjämning 21/3, Midsommar 21/6 eller Eget), ”Hela dagen” eller 09–17, ”Sammanhängande soltimmar” och ”Fasadpunkter (VSC)”.",
+]
+tips = [
+  "2D lokal tröghet och den dynamiska beräkningen tar längre tid än grafen. Börja med grafen för att se var vattnet samlas, och fördjupa där det spelar roll.",
+  "Frågekatalogen (kontomenyn) visar alla utredningsfrågor per ämne. Frågorna väljs i steg 3, se Rapport.",
+  "Hur lösarna, rutorna och cachen fungerar står i delen Så fungerar Floden.",
+]
+kallor = [
+  "webb/src/flode/arbetsyta.ts",
+  "webb/src/flode/arbetsyta-html.ts",
+  "webb/src/flode/arbetsyta-hjalp.ts",
+  "webb/src/flode/regnval.ts",
+  "webb/src/flode/solval.ts",
+  "webb/src/flode/berakningsomfang.ts",
+  "webb/src/flode/korning.ts",
+  "src/karna/korplan.py",
+  "src/webb/felforklaring.py",
+]
+
+# ---------------------------------------------------------------- steg 2: läsa resultat
+
+[[avsnitt]]
+id = "lasa-resultat"
+rubrik = "Karta & analys: läsa resultatet"
+steg = ["karta"]
+text = [
+  "”Nuläge” visar läget idag, ”Efter” läget med förslaget och ”Skillnad” efter minus före: blått är minskning och rött ökning. ”Svep” lägger en gräns du drar över kartan, med nuläget till vänster och efter till höger. ”3D” visar samma resultat i tre dimensioner; ”Rakt uppifrån”, ”Snett”, ”Norr uppåt” och ”Hela kvarteret” ställer kameran.",
+  "Håll pekaren över kartan för värdena i den punkten: Nuläge, Efter och Skillnad, och markhöjden. Byggnader är tak, inte mark, och visas som ”tak, inte mark”. Torr mark i skyfall visas som ”torr mark (0 cm)”. ”Läs av kartcentrum” (Alt+I) ger samma avläsning med tangentbordet, och piltangenterna flyttar kartan.",
+  "Har du både ett eget förslag och projektets färdiga beräkningar väljer du källa i panelen: ”Ditt förslag”, ”Nuläge (eget)” eller ”Projektets exempel”. Talen i panelen och rutan ”Så läser du kartan” hör till den källa och det läge du har valt.",
+]
+punkter = [
+  "”Visa osäkerhet” (Skyfall och Sol & Dagsljus) lägger intervall under talen, visar ”Känsliga överfall på kartan” och listan ”Var bör vi mäta”. Osäkerheten gäller projektets markmodell i läget idag, inte det du har ritat.",
+  "Celler med osäkra indata visas i rött när ”Visa osäker data (rött raster)” är på, och avläsningen säger det.",
+  "Skyfall har en djupgräns under ”Visa vattendjup”: Alla (≥ 2 cm), ≥ 10, ≥ 20, ≥ 30 eller ≥ 50 cm, eller ”Egen gräns (cm)” mellan 2 och 300 cm. Ytorna och talen under gränsen räknas av servern. ”Djupklasser” behåller färgskalan, ”Varningsmask” markerar allt över gränsen i en färg, och ”Ta med som riskkarta i rapporten” lägger kartan i rapporten.",
+  "Efter en dynamisk skyfallsberäkning finns fliken ”Tid” längst ned: ”▶ Spela”, tidsreglaget, hastighet, ”Topp” och ”Maxdjup”, med en hydrograf för regn, volym och djup.",
+  "”Sektion” visar profilen längs en linje du ritar, med översvämmad bredd, och kan laddas ner som SVG eller CSV.",
+]
+tips = [
+  "Ett tal som visas som ”–” är inte beräknat eller inte meningsfullt i läget. Floden visar inte tal som den inte har räknat.",
+  "Läget idag heter ”Nuläge” på kartan. Utan ritat förslag finns ingen jämförelse, och Efter, Skillnad och Svep är gråa.",
+  "Alla metoder är skisser, och det gäller också talen, även i de paneler som inte är märkta SKISS.",
+]
+kallor = [
+  "webb/src/flode/arbetsyta.ts",
+  "webb/src/flode/arbetsyta-hjalp.ts",
+  "webb/src/flode/arbetsyta-karta.ts",
+  "webb/src/flode/panelhtml.ts",
+  "webb/src/flode/troskelval.ts",
+  "webb/src/flode/tidsspelare.ts",
+  "webb/src/flode/sektion.ts",
+  "webb/src/kartforklaring.ts",
+  "webb/src/kartsida3d.ts",
+  "webb/src/flode/resultat.ts",
+  "webb/src/teckenforklaring.ts",
+  "docs/WEBB3D.md",
+]
+
+# ---------------------------------------------------------------- ämnesvisa tips
+
+[[avsnitt]]
+id = "tips-skyfall"
+rubrik = "Tips: skyfall"
+steg = ["karta"]
+amne = ["skyfall"]
+text = [
+  "Börja med läget idag och grafen. Slå på ”Flödesvägar” och ”Sänkor” under Kartlager för att se var vattnet rinner och var det blir stående. Rita sedan förslaget och räkna det med samma regn, så att skillnaden bara beror på förslaget.",
+]
+punkter = [
+  "Den statiska beräkningen fyller lågpunkter upp till bräddpunkten; överskottet rinner vidare. En full lågpunkt blir inte djupare vid större regn. Välj ”Flöde i tid (dynamisk)” eller ”2D lokal tröghet (fördjupad)” när du behöver rinnande vatten.",
+  "Ett hus som stänger in en gård gör gården till en sänka där vattnet blir stående i beräkningen.",
+  "Avtappning till ledningsnätet anges i mm/h under förvalet Eget. Konservativ antar fullt ledningsnät.",
+  "Använd ”Sektion” och ”Mät bredd” för att granska ett rinnstråk tvärs över gatan.",
+]
+kallor = ["webb/src/flode/regnval.ts", "webb/src/flode/arbetsyta.ts", "src/webb/felforklaring.py", "docs/VATTEN.md"]
+
+[[avsnitt]]
+id = "tips-dagsljus"
+rubrik = "Tips: dagsljus och sol"
+steg = ["karta"]
+amne = ["dagsljus"]
+text = [
+  "Soltimmar visar hur länge solen når marken under valt datum. ”Ögonblicksskugga” visar skuggan vid ett klockslag (i UTC). ”Fasadpunkter (VSC)” räknar hur mycket av himlens ljus som når fasaderna och visas som punkter, i 3D även på husen.",
+]
+punkter = [
+  "Jämför samma datum och samma brukstid före och efter.",
+  "Tak räknas inte som mark: ett nytt hus ger aldrig mer sol genom sitt eget tak.",
+  "Vill du se himmelsandel (SVF) eller kontrollagren väljer du dem bland lagerknapparna under ämnet.",
+]
+kallor = ["webb/src/flode/solval.ts", "webb/src/flode/panelhtml.ts", "docs/DAGSLJUS.md", "docs/MCP.md"]
+
+[[avsnitt]]
+id = "tips-ekologi"
+rubrik = "Tips: ekologi och grönytefaktor"
+steg = ["karta"]
+amne = ["ekologi"]
+text = [
+  "Under Ekologi & GYF väljer du ”Habitatnätverk” och växlar mellan ”Strömtäthet (flaskhalsar)” och ”Känslighet (åtgärdspotential)”. Tabellen ”Viktigaste habitatfläckar (dPC)” visar vilka fläckar som betyder mest för spridningen.",
+  "Saknar geografin underlag ur Nationella marktäckedata (NMD) går konnektiviteten inte att räkna, men ”Grönytefaktor (GYF)” med ”Beräkna GYF” och ”Skrivbordskontroll (skydd & naturvärden)” går att använda ändå. Skrivbordskontrollens checklista inför fältinventering kan exporteras som Markdown eller CSV.",
+]
+kallor = ["webb/src/flode/arbetsyta-html.ts", "webb/src/flode/arbetsyta-hjalp.ts", "webb/src/flode/gyf-utci.ts", "webb/src/flode/ekologi_skrivbord.ts", "docs/EKOLOGI.md"]
+
+[[avsnitt]]
+id = "tips-luft"
+rubrik = "Tips: vind och luft"
+steg = ["karta", "rapport"]
+amne = ["luft"]
+text = [
+  "Vind & Luft kräver underlag som Floden aldrig hittar på: väderunderlag (vindros ur SMHI:s statistik) för vindkomfort och trafik- och emissionsunderlag samt bakgrundshalt för luftkvalitet. Finns vindrosen kan du välja ”Emissionskälla (vägtrafik)” och trycka ”Kör luftskiss”.",
+  "En rapport om miljökvalitetsnormer kan skapas i steg 3 med en egen timserie i CSV och en bakgrundshalt som du anger själv.",
+]
+kallor = ["webb/src/flode/luftflik.ts", "webb/src/flode/rapportskapa.ts", "docs/LUFT.md"]
+
+[[avsnitt]]
+id = "tips-buller-mikroklimat"
+rubrik = "Tips: buller och mikroklimat"
+steg = ["karta"]
+amne = ["buller", "mikroklimat"]
+text = [
+  "Buller räknas som en skiss för vägtrafik. Tryck ”Rita väg på kartan” och klicka två punkter, eller ”Fyll väg längs projektkant”, ange trafikflöde (ÅDT) för nuläge och eventuellt prognos, och tryck ”Beräkna bullerskiss”. Floden antar aldrig trafikdata. Skissen följer inte Nord2000, och en formell bullerrapport går inte att skapa.",
+  "Mikroklimat räknar värmestress (UTCI) och medelstrålningstemperatur (T_mrt). Välj ett väderförval för platsen och växla mellan ”UTCI °C” och ”T_mrt °C”. Rita skuggande hus eller vegetation i ”Redigera förslag” för att se skillnaden.",
+]
+kallor = ["webb/src/flode/bullerflik.ts", "webb/src/flode/gyf-utci.ts", "webb/src/flode/arbetsyta-hjalp.ts"]
+
+# ---------------------------------------------------------------- steg 3: rapport
+
+[[avsnitt]]
+id = "rapport-steget"
+rubrik = "Rapport"
+steg = ["rapport"]
+text = [
+  "I steg 3 skapar du ett skissunderlag för ett ämne i taget: Skyfall, Dagsljus och sol, Ekologi eller Luft. Ett ämne som saknar rapportmall eller beräkning är grått, och förklaringen står under. En samlad rapport för flera ämnen finns inte i webben.",
+  "Rutan ”Rapporten bygger på” säger vilken beräkning rapporten använder. Har du ritat och räknat ett förslag är det ditt förslag. Annars faller den tillbaka på en annan beräkning i projektet, till sist demokörningen, och säger det med en varning. Saknas beräkning helt hänvisar rutan till steg 2.",
+  "Under ”Frågeurval & beställning” väljer du vilka frågor ur frågekatalogen som ska ingå. Väljer du inga tar rapporten alla frågor för ämnet. Länken ”hela frågevyn” öppnar en större lista med uppskattad tid för beräkningarna.",
+]
+punkter = [
+  "Beställning: skede (”Skiss”; med ”Planunderlag (inte än)” går rapporten inte att skapa än), mottagare och syfte. De styr rapportens ingress.",
+  "För skyfall: ”Ta med riskkarta för vattendjup ≥ … cm i rapporten” använder djupgränsen från kartan.",
+  "”Låt en språkmodell skriva löptexten” finns när du har sparat en Anthropic-nyckel. Rapportens påståenden skickas då till Anthropic med din nyckel; projektnamn, diarienummer och handläggare skickas inte, och alla tal fylls i av Floden. Läs texten innan du använder rapporten.",
+  "Tryck ”Skapa rapport”. Jobbet skapar rapporten och kartorna, skriver påståenden med belägg, kontrollerar och exporterar. Förloppet visas under knappen.",
+  "Rutan Kontroll visar varje kontrollpunkt. Export kräver en godkänd kontroll; hittar kontrollen fel exporteras ingen fil.",
+  "Efter godkänd kontroll laddar du ner ”PDF” och ”Word”, och när den finns ”Teknisk bilaga (PDF)” och ”Teknisk bilaga (Word)”.",
+]
+tips = [
+  "Markerade tal i förhandsvisningen hämtas ur Floden och kan inte skrivas för hand.",
+  "Har projektet flera rapporter väljer du bland dem i listan ”Rapport” i innehållsförteckningen.",
+  "Rapportkedjan och kontrollerna beskrivs i Så fungerar Floden.",
+]
+kallor = [
+  "webb/src/flode/rapport.ts",
+  "webb/src/flode/rapportskapa.ts",
+  "webb/src/flode/fragor.ts",
+  "src/webb/rapportjobb.py",
+  "src/rapport/webbflode.py",
+  "docs/RAPPORTER.md",
+]
+
+# ---------------------------------------------------------------- nycklar
+
+[[avsnitt]]
+id = "nycklar-sidan"
+rubrik = "Nycklar"
+steg = ["installningar", "mcp"]
+text = [
+  "Sidan Nycklar nås från kontomenyn när du är inloggad. Nycklarna sparas krypterade på servern och visas aldrig igen när de är sparade, bara datum och de sista tecknen. Varken webbens API eller MCP kan läsa dem. Kör du Floden lokalt utan inloggning ligger nycklarna i stället i `config.local.toml` eller i miljön.",
+]
+punkter = [
+  "Lantmäteriet: välj sätt att logga in (Geotorgets användarnamn och lösenord, eller API-portalens nyckel och hemlighet) och tryck ”Spara nyckeln”. Tabellen ”Produkter att beställa på Geotorget” visar vilka produkter som behövs; varje produkt beställs för sig, och en beställning kan ta dagar innan den är aktiv.",
+  "Trafikverket och SLU Artdatabanken: nycklar som används när en geografi mappas.",
+  "AI-nycklar: Anthropic (Claude), Google Gemini och OpenAI. Anthropic-nyckeln används när en språkmodell skriver rapportens löptext, och anropen går på din nyckel.",
+  "MCP-token och Anslutna appar, se Styra Floden med AI.",
+]
+kallor = ["webb/src/kontosidor-html.ts", "src/konto/nycklar.py", "docs/KONTO.md"]
+
+# ---------------------------------------------------------------- MCP
+
+[[avsnitt]]
+id = "styra-med-ai"
+rubrik = "Styra Floden med AI (MCP)"
+steg = ["mcp"]
+text = [
+  "Floden har en MCP-server som en AI-klient kan använda för att utforska ett projekt, rita ett förslag, räkna och läsa resultatet, och skapa en rapport. AI:n arbetar genom samma kärna som webben och ser bara de projekt där du har en roll. Att rita, räkna och skapa rapporter kräver rollen utredare.",
+  "Principen är att AI:n aldrig äger ett tal. Varje tal kommer ur en beräkning och har belägg (beräkningens id, fil, cell eller mottagare, mått och enhet). Varje anrop skrivs i en körlogg, och svaren märks med en dataklass; som förval lämnas bara öppna data ut. Ett projekt vars underlag inte är öppna data kan räknas i webben men lämnas inte ut via MCP.",
+]
+punkter = [
+  "Claude Code med token: öppna Nycklar, avsnittet MCP-token, ge tokenen ett namn (till exempel datorns) och tryck ”Skapa token”. Tokenen visas en enda gång; sidan visar kommandot färdigt ifyllt, med ”Kopiera”. Det har formen `claude mcp add --transport http floden <adress>/mcp --header \"Authorization: Bearer <token>\"`.",
+  "Samma ruta har konfiguration för Antigravity, Codex och HTTP / API.",
+  "Claude-appen: koppla med en personlig MCP-token som begärandehuvud (`Authorization: Bearer <token>`), på samma sätt som Claude Code. Inloggningen med godkännande (OAuth) är parkerad och fungerar inte än, se Begränsningar just nu.",
+  "Ta bort tillgång: ”Återkalla” en token, eller ”Ta bort tillgång” under Anslutna appar. Skapa en token per dator så att du kan återkalla dem var för sig.",
+]
+tips = [
+  "AI:n når aldrig nycklarna: det finns inget MCP-verktyg för nyckelhantering. Inbjudningar och spärr av konton sköts bara i webben.",
+  "Be AI:n redovisa beläggen för varje tal, och kontrollera att resultaten är märkta skiss.",
+  "MCP-verktyget `hjalp` ger AI:n samma text som den här sidan. Be den läsa `hjalp(del='begransningar')` innan den redovisar resultat.",
+  "Vad som inte är prövat med de riktiga klienterna står i Begränsningar just nu.",
+]
+kallor = ["docs/MCP.md", "docs/KOM-IGANG.md", "webb/src/kontosidor-html.ts"]
+
+# ---------------------------------------------------------------- vanliga frågor
+
+[[avsnitt]]
+id = "vanliga-fragor"
+rubrik = "Vanliga frågor"
+steg = ["karta", "rapport"]
+fragor = [
+  { f = "Varför tar beräkningen tid?", s = "Floden räknar på servern, och tiden beror på avgränsningens storlek, ämnet och metoden. 2D lokal tröghet och den dynamiska skyfallsberäkningen tar längre tid än grafen. Det som redan är räknat med samma indata hämtas ur cachen och räknas inte igen. Du kan byta steg medan beräkningen pågår." },
+  { f = "Varför nekades beräkningen?", s = "Servern gör en plan före varje beräkning och nekar den om den skulle överskrida gränserna för celler, arbetsminne eller tid, eller om indata har för stora luckor. Beskedet säger vad du kan göra, till exempel rita en mindre avgränsning eller räkna ett ämne i taget. Stoppas en beräkning under arbetet förklarar panelen varför." },
+  { f = "Varför är resultatet märkt skiss?", s = "Alla metoder i Floden är skisser tills en människa har prövat dem och klassat dem för rapport. Resultatet ger riktning i tidigt skede men ersätter inte en fördjupad utredning. Se Begränsningar just nu." },
+  { f = "Varför saknas ett tal?", s = "Floden visar bara tal som den har räknat. Ett streck betyder att talet inte är beräknat, inte kan räknas med underlaget eller inte gäller i läget, till exempel skillnad utan förslag. I en byggnad står ”tak, inte mark”, eftersom tak inte räknas som mark." },
+  { f = "Vad är läget idag?", s = "Projektet utan ditt förslag, som det ser ut i underlaget. På kartan heter det ”Nuläge”. Det räknas med ”Beräkna nuläge” och är det som förslaget jämförs med." },
+  { f = "Varför är Efter, Skillnad och Svep gråa?", s = "De kräver ett beräknat förslag. Rita förslaget i ”Redigera förslag” och tryck ”Beräkna förslag”." },
+  { f = "Var ser jag vilka data som användes?", s = "I ett projekt i en geografi säger en rad i panelen under ”Redigera förslag” geografin, avgränsningen och om underlaget är öppna data. Panelen anger regnet och beräkningens id. Rapporten redovisar underlag och metod, och den tekniska bilagan har mer. Varje beräkning har ett manifest med alla indata; se Så fungerar Floden." },
+  { f = "Varför bygger rapporten inte på mitt förslag?", s = "Rapporten använder senaste beräkningen av förslaget du har öppet. Är förslaget inte beräknat faller den tillbaka på en annan beräkning och säger det i rutan ”Rapporten bygger på”. Räkna förslaget i steg 2 och gå tillbaka till Rapport." },
+  { f = "Kan jag lita på demokvarteret?", s = "Demokvarteret är påhittat och finns för att visa hur verktygen fungerar. Inga slutsatser om verkliga platser kan dras av det." },
+]
+kallor = [
+  "webb/src/flode/arbetsyta.ts",
+  "webb/src/flode/arbetsyta-hjalp.ts",
+  "webb/src/flode/rapportskapa.ts",
+  "webb/src/flode/projektkalla.ts",
+  "src/karna/korplan.py",
+  "src/webb/felforklaring.py",
+  "data/mcp/metodstatus.toml",
+]
