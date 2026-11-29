@@ -504,6 +504,9 @@ def test_lage_idag_skyfall_med_troskel_klarar_9_av_9_i_bada_dispositioner(m: Mil
         kontroll = m.rt.kontrollera(r.rapport_id)
         assert kontroll["godkand"], kontroll
         dok = bygg_dokument(m.rt.hamta(r.rapport_id), m.rt)
-        assert "volymfel_rel" not in huvudtext(dok).lower()
+        ht = huvudtext(dok)
+        assert "volymfel_rel" not in ht.lower()
+        assert "översvämmade ytor ≥ 20 cm på marken i läget idag" in ht.lower()
+        assert "i alternativet nuläge" not in ht.lower()
         assert m.rt.exportera(r.rapport_id, "pdf").is_file()
         assert m.rt.exportera(r.rapport_id, "word").is_file()

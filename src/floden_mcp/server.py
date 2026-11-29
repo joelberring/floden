@@ -2200,26 +2200,35 @@ def _svensk_valideringsfel(verktyg: str, text: str) -> str | None:
     faltfel: list[str] = []
     aktuellt_falt: str | None = None
     for rad in rader:
-        low = rad.lower()
-        if "validation error" in low or low.startswith("for further information"):
+        low_strip = rad.strip().lower()
+        if (
+            "validation error" in low_strip
+            or low_strip.startswith("for further information")
+            or "errors.pydantic.dev" in low_strip
+        ):
             continue
         if not rad.startswith((" ", "\t")):
             aktuellt_falt = rad.strip()
             continue
         detalj = rad.strip()
-        if "field required" in low or "missing required" in low or "type=missing" in low:
+        if "field required" in low_strip or "missing required" in low_strip or "type=missing" in low_strip:
             orsak = "saknas (obligatoriskt fält)"
-        elif "valid list" in low or "type=list_type" in low:
+        elif "valid list" in low_strip or "type=list_type" in low_strip:
             orsak = "ska vara en lista"
-        elif "valid dictionary" in low or "type=dict_type" in low:
+        elif "valid dictionary" in low_strip or "type=dict_type" in low_strip:
             orsak = "ska vara ett objekt"
-        elif "valid string" in low or "type=string_type" in low:
+        elif "valid string" in low_strip or "type=string_type" in low_strip:
             orsak = "ska vara en textsträng"
-        elif "valid boolean" in low or "type=bool_" in low:
+        elif "valid boolean" in low_strip or "type=bool_" in low_strip:
             orsak = "ska vara sant eller falskt (true/false)"
-        elif "valid integer" in low or "valid number" in low or "type=int_" in low or "type=float_" in low:
+        elif (
+            "valid integer" in low_strip
+            or "valid number" in low_strip
+            or "type=int_" in low_strip
+            or "type=float_" in low_strip
+        ):
             orsak = "ska vara ett tal"
-        elif "extra inputs are not permitted" in low or "type=extra_forbidden" in low:
+        elif "extra inputs are not permitted" in low_strip or "type=extra_forbidden" in low_strip:
             orsak = "är ett okänt fält"
         else:
             orsak = detalj.split("[type=", 1)[0].strip() or "har ogiltigt värde"

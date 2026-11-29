@@ -282,8 +282,13 @@ def bildtext_sbk(
         from rapport.figurer import formatera_troskel_text
 
         tr = formatera_troskel_text(troskel_m)
+        if fore == efter:
+            sc_namn = scenarionamn(scenario)
+            lage_txt = f"i läget idag ({sc_namn})" if sc_namn else "i läget idag"
+        else:
+            lage_txt = lage(amne, scenario)
         vad = (
-            f"Översvämmade ytor ≥ {tr} på marken {lage(amne, scenario)}, i meter (m). "
+            f"Översvämmade ytor ≥ {tr} på marken {lage_txt}, i meter (m). "
             f"Ytor under {tr} visas transparenta."
         )
     elif typ == "skillnad":

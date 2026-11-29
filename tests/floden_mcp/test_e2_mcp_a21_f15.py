@@ -77,6 +77,8 @@ def test_bestallning_skapa_ger_svenska_fel_och_aldrig_tom_felrad_i_korlogg(mcp: 
         txt = res.content[0].text.strip()
         assert txt, f"Tom feltext för {indata}"
         assert "validation error" not in txt.lower(), f"Rå engelsk Pydantic-text: {txt}"
+        assert "for further information" not in txt.lower(), f"Läckt Pydantic-länk: {txt}"
+        assert "errors.pydantic.dev" not in txt.lower(), f"Läckt Pydantic-URL: {txt}"
 
     nya_rader = mcp.logg.las()[fore_antal:]
     assert len(nya_rader) == len(ogiltiga)
@@ -85,6 +87,8 @@ def test_bestallning_skapa_ger_svenska_fel_och_aldrig_tom_felrad_i_korlogg(mcp: 
         assert rad["utfall"] == "fel"
         assert isinstance(rad["fel"], str) and rad["fel"].strip(), f"Tom felrad i korlogg: {rad}"
         assert "validation error" not in rad["fel"].lower()
+        assert "for further information" not in rad["fel"].lower()
+        assert "errors.pydantic.dev" not in rad["fel"].lower()
     assert mcp.logg.verifiera()[0]
 
 
