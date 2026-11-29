@@ -28,6 +28,18 @@ underlag = ["testsvit grupp E (docs/VALIDERING.md)", "docs/DAGSLJUS.md"]
 status = "skiss"
 underlag = ["testsvit grupp E (docs/VALIDERING.md)", "docs/DAGSLJUS.md"]
 
+["dagsljus.skuggmask_vid_klockslag"]
+status = "skiss"
+underlag = ["testsvit grupp E (docs/VALIDERING.md)", "tests/dagsljus/test_solstudier_utokade.py", "docs/DAGSLJUS.md"]
+
+["dagsljus.soltimmar_fasad"]
+status = "skiss"
+underlag = ["testsvit grupp E (docs/VALIDERING.md)", "tests/dagsljus/test_solstudier_utokade.py", "docs/DAGSLJUS.md"]
+
+["dagsljus.soltimmar_sammanhangande"]
+status = "skiss"
+underlag = ["testsvit grupp E (docs/VALIDERING.md)", "tests/dagsljus/test_solstudier_utokade.py", "docs/DAGSLJUS.md"]
+
 ["vatten.statisk_fyllning"]
 status = "skiss"
 underlag = ["testsvit grupp A (A1-A13, docs/VALIDERING.md)", "docs/VATTEN.md"]
@@ -36,6 +48,11 @@ anmarkning = "Statisk fyllning: maxdjup i sänkor, inget flöde i tid. Regeltolk
 ["vatten.dynamik"]
 status = "skiss"
 underlag = ["testsvit grupp A (A1-A13, docs/VALIDERING.md)", "docs/VATTEN.md"]
+
+["vatten.2d"]
+status = "skiss"
+underlag = ["testsvit grupp C och D (EA1, EA2, EA8A, Hunter, docs/VALIDERING.md)", "tests/tvad/test_lokal_troghet_och_hybrid.py", "tests/karna/test_vatten_2d_k21.py", "docs/VATTEN.md"]
+anmarkning = "2D lokal tröghet (Bates 2010 / de Almeida). Skissmetod: validerad mot EA- och Hunter-fall men inte klassad för formell kravprövning."
 
 ["luft.vindkomfort"]
 status = "skiss"
@@ -46,8 +63,19 @@ anmarkning = "En körning tar mer än tio minuter på CPU."
 status = "skiss"
 underlag = ["docs/LUFT.md avsnitt 6 (L1-L8)"]
 
+["luft.mkn"]
+status = "skiss"
+underlag = ["tests/luft/test_kanslighet.py", "tests/karna/test_luft_mkn.py", "docs/LUFT.md"]
+anmarkning = "Monotont känslighetsintervall (PM10) ur en given extern timserie och antagen bakgrund; lösaren beräknar inte själv spridningen."
+
+["buller.nord2000"]
+status = "skiss"
+underlag = ["tests/buller/nord2000/", "tests/buller/test_helkedja.py", "tests/buller/test_losare_k21.py", "docs/buller/KONTRAKT.md", "docs/buller/logg/P-S2.md"]
+anmarkning = "Ej konform med Nord2000 (nord2000_konform = False); rapportläget är spärrat. Se kända avvikelser i docs/MATEMATIK.md."
+
 ["geometri.lutning"]
 status = "skiss"
+underlag = ["tests/karna/test_karna.py", "src/karna/inbyggda.py (Lutning)"]
 
 ["ekologi.konnektivitet"]
 status = "skiss"

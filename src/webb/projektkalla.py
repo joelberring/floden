@@ -150,11 +150,34 @@ def projekt_oppenhet(mapp: Path) -> tuple[bool, str | None]:
     return (d.get("oppen") is True and licens in KANDA_OPPNA_LICENSER), licens
 
 
+def _grundfragefil_i_mapp(mapp: Path, namn: str, projekt_id: str | None = None) -> Path | None:
+    """Hittar projektets grundfrågefil (stöder både `<projekt_id>-<namn>` och `<namn>`)."""
+    fdir = mapp / "fragor"
+    if not fdir.is_dir():
+        return None
+    if projekt_id:
+        slug_p = re.sub(r"[^a-z0-9_\-]+", "-", projekt_id.lower()).strip("-")
+        if slug_p:
+            proj_fil = fdir / f"{slug_p}-{namn}"
+            if proj_fil.is_file():
+                return proj_fil
+    fil = fdir / namn
+    return fil if fil.is_file() else None
+
+
 def stampel_for(mapp: Path) -> tuple[int, ...]:
+    projekt = _lasa_json(mapp / "projekt.json")
+    pid = str(projekt.get("projekt_id")) if isinstance(projekt, dict) and projekt.get("projekt_id") else None
     ut: list[int] = []
-    for rel in ("projekt.json", "oppenhet.toml", *(f"fragor/{n}" for n, _ in _FRAGEFILER)):
+    for rel in ("projekt.json", "oppenhet.toml"):
         try:
             ut.append((mapp / rel).stat().st_mtime_ns)
+        except OSError:
+            ut.append(0)
+    for namn, _ in _FRAGEFILER:
+        fil = _grundfragefil_i_mapp(mapp, namn, pid)
+        try:
+            ut.append(fil.stat().st_mtime_ns if fil is not None else 0)
         except OSError:
             ut.append(0)
     return tuple(ut)
@@ -203,22 +226,26 @@ def bygg_geografikalla(
         raise _fel(f"Geografin {ref} saknar sitt K1-rutnät: {exc}", 409) from exc
 
     ref_for = {f.resolve(): r for r, f in fragor._fragefiler().items()}  # noqa: SLF001 - samma paket
+    pid_slug = str(projekt.get("projekt_id") or mapp.name)
     mallar: dict[str, Mall] = {}
     problem: list[str] = []
     for namn, kort in _FRAGEFILER:
-        fil = mapp / "fragor" / namn
-        if not fil.is_file():
+        fil = _grundfragefil_i_mapp(mapp, namn, pid_slug)
+        if fil is None:
             continue
         try:
             fraga = las_fraga(fil)
             fore = next((s for s in fraga.scenarier.values() if not s.k9 and not s.lappar), None)
             if fore is None:
-                raise FragaFel(f"{namn} har inget scenario utan ändring (nuläget).")
+                raise FragaFel(f"{fil.name} har inget scenario utan ändring (nuläget).")
             rutor = las_bas_klippt(fore.bas, form) if fore.bas.resolve() == k1.resolve() else las_bas(fore.bas)
         except (FragaFel, ScenarioFel) as exc:
-            problem.append(f"{namn}: {exc}")
+            problem.append(f"{fil.name}: {exc}")
             continue
-        mallar[kort] = Mall(ref_for.get(fil.resolve(), fil.stem), kort, fraga, fore.bas, rutor, fore.id)
+        slug_p = re.sub(r"[^a-z0-9_\-]+", "-", pid_slug.lower()).strip("-") or "projekt"
+        stem_ren = re.sub(r"[^a-z0-9_\-]+", "-", fil.stem.lower()).strip("-") or "fraga"
+        standard_ref = stem_ren if stem_ren.startswith(f"{slug_p}-") else f"{slug_p}-{stem_ren}"
+        mallar[kort] = Mall(ref_for.get(fil.resolve(), standard_ref), kort, fraga, fore.bas, rutor, fore.id)
     if not mallar:
         detalj = f" ({'; '.join(problem)})" if problem else ""
         raise _fel(

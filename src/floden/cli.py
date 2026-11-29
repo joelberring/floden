@@ -1697,6 +1697,7 @@ def bygg_parser() -> argparse.ArgumentParser:
 
     registrera_lantmateriet(subparsers)
     registrera_kommuner(subparsers)
+    _registrera_geografi_och_projekt_tillagg(subparsers)
 
     from floden_mcp.cli import registrera as registrera_mcp
 
@@ -1977,6 +1978,339 @@ def _kommando_webb(args: argparse.Namespace) -> int:
             auto_stadare.stoppa()
 
 
+def _los_cli_rot(sokvag: str) -> Path:
+    """Löser en katalogsökväg för CLI: absolut direkt, annars CWD (med fallback till reporot)."""
+    p = Path(sokvag)
+    if p.is_absolute():
+        return p
+    cwd_p = Path.cwd() / p
+    if cwd_p.exists():
+        return cwd_p
+    from lantmateriet.nycklar import _lokal_konfig_och_rot
+
+    _, rot = _lokal_konfig_och_rot()
+    if rot is not None and (rot / p).exists():
+        return rot / p
+    return cwd_p
+
+
+def _hitta_underparser_action(
+    parser: argparse.ArgumentParser,
+) -> Any:
+    """Hittar `_SubParsersAction` på en befintlig argparse-underparser."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action
+    raise RuntimeError(f"Parsern '{parser.prog}' saknar underkommandon.")
+
+
+def _registrera_geografi_och_projekt_tillagg(subparsers: Any) -> None:
+    """Lägger till tunna CLI-steg `geografi publicera` (A7) och `projekt flytta` (A8)."""
+    from geografi.modell import STANDARD_GEOROT
+    from kommuner.cli import STANDARD_PROJEKTMAPP
+
+    choices = getattr(subparsers, "choices", None)
+    if not isinstance(choices, dict):
+        return
+
+    geo_parser = choices.get("geografi")
+    if isinstance(geo_parser, argparse.ArgumentParser):
+        geo_sub = _hitta_underparser_action(geo_parser)
+        pub = geo_sub.add_parser(
+            "publicera",
+            help="Publicera ett godkänt geografiutkast till nästa oföränderliga vN (A7).",
+            description=(
+                "Verifierar kvalitetsgrinden (A6), förberäknar vid behov K2-sänkgraf och "
+                "horisontprofiler (A20), skapar nästa oföränderliga vN och arkiverar tidigare "
+                "publicerade versioner utan att ändra deras manifest-SHA256."
+            ),
+        )
+        pub.add_argument(
+            "geografi",
+            metavar="id",
+            help="Geografi-id vars utkast ska publiceras, t.ex. goteborg-test.",
+        )
+        pub.add_argument(
+            "--georot",
+            default=STANDARD_GEOROT,
+            help=f"Rotmapp för geografier (standard: {STANDARD_GEOROT}).",
+        )
+        pub.add_argument(
+            "--version",
+            default=None,
+            help="Valfri målversion (t.ex. v2); annars väljs nästa lediga vN automatiskt.",
+        )
+        pub.add_argument(
+            "--ingen-roktest",
+            action="store_true",
+            help="Hoppa över röktest i kvalitetsgrinden.",
+        )
+        pub.add_argument(
+            "--ingen-forberakning",
+            action="store_true",
+            help="Hoppa över förberäkning av K2-sänkgraf och horisontprofiler vid publicering.",
+        )
+        pub.add_argument(
+            "--tvinga-ny-grind",
+            action="store_true",
+            help="Kör om kvalitetsgrinden även om utkastet redan har en godkänd grind.",
+        )
+        pub.add_argument(
+            "--villkor-kontrollerade",
+            action="store_const",
+            const=True,
+            default=None,
+            help="Markera att källvillkoren är kontrollerade vid publicering.",
+        )
+        pub.add_argument(
+            "--json",
+            action="store_true",
+            help="Skriv ut resultatet som JSON.",
+        )
+
+    proj_parser = choices.get("projekt")
+    if isinstance(proj_parser, argparse.ArgumentParser):
+        proj_sub = _hitta_underparser_action(proj_parser)
+        fl = proj_sub.add_parser(
+            "flytta",
+            help=(
+                "Flytta ett projekt till en ny geografiversion med deterministisk "
+                "nuläges-diff (A8)."
+            ),
+            description=(
+                "Torrkör eller flyttar ett projekt till en ny geografiversion (<id>@vN), "
+                "visar deterministisk nuläges-diff inom avgränsningen och bevarar ritade "
+                "K50-scenarier orörda."
+            ),
+        )
+        fl.add_argument(
+            "projekt_id",
+            help="Projekt-id (katalog under --projektrot).",
+        )
+        fl.add_argument(
+            "--till",
+            required=True,
+            metavar="GEOGRAFI@VN",
+            help="Målgeografi i formatet <id>@v<nummer>, t.ex. goteborg-test@v2.",
+        )
+        fl.add_argument(
+            "--torrkor",
+            action="store_true",
+            help="Visa nuläges-diff utan att ändra projekt.json eller frågefiler.",
+        )
+        fl.add_argument(
+            "--projektrot",
+            "--projektmapp",
+            dest="projektrot",
+            default=STANDARD_PROJEKTMAPP,
+            help=f"Rotmapp för projekt (standard: {STANDARD_PROJEKTMAPP}).",
+        )
+        fl.add_argument(
+            "--georot",
+            default=STANDARD_GEOROT,
+            help=f"Rotmapp för geografier (standard: {STANDARD_GEOROT}).",
+        )
+        fl.add_argument(
+            "--utford-av",
+            default=None,
+            help="Valfritt konto-id som loggas i flyttlogg (inga personuppgifter).",
+        )
+        fl.add_argument(
+            "--utan-skyfall",
+            action="store_true",
+            help="Hoppa över snabb skyfallsjämförelse i nuläges-diffen.",
+        )
+        fl.add_argument(
+            "--regn-mm",
+            type=float,
+            default=None,
+            help="Valfritt regndjup i mm för skyfallsjämförelsen i nuläges-diffen.",
+        )
+        fl.add_argument(
+            "--json",
+            action="store_true",
+            help="Skriv ut resultatet som JSON.",
+        )
+
+
+def _kor_geografi_publicera_kommando(args: argparse.Namespace) -> int:
+    """Tunt CLI-steg för `floden geografi publicera <id>` → `geografi.modell.publicera_utkast`."""
+    from geografi.modell import GeografiFel, publicera_utkast
+
+    try:
+        geo_rot = _los_cli_rot(args.georot)
+        res = publicera_utkast(
+            geo_rot,
+            args.geografi,
+            version=args.version,
+            kor_roktest=not bool(args.ingen_roktest),
+            tvinga_ny_grind=bool(args.tvinga_ny_grind),
+            forberakna=not bool(args.ingen_forberakning),
+            villkor_kontrollerade=args.villkor_kontrollerade,
+            skriv=lambda _rad: None,
+        )
+    except (GeografiFel, ValueError, OSError) as exc:
+        print(f"Fel vid publicering av geografi: {exc}", file=sys.stderr)
+        return 2
+
+    payload: dict[str, Any] = {
+        "ref": res.ref,
+        "version": res.version,
+        "status": res.status,
+        "manifest_fil": str(res.manifest_fil),
+        "manifest_sha256": res.manifest_sha256,
+        "arkiverade_versioner": list(res.arkiverade_versioner),
+        "oppen_for_mcp": res.oppen_for_mcp,
+        "kvalitetsgrind": res.kvalitetsgrind,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+
+    ark_text = ", ".join(res.arkiverade_versioner) if res.arkiverade_versioner else "inga"
+    print(f"Publicerad geografi: {res.ref} (status: {res.status})")
+    print(f"Ny version: {res.version}")
+    print(f"Manifestfil: {res.manifest_fil}")
+    print(f"Manifest SHA-256: {res.manifest_sha256}")
+    print(f"Öppen för MCP: {'ja' if res.oppen_for_mcp else 'nej'}")
+    print(f"Arkiverade tidigare versioner: {ark_text}")
+    return 0
+
+
+def _formatera_valfritt_m(varde: Any) -> str:
+    if isinstance(varde, int | float) and math.isfinite(float(varde)):
+        return f"{float(varde):.4f} m"
+    return "–"
+
+
+def _skriv_projektflytt_diff(
+    diff_dict: dict[str, Any],
+    *,
+    torrkor: bool,
+    antal_flyttar: int | None = None,
+    regenererade_fragor: Sequence[str] = (),
+) -> None:
+    rubrik = "Torrkörning projektflytt" if torrkor else "Projekt flyttat"
+    pid = diff_dict["projekt_id"]
+    fran_ref = diff_dict["fran_geografi"]
+    till_ref = diff_dict["till_geografi"]
+    fran_sha = diff_dict.get("fran_sha256") or "–"
+    till_sha = diff_dict["till_sha256"]
+
+    print(f"{rubrik}: {pid} ({fran_ref} → {till_ref})")
+    print(f"Manifest SHA-256: {fran_sha} → {till_sha}")
+    if diff_dict.get("samma_geografi"):
+        print("Status: projektet pekar redan på samma geografiversion och manifest-SHA256.")
+
+    bygg = diff_dict["byggnader"]
+    b_delta = int(bygg["delta"])
+    b_detalj = ""
+    if bygg.get("tillagda_ids") or bygg.get("borttagna_ids"):
+        b_detalj = (
+            f" (+{len(bygg.get('tillagda_ids', []))} tillagda, "
+            f"-{len(bygg.get('borttagna_ids', []))} borttagna)"
+        )
+    print(
+        f"Byggnader inom avgränsningen: {bygg['fore']} → {bygg['efter']} "
+        f"(Δ {b_delta:+d}){b_detalj}"
+    )
+
+    mh = diff_dict["markhojd"]
+    print(
+        f"Markhöjd Δz ({mh['antal_celler']} celler): "
+        f"median {_formatera_valfritt_m(mh.get('median_m'))}, "
+        f"p95 |Δz| {_formatera_valfritt_m(mh.get('p95_abs_m'))}, "
+        f"max |Δz| {_formatera_valfritt_m(mh.get('max_abs_m'))}"
+    )
+    if mh.get("nan_fore", 0) or mh.get("nan_efter", 0):
+        print(f"NaN i markhöjd inom avgränsningen: {mh['nan_fore']} → {mh['nan_efter']} celler")
+
+    sf = diff_dict["skyfall"]
+    if sf.get("beraknad"):
+        print(
+            f"Skyfall ({sf['regn_mm']:g} mm): "
+            f"maxdjup {sf['max_djup_fore_m']:.4f} → {sf['max_djup_efter_m']:.4f} m "
+            f"(Δ {sf['delta_max_djup_m']:+.4f} m), "
+            f"yta ≥ 20 cm {sf['yta_over_0_2m_fore_m2']:.2f} → "
+            f"{sf['yta_over_0_2m_efter_m2']:.2f} m² "
+            f"(Δ {sf['delta_yta_over_0_2m_m2']:+.2f} m²)"
+        )
+    else:
+        orsak = sf.get("orsak_ej_beraknad") or "ej tillgänglig"
+        print(f"Skyfall: ej beräknad ({orsak})")
+
+    for varning in diff_dict.get("varningar", ()):
+        print(f"Varning: {varning}")
+
+    if not torrkor and antal_flyttar is not None:
+        fragor_text = ", ".join(regenererade_fragor) if regenererade_fragor else "inga"
+        print(f"Flyttlogg: post #{antal_flyttar} sparad; regenererade frågefiler: {fragor_text}")
+
+
+def _kor_projekt_flytta_kommando(args: argparse.Namespace) -> int:
+    """Tunt CLI-steg för `floden projekt flytta <projekt_id> --till <ref> [--torrkor]`."""
+    from geografi.modell import GeografiFel
+    from lantmateriet.nycklar import _lokal_konfig_och_rot
+    from webb.projektflytt import ProjektflyttFel, flytta_projekt, torrkor_projektflytt
+
+    projekt_id = str(args.projekt_id).strip()
+    if not projekt_id or "/" in projekt_id or "\\" in projekt_id or projekt_id in (".", ".."):
+        print(f"Fel vid projektflytt: ogiltigt projekt-id '{args.projekt_id}'.", file=sys.stderr)
+        return 2
+
+    try:
+        projektrot = _los_cli_rot(args.projektrot).resolve()
+        geo_rot = _los_cli_rot(args.georot)
+        projekt_mapp = (projektrot / projekt_id).resolve()
+        if projekt_mapp.parent != projektrot:
+            raise ProjektflyttFel(f"Ogiltigt projekt-id '{args.projekt_id}'.", status_kod=400)
+
+        if args.torrkor:
+            diff = torrkor_projektflytt(
+                projekt_mapp,
+                geo_rot,
+                args.till,
+                inkluder_skyfall=not bool(args.utan_skyfall),
+                regn_mm=args.regn_mm,
+            )
+            diff_dict = diff.till_dict()
+            if args.json:
+                print(
+                    json.dumps(
+                        {"status": "torrkord", "torrkor": True, **diff_dict},
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+                return 0
+            _skriv_projektflytt_diff(diff_dict, torrkor=True)
+            return 0
+
+        _, konfig_rot = _lokal_konfig_och_rot()
+        res = flytta_projekt(
+            projekt_mapp,
+            geo_rot,
+            args.till,
+            utford_av=args.utford_av,
+            konfig_rot=konfig_rot,
+            inkluder_skyfall=not bool(args.utan_skyfall),
+            regn_mm=args.regn_mm,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0
+        _skriv_projektflytt_diff(
+            res["diff"],
+            torrkor=False,
+            antal_flyttar=int(res["antal_flyttar"]),
+            regenererade_fragor=res.get("regenererade_fragor", ()),
+        )
+        return 0
+    except (ProjektflyttFel, GeografiFel, ValueError, OSError) as exc:
+        print(f"Fel vid projektflytt: {exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Startpunkt för CLI:t `floden`."""
     parser = bygg_parser()
@@ -2019,6 +2353,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from demovarld.cli import kor as kor_demo
 
         return kor_demo(args)
+    if args.kommando == "geografi" and getattr(args, "geografi_kommando", None) == "publicera":
+        return _kor_geografi_publicera_kommando(args)
+    if args.kommando == "projekt" and getattr(args, "projekt_kommando", None) == "flytta":
+        return _kor_projekt_flytta_kommando(args)
     if args.kommando in ("projekt", "geografi"):
         from kommuner.cli import kor as kor_kommuner
 

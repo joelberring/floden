@@ -1,12 +1,12 @@
 # ruff: noqa: E501
 """Opt-in superadmin utvecklingsläge för Flodens MCP-server (`FLODEN_MCP_UTVECKLINGSLAGE=1`).
 
-Säkerhetsinvarianter (dubbellås och icke-förbikopplingsbara spärrar):
+Säkerhetsinvarianter (trippellås och icke-förbikopplingsbara spärrar):
 
-1. **Dubbellås:** Verktygen (`utv_*`) registreras ENDAST när miljövariabeln
-   `FLODEN_MCP_UTVECKLINGSLAGE` är exakt `"1"`, och varje anrop kräver dessutom ett
-   autentiserat konto med `Register.ar_superadmin(konto_id) == True` (kontrolleras både i
-   serverns middleware och inne i varje verktyg).
+1. **Trippellås:** Verktygen (`utv_*`) registreras ENDAST när miljövariabeln
+   `FLODEN_MCP_UTVECKLINGSLAGE` är exakt `"1"`, och varje anrop kräver dessutom både ett
+   autentiserat konto med `Register.ar_superadmin(konto_id) == True` OCH en token med
+   `omfang == "superadmin"` (kontrolleras både i serverns middleware och inne i varje verktyg).
 2. **0 hemligheter:** API-nycklar, krypteringshemligheter, S3-nycklar, OAuth-hemligheter och
    bearer-tokens läses och exponeras aldrig.
 3. **0 personuppgifter (PII):** Kontoverktyg selekterar och returnerar enbart anonymiserat
@@ -20,6 +20,7 @@ Säkerhetsinvarianter (dubbellås och icke-förbikopplingsbara spärrar):
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import subprocess
@@ -40,6 +41,8 @@ from floden_mcp.oppenhet import Oppenhet, OppenhetNekad
 
 UTVECKLINGSLAGE_ENV = "FLODEN_MCP_UTVECKLINGSLAGE"
 UTV_PREFIX = "utv_"
+DISK_VARNING_GB_ENV = "FLODEN_DISK_VARNING_GB"
+STANDARD_DISK_VARNING_GB = 8.0
 
 _FEL_PREFIX = "[floden]"
 _VERSION_RE = re.compile(r"^v[1-9][0-9]*$")
@@ -91,6 +94,105 @@ def utvecklingslage_aktivt(miljo: Mapping[str, str] | None = None) -> bool:
     """Returnerar True endast när `FLODEN_MCP_UTVECKLINGSLAGE` är exakt `'1'`."""
     env = os.environ if miljo is None else miljo
     return env.get(UTVECKLINGSLAGE_ENV) == "1"
+
+
+def _las_disk_varning_gb(miljo: Mapping[str, str] | None = None) -> tuple[float, str | None]:
+    """Läser varningsgränsen i GB (`FLODEN_DISK_VARNING_GB`, förval `8.0`)."""
+    env = os.environ if miljo is None else miljo
+    ra = env.get(DISK_VARNING_GB_ENV)
+    if ra is None or not str(ra).strip():
+        return STANDARD_DISK_VARNING_GB, None
+    try:
+        varde = float(str(ra).strip())
+    except ValueError:
+        return (
+            STANDARD_DISK_VARNING_GB,
+            f"Ogiltigt värde i {DISK_VARNING_GB_ENV}; använder standardgränsen {STANDARD_DISK_VARNING_GB:.1f} GB.",
+        )
+    if not math.isfinite(varde) or varde <= 0.0:
+        return (
+            STANDARD_DISK_VARNING_GB,
+            f"Ogiltigt värde i {DISK_VARNING_GB_ENV} (måste vara > 0); använder standardgränsen "
+            f"{STANDARD_DISK_VARNING_GB:.1f} GB.",
+        )
+    return varde, None
+
+
+def _katalog_storlek_byte(rot: Path, *, exkludera: frozenset[Path] = frozenset()) -> int:
+    """Summerar storleken i byte för vanliga filer under `rot` utan att följa symlänkar."""
+    if not rot.is_dir():
+        return 0
+    totalt = 0
+    stack: list[Path] = [rot]
+    while stack:
+        aktuell = stack.pop()
+        try:
+            with os.scandir(aktuell) as it:
+                for post in it:
+                    try:
+                        if post.is_symlink():
+                            continue
+                        if post.is_file(follow_symlinks=False):
+                            totalt += int(post.stat(follow_symlinks=False).st_size)
+                        elif post.is_dir(follow_symlinks=False):
+                            post_path = Path(post.path)
+                            if exkludera and post_path.resolve() in exkludera:
+                                continue
+                            stack.append(post_path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return totalt
+
+
+def _rakna_geografi_versioner(geomapp: Path) -> int:
+    """Räknar antal mappade geografiversioner (endast heltal, 0 namn/PII/K38)."""
+    if not geomapp.is_dir():
+        return 0
+    antal = 0
+    try:
+        for idmapp in geomapp.iterdir():
+            if not idmapp.is_dir() or idmapp.name.startswith("_"):
+                continue
+            try:
+                for vmapp in idmapp.iterdir():
+                    if not vmapp.is_dir() or vmapp.name.startswith("_"):
+                        continue
+                    if (vmapp / "manifest.json").is_file():
+                        antal += 1
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    return antal
+
+
+def berakna_disk_fordelning_mb(
+    *,
+    lokal_mapp: Path,
+    cache_mapp: Path,
+    konto_mapp: Path,
+    demo_mapp: Path | None,
+    geomapp: Path,
+) -> dict[str, Any]:
+    """PII- och K38-fri sammanfattning av diskutrymme per datakatalog (MB) samt antal geografiversioner."""
+    mib = 1024.0 * 1024.0
+    lokal_res = lokal_mapp.resolve() if lokal_mapp.exists() else lokal_mapp
+    ovrig_mappar = [p for p in (cache_mapp, konto_mapp, demo_mapp) if p is not None]
+    exkludera = frozenset(
+        p.resolve()
+        for p in ovrig_mappar
+        if p.exists() and p.resolve() != lokal_res
+    )
+    demo_byte = _katalog_storlek_byte(demo_mapp) if demo_mapp is not None else 0
+    return {
+        "lokal_mb": round(_katalog_storlek_byte(lokal_mapp, exkludera=exkludera) / mib, 3),
+        "cache_mb": round(_katalog_storlek_byte(cache_mapp) / mib, 3),
+        "konto_mb": round(_katalog_storlek_byte(konto_mapp) / mib, 3),
+        "demo_mb": round(demo_byte / mib, 3),
+        "geografi_versioner": _rakna_geografi_versioner(geomapp),
+    }
 
 
 def redigera_text(text: str) -> str:
@@ -351,7 +453,7 @@ def registrera_utvecklingsverktyg(
     registrerade: list[str] = []
 
     def _krav_superadmin() -> str:
-        """Försvar på djupet i varje verktyg (utöver serverns middleware)."""
+        """Försvar på djupet i varje verktyg (trippellås utöver serverns middleware)."""
         if not utvecklingslage_aktivt(miljo):
             raise ToolError(
                 f"403 Nekad: MCP-utvecklingsläget är avstängt. {_FEL_PREFIX}403"
@@ -365,6 +467,12 @@ def registrera_utvecklingsverktyg(
         if not tjanst.app.konto.aktiv or reg is None or not reg.ar_superadmin(konto_id):
             raise ToolError(
                 f"403 Nekad: utvecklingsverktyg (utv_*) kräver behörigheten superadmin. {_FEL_PREFIX}403"
+            )
+        if getattr(tillstand, "token_omfang", None) != "superadmin":
+            omf = getattr(tillstand, "token_omfang", None) or "okänt"
+            raise ToolError(
+                "403 Nekad: utvecklingsverktyg (utv_*) kräver en token med omfang='superadmin' "
+                f"(aktivt omfång: {omf}). {_FEL_PREFIX}403"
             )
         return konto_id
 
@@ -425,7 +533,8 @@ def registrera_utvecklingsverktyg(
 
     @utv(
         "utv_drift_halsa",
-        "Superadmin-utvecklingsverktyg: visar serverns hälsotelemetri, kontodatabasens SQLite-integritet "
+        "Superadmin-utvecklingsverktyg: visar serverns hälsotelemetri, PII-fri diskfördelning och "
+        "låg-disk-varning (< FLODEN_DISK_VARNING_GB, standard 8,0 GB), kontodatabasens SQLite-integritet "
         "(WAL, integrity_check, foreign_key_check, anonyma tabellradantal), aktiv git-commit och körloggens "
         "hashkedjestatus. Returnerar 0 PII och 0 hemligheter.",
     )
@@ -469,6 +578,37 @@ def registrera_utvecklingsverktyg(
         if lagr_raw.get("fel"):
             lagr_sanerad["fel"] = redigera_text(str(lagr_raw["fel"]))
 
+        raw_cache = tjanst.app.fragor.cachemapp
+        cache_mapp = raw_cache.parent if raw_cache.parent.name == "cache" else raw_cache
+        demo_mapp = tjanst.app.fragor.demomapp or (tjanst.rot / "data" / "demo")
+        konto_mapp = db_sokvag.parent if db_sokvag is not None else (tjanst.rot / "data" / "konto")
+        lokal_mapp = tjanst.app.projektmapp.parent
+        geomapp = tjanst.app.projekt_skapa.geomapp
+        disk_fordelning = berakna_disk_fordelning_mb(
+            lokal_mapp=lokal_mapp,
+            cache_mapp=cache_mapp,
+            konto_mapp=konto_mapp,
+            demo_mapp=demo_mapp,
+            geomapp=geomapp,
+        )
+
+        varningar = [redigera_text(str(v)) for v in konto_halsa.get("varningar", [])]
+        disk_varning_gb, disk_konfig_varning = _las_disk_varning_gb(miljo)
+        if disk_konfig_varning is not None:
+            varningar.append(disk_konfig_varning)
+        disk_ledig = webb_halsa.get("disk_ledig_gb")
+        if (
+            isinstance(disk_ledig, int | float)
+            and not isinstance(disk_ledig, bool)
+            and math.isfinite(float(disk_ledig))
+            and float(disk_ledig) < disk_varning_gb
+        ):
+            varningar.append(
+                f"Lågt ledigt diskutrymme: {float(disk_ledig):.2f} GB kvar "
+                f"(under varningsgränsen {disk_varning_gb:.1f} GB). "
+                "Granska disk_fordelning_mb och rensa med utv_disk_stada / floden drift stada-disk."
+            )
+
         logg_ok, logg_rader, logg_fel_rad = logg.verifiera()
         commit = webb_halsa.get("commit") or hamta_kodversion(tjanst.rot)
         return {
@@ -477,6 +617,8 @@ def registrera_utvecklingsverktyg(
             "commit": commit,
             "kodversion": tjanst.kodversion,
             "halsa": webb_halsa,
+            "disk_fordelning_mb": disk_fordelning,
+            "disk_varning_gb": disk_varning_gb,
             "konto_db": db_sanerad,
             "lagring": lagr_sanerad,
             "korlogg": {
@@ -484,7 +626,7 @@ def registrera_utvecklingsverktyg(
                 "rader_kontrollerade": logg_rader,
                 "forsta_fel_rad": logg_fel_rad,
             },
-            "varningar": [redigera_text(str(v)) for v in konto_halsa.get("varningar", [])],
+            "varningar": varningar,
         }
 
     @utv(
@@ -1368,8 +1510,11 @@ def registrera_utvecklingsverktyg(
 
 
 __all__ = [
+    "DISK_VARNING_GB_ENV",
+    "STANDARD_DISK_VARNING_GB",
     "UTVECKLINGSLAGE_ENV",
     "UTV_PREFIX",
+    "berakna_disk_fordelning_mb",
     "redigera_objekt",
     "redigera_text",
     "registrera_utvecklingsverktyg",

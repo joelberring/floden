@@ -25,22 +25,38 @@ from vatten.losare import (
     registrera_scenarier,
 )
 from vatten.losare_2d import LOSARE_2D, nod_2d, registrera_2d
+from vatten.rimlighet import (
+    ARTEFAKT_MAX_DJUP_UTANFOR_VATTEN_M,
+    ARTEFAKT_MIN_MARK_Z_RH2000_M,
+    MAX_FYSIKALISK_HASTIGHET_M_S,
+    ArtefaktFlagga,
+    RimlighetsFel,
+    RimlighetsRapport,
+    kontrollera_skyfall_rimlighet,
+)
 from vatten.scenario_lapp import ScenarioLappFel, scenario_till_lapp, tillampa_scenario
 
 registrera()
 registrera_2d()
 
 __all__ = [
+    "ARTEFAKT_MAX_DJUP_UTANFOR_VATTEN_M",
+    "ARTEFAKT_MIN_MARK_Z_RH2000_M",
     "LOSARE_2D",
     "LOSARE_BLAYTOR",
     "LOSARE_BLAYTOR_SCENARIO",
     "LOSARE_SANKGRAF",
+    "MAX_FYSIKALISK_HASTIGHET_M_S",
+    "ArtefaktFlagga",
     "BlaytorFel",
     "BlaytorResultat",
     "Blaytemodell",
+    "RimlighetsFel",
+    "RimlighetsRapport",
     "ScenarioLappFel",
     "blaytor_nod",
     "blaytor_vid_mm",
+    "kontrollera_skyfall_rimlighet",
     "nod_2d",
     "registrera_2d",
     "k1_filer",

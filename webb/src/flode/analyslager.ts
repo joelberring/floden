@@ -96,7 +96,7 @@ export const ROLL_ETIKETTER: Record<string, { etikett: string; enhet: string; hj
   fara: {
     etikett: "Fara (djup × hastighet)",
     enhet: "m²/s",
-    hjalp: "Härledd skyfallsfara h_max × v_max (m²/s) ur 2D-beräkningens maxdjup och maxhastighet.",
+    hjalp: "Tidssammanfallande skyfallsfara max_t(h·v) (m²/s) ur 2D-beräkningen (äldre körningar utan fara.tif använder h_max × v_max).",
   },
   ankomsttid: {
     etikett: "Ankomsttid (tid till 0,1 m)",
@@ -326,6 +326,14 @@ export function flodesBredd(v: number, lo: number, hi: number): number {
   return 1.2 + 4.8 * logAndel(v, lo, hi);
 }
 
+/** Deterministisk breddklass (1 = 500–2 500, 2 = 2 500–10 000, 3 = > 10 000 m² tillrinning). */
+export function flodesBreddKlass(rawKlass: unknown, tillrinningM2: number): 1 | 2 | 3 {
+  if (rawKlass === 1 || rawKlass === 2 || rawKlass === 3) return rawKlass;
+  if (tillrinningM2 > 10_000) return 3;
+  if (tillrinningM2 >= 2_500) return 2;
+  return 1;
+}
+
 export const VSC_SKALA = { lo: 0, hi: 100 } as const;
 
 export function sankaBeskrivning(p: Record<string, unknown>): string {
@@ -392,9 +400,17 @@ export function vektorTillKarta(svar: VektorSvar): AnalysVektor {
       const yta = tal(p.tillrinning_m2) ?? ts.lo;
       const farg = varFarg(PALETTER.tillrinning as readonly string[], logAndel(yta, ts.lo, ts.hi), 0, 1);
       const typ = p.typ === "rannsten" ? "rannsten" : "markstrak";
+      const bredd_klass = flodesBreddKlass(p.bredd_klass, yta);
       features.push({
         type: "Feature",
-        properties: { farg, bredd: flodesBredd(yta, ts.lo, ts.hi), pilar: true, typ, beskrivning: flodesvagBeskrivning(p) },
+        properties: {
+          farg,
+          bredd: flodesBredd(yta, ts.lo, ts.hi),
+          bredd_klass,
+          pilar: true,
+          typ,
+          beskrivning: flodesvagBeskrivning(p),
+        },
         geometry: { type: "LineString", coordinates: ring(f.geometry.coordinates) },
       });
     } else if (svar.slag === "rannsten_flode" && f.geometry.type === "LineString") {
@@ -442,7 +458,7 @@ export function vektorTeckenHtml(svar: VektorSvar, harDjupSkala = false): string
   }
   if (svar.slag === "flodesvagar") {
     const { lo, hi } = tillrinningSkala(svar);
-    return `<span class="flode-kort-rubrik">Flödesvägar: tillrinning (m²)</span><span class="flode-band" style="background:linear-gradient(90deg,${(PALETTER.tillrinning as readonly string[]).join(",")})"></span><span class="flode-bandtext"><span>${formatera(lo, 0)}</span><span>${formatera(hi, 0)} m²</span></span><span class="flode-liten flode-dampad">Bredd och färg följer tillrinningen (logaritmisk).</span>`;
+    return `<span class="flode-kort-rubrik">Flödesvägar: tillrinning (m²)</span><span class="flode-band" style="background:linear-gradient(90deg,${(PALETTER.tillrinning as readonly string[]).join(",")})"></span><span class="flode-bandtext"><span>${formatera(lo, 0)}</span><span>${formatera(hi, 0)} m²</span></span><span class="flode-liten flode-dampad">Linjebredd i tre klasser: 500–2 500 · 2 500–10 000 · &gt; 10 000 m² tillrinning.</span>`;
   }
   if (svar.slag === "rannsten_flode") {
     const { lo, hi } = rannstenSkala(svar);

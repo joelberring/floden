@@ -195,7 +195,7 @@ class Sessionstillstand:
             f"s-{uuid.uuid4().hex[:12]}", self._standard_modell, self._standard_roll
         )
         self._sessioner: dict[str, _SessionData] = {}
-        self._aktiv: ContextVar[tuple[_SessionData, str | None] | None] = ContextVar(
+        self._aktiv: ContextVar[tuple[_SessionData, str | None, str | None] | None] = ContextVar(
             f"floden_mcp_session_{id(self)}", default=None
         )
 
@@ -211,11 +211,11 @@ class Sessionstillstand:
         return data
 
     def aktivera(
-        self, sid: str | None, konto: str | None
-    ) -> Token[tuple[_SessionData, str | None] | None]:
-        return self._aktiv.set((self._for_sid(sid), konto))
+        self, sid: str | None, konto: str | None, token_omfang: str | None = None
+    ) -> Token[tuple[_SessionData, str | None, str | None] | None]:
+        return self._aktiv.set((self._for_sid(sid), konto, token_omfang))
 
-    def aterstall(self, token: Token[tuple[_SessionData, str | None] | None]) -> None:
+    def aterstall(self, token: Token[tuple[_SessionData, str | None, str | None] | None]) -> None:
         self._aktiv.reset(token)
 
     def _nu(self) -> _SessionData:
@@ -226,6 +226,11 @@ class Sessionstillstand:
     def konto(self) -> str | None:
         aktiv = self._aktiv.get()
         return None if aktiv is None else aktiv[1]
+
+    @property
+    def token_omfang(self) -> str | None:
+        aktiv = self._aktiv.get()
+        return None if aktiv is None else aktiv[2]
 
     @property
     def session_id(self) -> str:
@@ -499,13 +504,20 @@ def bygg_server(
                 try:
                     svar = fn(*args, **kwargs)
                 except FlodenFel as exc:
-                    raise ToolError(f"{exc} {_FEL_PREFIX}{exc.kod}") from exc
+                    msg = _feltext(exc, f"Begäran till {namn} misslyckades.")
+                    raise ToolError(f"{msg} {_FEL_PREFIX}{exc.kod}") from exc
                 except BestallningFel as exc:
-                    raise ToolError(f"{exc} {_FEL_PREFIX}fel_indata") from exc
+                    msg = _feltext(exc, "Ogiltig beställning: kontrollera syfte, ämnen och scenario.")
+                    raise ToolError(f"{msg} {_FEL_PREFIX}fel_indata") from exc
                 except (RapportFel, PastaendeFel, FragekatalogFel) as exc:
-                    raise ToolError(f"{exc} {_FEL_PREFIX}vagrad") from exc
+                    msg = _feltext(exc, f"Åtgärden i {namn} vägrades.")
+                    raise ToolError(f"{msg} {_FEL_PREFIX}vagrad") from exc
                 except ExportStoppad as exc:
-                    raise ToolError(f"{exc} {_FEL_PREFIX}export_stoppad") from exc
+                    msg = _feltext(exc, "Exporten stoppades av rapportkontrollen.")
+                    raise ToolError(f"{msg} {_FEL_PREFIX}export_stoppad") from exc
+                except (ValueError, TypeError) as exc:
+                    msg = _feltext(exc, type(exc).__name__)
+                    raise ToolError(f"Ogiltiga indata i {namn}: {msg}. {_FEL_PREFIX}fel_indata") from exc
                 if isinstance(svar, dict):
                     if namn in utan_projekt:
                         projekt_eff: str | None = None
@@ -563,17 +575,20 @@ def bygg_server(
             return {"namn": "okand", "version": None}
         return {"namn": rensa_text(info.name) or "okand", "version": rensa_text(info.version)}
 
-    def _http(ctx: ServerRequestContext[Any, Any]) -> tuple[str | None, str | None, str | None]:
-        """(Mcp-Session-Id, konto-id, token-id) när anropet kom över HTTP."""
+    def _http(
+        ctx: ServerRequestContext[Any, Any],
+    ) -> tuple[str | None, str | None, str | None, str | None]:
+        """(Mcp-Session-Id, konto-id, token-id, token-omfang) när anropet kom över HTTP."""
         req = ctx.request
         if req is None:
-            return None, None, None
+            return None, None, None, None
         sid = getattr(req, "headers", {}).get("mcp-session-id")
         scope = getattr(req, "scope", {})
         return (
             rensa_text(sid),
             rensa_text(scope.get("floden_konto")),
             rensa_text(scope.get("floden_token")),
+            rensa_text(scope.get("floden_token_omfang")),
         )
 
     LOGGADE = {"tools/call", "resources/read", "prompts/get"}
@@ -594,8 +609,8 @@ def bygg_server(
         else:
             vilket = "prompt:" + str(params.get("name"))
         klient = _klient(ctx)
-        sid, konto, token_id = _http(ctx)
-        token = tillstand.aktivera(sid, konto)
+        sid, konto, token_id, token_omfang = _http(ctx)
+        token = tillstand.aktivera(sid, konto, token_omfang)
         exp_token = explicit_projekt_var.set("projekt" in argument)
         try:
             modell = rensa_text(argument.pop("modell", None)) or tillstand.modell
@@ -676,12 +691,17 @@ def bygg_server(
                 "roll": roll,
                 "konto": konto,
                 "token": token_id,
+                "token_omfang": token_omfang,
                 "verktyg": vilket,
                 "indata_hash": hash_av(argument),
                 "indata_nycklar": sorted(argument),
                 "dataklass": effektiv.value,
                 "rapport_id": rapporter_set,
             }
+            if token_omfang is not None and token_omfang not in ("lasare", "utredare", "superadmin"):
+                text = f"403 Nekad: ogiltigt token-omfång. {_FEL_PREFIX}403"
+                _skriv(logg, post, "nekad_behorighet", korningar, "403 ogiltigt token-omfång", None, t0)
+                return _neka_svar(ctx.method, text)
             if ctx.method == "tools/call" and (vilket in utv_verktyg or vilket.startswith(UTV_PREFIX)):
                 if not utvecklingslage_aktivt(env):
                     text = (
@@ -705,6 +725,39 @@ def bygg_server(
                     )
                     _skriv(logg, post, "nekad_behorighet", korningar, "403 kräver superadmin", None, t0)
                     return _result_fel(text)
+                if token_omfang != "superadmin":
+                    text = (
+                        "403 Nekad: utvecklingsverktyg (utv_*) kräver en token med "
+                        f"omfang='superadmin' (aktivt omfång: {token_omfang or 'okänt'}). "
+                        f"{_FEL_PREFIX}403"
+                    )
+                    _skriv(
+                        logg,
+                        post,
+                        "nekad_behorighet",
+                        korningar,
+                        "403 kräver token omfang=superadmin",
+                        None,
+                        t0,
+                    )
+                    return _result_fel(text)
+            elif ctx.method == "tools/call" and token_omfang == "lasare" and (
+                vilket in SKRIVVERKTYG or vilket == "projekt_skapa"
+            ):
+                text = (
+                    f"403 Nekad: token med omfang='lasare' tillåter inte skrivverktyget '{vilket}'. "
+                    f"Använd en token med omfang='utredare' för ändringar och körningar. {_FEL_PREFIX}403"
+                )
+                _skriv(
+                    logg,
+                    post,
+                    "nekad_behorighet",
+                    korningar,
+                    "403 token omfang=lasare nekar skrivverktyg",
+                    None,
+                    t0,
+                )
+                return _result_fel(text)
             elif behorighet is not None and ctx.method == "tools/call" and vilket not in UTAN_ROLLKRAV:
                 minst = "utredare" if vilket in SKRIVVERKTYG else "lasare"
                 if konto is None:
@@ -871,7 +924,16 @@ def bygg_server(
             try:
                 resultat = await call_next(ctx)
             except Exception as exc:
-                _skriv(logg, post, "fel", korningar, f"{type(exc).__name__}", None, t0)
+                exc_msg = _feltext(exc, type(exc).__name__)
+                _skriv(
+                    logg,
+                    post,
+                    "fel",
+                    korningar,
+                    f"{type(exc).__name__}: {exc_msg}"[:160],
+                    None,
+                    t0,
+                )
                 raise
             d = _till_dict(resultat)
             try:
@@ -882,7 +944,21 @@ def bygg_server(
                 _skriv(logg, post, "nekad_oppenhet", korningar, "icke-öppna data", None, t0)
                 return _neka_svar(ctx.method, str(exc))
             fel = bool(d.get("isError") or d.get("is_error"))
-            fel_text = _felrad(d) if fel else None
+            fel_text: str | None = None
+            if fel:
+                ra_fel = _hel_feltext(d)
+                sv_val = _svensk_valideringsfel(vilket, ra_fel) if ra_fel else None
+                if sv_val is not None:
+                    resultat = _result_fel(sv_val)
+                    d = _till_dict(resultat)
+                    fel_text = sv_val[:160]
+                else:
+                    fel_text = _felrad(d)
+                    if not fel_text:
+                        reserv = f"Fel i verktyget '{vilket}': ogiltigt anrop (ingen feltext returnerades). {_FEL_PREFIX}fel"
+                        resultat = _result_fel(reserv)
+                        d = _till_dict(resultat)
+                        fel_text = reserv[:160]
             if fel_text and (vilket in utv_verktyg or vilket.startswith(UTV_PREFIX)):
                 fel_text = redigera_text(fel_text)
             utfall = (
@@ -1544,7 +1620,9 @@ def _registrera_rapportverktyg(
                 "diarienummer, handlaggare, accentfarg ('#000000'), logotyp, typsnitt_brodtext, "
                 "typsnitt_rubriker (lokala sökvägar; bara filens sha256 lagras), disposition "
                 "('utredning' förval: framsida, resonerande kapitel och teknisk bilaga som eget "
-                "dokument; 'protokoll': svar per fråga med bilagan sist i samma fil)."
+                "dokument; 'protokoll': svar per fråga med bilagan sist i samma fil), "
+                "skyfall_troskel_m (valfritt tröskeldjup i meter 0,02–5,0, t.ex. 0.20, för extra "
+                "spårbar riskkarta över översvämmade ytor)."
             ),
         ] = None,
         projekt: Projekt = PROJEKT_ID,
@@ -1553,16 +1631,38 @@ def _registrera_rapportverktyg(
     ) -> dict[str, Any]:
         amne_val = amne if amne or bestallning_id else "skyfall"
         if not korningar:
-            from rapport.korningsval import UnderlagFel, valj_korning
+            from rapport.korningsval import UnderlagFel, korningar_for, valj_korning
             from rapport.skissrapport import RapportFel
 
             amne_k = amne_val
-            if amne_k is None and bestallning_id:
-                amne_k = rapporter.bestallningar.las(bestallning_id).rapportamne
-            try:
-                korningar = [str(valj_korning(rapporter, projekt, str(amne_k), scenario=forslag)["korning_id"])]
-            except UnderlagFel as exc:
-                raise RapportFel(str(exc)) from exc
+            best_obj = None
+            if bestallning_id:
+                best_obj = rapporter.bestallningar.las(bestallning_id)
+                if amne_k is None:
+                    amne_k = best_obj.rapportamne
+            vald_id: str | None = None
+            if best_obj is not None and best_obj.scenario is not None and str(amne_k) != "luft":
+                scen_krav = best_obj.scenario
+                for kand in korningar_for(rapporter, projekt, str(amne_k)):
+                    kid_k = str(kand["korning_id"])
+                    try:
+                        res_k = rapporter.kalla._resultat(kid_k)  # noqa: SLF001
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if any(
+                        j.get("fore") == scen_krav["fore"] and j.get("efter") in scen_krav["efter"]
+                        for j in res_k.get("jamforelser", [])
+                    ):
+                        vald_id = kid_k
+                        break
+            if vald_id is None:
+                try:
+                    vald_id = str(
+                        valj_korning(rapporter, projekt, str(amne_k), scenario=forslag)["korning_id"]
+                    )
+                except UnderlagFel as exc:
+                    raise RapportFel(str(exc)) from exc
+            korningar = [vald_id]
         r = rapporter.skapa(
             projekt=projekt,
             amne=amne_val,
@@ -1608,7 +1708,8 @@ def _registrera_rapportverktyg(
         "'neutral'), numrerade_rubriker och numrerade_figurer (förval false), avsandare, "
         "diarienummer, handlaggare, accentfarg (hex), logotyp, typsnitt_brodtext och "
         "typsnitt_rubriker (lokala sökvägar till PNG/JPEG respektive TTF/OTF; tom sträng tar bort), "
-        "disposition ('utredning' förval eller 'protokoll'), separat_bilaga. "
+        "disposition ('utredning' förval eller 'protokoll'), separat_bilaga, skyfall_troskel_m "
+        "(valfritt tröskeldjup i meter 0,02–5,0, t.ex. 0.20, för extra tröskelkarta; null tar bort). "
         "Sökvägarna lagras inte, bara filens sha256. Språkprofilen styr mallens text; redan "
         "tillagda påståenden ändras inte. Kontrollen behöver göras om efteråt.",
     )
@@ -2023,9 +2124,11 @@ def _registrera_rapportverktyg(
             f"3. rapport_skapa(korningar=['{korning}']), gärna med en mottagare (polygon) där "
             "förslaget byggs.\n"
             "4. För varje fråga: pastaende_lagg_till med status och fördjupning. Skriv tal bara som "
-            "{{matt:<adress>}} ur belagg_adresser. Saknas underlag: status underlag_saknas och "
-            "skriv vad som saknas. Inget 'visat' utan belägg. Bedöm inte mot krav (nivå 1 är "
-            "sållning); skriv inte att något är lämpligt eller uppfyller krav.\n"
+            "{{matt:<adress>}} ur belagg_adresser (använd gärna omrade.projektomrade.* när "
+            "projektområdet finns). Saknas underlag: status underlag_saknas och skriv vad som "
+            "saknas. Inget 'visat' utan belägg. Bedöm inte mot krav (nivå 1 är sållning); skriv "
+            "inte att något är lämpligt eller uppfyller krav, och påstå aldrig 'mycket hög "
+            "precision' (numerisk vattenbalans hör till tekniska bilagan, inte löptexten i SK-10).\n"
             "5. rapport_kontrollera; rätta det som underkänns.\n"
             "6. rapport_exportera format 'word' och 'pdf'.\n"
             "Du äger inget tal. Metoderna är skisser."
@@ -2121,11 +2224,82 @@ def _rapport_svar(rapporter: RapportTjanst, rapport_id: str) -> dict[str, Any]:
     return d
 
 
+def _feltext(exc: BaseException, reserv: str) -> str:
+    text = " ".join(str(exc).split())
+    return text or reserv
+
+
+def _hel_feltext(d: Mapping[str, Any]) -> str:
+    delar: list[str] = []
+    for c in d.get("content", []) or []:
+        t = c.get("text") if isinstance(c, Mapping) else getattr(c, "text", None)
+        if t and str(t).strip():
+            delar.append(str(t).strip())
+    return "\n".join(delar)
+
+
+def _svensk_valideringsfel(verktyg: str, text: str) -> str | None:
+    """Översätter Pydantic-valideringsfel från MCP-lagret till begriplig svensk feltext."""
+    if "validation error" not in text.lower():
+        return None
+    rader = [r.rstrip() for r in text.splitlines() if r.strip()]
+    faltfel: list[str] = []
+    aktuellt_falt: str | None = None
+    for rad in rader:
+        low_strip = rad.strip().lower()
+        if (
+            "validation error" in low_strip
+            or low_strip.startswith("for further information")
+            or "errors.pydantic.dev" in low_strip
+        ):
+            continue
+        if not rad.startswith((" ", "\t")):
+            aktuellt_falt = rad.strip()
+            continue
+        detalj = rad.strip()
+        if "field required" in low_strip or "missing required" in low_strip or "type=missing" in low_strip:
+            orsak = "saknas (obligatoriskt fält)"
+        elif "valid list" in low_strip or "type=list_type" in low_strip:
+            orsak = "ska vara en lista"
+        elif "valid dictionary" in low_strip or "type=dict_type" in low_strip:
+            orsak = "ska vara ett objekt"
+        elif "valid string" in low_strip or "type=string_type" in low_strip:
+            orsak = "ska vara en textsträng"
+        elif "valid boolean" in low_strip or "type=bool_" in low_strip:
+            orsak = "ska vara sant eller falskt (true/false)"
+        elif (
+            "valid integer" in low_strip
+            or "valid number" in low_strip
+            or "type=int_" in low_strip
+            or "type=float_" in low_strip
+        ):
+            orsak = "ska vara ett tal"
+        elif "extra inputs are not permitted" in low_strip or "type=extra_forbidden" in low_strip:
+            orsak = "är ett okänt fält"
+        else:
+            orsak = detalj.split("[type=", 1)[0].strip() or "har ogiltigt värde"
+        if aktuellt_falt:
+            faltfel.append(f"'{aktuellt_falt}' {orsak}")
+            aktuellt_falt = None
+        else:
+            faltfel.append(orsak)
+    if not faltfel:
+        return (
+            f"Ogiltiga argument till {verktyg}: kontrollera obligatoriska fält och datatyper. "
+            f"{_FEL_PREFIX}fel_indata"
+        )
+    return (
+        f"Ogiltiga argument till {verktyg}: "
+        + "; ".join(faltfel[:5])
+        + f". {_FEL_PREFIX}fel_indata"
+    )
+
+
 def _felrad(d: Mapping[str, Any]) -> str | None:
     for c in d.get("content", []) or []:
         t = c.get("text") if isinstance(c, Mapping) else getattr(c, "text", None)
-        if t:
-            return str(t)[:160]
+        if t and str(t).strip():
+            return " ".join(str(t).split())[:160]
     return None
 
 

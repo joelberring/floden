@@ -20,7 +20,12 @@
   --f-linje-svag: #e4e9e5;
   --f-karta-bas: #e3e8e4;
 
-  /* UI-accent: mossa. Valda knappar är mörka block med ljus text */
+  /* UI-accent: mossa. Bara för den viktigaste handlingen i en vy (Beräkna, Spara, Skapa rapport).
+     Ett valt läge är ett vitt block med ett mossgrönt streck under, så att det mörka blocket
+     inte dyker upp överallt. */
+  --f-vald-yta: #ffffff;
+  --f-vald-text: #1f2414;
+  --f-vald-streck: inset 0 -3px 0 #1f2414;
   --f-accent: #1f2414;
   --f-accent-hover: #2a311c;
   --f-accent-yta: #e2e7e3;

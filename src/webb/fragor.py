@@ -28,6 +28,7 @@ import secrets
 import shutil
 import tempfile
 import threading
+import urllib.parse
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -38,8 +39,9 @@ from typing import Any
 
 import numpy as np
 import rasterio
+from rasterio.windows import Window
 from shapely import contains_xy
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 
 from gemensamt import avgransning as avgr
 from gemensamt.hash import sha256_fil
@@ -56,6 +58,9 @@ from webb.moduler import losarinfo, visningsnamn
 from webb.resultatlager import (
     KONTROLLROLLER,
     MASKADE_ROLLER,
+    VATTEN_MASK_LAGEN,
+    VATTEN_TROSKEL_MAX_M,
+    VATTEN_TROSKEL_MIN_M,
     LagerFel,
     Mosaik,
     Utbredning,
@@ -88,7 +93,7 @@ _logg = logging.getLogger(__name__)
 _ID = re.compile(r"^[a-z0-9][a-z0-9_.\-]*$")
 _FRAGEFEL = (FragaFel, LosarFel, ScenarioFel, CacheFel)
 MAX_TABELLRADER = 200
-LAGER_VERSION = 12
+LAGER_VERSION = 13
 STANDARD_MAX_KO = 16
 STANDARD_EXEKUTOR = "trad"
 STANDARD_MIN_LEDIG_DISK_MB = 500.0
@@ -398,8 +403,28 @@ class FragaTjanst:
         except ValueError:
             return str(sokvag)
 
+    _PROJEKT_GRUNDFRAGOR = frozenset({"skyfall", "dagsljus", "ekologi", "luft"})
+
+    def _projekt_slug_for_grundfil(self, fil: Path, stem: str) -> str | None:
+        """Returnerar projektets slug för en projektbunden grundfråga (`skyfall`/`dagsljus`/
+        `ekologi`/`luft`), så att `fragor_lista` ger `<projekt_slug>-skyfall` i stället för
+        anonyma `skyfall-2..skyfall-9`-dubbletter (F21)."""
+        if stem not in self._PROJEKT_GRUNDFRAGOR:
+            return None
+        ren = fil.resolve()
+        if self.projektrot is not None:
+            ren_rot = self.projektrot.resolve()
+            if ren.is_relative_to(ren_rot):
+                rel = ren.relative_to(ren_rot)
+                if len(rel.parts) == 3 and rel.parts[1] == "fragor":
+                    return re.sub(r"[^a-z0-9_\-]+", "-", rel.parts[0].lower()).strip("-") or None
+        if ren.parent.name == "fragor" and (ren.parent.parent / "projekt.json").is_file():
+            return re.sub(r"[^a-z0-9_\-]+", "-", ren.parent.parent.name.lower()).strip("-") or None
+        return None
+
     def _fragefiler(self) -> dict[str, Path]:
-        """ref -> fil. Ref är filnamnet utan ändelse (med -2, -3 vid krock mellan mappar)."""
+        """ref -> fil. Projektets grundfrågor får projektbunden ref `<projekt>-<namn>` (F21);
+        övriga använder filnamnet utan ändelse (med -2, -3 endast vid faktisk krock)."""
         ut: dict[str, Path] = {}
         mappar = list(self.fragemappar)
         if self.projektrot is not None and self.projektrot.is_dir():
@@ -412,7 +437,9 @@ class FragaTjanst:
                 if fil.resolve() in sedda:
                     continue
                 sedda.add(fil.resolve())
-                bas = re.sub(r"[^a-z0-9_\-]+", "-", fil.stem.lower()).strip("-") or "fraga"
+                stem = re.sub(r"[^a-z0-9_\-]+", "-", fil.stem.lower()).strip("-") or "fraga"
+                proj_slug = self._projekt_slug_for_grundfil(fil, stem)
+                bas = f"{proj_slug}-{stem}" if proj_slug else stem
                 ref, n = bas, 2
                 while ref in ut:
                     ref = f"{bas}-{n}"
@@ -420,9 +447,21 @@ class FragaTjanst:
                 ut[ref] = fil
         return ut
 
+    def _uppslag_fragefil(self, ref: str) -> Path | None:
+        filer = self._fragefiler()
+        fil = filer.get(ref)
+        if fil is not None:
+            return fil
+        # Bakåtkompatibel entydig upplösning när det bara finns en enda grundfråga av slaget.
+        if ref in self._PROJEKT_GRUNDFRAGOR:
+            kandidater = [f for f in filer.values() if f.stem.lower() == ref]
+            if len(kandidater) == 1:
+                return kandidater[0]
+        return None
+
     def _fil_for(self, ref: str) -> Path:
         _kontrollera_id(ref, "frågereferens")
-        fil = self._fragefiler().get(ref)
+        fil = self._uppslag_fragefil(ref)
         if fil is None:
             raise FlodenWebbFel(f"Okänd fråga '{ref}'.", status_kod=404)
         return fil
@@ -430,7 +469,7 @@ class FragaTjanst:
     def fragefil_eller_none(self, ref: str) -> Path | None:
         """Frågefilen för `ref`, eller `None` om frågan inte finns (kastar 400 vid ogiltigt id)."""
         _kontrollera_id(ref, "frågereferens")
-        return self._fragefiler().get(ref)
+        return self._uppslag_fragefil(ref)
 
     def _projekt_id_i_mapp(self, pmapp: Path, *, kraver_registerid: bool) -> str | None:
         """Projektets id ur `<projektmapp>/projekt.json` (`register_id` när inloggning är aktiv)."""
@@ -465,7 +504,7 @@ class FragaTjanst:
         - Övriga frågor utanför projekt ger `None` (endast superadmin när inloggning är på).
         """
         if fil is None:
-            fil = self._fragefiler().get(ref)
+            fil = self._uppslag_fragefil(ref)
         if fil is not None:
             ren = fil.resolve()
             if self.projektrot is not None:
@@ -1391,8 +1430,9 @@ class FragaTjanst:
                 mosaiker[p["id"]] = sammanfoga(p["filer"])
             except (LagerFel, OSError, ValueError) as exc:
                 varningar.append(f"Lagret {p['id']} kunde inte visas: {exc}")
-        # Deterministisk härledd riskroll `fara = max_djup * hastighet` (m²/s) för 2D-körningar,
-        # med bevarad NaN där endera saknas. Skapas före skillnadsloop så även `fara` får skillnad.
+        # Sann tidssammanfallande `fara` (`max_t(h·v)`, m²/s) från 2D-lösarens `fara.tif` används
+        # alltid när filen finns (via `run.json` eller direkt i jobbmappen). Bara när `fara.tif`
+        # saknas faller webben tillbaka på den härledda produkten `max_djup * hastighet`.
         per_as_roll: dict[tuple[str, str, str], dict[str, Any]] = {
             (str(p["analys"]), str(p["scenario"]), str(p["roll"])): p
             for p in poster
@@ -1401,10 +1441,32 @@ class FragaTjanst:
         for (analys_id, scen_id, roll), p_djup in list(per_as_roll.items()):
             if roll != "max_djup" or (analys_id, scen_id, "fara") in per_as_roll:
                 continue
+            jobb_grupp = grupper.get((analys_id, scen_id), [])
+            fara_filer = [self._jobbmapp(k, j) / "fara.tif" for j in jobb_grupp]
+            har_fara_fil = bool(fara_filer) and all(f.is_file() for f in fara_filer)
             p_hast = per_as_roll.get((analys_id, scen_id, "hastighet"))
-            if p_hast is None:
-                continue
-            fara_m = fara_mosaik(mosaiker[p_djup["id"]], mosaiker[p_hast["id"]])
+            fara_m: Mosaik | None = None
+            harledd_fara = True
+            if har_fara_fil:
+                try:
+                    fara_raw = sammanfoga(fara_filer)
+                except (LagerFel, OSError, ValueError) as exc:
+                    varningar.append(
+                        f"Lagret {analys_id}.{scen_id}.fara (fara.tif) kunde inte visas: {exc}"
+                    )
+                    fara_raw = None
+                if fara_raw is not None:
+                    fara_m = fara_mosaik(
+                        mosaiker[p_djup["id"]],
+                        mosaiker[p_hast["id"]] if p_hast is not None else mosaiker[p_djup["id"]],
+                        fara=fara_raw,
+                    )
+                    if fara_m is not None:
+                        harledd_fara = False
+            if fara_m is None:
+                if p_hast is None:
+                    continue
+                fara_m = fara_mosaik(mosaiker[p_djup["id"]], mosaiker[p_hast["id"]])
             if fara_m is None:
                 continue
             fara_id = f"{analys_id}.{scen_id}.fara"
@@ -1417,11 +1479,11 @@ class FragaTjanst:
                     "roll": "fara",
                     "typ": p_djup["typ"],
                     "primar": False,
-                    "filer": [],
-                    "ruta_ider": [],
+                    "filer": [] if harledd_fara else fara_filer,
+                    "ruta_ider": [] if harledd_fara else [j.get("ruta") for j in jobb_grupp],
                     "skillnad": False,
                     "troskel": 0.0,
-                    "harledd": True,
+                    "harledd": harledd_fara,
                 }
             )
         # Roller som frågan inte jämför får ändå en skillnad (efter minus före, cell för cell),
@@ -1615,7 +1677,7 @@ class FragaTjanst:
         if scenario not in s["scenarier"]:
             raise FlodenWebbFel(f"Okänt scenario '{scenario}'.", status_kod=404)
         suffix = {
-            "flodesvagar": f".v3.{yta:g}",
+            "flodesvagar": f".v4.{yta:g}",
             "sankor": f".v2.{vol:g}.{djup:g}",
         }.get(slag, "")
         cachefil = k.mapp / "webb" / f"vektor.{scenario}.{slag}{suffix}.json"
@@ -2595,6 +2657,473 @@ class FragaTjanst:
             "lager": la,
             "raster": np.load(k.mapp / "webb" / f"{lager_id}.npy"),
             "tak": np.load(takfil) if takfil.is_file() else None,
+        }
+
+    def _projektomrade_polygon(
+        self, k: Korning, projekt_override: str | None = None
+    ) -> Polygon | None:
+        """Projektets avgränsning som Shapely-polygon (`avgransning_polygon_3011`, eller
+        `avgransning_3011` som rektangel), eller `None` när projektet saknar avgränsning."""
+        pid_mal = projekt_override or k.projekt_id
+        if not pid_mal or self.projektrot is None or not self.projektrot.is_dir():
+            return None
+        for fil in sorted(self.projektrot.glob("*/projekt.json")):
+            try:
+                d = json.loads(fil.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(d, dict):
+                continue
+            pid = d.get("register_id") or d.get("projekt_id")
+            if pid != pid_mal:
+                continue
+            poly = avgr.fran_projekt(d)
+            if poly is not None:
+                return poly
+            box_raw = d.get("avgransning_3011")
+            if isinstance(box_raw, list | tuple) and len(box_raw) == 4:
+                try:
+                    x0, y0, x1, y1 = (float(c) for c in box_raw)
+                except (TypeError, ValueError):
+                    return None
+                if all(math.isfinite(c) for c in (x0, y0, x1, y1)) and x1 > x0 and y1 > y0:
+                    return box(x0, y0, x1, y1)
+            return None
+        return None
+
+    @staticmethod
+    def _validera_troskel(min_djup_m: float, mask_lage: str) -> tuple[float, int, str]:
+        """Validerar tröskeldjup (`0.02–5.00 m`) och visningsläge (`klasser` | `varningsmask`)."""
+        if (
+            isinstance(min_djup_m, bool)
+            or not isinstance(min_djup_m, int | float)
+            or not math.isfinite(float(min_djup_m))
+        ):
+            raise FlodenWebbFel(
+                "Parametern 'min_djup_m' måste vara ett ändligt tal i "
+                f"[{VATTEN_TROSKEL_MIN_M:.2f}, {VATTEN_TROSKEL_MAX_M:.2f}] m.",
+                status_kod=400,
+            )
+        val = float(min_djup_m)
+        if val < VATTEN_TROSKEL_MIN_M - 1e-9 or val > VATTEN_TROSKEL_MAX_M + 1e-9:
+            raise FlodenWebbFel(
+                f"Parametern 'min_djup_m' måste ligga i [{VATTEN_TROSKEL_MIN_M:.2f}, "
+                f"{VATTEN_TROSKEL_MAX_M:.2f}] m, fick {val:g}.",
+                status_kod=400,
+            )
+        mm = max(
+            round(VATTEN_TROSKEL_MIN_M * 1000.0),
+            min(round(VATTEN_TROSKEL_MAX_M * 1000.0), round(val * 1000.0)),
+        )
+        if not isinstance(mask_lage, str) or mask_lage not in VATTEN_MASK_LAGEN:
+            raise FlodenWebbFel(
+                f"Parametern 'mask_lage' måste vara 'klasser' eller 'varningsmask', "
+                f"fick {mask_lage!r}.",
+                status_kod=400,
+            )
+        return mm / 1000.0, int(mm), mask_lage
+
+    def _las_max_djup_for_troskel(
+        self, k: Korning, s: dict[str, Any], scenario: str
+    ) -> tuple[str, str, Mosaik, np.ndarray[Any, Any] | None, list[Path]]:
+        """Läser fullupplöst `float32` `max_djup.tif` och takmask direkt för tröskelanalys."""
+        sid_in = _kontrollera_id(scenario, "scenario")
+        scenarioordning = list(s.get("scenarier", {}))
+        fore_set = {str(jf["fore"]) for jf in s.get("jamforelser", [])}
+        efter_set = {str(jf["efter"]) for jf in s.get("jamforelser", [])}
+
+        grupper: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for j in s.get("jobb", []):
+            grupper[(str(j["analys"]), str(j["scenario"]))].append(j)
+
+        kandidater: list[tuple[str, str, str, list[Path]]] = []
+        for (analys_id, scen_id), jobb in grupper.items():
+            roller: dict[str, str] = {}
+            for j_kand in jobb:
+                roller = self._roller(k, j_kand)
+                if roller:
+                    break
+            filnamn = roller.get("max_djup")
+            if not filnamn or not filnamn.lower().endswith((".tif", ".tiff")):
+                continue
+            filer = [self._jobbmapp(k, j) / filnamn for j in jobb]
+            if not all(f.is_file() for f in filer):
+                continue
+            if scen_id in efter_set:
+                typ = "scenario"
+            elif scen_id in fore_set or (scenarioordning and scen_id == scenarioordning[0]):
+                typ = "bas"
+            else:
+                typ = "scenario"
+            kandidater.append((analys_id, scen_id, typ, filer))
+
+        if not kandidater:
+            raise FlodenWebbFel(
+                "Körningen saknar raster för största vattendjup (max_djup.tif).",
+                status_kod=404,
+            )
+
+        vald: tuple[str, str, str, list[Path]] | None = None
+        if sid_in == "fore":
+            vald = next((c for c in kandidater if c[1] == "fore"), None) or next(
+                (c for c in kandidater if c[2] == "bas"), None
+            )
+        elif sid_in == "efter":
+            vald = next((c for c in kandidater if c[1] == "efter"), None) or next(
+                (c for c in kandidater if c[2] == "scenario"), None
+            )
+        else:
+            vald = next((c for c in kandidater if c[1] == sid_in), None)
+
+        if vald is None:
+            raise FlodenWebbFel(
+                f"Körningen saknar max_djup.tif för scenario '{sid_in}'.",
+                status_kod=404,
+            )
+        analys_id, faktiskt_sid, _, filer = vald
+        lager_id = f"{analys_id}.{faktiskt_sid}.max_djup"
+        try:
+            mosaik = sammanfoga(filer)
+        except (LagerFel, OSError, ValueError) as exc:
+            raise FlodenWebbFel(
+                f"Kunde inte läsa fullupplöst max_djup.tif för '{lager_id}': {exc}",
+                status_kod=500,
+            ) from exc
+
+        rutor_per_scenario, _ = self._scenariorutor(k, s)
+        mappar = list((rutor_per_scenario or {}).get(faktiskt_sid, {}).values())
+        tak: np.ndarray[Any, Any] | None = None
+        if mappar:
+            try:
+                tak = tak_mask(mosaik, mappar, takkalla_for_roll("max_djup"))
+            except (LagerFel, OSError, ValueError):
+                tak = None
+        if tak is None:
+            takfil = k.mapp / "webb" / f"{lager_id}.tak.npy"
+            if takfil.is_file():
+                try:
+                    t_arr = np.asarray(np.load(takfil), dtype=np.bool_)
+                    if t_arr.shape == mosaik.raster.shape:
+                        tak = t_arr
+                except (OSError, ValueError):
+                    tak = None
+        return lager_id, faktiskt_sid, mosaik, tak, mappar
+
+    @staticmethod
+    def _byggnader_inom_avstand(
+        mosaik: Mosaik,
+        vat_mask: np.ndarray[Any, Any],
+        mappar: Sequence[Path],
+        poly: Polygon | None,
+        *,
+        avstand_m: float = 1.0,
+    ) -> list[str]:
+        """Deterministisk lista av `byggnad_id` (inom `poly` om angiven) som har minst en
+        översvämmad markcell i `vat_mask` inom `avstand_m` från byggnadens fasad."""
+        if not mappar or not bool(np.any(vat_mask)):
+            return []
+        u = mosaik.utbredning
+        px = float(mosaik.pixelstorlek_m)
+        rader, kolumner = mosaik.raster.shape
+        from markmodell.byggnadsregister import ByggnadsregisterFel, las_byggnader_gpkg
+
+        bygg_per_id: dict[str, Any] = {}
+        for mapp in mappar:
+            gpkg = mapp / "byggnader.gpkg"
+            if not gpkg.is_file():
+                continue
+            try:
+                for b in las_byggnader_gpkg(gpkg):
+                    bygg_per_id.setdefault(b.byggnad_id, b)
+            except (ByggnadsregisterFel, GeometriFel, OSError, ValueError):
+                continue
+        if not bygg_per_id:
+            return []
+
+        marginal = avstand_m + 0.5 * px
+        traff: list[str] = []
+        for bid in sorted(bygg_per_id):
+            b = bygg_per_id[bid]
+            if poly is not None and not avgr.byggnad_inne(poly, b.polygon, b.hal):
+                continue
+            try:
+                b_poly = Polygon(b.polygon, [list(h) for h in b.hal])
+                if not b_poly.is_valid:
+                    b_poly = b_poly.buffer(0)
+            except (ValueError, TypeError):
+                continue
+            bx0, by0, bx1, by1 = b_poly.bounds
+            c0 = max(0, int(math.floor((bx0 - marginal - u.x_min) / px)))
+            c1 = min(kolumner, int(math.ceil((bx1 + marginal - u.x_min) / px)))
+            r0 = max(0, int(math.floor((u.y_max - (by1 + marginal)) / px)))
+            r1 = min(rader, int(math.ceil((u.y_max - (by0 - marginal)) / px)))
+            if r1 <= r0 or c1 <= c0:
+                continue
+            del_mask = vat_mask[r0:r1, c0:c1]
+            if not bool(np.any(del_mask)):
+                continue
+            rr_lok, cc_lok = np.nonzero(del_mask)
+            nara = False
+            halv = 0.5 * px
+            for rl, cl in zip(rr_lok.tolist(), cc_lok.tolist(), strict=True):
+                cx = u.x_min + (c0 + cl + 0.5) * px
+                cy = u.y_max - (r0 + rl + 0.5) * px
+                if box(cx - halv, cy - halv, cx + halv, cy + halv).distance(b_poly) <= (
+                    avstand_m + 1e-9
+                ):
+                    nara = True
+                    break
+            if nara:
+                traff.append(bid)
+        return traff
+
+    @staticmethod
+    def _sampla_mark_och_slag(
+        mappar: Sequence[Path], e: float, n: float
+    ) -> tuple[float, int | None] | None:
+        """Läser `(mark_z, markslag)` ur djupast täckande K1-rutas mark/markslag-raster."""
+        basta: tuple[float, float, int | None] | None = None
+        for mapp in mappar:
+            fil = mapp / "mark.tif"
+            if not fil.is_file():
+                continue
+            try:
+                with rasterio.open(fil) as ds:
+                    b = ds.bounds
+                    inne = min(e - b.left, b.right - e, n - b.bottom, b.top - n)
+                    if inne < 0.0 or (basta is not None and inne <= basta[0]):
+                        continue
+                    px_x = abs(float(ds.transform.a))
+                    px_y = abs(float(ds.transform.e))
+                    col = min(ds.width - 1, max(0, int((e - b.left) // px_x)))
+                    row = min(ds.height - 1, max(0, int((b.top - n) // px_y)))
+                    val = float(ds.read(1, window=Window(col, row, 1, 1))[0, 0])
+                    if not math.isfinite(val):
+                        continue
+                slag: int | None = None
+                slag_fil = mapp / "markslag.tif"
+                if slag_fil.is_file():
+                    with rasterio.open(slag_fil) as ds_s:
+                        bs = ds_s.bounds
+                        if bs.left <= e <= bs.right and bs.bottom <= n <= bs.top:
+                            spx_x = abs(float(ds_s.transform.a))
+                            spx_y = abs(float(ds_s.transform.e))
+                            scol = min(ds_s.width - 1, max(0, int((e - bs.left) // spx_x)))
+                            srow = min(ds_s.height - 1, max(0, int((bs.top - n) // spx_y)))
+                            slag = int(ds_s.read(1, window=Window(scol, srow, 1, 1))[0, 0])
+                basta = (inne, val, slag)
+            except (OSError, rasterio.errors.RasterioError, ValueError):
+                continue
+        return None if basta is None else (basta[1], basta[2])
+
+    @classmethod
+    def _kolla_schakt_artefakt(
+        cls,
+        mosaik: Mosaik,
+        mask_projekt: np.ndarray[Any, Any] | None,
+        giltig_mark: np.ndarray[Any, Any],
+        mappar: Sequence[Path],
+        *,
+        schakt_grans_z_m: float = -1.0,
+    ) -> str | None:
+        """Flaggar om högsta vattendjup ligger i landcell med `mark_z < -1,0 m` RH 2000.
+
+        Kända vattenytor (`markslag == 8`, t.ex. älv, kanal eller hav) undantas eftersom deras
+        botten naturligt kan ligga under −1,0 m RH 2000.
+        """
+        if not mappar:
+            return None
+        u = mosaik.utbredning
+        px = float(mosaik.pixelstorlek_m)
+        raster = mosaik.raster
+        markslag_vatten = 8
+
+        def _sv(v: float, dec: int = 2) -> str:
+            return f"{v:.{dec}f}".replace(".", ",").replace("-", "−")
+
+        def _kolla_del(del_mask: np.ndarray[Any, Any], etikett: str) -> str | None:
+            if not bool(np.any(del_mask)):
+                return None
+            max_d = float(np.max(raster[del_mask]))
+            if not math.isfinite(max_d) or max_d <= 0.0:
+                return None
+            topp = del_mask & (raster >= np.float32(max_d - 1e-6))
+            rr, cc = np.nonzero(topp)
+            lagsta_z: float | None = None
+            for r_i, c_i in zip(rr.tolist()[:16], cc.tolist()[:16], strict=True):
+                e_m = u.x_min + (c_i + 0.5) * px
+                n_m = u.y_max - (r_i + 0.5) * px
+                prov = cls._sampla_mark_och_slag(mappar, e_m, n_m)
+                if prov is None:
+                    continue
+                z_val, slag = prov
+                if slag == markslag_vatten:
+                    continue
+                if lagsta_z is None or z_val < lagsta_z:
+                    lagsta_z = z_val
+            if lagsta_z is not None and lagsta_z < schakt_grans_z_m:
+                return (
+                    f"Möjlig schakt- eller höjdartefakt: högsta vattendjup i {etikett} "
+                    f"({_sv(max_d)} m) ligger vid markhöjd {_sv(lagsta_z)} m RH 2000 (< −1,0 m)."
+                )
+            return None
+
+        if mask_projekt is not None:
+            varn_p = _kolla_del(giltig_mark & mask_projekt, "projektområdet")
+            if varn_p is not None:
+                return varn_p
+        return _kolla_del(giltig_mark, "hela beräkningsområdet")
+
+    def _troskel_cachefil(
+        self, k: Korning, faktiskt_sid: str, min_djup_mm: int, mask_lage: str
+    ) -> Path:
+        return k.mapp / "webb" / "troskel" / f"{faktiskt_sid}_{min_djup_mm}mm_{mask_lage}.png"
+
+    def _rendera_troskel_png(
+        self,
+        k: Korning,
+        faktiskt_sid: str,
+        mosaik: Mosaik,
+        tak: np.ndarray[Any, Any] | None,
+        eff_m: float,
+        min_djup_mm: int,
+        mask_lage: str,
+    ) -> bytes:
+        cachefil = self._troskel_cachefil(k, faktiskt_sid, min_djup_mm, mask_lage)
+        las = self._las_for_korning(k.korning_id)
+        with las:
+            if cachefil.is_file():
+                return cachefil.read_bytes()
+        har_tak = tak is not None and bool(tak.any())
+        bild = rita_bild(
+            mosaik.raster,
+            "vatten",
+            lo=0.0,
+            hi=1.0,
+            dold=tak if har_tak else None,
+            min_djup_m=eff_m,
+            mask_lage=mask_lage,
+        )
+        with las:
+            skriv_atomiskt_bytes(cachefil, bild.png)
+        return bild.png
+
+    def troskel_bild_png(
+        self,
+        korning_id: str,
+        scenario: str = "fore",
+        min_djup_m: float = 0.02,
+        mask_lage: str = "klasser",
+    ) -> bytes:
+        """Renderar och cachar transparent PNG för tröskelläget (`min_djup_m`, `mask_lage`)."""
+        eff_m, min_djup_mm, eff_lage = self._validera_troskel(min_djup_m, mask_lage)
+        k = self._hamta(korning_id)
+        s = self._sammanstallning(k)
+        _, faktiskt_sid, mosaik, tak, _ = self._las_max_djup_for_troskel(k, s, scenario)
+        return self._rendera_troskel_png(
+            k, faktiskt_sid, mosaik, tak, eff_m, min_djup_mm, eff_lage
+        )
+
+    def troskel_analys(
+        self,
+        korning_id: str,
+        scenario: str = "fore",
+        min_djup_m: float = 0.02,
+        mask_lage: str = "klasser",
+        *,
+        projekt: str | None = None,
+    ) -> dict[str, Any]:
+        """Deterministisk tröskelanalys direkt ur fullupplöst `float32` `max_djup.tif`.
+
+        Räknar exakt översvämmad yta, andel av markyta, största djup och antal byggnader inom
+        1 m för projektområdet (klippt mot `avgransning_polygon_3011` / `avgransning_3011`) samt
+        hela området, och cachar en transparent PNG för valt tröskeldjup och visningsläge.
+        """
+        eff_m, min_djup_mm, eff_lage = self._validera_troskel(min_djup_m, mask_lage)
+        k = self._hamta(korning_id)
+        s = self._sammanstallning(k)
+        lager_id, faktiskt_sid, mosaik, tak, mappar = self._las_max_djup_for_troskel(k, s, scenario)
+        self._rendera_troskel_png(k, faktiskt_sid, mosaik, tak, eff_m, min_djup_mm, eff_lage)
+
+        raster = mosaik.raster
+        px = float(mosaik.pixelstorlek_m)
+        cell_yta = px * px
+        giltig_mark = np.isfinite(raster)
+        if tak is not None:
+            giltig_mark = giltig_mark & ~tak
+        vat_mask = giltig_mark & (raster >= np.float32(eff_m))
+
+        poly = self._projektomrade_polygon(k, projekt_override=projekt)
+        inne_proj: np.ndarray[Any, Any] | None = None
+        if poly is not None:
+            u = mosaik.utbredning
+            inne_proj = avgr.celler_inne(
+                poly,
+                x_min=u.x_min,
+                y_max=u.y_max,
+                pixel_m=px,
+                rader=raster.shape[0],
+                kolumner=raster.shape[1],
+            )
+
+        def _omrades_mått(del_mask: np.ndarray[Any, Any]) -> dict[str, Any]:
+            mark_celler = int(np.count_nonzero(del_mask))
+            vat_del = del_mask & vat_mask
+            vat_celler = int(np.count_nonzero(vat_del))
+            mark_yta = float(mark_celler) * cell_yta
+            vat_yta = float(vat_celler) * cell_yta
+            andel = (100.0 * vat_celler / mark_celler) if mark_celler > 0 else 0.0
+            max_d = float(np.max(raster[del_mask])) if mark_celler > 0 else 0.0
+            if not math.isfinite(max_d) or max_d < 0.0:
+                max_d = 0.0
+            return {
+                "yta_m2": round(vat_yta, 2),
+                "andel_markyta_pct": round(andel, 2),
+                "markyta_totalt_m2": round(mark_yta, 2),
+                "max_djup_m": round(max_d, 4),
+            }
+
+        hela = _omrades_mått(giltig_mark)
+        proj_mask = (giltig_mark & inne_proj) if inne_proj is not None else giltig_mark
+        proj_siffror = _omrades_mått(proj_mask)
+        byggnad_ids = self._byggnader_inom_avstand(mosaik, vat_mask, mappar, poly, avstand_m=1.0)
+        proj_siffror["antal_byggnader_inom_1m"] = len(byggnad_ids)
+        proj_siffror["byggnad_ids"] = byggnad_ids
+
+        schakt_varning = self._kolla_schakt_artefakt(mosaik, inne_proj, giltig_mark, mappar)
+        eff_projekt = projekt or k.projekt_id
+        q_par: list[tuple[str, str]] = []
+        if eff_projekt:
+            q_par.append(("projekt", eff_projekt))
+        q_par.extend(
+            [
+                ("korning_id", k.korning_id),
+                ("scenario", scenario),
+                ("min_djup_m", f"{eff_m:.3f}".rstrip("0").rstrip(".")),
+                ("mask_lage", eff_lage),
+            ]
+        )
+        bild_url = f"/api/analys/troskel/bild?{urllib.parse.urlencode(q_par)}"
+        return {
+            "format": "floden-troskel/v1",
+            "projekt": eff_projekt,
+            "korning_id": k.korning_id,
+            "scenario": scenario,
+            "faktiskt_scenario": faktiskt_sid,
+            "lager_id": lager_id,
+            "min_djup_m": eff_m,
+            "min_djup_mm": min_djup_mm,
+            "mask_lage": eff_lage,
+            "bild_url": bild_url,
+            "utbredning": mosaik.utbredning.som_dict(),
+            "pixelstorlek_m": px,
+            "har_projektpolygon": poly is not None,
+            "projektomrade": proj_siffror,
+            "hela_omradet": hela,
+            "schakt_artefakt_varning": schakt_varning,
+            "teckenforklaring": teckenforklaring(
+                "vatten", 0.0, 1.0, min_djup_m=eff_m, mask_lage=eff_lage
+            ),
         }
 
     def _projektpolygon(self, k: Korning) -> Polygon | None:

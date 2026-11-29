@@ -1,0 +1,531 @@
+"""Tester för Etapp 3B: A9 (förhandsnekande körplan) och A10 (atomiska delresultat)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, ClassVar
+
+import numpy as np
+import pytest
+
+from gemensamt.manifest import las_manifest as las_run_manifest
+from karna import analyslosare as al_mod
+from karna import korplan as korplan_mod
+from karna.analyslosare import (
+    Analyslosare,
+    LosarKontext,
+    LosarUtdata,
+    registrera_losare,
+)
+from karna.korplan import (
+    ForhandsgranskningFel,
+    ForhandsgranskningGranser,
+    TidsgransFel,
+    forhandsgranska,
+    kor_utredning,
+    planera,
+)
+from karna.resultatcache import ResultatCache
+from karna.utredning import fraga_fran_dict
+from markmodell.byggnadsregister import ByggnadsPost, skriv_byggnader_gpkg
+from testsvit.k1_io import skriv_geotiff
+from webb.api import FlodenApiApp
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _avregistrera(namn: str) -> None:
+    al_mod._REGISTER.pop(namn, None)  # noqa: SLF001
+
+
+def _skapa_k1_v2_ruta(
+    mapp: Path,
+    *,
+    x_min: float = 150_000.0,
+    y_min: float = 6_580_000.0,
+    n: int = 20,
+    dx: float = 1.0,
+    nan_terrang: bool = False,
+    nan_mark: bool = False,
+    markslag: np.ndarray[Any, Any] | None = None,
+    over_troskel: bool = False,
+) -> Path:
+    mapp.mkdir(parents=True, exist_ok=True)
+    y_max = y_min + n * dx
+    terr = np.full((n, n), 12.0, dtype=np.float32)
+    if nan_terrang:
+        terr[:4, :4] = np.nan
+    ms = (
+        np.full((n, n), 1, dtype=np.uint8)
+        if markslag is None
+        else np.asarray(markslag, dtype=np.uint8)
+    )
+    osak = np.full((n, n), 0.02, dtype=np.float32)
+    mark_z = terr.copy()
+    if nan_mark:
+        mark_z[:4, :4] = np.nan
+    kw = {"x_min": x_min, "y_max": y_max, "pixelstorlek": dx}
+    skriv_geotiff(mapp / "mark.tif", mark_z, **kw)
+    skriv_geotiff(mapp / "terrang.tif", terr, **kw)
+    skriv_geotiff(mapp / "osakerhet.tif", osak, **kw)
+    skriv_geotiff(mapp / "markslag.tif", ms, **kw)
+    hus = (
+        ByggnadsPost(
+            byggnad_id="b1",
+            polygon=(
+                (x_min + 2.0, y_min + 2.0),
+                (x_min + 6.0, y_min + 2.0),
+                (x_min + 6.0, y_min + 6.0),
+                (x_min + 2.0, y_min + 6.0),
+                (x_min + 2.0, y_min + 2.0),
+            ),
+            takhojd_rh2000=20.0,
+            markhojd_rh2000=12.0,
+            hojd_m=8.0,
+            kalla="laser",
+            takform="platt",
+            hojdkalla="laser_klass6",
+        ),
+    )
+    skriv_byggnader_gpkg(mapp / "byggnader.gpkg", hus, (x_min, y_min, x_min + n * dx, y_max))
+    rec: dict[str, Any] = {"ruta_id": mapp.name, "k1_version": 2, "overlapp_m": 0.0}
+    if over_troskel:
+        rec["over_troskel"] = True
+    (mapp / "recept.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+    return mapp
+
+
+# --------------------------------------------------------------------------- A9
+
+
+def test_forhandsgranska_godkanner_rimlig_plan_och_beraknar_celler_ram_tid(tmp_path: Path) -> None:
+    bas = _skapa_k1_v2_ruta(tmp_path / "k1_ok", n=24, dx=0.5)
+    cache = ResultatCache(tmp_path / "cache")
+    fraga = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "a9-ok",
+            "scenarier": {"bas": {"bas": str(bas)}},
+            "analyser": [
+                {
+                    "id": "skyfall",
+                    "losare": "vatten.statisk_fyllning",
+                    "parametrar": {"regn_mm": 50.0, "takvatten": False},
+                }
+            ],
+        },
+        tmp_path,
+    )
+    plan = planera(fraga, cache)
+    res = forhandsgranska(plan, ram_grans_mb=512.0, tid_grans_s=60.0)
+    assert res.godkand is True
+    assert res.hinder == ()
+    assert len(res.jobb) == 1
+    assert res.jobb[0].uppskattat_celler == 24 * 24
+    assert res.jobb[0].uppskattad_ram_mb > 0.0
+    assert res.jobb[0].uppskattad_tid_s > 0.0
+    assert res.jobb[0].nan_celler == 0
+
+    # Efter körning är jobbet i cache -> förhandsgranskning räknar 0 MB / 0 s beräkningskostnad.
+    kor_utredning(fraga, cache, tmp_path / "ut")
+    plan_cachad = planera(fraga, cache)
+    res_cachad = forhandsgranska(plan_cachad, ram_grans_mb=1.0, tid_grans_s=0.001)
+    assert res_cachad.godkand is True
+    assert res_cachad.max_uppskattad_ram_mb == 0.0
+    assert res_cachad.total_uppskattad_tid_s == 0.0
+
+
+def test_forhandsgranska_nekar_ram_och_tidsgrans_med_subgrid_atgard(tmp_path: Path) -> None:
+    bas = _skapa_k1_v2_ruta(tmp_path / "k1_stor", n=120, dx=0.5)  # 14 400 celler
+    cache = ResultatCache(tmp_path / "cache")
+
+    def _plan_2d(subgrid: int) -> Any:
+        fraga = fraga_fran_dict(
+            {
+                "kontrakt": "K20/v1",
+                "fraga_id": f"a9-2d-sg{subgrid}",
+                "scenarier": {"bas": {"bas": str(bas)}},
+                "analyser": [
+                    {
+                        "id": "skyfall2d",
+                        "losare": "vatten.2d",
+                        "parametrar": {
+                            "regn_mm": 60.0,
+                            "varaktighet_min": 60.0,
+                            "subgrid_faktor": subgrid,
+                            "takvatten": False,
+                        },
+                    }
+                ],
+            },
+            tmp_path,
+        )
+        return planera(fraga, cache)
+
+    plan_sg1 = _plan_2d(1)
+    plan_sg2 = _plan_2d(2)
+    res_sg1 = forhandsgranska(plan_sg1, ram_grans_mb=20.0, tid_grans_s=1.0)
+    res_sg2 = forhandsgranska(plan_sg2, ram_grans_mb=512.0, tid_grans_s=60.0)
+
+    assert res_sg1.godkand is False
+    assert any("RAM" in h for h in res_sg1.hinder)
+    assert any("körtid" in h for h in res_sg1.hinder)
+    assert any("subgrid_faktor=2" in a for a in res_sg1.atgarder)
+    assert res_sg1.jobb[0].uppskattat_celler == 14_400
+    assert res_sg2.jobb[0].uppskattat_celler == 3_600
+    assert res_sg2.jobb[0].uppskattad_tid_s < res_sg1.jobb[0].uppskattad_tid_s
+    assert res_sg2.godkand is True
+
+
+def test_forhandsgranska_nekar_nan_i_dagsljus_och_over_troskel(tmp_path: Path) -> None:
+    cache = ResultatCache(tmp_path / "cache")
+
+    # 1. NaN i terrang.tif blockerar dagsljus i förväg.
+    bas_nan = _skapa_k1_v2_ruta(tmp_path / "k1_nan", n=20, dx=1.0, nan_terrang=True)
+    fraga_dag = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "a9-dag-nan",
+            "scenarier": {"bas": {"bas": str(bas_nan)}},
+            "analyser": [
+                {
+                    "id": "svf",
+                    "losare": "dagsljus.svf_mark",
+                    "parametrar": {"cellstorlek_m": 1.0, "azimutriktningar": 8},
+                }
+            ],
+        },
+        tmp_path,
+    )
+    res_nan = forhandsgranska(planera(fraga_dag, cache))
+    assert res_nan.godkand is False
+    assert res_nan.jobb[0].nan_celler == 16
+    assert any("NaN" in h for h in res_nan.hinder)
+
+    # 2. over_troskel i recept.json blockerar vatten i förväg.
+    bas_over = _skapa_k1_v2_ruta(tmp_path / "k1_over", n=20, dx=1.0, over_troskel=True)
+    fraga_vat = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "a9-over-troskel",
+            "scenarier": {"bas": {"bas": str(bas_over)}},
+            "analyser": [
+                {
+                    "id": "skyfall",
+                    "losare": "vatten.statisk_fyllning",
+                    "parametrar": {"regn_mm": 40.0, "takvatten": False},
+                }
+            ],
+        },
+        tmp_path,
+    )
+    res_over = forhandsgranska(planera(fraga_vat, cache))
+    assert res_over.godkand is False
+    assert any("over_troskel" in h for h in res_over.hinder)
+
+
+def test_forhandsgranska_ekologi_flackantal_och_adaptiv_cellstorlek(tmp_path: Path) -> None:
+    # Bygg 8 tydligt skilda skogsfläckar (K1 markslag=5 -> ekologi skog=4, 4×4 celler à 10 m
+    # = 1600 m²/fläck, över ek_insekter min_area_m2=1000 m²).
+    n = 40  # 40×40 celler à 10 m = 400×400 m
+    ms = np.full((n, n), 1, dtype=np.uint8)
+    for r in range(2):
+        for c in range(4):
+            r0 = 2 + r * 16
+            c0 = 2 + c * 9
+            ms[r0 : r0 + 4, c0 : c0 + 4] = 5  # K1 skog (1600 m² per fläck)
+
+    bas = _skapa_k1_v2_ruta(tmp_path / "k1_eko", n=n, dx=10.0, markslag=ms)
+    cache = ResultatCache(tmp_path / "cache")
+    fraga_eko = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "a9-eko-flackar",
+            "scenarier": {"bas": {"bas": str(bas)}},
+            "analyser": [
+                {
+                    "id": "konn",
+                    "losare": "ekologi.konnektivitet",
+                    "parametrar": {
+                        "artprofil": "ek_insekter",
+                        "cellstorlek_m": 10.0,
+                        "max_flackar": 40,
+                    },
+                }
+            ],
+        },
+        tmp_path,
+    )
+    plan = planera(fraga_eko, cache)
+    # Gräns 4 fläckar mot 8 uppmätta fläckar -> nekas och rekommenderar adaptiv cellstorlek!
+    res = forhandsgranska(plan, max_ekologi_flackar=4)
+    assert res.godkand is False
+    j = res.jobb[0]
+    assert j.ekologi_flackar is not None and j.ekologi_flackar >= 6
+    assert j.rekommenderad_cellstorlek_m is not None and j.rekommenderad_cellstorlek_m > 10.0
+    assert any("habitatfläckar" in h for h in res.hinder)
+    assert any("adaptiv cellstorlek" in a for a in res.atgarder)
+
+
+def test_kor_utredning_med_forhandsgranska_granser_nekar_fore_start(tmp_path: Path) -> None:
+    anrop: list[str] = []
+
+    class _SpionLosare(Analyslosare):
+        namn: ClassVar[str] = "vatten.test_a9_spion"
+        doman: ClassVar[str] = "vatten"
+        version: ClassVar[str] = "1"
+        utdataroller: ClassVar[tuple[str, ...]] = ("ut",)
+
+        def kor(self, kontext: LosarKontext) -> LosarUtdata:
+            anrop.append(kontext.scenario.id)
+            (kontext.utmapp / "ut.txt").write_text("ok", encoding="utf-8")
+            return LosarUtdata(filer={"ut": "ut.txt"}, matvarden={"ok": 1})
+
+    registrera_losare(_SpionLosare())
+    try:
+        bas = _skapa_k1_v2_ruta(tmp_path / "k1_spion", n=20, dx=1.0)
+        cache = ResultatCache(tmp_path / "cache")
+        fraga = fraga_fran_dict(
+            {
+                "kontrakt": "K20/v1",
+                "fraga_id": "a9-neka-fore-start",
+                "scenarier": {"bas": {"bas": str(bas)}},
+                "analyser": [{"id": "a", "losare": "vatten.test_a9_spion"}],
+            },
+            tmp_path,
+        )
+        with pytest.raises(ForhandsgranskningFel) as exc_info:
+            kor_utredning(
+                fraga,
+                cache,
+                tmp_path / "ut",
+                forhandsgranska_granser=ForhandsgranskningGranser(ram_grans_mb=5.0),
+            )
+        assert exc_info.value.resultat.godkand is False
+        assert anrop == []  # Lösaren fick aldrig starta!
+        assert not (tmp_path / "ut").exists()
+    finally:
+        _avregistrera("vatten.test_a9_spion")
+
+
+def test_webb_api_nekar_omojlig_korning_direkt_med_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FLODEN_JOBB_MAX_RAM_MB", "10")
+    monkeypatch.setenv("FLODEN_JOBB_MAX_TID_S", "0.1")
+    bas = _skapa_k1_v2_ruta(tmp_path / "k1_webb", n=60, dx=0.5)
+    fdir = tmp_path / "fragor"
+    fdir.mkdir()
+    (fdir / "tung_2d.toml").write_text(
+        'kontrakt = "K20/v1"\n'
+        'fraga_id = "tung-2d"\n'
+        'beskrivning = "Tung 2D-körning för A9-test"\n\n'
+        f'[scenarier.bas]\nbas = "{bas.as_posix()}"\n\n'
+        '[[analyser]]\nid = "skyfall2d"\nlosare = "vatten.2d"\n'
+        "parametrar = { regn_mm = 60.0, varaktighet_min = 60.0, takvatten = false }\n",
+        encoding="utf-8",
+    )
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[fdir],
+        cachemapp=tmp_path / "cache",
+        korningsmapp=tmp_path / "korningar",
+    )
+    try:
+        # POST /plan returnerar 200 med förhandsgranskning (godkand=False).
+        st_p, _, raw_p = app.hantera_forfragan("POST", "/api/fragor/tung_2d/plan")
+        assert st_p == 200
+        plan_d = json.loads(raw_p.decode("utf-8"))
+        assert plan_d["forhandsgranskning"]["godkand"] is False
+        assert plan_d["forhandsgranskning"]["hinder"]
+
+        # POST /kor nekas omedelbart med HTTP 422 och köar ingen körning.
+        st_k, _, raw_k = app.hantera_forfragan("POST", "/api/fragor/tung_2d/kor")
+        assert st_k == 422
+        fel_d = json.loads(raw_k.decode("utf-8"))
+        assert fel_d["status"] == 422
+        assert fel_d["hinder"]
+        assert any("subgrid_faktor=2" in a for a in fel_d["atgarder"])
+        assert app.fragor.ko_status()["koade"] == 0
+        assert app.fragor.ko_status()["pagaende"] == 0
+    finally:
+        app.stang()
+
+
+# --------------------------------------------------------------------------- A10
+
+
+def test_a10_delresultat_overlever_timeout_pa_jobb_3_av_4_och_omstart_kor_bara_3_och_4(
+    tmp_path: Path,
+) -> None:
+    """4 jobb: jobb 3 kastar TimeoutError -> jobb 1–2 finns redan komplett i ResultatCache med
+    giltig run.json; omstart kör BARA jobb 3–4 (jobb 1–2 är cacheträffar!)."""
+    korda: list[str] = []
+    ska_falla = {"s3": True}
+
+    class _FyraJobbLosare(Analyslosare):
+        namn: ClassVar[str] = "vatten.test_a10_fyra_jobb"
+        doman: ClassVar[str] = "vatten"
+        version: ClassVar[str] = "1"
+        utdataroller: ClassVar[tuple[str, ...]] = ("resultat",)
+
+        def validera_parametrar(self, parametrar: Mapping[str, Any]) -> dict[str, Any]:
+            return {"etikett": str(parametrar.get("etikett", "x"))}
+
+        def kor(self, kontext: LosarKontext) -> LosarUtdata:
+            et = str(kontext.parametrar["etikett"])
+            korda.append(et)
+            if et == "s3" and ska_falla["s3"]:
+                ska_falla["s3"] = False
+                raise TimeoutError("Simulerad tidsgräns på jobb 3 av 4")
+            (kontext.utmapp / "res.json").write_text(
+                json.dumps({"etikett": et}), encoding="utf-8"
+            )
+            return LosarUtdata(filer={"resultat": "res.json"}, matvarden={"etikett": et})
+
+    registrera_losare(_FyraJobbLosare())
+    try:
+        bas = _skapa_k1_v2_ruta(tmp_path / "k1_a10", n=12, dx=1.0)
+        cache = ResultatCache(tmp_path / "cache")
+        utmapp = tmp_path / "ut"
+
+        fraga = fraga_fran_dict(
+            {
+                "kontrakt": "K20/v1",
+                "fraga_id": "a10-fyra-jobb",
+                "scenarier": {"bas": {"bas": str(bas)}},
+                "analyser": [
+                    {
+                        "id": "j1",
+                        "losare": "vatten.test_a10_fyra_jobb",
+                        "parametrar": {"etikett": "s1"},
+                    },
+                    {
+                        "id": "j2",
+                        "losare": "vatten.test_a10_fyra_jobb",
+                        "parametrar": {"etikett": "s2"},
+                    },
+                    {
+                        "id": "j3",
+                        "losare": "vatten.test_a10_fyra_jobb",
+                        "parametrar": {"etikett": "s3"},
+                    },
+                    {
+                        "id": "j4",
+                        "losare": "vatten.test_a10_fyra_jobb",
+                        "parametrar": {"etikett": "s4"},
+                    },
+                ],
+            },
+            tmp_path,
+        )
+
+        plan_fore = planera(fraga, cache)
+        assert plan_fore.sammanfattning() == {"jobb": 4, "i_cache": 0, "att_kora": 4}
+
+        # Första försöket: jobb 1 och 2 körs och sparas atomiskt; jobb 3 kastar TimeoutError.
+        with pytest.raises(TimeoutError, match="jobb 3 av 4"):
+            kor_utredning(fraga, cache, utmapp, plan=plan_fore)
+
+        assert korda == ["s1", "s2", "s3"]
+        # Jobb 1 och 2 ligger redan komplett i ResultatCache med giltig K0 run.json; jobb 3–4 ej.
+        for idx in (0, 1):
+            nyckel = plan_fore.jobb[idx].nyckel
+            assert cache.finns("jobb", nyckel)
+            run_fil = cache.jobbmapp(nyckel) / "run.json"
+            assert run_fil.is_file()
+            manifest = las_run_manifest(run_fil)
+            assert manifest.kontrakt == "K0/v1"
+        for idx in (2, 3):
+            assert not cache.finns("jobb", plan_fore.jobb[idx].nyckel)
+        assert list((tmp_path / "cache").rglob("*.tmp")) == []
+
+        # Omstart: planera() ser jobb 1–2 som cacheträffar -> kor_utredning() kör BARA jobb 3–4!
+        plan_efter = planera(fraga, cache)
+        assert plan_efter.sammanfattning() == {"jobb": 4, "i_cache": 2, "att_kora": 2}
+        assert [j.i_cache for j in plan_efter.jobb] == [True, True, False, False]
+
+        korda.clear()
+        res = kor_utredning(fraga, cache, utmapp, plan=plan_efter)
+        assert korda == ["s3", "s4"]
+        assert [j["fran_cache"] for j in res.sammanstallning["jobb"]] == [True, True, False, False]
+        for aid in ("j1", "j2", "j3", "j4"):
+            assert (utmapp / aid / "bas" / "res.json").is_file()
+            assert (utmapp / aid / "bas" / "run.json").is_file()
+    finally:
+        _avregistrera("vatten.test_a10_fyra_jobb")
+
+
+def test_a10_tidsgrans_s_avbryter_mellan_jobb_och_bevarar_tidigare_i_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`tidsgrans_s` i `kor_utredning` kastar `TidsgransFel` (TimeoutError) efter jobb 2 av 4
+    med jobb 1–2 säkert sparade i cachen; omstart kör enbart jobb 3–4."""
+    korda: list[str] = []
+    klocka = {"t": 0.0}
+
+    def _falsk_klocka() -> float:
+        return klocka["t"]
+
+    class _LangsamLosare(Analyslosare):
+        namn: ClassVar[str] = "vatten.test_a10_tidsgrans"
+        doman: ClassVar[str] = "vatten"
+        version: ClassVar[str] = "1"
+        utdataroller: ClassVar[tuple[str, ...]] = ("resultat",)
+
+        def validera_parametrar(self, parametrar: Mapping[str, Any]) -> dict[str, Any]:
+            return {"steg": int(parametrar["steg"])}
+
+        def kor(self, kontext: LosarKontext) -> LosarUtdata:
+            steg = int(kontext.parametrar["steg"])
+            korda.append(f"steg-{steg}")
+            klocka["t"] += 6.0  # Varje jobb tar 6 s simulerad väggklocktid
+            (kontext.utmapp / "out.txt").write_text(f"steg-{steg}", encoding="utf-8")
+            return LosarUtdata(filer={"resultat": "out.txt"}, matvarden={"steg": steg})
+
+    registrera_losare(_LangsamLosare())
+    try:
+        bas = _skapa_k1_v2_ruta(tmp_path / "k1_tid", n=12, dx=1.0)
+        cache = ResultatCache(tmp_path / "cache")
+        utmapp = tmp_path / "ut_tid"
+        fraga = fraga_fran_dict(
+            {
+                "kontrakt": "K20/v1",
+                "fraga_id": "a10-tidsgrans",
+                "scenarier": {"bas": {"bas": str(bas)}},
+                "analyser": [
+                    {
+                        "id": f"a{i}",
+                        "losare": "vatten.test_a10_tidsgrans",
+                        "parametrar": {"steg": i},
+                    }
+                    for i in (1, 2, 3, 4)
+                ],
+            },
+            tmp_path,
+        )
+
+        monkeypatch.setattr(korplan_mod.time, "perf_counter", _falsk_klocka)
+        with pytest.raises(TidsgransFel) as exc_info:
+            kor_utredning(fraga, cache, utmapp, tidsgrans_s=10.0)
+
+        # Efter jobb 1 (6 s) fortsätter jobb 2 (12 s >= 10 s) -> 1–2 sparade, avbryts före jobb 3!
+        assert isinstance(exc_info.value, TimeoutError)
+        assert exc_info.value.sparade_jobb == 2
+        assert exc_info.value.totalt_jobb == 4
+        assert korda == ["steg-1", "steg-2"]
+
+        plan_omstart = planera(fraga, cache)
+        assert plan_omstart.sammanfattning() == {"jobb": 4, "i_cache": 2, "att_kora": 2}
+
+        korda.clear()
+        klocka["t"] = 0.0
+        res = kor_utredning(fraga, cache, utmapp, plan=plan_omstart, tidsgrans_s=30.0)
+        assert korda == ["steg-3", "steg-4"]
+        assert res.sammanstallning["sammanfattning"]["i_cache"] == 2
+        assert res.sammanstallning["sammanfattning"]["att_kora"] == 2
+    finally:
+        _avregistrera("vatten.test_a10_tidsgrans")

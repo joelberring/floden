@@ -89,6 +89,12 @@ _NAMN_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
 class BestallningFel(Exception):
     """Beställningen är ogiltig eller finns inte. Meddelandet är skrivet för användaren och AI:n."""
 
+    def __init__(self, meddelande: str = "") -> None:
+        text = " ".join(str(meddelande).split()) if meddelande is not None else ""
+        if not text:
+            text = "Beställningen är ogiltig: kontrollera syfte, ämnen, skede, mottagare och scenario."
+        super().__init__(text)
+
 
 @dataclass(frozen=True)
 class Bestallning:
@@ -161,9 +167,18 @@ class Bestallning:
             raise BestallningFel(f"Beställningen är ofullständig: {exc}.") from exc
 
 
-def _scenario(s: Mapping[str, Any] | None) -> dict[str, Any] | None:
+def _scenario(s: Any) -> dict[str, Any] | None:
     if s is None:
         return None
+    if not isinstance(s, Mapping):
+        raise BestallningFel(
+            "scenario ska vara ett objekt med 'fore' och 'efter' (t.ex. {'fore': 'bas', 'efter': ['nytt_hus']})."
+        )
+    okanda = sorted(str(k) for k in s if k not in ("fore", "efter"))
+    if okanda:
+        raise BestallningFel(
+            f"Okända fält i scenario: {', '.join(okanda)}. Tillåtna fält: fore, efter."
+        )
     fore = s.get("fore")
     efter = s.get("efter")
     if isinstance(efter, str):
@@ -171,7 +186,8 @@ def _scenario(s: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(fore, str) or not _NAMN_RE.match(fore):
         raise BestallningFel("scenario.fore ska vara ett scenario-id (t.ex. 'bas').")
     if (
-        not isinstance(efter, Sequence)
+        isinstance(efter, bytes)
+        or not isinstance(efter, Sequence)
         or not efter
         or not all(isinstance(e, str) and _NAMN_RE.match(e) for e in efter)
     ):
@@ -226,18 +242,30 @@ def skapa_bestallning(
     scenario: Mapping[str, Any] | None = None,
 ) -> Bestallning:
     """Validerar och bygger en beställning (sparas inte)."""
-    syfte = " ".join(str(syfte).split())
+    if not isinstance(syfte, str):
+        raise BestallningFel("Ange syftet som text: vad ska rapporten hjälpa till att avgöra?")
+    syfte = " ".join(syfte.split())
     if not syfte:
         raise BestallningFel("Ange syftet: vad ska rapporten hjälpa till att avgöra?")
     if len(syfte) > _SYFTE_MAX:
         raise BestallningFel(f"Syftet är för långt (högst {_SYFTE_MAX} tecken).")
     if any(m.search(syfte) for m in _SKYDD):
         raise BestallningFel("Syftet liknar en e-postadress eller ett personnummer; ta bort det.")
-    if skede not in SKEDEN:
+    if not isinstance(projekt, str) or not projekt.strip():
+        raise BestallningFel("Ange ett giltigt projekt-id.")
+    if not isinstance(skede, str) or skede not in SKEDEN:
         raise BestallningFel(f"Okänt skede '{skede}'. Tillåtna: {', '.join(SKEDEN)}.")
-    if mottagare_roll not in MOTTAGARROLLER:
+    if not isinstance(mottagare_roll, str) or mottagare_roll not in MOTTAGARROLLER:
         raise BestallningFel(
             f"Okänd mottagare '{mottagare_roll}'. Tillåtna: {', '.join(MOTTAGARROLLER)}."
+        )
+    if isinstance(amnen, str | bytes) or not isinstance(amnen, Sequence):
+        raise BestallningFel(
+            f"amnen ska vara en lista med ämnen, t.ex. ['skyfall'] (tillåtna: {', '.join(BESTALLNINGSAMNEN)})."
+        )
+    if not all(isinstance(a, str) for a in amnen):
+        raise BestallningFel(
+            f"Varje ämne i amnen ska vara en textsträng ({', '.join(BESTALLNINGSAMNEN)})."
         )
     amnen_t = tuple(dict.fromkeys(amnen))
     if not amnen_t:
@@ -250,9 +278,15 @@ def skapa_bestallning(
             "Ämnena hör till olika rapporter (dagsljus och sol kan vara i samma). Gör en "
             "beställning per rapport."
         )
+    if isinstance(fragor, str | bytes) or not isinstance(fragor, Sequence):
+        raise BestallningFel("fragor ska vara en lista med fråge-id, t.ex. ['SK-01'].")
+    if isinstance(villkor, str | bytes) or not isinstance(villkor, Sequence):
+        raise BestallningFel("villkor ska vara en lista med textsträngar.")
     for f in fragor:
-        if not _FRAGA_RE.match(f):
+        if not isinstance(f, str) or not _FRAGA_RE.match(f):
             raise BestallningFel(f"'{f}' är inget fråge-id (t.ex. DL-10).")
+    if not all(isinstance(v, str) for v in villkor):
+        raise BestallningFel("Varje post i villkor ska vara en textsträng.")
     try:
         valda, utel = valj_fragor(
             katalog,

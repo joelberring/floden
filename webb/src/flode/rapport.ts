@@ -27,6 +27,7 @@ import {
 } from "./rapportskapa.ts";
 import type { FlodeFraga } from "./status.ts";
 import { sparaTillstand, tillstandFor } from "./tillstand.ts";
+import { troskelRapportVarde } from "./troskelval.ts";
 
 export interface RapportDel {
   text: string;
@@ -196,7 +197,19 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
     const oppen = m.querySelector<HTMLDetailsElement>("#rp-frageurval")?.open ?? false;
     m.innerHTML =
       frageurvalHtml() +
-      skapaPanelHtml({ projekt, underlag: underlagNu(), amnen, valt: valtAmne, best: t.bestallning, jobb, fel: jobbFel, luftForm, ai, aiVald });
+      skapaPanelHtml({
+        projekt,
+        underlag: underlagNu(),
+        amnen,
+        valt: valtAmne,
+        best: t.bestallning,
+        jobb,
+        fel: jobbFel,
+        luftForm,
+        skyfallTroskel: t.troskel,
+        ai,
+        aiVald,
+      });
     if (oppen) {
       const det = m.querySelector<HTMLDetailsElement>("#rp-frageurval");
       if (det) det.open = true;
@@ -325,7 +338,12 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
   };
   const startaJobb = async (): Promise<void> => {
     jobbFel = null;
-    const valRes = byggRapportValForSkapa(aktivtAmne(), underlagNu(), luftForm);
+    const valRes = byggRapportValForSkapa(
+      aktivtAmne(),
+      underlagNu(),
+      luftForm,
+      valtAmne === "skyfall" ? troskelRapportVarde(t.troskel) : null,
+    );
     if (!valRes.ok) {
       jobbFel = valRes.fel;
       ritaSkapa();
@@ -379,6 +397,10 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
         sparaTillstand(t);
       } else if (m.id === "rp-ai") {
         aiVald = (m as HTMLInputElement).checked;
+      } else if (m.id === "rp-skyfall-troskel") {
+        t.troskel = { ...t.troskel, taMedIRapport: (m as HTMLInputElement).checked };
+        sparaTillstand(t);
+        ritaSkapa();
       } else if (m.dataset.rpFraga) {
         t.valda ??= new Set();
         if ((m as HTMLInputElement).checked) t.valda.add(m.dataset.rpFraga);

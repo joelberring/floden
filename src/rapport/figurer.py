@@ -1941,6 +1941,160 @@ def rita_sektionsfigur(
     return duk
 
 
+def formatera_troskel_text(troskel_m: float) -> str:
+    """Formaterar ett skyfallströskeldjup i meter för rubrik och legend (t.ex. 0,20 → '20 cm')."""
+    t = float(troskel_m)
+    if not math.isfinite(t) or t <= 0.0:
+        raise FigurFel(f"Ogiltigt tröskeldjup '{troskel_m}'.")
+    if t < 1.0 - 1e-9:
+        cm = round(t * 100.0, 2)
+        if abs(cm - round(cm)) < 1e-6:
+            return f"{int(round(cm))} cm"
+        return f"{cm:g}".replace(".", ",") + " cm"
+    if abs(t - round(t, 1)) < 1e-6:
+        return f"{t:.1f}".replace(".", ",") + " m"
+    return f"{t:.2f}".rstrip("0").replace(".", ",") + " m"
+
+
+def bygg_skyfall_troskel_stil(troskel_m: float) -> FigurStil:
+    """Bygger en C5-riskskala för översvämmade ytor `≥ troskel_m` (transparent under tröskeln)."""
+    t = float(troskel_m)
+    if not math.isfinite(t) or t < 0.02 or t > 5.0:
+        raise FigurFel("troskel_m ska ligga mellan 0,02 och 5,0 m.")
+    brytpunkter = [g for g in (0.10, 0.20, 0.30, 0.50, 1.00, 2.00) if g > t + 0.015]
+    if len(brytpunkter) > 3:
+        brytpunkter = brytpunkter[:3]
+    elif not brytpunkter:
+        brytpunkter = [round(t * 1.5, 2)]
+    granser = [t, *brytpunkter]
+    ramper: dict[int, tuple[str, ...]] = {
+        2: ("#B86A4B", "#7A2820"),
+        3: ("#D6B463", "#B86A4B", "#7A2820"),
+        4: ("#E2C375", "#D69853", "#B85A3A", "#7A2820"),
+    }
+    farger = [hex_till_rgb(h) for h in ramper[len(granser)]]
+    klasser: list[FargKlass] = []
+    for i, lo in enumerate(granser):
+        hi = granser[i + 1] if i + 1 < len(granser) else None
+        lo_s = _formatera_tal_sv(lo, fasta_dec=2)
+        if hi is None:
+            etikett = f"≥ {lo_s} m"
+        else:
+            hi_s = _formatera_tal_sv(hi, fasta_dec=2)
+            etikett = f"{lo_s} – {hi_s} m"
+        klasser.append(FargKlass(lo, hi, farger[i], etikett))
+    tr_txt = formatera_troskel_text(t)
+    return FigurStil(
+        namn=f"skyfall_troskel_{int(round(t * 1000))}mm",
+        doman="skyfall",
+        storhet=f"Översvämmad yta ≥ {tr_txt}",
+        enhet="m",
+        tomvarde_farg=FARG_KARTYTA,
+        tomvarde_etikett=f"Under {tr_txt} (transparent)",
+        klasser=tuple(klasser),
+    )
+
+
+def klassificera_skyfall_troskel_rgba(
+    raster: NDArray[np.floating[Any]],
+    troskel_m: float,
+    *,
+    byggnad_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    alpha: int = 225,
+) -> NDArray[np.uint8]:
+    """Klassificerar ett skyfallsraster till RGBA där celler < troskel_m är transparenta."""
+    arr = np.asarray(raster, dtype=np.float64)
+    if arr.ndim != 2:
+        raise FigurFel(f"Rastret måste vara 2D, fick {arr.ndim}D.")
+    if arr.shape[0] < 1 or arr.shape[1] < 1:
+        raise FigurFel(f"Rastret får inte ha tomma dimensioner: {arr.shape}.")
+    stil = bygg_skyfall_troskel_stil(troskel_m)
+    hojd, bredd = arr.shape
+    rgba = np.zeros((hojd, bredd, 4), dtype=np.uint8)
+    giltig = np.isfinite(arr) & (arr >= float(troskel_m))
+    if byggnad_mask is not None:
+        bmask = np.asarray(byggnad_mask, dtype=bool)
+        if bmask.shape != arr.shape:
+            raise FigurFel(
+                f"byggnad_mask har form {bmask.shape}, men rastret har form {arr.shape}."
+            )
+        giltig &= ~bmask
+    if vatten_mask is not None:
+        vmask = np.asarray(vatten_mask, dtype=bool)
+        if vmask.shape != arr.shape:
+            raise FigurFel(
+                f"vatten_mask har form {vmask.shape}, men rastret har form {arr.shape}."
+            )
+        giltig &= ~vmask
+    a_val = max(0, min(255, int(alpha)))
+    for k in stil.klasser:
+        mask = giltig.copy()
+        if k.min_varde is not None:
+            mask &= arr >= k.min_varde
+        if k.max_varde is not None:
+            mask &= arr < k.max_varde
+        rgba[mask, 0] = k.farg[0]
+        rgba[mask, 1] = k.farg[1]
+        rgba[mask, 2] = k.farg[2]
+        rgba[mask, 3] = a_val
+    return rgba
+
+
+def rendera_skyfall_troskelkarta(
+    raster: NDArray[np.floating[Any]],
+    troskel_m: float,
+    *,
+    titel: str | None = None,
+    undertitel: str = "",
+    metodstatus: str = "Skissunderlag",
+    geo: GeoTransformInfo | None = None,
+    byggnad_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    byggnader_3011: Sequence[Mapping[str, Any]] | None = None,
+    projektpolygon_3011: Sequence[Sequence[float]] | None = None,
+    baskarta_linjer_3011: Sequence[Sequence[Sequence[float]]] | None = None,
+    markhojd_m: NDArray[np.floating[Any]] | None = None,
+    hojdkurvor_ekvidistans_m: float | None = None,
+    flodesvagar_3011: Sequence[Sequence[Sequence[float]]] | None = None,
+    markorer_3011: Sequence[Mapping[str, Any]] | None = None,
+    ut_fil: str | Path | None = None,
+    run_hash: str | None = None,
+    anmarkning: str | None = None,
+    kalla: str | None = None,
+    karta_max_px: int = 640,
+    legend_placering: Literal["sida", "botten"] = "sida",
+) -> Image.Image:
+    """Renderar en tryckfärdig riskkarta för översvämmade ytor ≥ troskel_m (transparent under)."""
+    stil = bygg_skyfall_troskel_stil(troskel_m)
+    arr = np.asarray(raster, dtype=np.float64)
+    maskad = np.where(np.isfinite(arr) & (arr >= float(troskel_m)), arr, np.nan)
+    tr_txt = formatera_troskel_text(troskel_m)
+    return rendera_kartfigur(
+        maskad,
+        stil,
+        titel=titel or f"Översvämmade ytor ≥ {tr_txt}",
+        undertitel=undertitel,
+        metodstatus=metodstatus,
+        geo=geo,
+        byggnad_mask=byggnad_mask,
+        vatten_mask=vatten_mask,
+        byggnader_3011=byggnader_3011,
+        projektpolygon_3011=projektpolygon_3011,
+        baskarta_linjer_3011=baskarta_linjer_3011,
+        markhojd_m=markhojd_m,
+        hojdkurvor_ekvidistans_m=hojdkurvor_ekvidistans_m,
+        flodesvagar_3011=flodesvagar_3011,
+        markorer_3011=markorer_3011,
+        ut_fil=ut_fil,
+        run_hash=run_hash,
+        anmarkning=anmarkning,
+        kalla=kalla,
+        karta_max_px=karta_max_px,
+        legend_placering=legend_placering,
+    )
+
+
 __all__ = [
     "FARG_BAKGRUND",
     "FARG_BYGGNAD",
@@ -1963,11 +2117,15 @@ __all__ = [
     "FigurFel",
     "FigurStil",
     "berakna_skalstock_m",
+    "bygg_skyfall_troskel_stil",
     "figurstil_for_lager",
+    "formatera_troskel_text",
     "hamta_figurstil",
     "hex_till_rgb",
     "klassificera_raster",
+    "klassificera_skyfall_troskel_rgba",
     "rendera_kartfigur",
+    "rendera_skyfall_troskelkarta",
     "rita_sektionsfigur",
     "spara_kartfigur",
 ]

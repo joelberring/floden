@@ -104,10 +104,10 @@ class UtvStack:
         self.skydd = KontoSkydd(self.server.streamable_http_app(host="0.0.0.0"), miljo.adapter)  # noqa: S104
 
 
-def _skapa_superadmin(miljo: Miljo) -> tuple[str, str]:
+def _skapa_superadmin(miljo: Miljo, *, omfang: str = "superadmin") -> tuple[str, str]:
     webb, konto_id = _inloggad(miljo, SUPER)  # type: ignore[arg-type]
     miljo.register.ge_superadmin(konto_id)
-    token = str(_skapa_token(webb, "super-utv")["token"])
+    token = str(_skapa_token(webb, "super-utv", omfang=omfang)["token"])
     return konto_id, token
 
 

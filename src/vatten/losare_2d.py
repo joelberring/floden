@@ -55,8 +55,10 @@ from tvad.rannsten_1d import (
     exportera_rannsten_flode_geojson,
     kor_kopplad_1d_2d,
 )
+from tvad.uppstroms_inflode import RandInflode
 from vatten.blaytor import BlaytorFel, las_k1
 from vatten.losare import _BASER, K1_ROLLER, MODUL, _tak
+from vatten.rimlighet import MAX_FYSIKALISK_HASTIGHET_M_S, kontrollera_skyfall_rimlighet
 from vatten.scenario_lapp import scenario_till_lapp
 
 ANALYSTYPER_2D = ("maxdjup_2d", "fara_2d", "tid_till_djup")
@@ -68,6 +70,8 @@ _PARAMETRAR = {
     "rannsten_1d", "rannsten_korbana_sida",
     "enhet", "precision",
     "vattenniva_rh2000_m",
+    "uppstroms_inflode",
+    "max_fysikalisk_hastighet_m_s",
 }
 
 
@@ -206,6 +210,12 @@ def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[
     vattenniva_f = float(vattenniva) if vattenniva is not None else None
     oppna_rander = bool(p.get("oppna_rander", True))
     subgrid_faktor = int(p.get("subgrid_faktor", 1))
+    rand_inflode: RandInflode | None = None
+    if p.get("uppstroms_inflode") is not None:
+        raw_inf = p["uppstroms_inflode"]
+        rand_inflode = (
+            raw_inf if isinstance(raw_inf, RandInflode) else RandInflode.fran_dict(raw_inf)
+        )
 
     # Valfri 1D-rännstenslänk längs 3D-kantstenar (`rannsten_1d="auto"` aktiveras automatiskt
     # när K1 brytlinjer.gpkg innehåller 3D-kantstenar med `z_kron_rh2000`). Körs som EN enda
@@ -230,6 +240,16 @@ def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[
 
     rannsten_info: dict[str, Any] = {"rannsten_1d_aktiv": False}
     varningar: list[str] = []
+    if kor_1d and rand_inflode is not None and not rand_inflode.tom:
+        if rannsten_lage is True:
+            raise BlaytorFel(
+                "uppstroms_inflode stöds ännu inte tillsammans med rannsten_1d=True; "
+                "sätt rannsten_1d=False."
+            )
+        kor_1d = False
+        varningar.append(
+            "1D-rännstenskoppling inaktiverades i auto-läge eftersom uppstroms_inflode angavs."
+        )
     if kor_1d:
         enhet_begard = str(p.get("enhet", "cpu"))
         precision_begard = str(p.get("precision", "f64"))
@@ -299,13 +319,38 @@ def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[
             enhet=str(p.get("enhet", "cpu")),
             precision=p.get("precision", "f64"),
             vattenniva_rh2000_m=vattenniva_f,
+            rand_inflode=rand_inflode,
         )
         varningar.extend(res.varningar)
+
+    max_v_grans = float(p.get("max_fysikalisk_hastighet_m_s", MAX_FYSIKALISK_HASTIGHET_M_S))
+    rimlighet = kontrollera_skyfall_rimlighet(
+        res.max_djup_m,
+        mark_z,
+        markslag,
+        k1.geo,
+        max_hastighet_m_s=res.max_hastighet_m_s,
+        max_fysikalisk_hastighet_m_s=max_v_grans,
+        kasta_vid_fel=True,
+    )
+    varningar.extend(rimlighet.varningar)
+
+    extra_k6: dict[str, Any] = dict(rimlighet.till_matvarden())
+    if rand_inflode is not None:
+        slut_t_sam = float(p["slut_tid_s"]) if p.get("slut_tid_s") is not None else tider[-1]
+        extra_k6["uppstroms_inflode"] = rand_inflode.sammanfattning(tider[0], slut_t_sam)
 
     k6_param: dict[str, Any] = {"losare": "vatten.2d"}
     if vattenniva_f is not None:
         k6_param["vattenniva_rh2000_m"] = vattenniva_f
-    skriv_tvad_resultat_k6(res, k1.geo, ut, parametrar=k6_param, varningar=varningar)
+    skriv_tvad_resultat_k6(
+        res,
+        k1.geo,
+        ut,
+        parametrar=k6_param,
+        varningar=varningar,
+        extra_matvarden=extra_k6,
+    )
 
     return {
         "max_djup_m": float(np.nanmax(res.max_djup_m)),
@@ -314,6 +359,7 @@ def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[
         "in_m3": res.in_m3,
         "ut_m3": res.ut_m3,
         "lagrat_m3": res.lagrat_m3,
+        "rand_in_m3": res.rand_in_m3,
         "avtappat_m3": res.avtappat_m3,
         "infiltrerat_m3": res.infiltrerat_m3,
         "initial_forlust_m3": res.initial_forlust_m3,
@@ -326,7 +372,8 @@ def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[
         "sanktermer": termer.beskrivning(),
         **avt_info,
         **rannsten_info,
-        **({"varningar": list(varningar)} if varningar else {}),
+        **extra_k6,
+        **({"varningar": list(dict.fromkeys(varningar))} if varningar else {}),
         **(
             takvatten.sammanfattning()
             if takvatten is not None
@@ -358,6 +405,36 @@ def nod_2d(scenario: Planscenario, parametrar: Mapping[str, Any]) -> Nod:
         p["vattenniva_rh2000_m"] = float(vn)
     if "oppna_rander" in p and not isinstance(p["oppna_rander"], bool):
         raise BlaytorFel(f"oppna_rander måste vara true eller false, fick {p['oppna_rander']!r}.")
+    if "uppstroms_inflode" in p:
+        raw_inf = p["uppstroms_inflode"]
+        if raw_inf is None:
+            del p["uppstroms_inflode"]
+        elif isinstance(raw_inf, RandInflode):
+            p["uppstroms_inflode"] = raw_inf.till_dict()
+        elif isinstance(raw_inf, Mapping):
+            try:
+                p["uppstroms_inflode"] = RandInflode.fran_dict(raw_inf).till_dict()
+            except (KeyError, TypeError, ValueError) as exc:
+                raise BlaytorFel(f"Ogiltig uppstroms_inflode: {exc}") from exc
+        else:
+            raise BlaytorFel(
+                "uppstroms_inflode måste vara en RandInflode eller ett serialiserat objekt."
+            )
+    if "max_fysikalisk_hastighet_m_s" in p:
+        mv = p["max_fysikalisk_hastighet_m_s"]
+        if mv is None:
+            del p["max_fysikalisk_hastighet_m_s"]
+        elif (
+            isinstance(mv, bool)
+            or not isinstance(mv, int | float)
+            or not math.isfinite(float(mv))
+            or float(mv) <= 0.0
+        ):
+            raise BlaytorFel(
+                f"max_fysikalisk_hastighet_m_s måste vara ändligt och > 0, fick {mv!r}."
+            )
+        else:
+            p["max_fysikalisk_hastighet_m_s"] = float(mv)
     p.update(_tak(p))
     p["avtappning_angiven"] = "avtappning_mm_h" in parametrar
     p["avtappning_mm_h"] = float(p.get("avtappning_mm_h", 0.0))

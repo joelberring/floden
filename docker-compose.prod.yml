@@ -66,6 +66,8 @@ services:
       FLODEN_LOKAL_CACHE_MAX_GB: ${FLODEN_LOKAL_CACHE_MAX_GB:-}
       # Opt-in superadmin MCP-utvecklingsläge (utv_*-verktyg, 0 = avstängt som förval).
       FLODEN_MCP_UTVECKLINGSLAGE: ${FLODEN_MCP_UTVECKLINGSLAGE:-0}
+      # Varningsgräns (GB) för ledigt diskutrymme i utv_drift_halsa (A16, standard 8,0 GB).
+      FLODEN_DISK_VARNING_GB: ${FLODEN_DISK_VARNING_GB:-8.0}
     volumes:
       - ./config.local.toml:/app/config.local.toml:ro
       # Bara på serverns disk tills förrådet (S4) finns. Kontodatabasen är det enda som inte går att räkna om.
@@ -76,6 +78,54 @@ services:
     # Ingen port utåt: bara Caddy når Floden.
     expose:
       - "8765"
+
+  floden-arbetare:
+    # A11: Lättviktig opt-in bakgrundsarbetare mot S3-/lokal jobbkö (tunga 2D-skyfall, stora dagsljusområden
+    # och mappningsförberäkningar utan 300 s HTTP-spärr mot webben).
+    # Opt-in via profilen `arbetare` så att befintlig CX23-drift (FLODEN_MEM_LIMIT=3g) aldrig OOM:ar vid
+    # vanlig `docker compose up` utan att `.env` justerats först.
+    # CX23-minnesbudget (4 GB RAM) när arbetaren aktiveras:
+    #   floden 2g (FLODEN_MEM_LIMIT=2g) + floden-arbetare 1,5g (1536m) + caddy 192m <= 4 GB.
+    # Aktivera med: `docker compose -f docker-compose.prod.yml --profile arbetare up -d`
+    # (eller sätt `COMPOSE_PROFILES=arbetare` och `FLODEN_MEM_LIMIT=2g` i `.env`).
+    profiles: ["arbetare"]
+    logging: *logging
+    image: ${FLODEN_IMAGE:-ghcr.io/joelberring/floden}:${FLODEN_TAG:-main}
+    restart: unless-stopped
+    # Överstyr webb-ENTRYPOINT (`deploy/start.sh`) och webb-HEALTHCHECK (port 8765).
+    entrypoint: []
+    command:
+      - floden
+      - drift
+      - arbetare
+      - --lagring
+      - "${FLODEN_ARBETARE_LAGRING:-s3}"
+      - --enhet
+      - "${FLODEN_ARBETARE_ENHET:-auto}"
+    healthcheck:
+      disable: true
+    mem_limit: ${FLODEN_ARBETARE_MEM_LIMIT:-1536m}
+    cpus: "${FLODEN_ARBETARE_CPUS:-1.0}"
+    environment:
+      OPENBLAS_NUM_THREADS: ${OPENBLAS_NUM_THREADS:-1}
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-1}
+      MKL_NUM_THREADS: ${MKL_NUM_THREADS:-1}
+      NUMEXPR_NUM_THREADS: ${NUMEXPR_NUM_THREADS:-1}
+      FLODEN_MAX_SANKGRAF_CELLER: ${FLODEN_MAX_SANKGRAF_CELLER:-}
+      FLODEN_JOBBKO_ROT: ${FLODEN_JOBBKO_ROT:-/app/data/lokal/drift}
+      FLODEN_S3_TYP: ${FLODEN_S3_TYP:-}
+      FLODEN_S3_ENDPOINT: ${FLODEN_S3_ENDPOINT:-}
+      FLODEN_S3_BUCKET: ${FLODEN_S3_BUCKET:-}
+      FLODEN_S3_REGION: ${FLODEN_S3_REGION:-}
+      FLODEN_S3_ACCESS_KEY: ${FLODEN_S3_ACCESS_KEY:-}
+      FLODEN_S3_SECRET_KEY: ${FLODEN_S3_SECRET_KEY:-}
+      FLODEN_S3_PREFIX: ${FLODEN_S3_PREFIX:-}
+      FLODEN_LOKAL_CACHE_MAPP: ${FLODEN_LOKAL_CACHE_MAPP:-}
+      FLODEN_LOKAL_CACHE_MAX_GB: ${FLODEN_LOKAL_CACHE_MAX_GB:-}
+    volumes:
+      - ./config.local.toml:/app/config.local.toml:ro
+      - ./data/cache:/app/data/cache
+      - ./data/lokal:/app/data/lokal
 
   caddy:
     logging: *logging

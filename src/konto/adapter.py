@@ -276,17 +276,32 @@ class KontoAdapter:
             return None
         return f"{self.konfig.origin}/.well-known/oauth-protected-resource/mcp"
 
+    def kontrollera_bearer_med_omfang(self, token: str) -> tuple[str, str, str] | None:
+        """(konto-id, token-id, omfang) för en giltig bearer-token på `/mcp`, annars None.
+
+        Personliga MCP-token (`fl_mcp_...`) bär sitt lagrade `omfang` (`lasare` | `utredare` |
+        `superadmin`). OAuth-access-token (`fl_oat_...`) begränsas alltid till `utredare` (aldrig
+        `superadmin` / `utv_*`).
+        """
+        if not self.aktiv or self.mcp_tokens is None:
+            return None
+        if token.startswith("fl_mcp_"):
+            return self.mcp_tokens.verifiera_med_omfang(token)
+        if token.startswith("fl_oat_") and self.oauth is not None:
+            traff = self.oauth.verifiera(token)
+            if traff is None:
+                return None
+            return traff[0], traff[1], "utredare"
+        return None
+
     def kontrollera_bearer(self, token: str) -> tuple[str, str] | None:
         """(konto-id, token-id) för en giltig bearer-token (MCP-token `fl_mcp_...`), annars None.
 
         Bara för `/mcp` (`floden_mcp.http.KontoSkydd`): webbens API tar aldrig emot bearer."""
-        if not self.aktiv or self.mcp_tokens is None:
+        traff = self.kontrollera_bearer_med_omfang(token)
+        if traff is None:
             return None
-        if token.startswith("fl_mcp_"):
-            return self.mcp_tokens.verifiera(token)
-        if token.startswith("fl_oat_") and self.oauth is not None:
-            return self.oauth.verifiera(token)
-        return None
+        return traff[0], traff[1]
 
     def projekt_for_konto(self, konto_id: str, arkiverade: bool = False) -> list[dict[str, Any]]:
         """Registrets projekt där kontot har rätt (id, namn, roll, kalla), med samma regel som

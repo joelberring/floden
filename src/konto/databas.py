@@ -297,8 +297,49 @@ CREATE INDEX projektinbjudan_epost ON projektinbjudan (epost);
 ALTER TABLE projekt ADD COLUMN arkiverad INTEGER;
 """
 
+# Version 9: omfattning (`omfang`) på MCP-token (`lasare` | `utredare` | `superadmin`, A14).
+# Befintliga tokens före migreringen får 'superadmin' endast om ägarkontot är superadmin
+# (`konto.superadmin = 1`), annars 'utredare'. Tabellens förval och alla nyutfärdade tokens
+# är säkert 'utredare'.
+_V9_OMFANG_MIGRERA_SQL = (
+    "CASE WHEN EXISTS (SELECT 1 FROM konto k WHERE k.id = mcp_token.konto_id"
+    " AND k.superadmin = 1) THEN 'superadmin' ELSE 'utredare' END"
+)
+_V9_OMFANG_BEVARA_SQL = (
+    "CASE WHEN omfang IN ('lasare', 'utredare', 'superadmin') THEN omfang ELSE 'utredare' END"
+)
+SCHEMA_V9 = f"""
+CREATE TABLE mcp_token_ny (
+  id TEXT PRIMARY KEY,
+  konto_id TEXT NOT NULL REFERENCES konto (id) ON DELETE CASCADE,
+  namn TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  slutar_pa TEXT NOT NULL,
+  skapad INTEGER NOT NULL,
+  senast_anvand INTEGER,
+  aterkallad INTEGER,
+  omfang TEXT NOT NULL DEFAULT 'utredare' CHECK (omfang IN ('lasare', 'utredare', 'superadmin'))
+);
+INSERT INTO mcp_token_ny (id, konto_id, namn, token_hash, slutar_pa, skapad, senast_anvand,
+  aterkallad, omfang)
+  SELECT id, konto_id, namn, token_hash, slutar_pa, skapad, senast_anvand, aterkallad,
+    {_V9_OMFANG_MIGRERA_SQL}
+  FROM mcp_token;
+DROP TABLE mcp_token;
+ALTER TABLE mcp_token_ny RENAME TO mcp_token;
+CREATE INDEX mcp_token_konto ON mcp_token (konto_id);
+"""
+
 MIGRERINGAR = (
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
+    SCHEMA_V1,
+    SCHEMA_V2,
+    SCHEMA_V3,
+    SCHEMA_V4,
+    SCHEMA_V5,
+    SCHEMA_V6,
+    SCHEMA_V7,
+    SCHEMA_V8,
+    SCHEMA_V9,
 )
 
 
@@ -332,6 +373,14 @@ class Databas:
                 if version > len(MIGRERINGAR):
                     raise RuntimeError("Kontodatabasen är nyare än koden")
                 for nr, skript in enumerate(MIGRERINGAR[version:], start=version + 1):
+                    if nr == 9:
+                        kolumner = {
+                            str(r["name"])
+                            for r in c.execute("PRAGMA table_info(mcp_token)").fetchall()
+                        }
+                        if "omfang" in kolumner:
+                            # Idempotent om kolumnen redan tillförts: bevara befintliga omfång.
+                            skript = skript.replace(_V9_OMFANG_MIGRERA_SQL, _V9_OMFANG_BEVARA_SQL)
                     for sats in skript.split(";\n"):
                         if sats.strip():
                             c.execute(sats)

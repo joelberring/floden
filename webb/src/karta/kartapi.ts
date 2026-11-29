@@ -26,6 +26,11 @@ import {
   type BullerAnalysSvar,
   type BullerVagSegment,
 } from "../flode/bullerflik";
+import {
+  troskelAnalysUrl,
+  type TroskelAnalysSvar,
+  type TroskelMaskLage,
+} from "../flode/troskelval";
 
 export type {
   BullerAnalysSvar,
@@ -34,11 +39,13 @@ export type {
   CadImportSvar,
   GyfAnalysSvar,
   GyfProfilId,
+  TroskelAnalysSvar,
+  TroskelMaskLage,
   Utbredning,
   VarmestressAnalysSvar,
   VarmestressParam,
 };
-export { BULLER_ANALYS_URL, cadExportUrl, cadImportUrl, gyfAnalysUrl, varmestressAnalysUrl };
+export { BULLER_ANALYS_URL, cadExportUrl, cadImportUrl, gyfAnalysUrl, troskelAnalysUrl, varmestressAnalysUrl };
 
 const BAS = "/api/kartverktyg";
 const post = <T>(url: string, kropp: unknown): Promise<T> =>
@@ -56,6 +63,17 @@ export interface RegnParam {
 
 /** Skyfallsmetod i `POST .../plan`, `POST .../kor` och statussvar (`"graf"` är standard). */
 export type SkyfallMetod = "graf" | "2d";
+
+/** Källangivna förlustprofiler för skyfall (`"konservativ"` är förval). */
+export type ForlustProfilId = "konservativ" | "p110_schablon" | "smhi_lik" | "eget";
+
+/** Markinfiltration (Green–Ampt per K1-markslag) för `vatten.2d`. */
+export interface InfiltrationParam {
+  jordart: string;
+  initial_mm?: number;
+  hog_markfukt?: boolean;
+  tjale?: boolean;
+}
 
 /** Solparametrar i `POST .../plan` och `POST .../kor` (Våg 2: exakt backend-kontrakt). */
 export interface SolParam {
@@ -210,6 +228,10 @@ export interface KorningPost {
   skyfall_metod?: SkyfallMetod | null;
   /** Avtappning till ledningsnät i mm/h, eller null för standard (0 mm/h ej angiven). */
   avtappning_mm_h?: number | null;
+  /** Använd förlustprofil för vattenkörningen (additivt). */
+  forlust_profil?: ForlustProfilId | null;
+  /** Markinfiltrationsparametrar för 2D-körningen (additivt). */
+  infiltration?: InfiltrationParam | null;
   /** Strukturerade solparametrar ur körningen (additivt). */
   sol?: KorningSolInfo | null;
 }
@@ -235,6 +257,8 @@ export const planeraScenario = (
   regn: RegnParam | null = null,
   sol: SolParam | null = null,
   skyfall_metod: SkyfallMetod | null = null,
+  forlust_profil: ForlustProfilId | null = null,
+  infiltration: InfiltrationParam | null = null,
 ): Promise<{ slug: string; fragor: PlanPost[] }> =>
   post(`${BAS}/${encodeURIComponent(p)}/scenarier/${encodeURIComponent(slug)}/plan`, {
     analyser,
@@ -242,6 +266,8 @@ export const planeraScenario = (
     ...(regn ? { regn } : {}),
     ...(sol ? { sol } : {}),
     ...(skyfall_metod && skyfall_metod !== "graf" ? { skyfall_metod } : {}),
+    ...(forlust_profil && forlust_profil !== "konservativ" ? { forlust_profil } : {}),
+    ...(infiltration ? { infiltration } : {}),
   });
 export const korScenario = (
   p: string,
@@ -251,6 +277,8 @@ export const korScenario = (
   regn: RegnParam | null = null,
   sol: SolParam | null = null,
   skyfall_metod: SkyfallMetod | null = null,
+  forlust_profil: ForlustProfilId | null = null,
+  infiltration: InfiltrationParam | null = null,
 ): Promise<{ slug: string; fragor: Array<PlanPost & { korning: { korning_id: string } }> }> =>
   post(`${BAS}/${encodeURIComponent(p)}/scenarier/${encodeURIComponent(slug)}/kor`, {
     analyser,
@@ -258,6 +286,8 @@ export const korScenario = (
     ...(regn ? { regn } : {}),
     ...(sol ? { sol } : {}),
     ...(skyfall_metod && skyfall_metod !== "graf" ? { skyfall_metod } : {}),
+    ...(forlust_profil && forlust_profil !== "konservativ" ? { forlust_profil } : {}),
+    ...(infiltration ? { infiltration } : {}),
   });
 export const scenarioStatus = (p: string, slug: string): Promise<{ slug: string; korningar: KorningPost[] }> =>
   lasJson(`${BAS}/${encodeURIComponent(p)}/scenarier/${encodeURIComponent(slug)}/status`);
@@ -274,6 +304,8 @@ export const planeraLageIdag = (
   regn: RegnParam | null = null,
   sol: SolParam | null = null,
   skyfall_metod: SkyfallMetod | null = null,
+  forlust_profil: ForlustProfilId | null = null,
+  infiltration: InfiltrationParam | null = null,
 ): Promise<LagePlan> =>
   post(`${BAS}/${encodeURIComponent(p)}/lage-idag/plan`, {
     analyser,
@@ -281,6 +313,8 @@ export const planeraLageIdag = (
     ...(regn ? { regn } : {}),
     ...(sol ? { sol } : {}),
     ...(skyfall_metod && skyfall_metod !== "graf" ? { skyfall_metod } : {}),
+    ...(forlust_profil && forlust_profil !== "konservativ" ? { forlust_profil } : {}),
+    ...(infiltration ? { infiltration } : {}),
   });
 export const korLageIdag = (
   p: string,
@@ -289,6 +323,8 @@ export const korLageIdag = (
   regn: RegnParam | null = null,
   sol: SolParam | null = null,
   skyfall_metod: SkyfallMetod | null = null,
+  forlust_profil: ForlustProfilId | null = null,
+  infiltration: InfiltrationParam | null = null,
 ): Promise<{ lage: "idag"; fragor: Array<PlanPost & { korning: { korning_id: string } }> }> =>
   post(`${BAS}/${encodeURIComponent(p)}/lage-idag/kor`, {
     analyser,
@@ -296,9 +332,22 @@ export const korLageIdag = (
     ...(regn ? { regn } : {}),
     ...(sol ? { sol } : {}),
     ...(skyfall_metod && skyfall_metod !== "graf" ? { skyfall_metod } : {}),
+    ...(forlust_profil && forlust_profil !== "konservativ" ? { forlust_profil } : {}),
+    ...(infiltration ? { infiltration } : {}),
   });
 export const lageIdagStatus = (p: string): Promise<{ lage: "idag"; korningar: KorningPost[] }> =>
   lasJson(`${BAS}/${encodeURIComponent(p)}/lage-idag/status`);
+/** Hämtar deterministisk tröskelanalys (`GET /api/analys/troskel`) ur fullupplöst `max_djup.tif`. */
+export const hamtaTroskelAnalys = (
+  params: {
+    projekt?: string | null;
+    korningId: string;
+    scenario: "fore" | "efter";
+    minDjupM: number;
+    maskLage: TroskelMaskLage;
+  },
+  signal?: AbortSignal,
+): Promise<TroskelAnalysSvar> => lasJson(troskelAnalysUrl(params), signal ? { signal } : undefined);
 /** Hämtar höjd-, byggnads- och vattenprofil längs en sektion i EPSG:3011 (`floden-sektion/v1`). */
 export const hamtaSektion = (p: string, begaran: SektionBegaran): Promise<SektionSvar> =>
   post(`${BAS}/${encodeURIComponent(p)}/sektion`, begaran);

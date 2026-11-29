@@ -27,8 +27,12 @@ from konto.backup import (
     drifts_halsa,
     skapa_backup,
     verifiera_backup,
+    verifiera_senaste_backup,
 )
+from konto.databas import Databas
 from konto.konfig import KontoKonfig, KontoKonfigFel, las_konto_konfig
+from konto.mcptoken import STANDARD_OMFANG, TOKEN_OMFANG, McpTokenFel, McpTokenForrad
+from konto.register import Register
 
 
 def registrera(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -108,6 +112,109 @@ def registrera(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         help="Sökväg till backupfil (.sqlite) som ska verifieras.",
     )
     vp.add_argument("--json", action="store_true", help="Skriv ut resultatet som JSON (0 PII).")
+
+    vbp = konto_sub.add_parser(
+        "verifiera-backup",
+        help=(
+            "Automatiskt återläsningsprov: laddar ned senaste backup (S3 eller lokal mapp) "
+            "till tempkatalog, verifierar SHA-256, integrity_check, foreign_key_check samt "
+            "läsbarhet för konto- och projekt-tabellerna (0 PII)."
+        ),
+    )
+    vbp.add_argument(
+        "--s3",
+        action="store_true",
+        help="Ladda ned och verifiera senaste SQLite-backup från konfigurerad objektlagring.",
+    )
+    vbp.add_argument(
+        "--s3-prefix",
+        type=str,
+        default=STANDARD_S3_PREFIX,
+        help=f"Objektlagringsprefix för backupfiler (standard: {STANDARD_S3_PREFIX}).",
+    )
+    vbp.add_argument(
+        "--mapp",
+        type=Path,
+        default=None,
+        help=f"Lokal backupmapp när --s3 inte anges (standard: {STANDARD_BACKUP_MAPP}).",
+    )
+    vbp.add_argument(
+        "--fil",
+        type=Path,
+        default=None,
+        help="Valfri specifik lokal backupfil (.sqlite) att återläsningsprova i tempkatalog.",
+    )
+    vbp.add_argument(
+        "--konfig",
+        type=Path,
+        default=Path("config.toml"),
+        help="Sökväg till config.toml för [lagring] (standard: config.toml).",
+    )
+    vbp.add_argument("--json", action="store_true", help="Skriv ut resultatet som JSON (0 PII).")
+
+    mtp = konto_sub.add_parser(
+        "mcp-token",
+        help="Hantera personliga MCP-token med omfång (lasare | utredare | superadmin, A14).",
+    )
+    mtp_sub = mtp.add_subparsers(dest="mcp_token_kommando")
+
+    mt_skapa = mtp_sub.add_parser(
+        "skapa",
+        help="Skapa en ny personlig MCP-token (förval omfang=utredare; visas en gång).",
+    )
+    mt_skapa.add_argument(
+        "--konto",
+        required=True,
+        help="Opakt konto-id (aldrig e-post; hämta med `python -m konto.admin konto-id <epost>`).",
+    )
+    mt_skapa.add_argument("--namn", required=True, help="Etikett för token (t.ex. 'Claude-agent').")
+    mt_skapa.add_argument(
+        "--omfang",
+        choices=TOKEN_OMFANG,
+        default=STANDARD_OMFANG,
+        help=f"Tokenens omfång: {', '.join(TOKEN_OMFANG)} (förval: {STANDARD_OMFANG}).",
+    )
+    mt_skapa.add_argument("--db", type=Path, default=None, help="Sökväg till kontodatabasen.")
+    mt_skapa.add_argument(
+        "--konfig",
+        type=Path,
+        default=Path("config.toml"),
+        help="Sökväg till config.toml (standard: config.toml).",
+    )
+    mt_skapa.add_argument("--json", action="store_true", help="Skriv ut resultatet som JSON.")
+
+    mt_lista = mtp_sub.add_parser(
+        "lista",
+        help="Lista aktiva MCP-token med omfång (aldrig token-hemlighet, hash eller PII).",
+    )
+    mt_lista.add_argument(
+        "--konto",
+        default=None,
+        help="Valfritt konto-id att filtrera på (utelämnat: alla konton, endast opakt konto_id).",
+    )
+    mt_lista.add_argument("--db", type=Path, default=None, help="Sökväg till kontodatabasen.")
+    mt_lista.add_argument(
+        "--konfig",
+        type=Path,
+        default=Path("config.toml"),
+        help="Sökväg till config.toml (standard: config.toml).",
+    )
+    mt_lista.add_argument("--json", action="store_true", help="Skriv ut listan som JSON (0 PII).")
+
+    mt_ater = mtp_sub.add_parser(
+        "aterkalla",
+        help="Återkalla en aktiv MCP-token omedelbart.",
+    )
+    mt_ater.add_argument("--konto", required=True, help="Kontots opaka konto-id.")
+    mt_ater.add_argument("token_id", help="Token-id (32 hex-tecken) att återkalla.")
+    mt_ater.add_argument("--db", type=Path, default=None, help="Sökväg till kontodatabasen.")
+    mt_ater.add_argument(
+        "--konfig",
+        type=Path,
+        default=Path("config.toml"),
+        help="Sökväg till config.toml (standard: config.toml).",
+    )
+    mt_ater.add_argument("--json", action="store_true", help="Skriv ut resultatet som JSON.")
 
     hp = konto_sub.add_parser(
         "halsa",
@@ -262,6 +369,114 @@ def _kor_halsa(args: argparse.Namespace) -> int:
     return 0 if res["ok"] else 1
 
 
+def _kor_verifiera_backup(args: argparse.Namespace) -> int:
+    try:
+        lagring: ObjektLagring | None = None
+        if args.s3:
+            app_konfig, _ = _las_valfri_konfig(args.konfig)
+            lagring = _bygg_objektlagring_for_backup(app_konfig)
+        res = verifiera_senaste_backup(
+            objektlagring=lagring,
+            s3_prefix=args.s3_prefix,
+            backup_mapp=args.mapp,
+            backup_fil=args.fil,
+        )
+    except (BackupFel, KonfigFel, ObjektLagringFel, OSError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "fel": str(exc)}, indent=2, ensure_ascii=False))
+        print(f"Backup-återläsning misslyckades: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(res.till_dict(), indent=2, ensure_ascii=False))
+        return 0
+
+    kalla_text = f"s3 ({res.objekt_nyckel})" if res.kalla == "s3" else f"lokal ({res.filnamn})"
+    manifest_status = (
+        "verifierat" if res.manifest_verifierat else "saknas (endast SQLite kontrollerad)"
+    )
+    print(f"Backup-återläsning OK: {kalla_text} ({res.storlek_byte} B)")
+    print(f"SHA-256: {res.sha256}")
+    print(f"Manifest: {manifest_status}")
+    print(
+        f"SQLite: integrity_check={res.integrity_check}, foreign_key_check=ok, "
+        f"konto={res.konto_rader} rader, projekt={res.projekt_rader} rader"
+    )
+    return 0
+
+
+def _kor_mcp_token(args: argparse.Namespace) -> int:
+    under = getattr(args, "mcp_token_kommando", None)
+    if under not in ("skapa", "lista", "aterkalla"):
+        print("Ange underkommando: 'skapa', 'lista' eller 'aterkalla'.", file=sys.stderr)
+        return 2
+    try:
+        app_konfig, basmapp = _las_valfri_konfig(args.konfig)
+        db_sokvag = _bestam_db_for_backup(args, app_konfig, basmapp)
+        if not db_sokvag.is_file():
+            raise BackupFel(f"Kontodatabasen finns inte: {db_sokvag}")
+        reg = Register(Databas(db_sokvag))
+        forrad = McpTokenForrad(reg)
+
+        if under == "skapa":
+            ny = forrad.skapa(args.konto, args.namn, omfang=args.omfang)
+            if args.json:
+                print(json.dumps({"ok": True, **ny}, indent=2, ensure_ascii=False))
+                return 0
+            print(
+                f"MCP-token skapad: id={ny['id']} omfang={ny['omfang']} "
+                f"slutar_pa=…{ny['slutar_pa']}"
+            )
+            print(f"Token (visas bara en gång): {ny['token']}")
+            return 0
+
+        if under == "lista":
+            tokens = forrad.lista(args.konto) if args.konto else forrad.lista_alla()
+            if args.json:
+                print(json.dumps({"ok": True, "tokens": tokens}, indent=2, ensure_ascii=False))
+                return 0
+            if not tokens:
+                print("Inga aktiva MCP-token.")
+                return 0
+            for t in tokens:
+                konto_del = f" konto={t['konto_id']}" if "konto_id" in t else ""
+                senast = t["senast_anvand_datum"] or "aldrig"
+                print(
+                    f"{t['id']}{konto_del}  omfang={t['omfang']}  namn={t['namn']}  "
+                    f"slutar_pa=…{t['slutar_pa']}  skapad={t['skapad_datum']}  senast={senast}"
+                )
+            return 0
+
+        aterkallad = forrad.aterkalla(args.konto, args.token_id)
+        if not aterkallad:
+            if args.json:
+                print(
+                    json.dumps(
+                        {"ok": False, "fel": "Okänd eller redan återkallad token"},
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+            print("Fel: okänd eller redan återkallad token.", file=sys.stderr)
+            return 2
+        if args.json:
+            print(
+                json.dumps(
+                    {"ok": True, "status": "aterkallad", "id": args.token_id},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+            return 0
+        print(f"MCP-token återkallad: {args.token_id}")
+        return 0
+    except (BackupFel, KonfigFel, McpTokenFel, OSError) as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "fel": str(exc)}, indent=2, ensure_ascii=False))
+        print(f"Fel vid mcp-token: {exc}", file=sys.stderr)
+        return 2
+
+
 def kor(args: argparse.Namespace) -> int:
     """Exekverar `floden konto <underkommando>`."""
     under = getattr(args, "konto_kommando", None)
@@ -269,7 +484,14 @@ def kor(args: argparse.Namespace) -> int:
         return _kor_backup(args)
     if under == "verifiera":
         return _kor_verifiera(args)
+    if under == "verifiera-backup":
+        return _kor_verifiera_backup(args)
+    if under == "mcp-token":
+        return _kor_mcp_token(args)
     if under == "halsa":
         return _kor_halsa(args)
-    print("Ange underkommando: 'backup', 'verifiera' eller 'halsa'.", file=sys.stderr)
+    print(
+        "Ange underkommando: 'backup', 'verifiera', 'verifiera-backup', 'mcp-token' eller 'halsa'.",
+        file=sys.stderr,
+    )
     return 2

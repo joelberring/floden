@@ -53,6 +53,7 @@ pub fn las(sokvag: &Path) -> Result<Npy, Box<dyn std::error::Error>> {
     let data = bytes[start + header_len..].to_vec();
     let elem = match descr.as_str() {
         "<f8" => 8,
+        "<i8" => 8,
         "<f4" => 4,
         "|u1" | "<u1" => 1,
         d => return Err(fel(format!("{}: dtype {d} stöds inte", sokvag.display()))),
@@ -78,6 +79,17 @@ impl Npy {
             .data
             .chunks_exact(8)
             .map(|b| f64::from_le_bytes(b.try_into().expect("8 byte")))
+            .collect())
+    }
+
+    pub fn i64(&self) -> Result<Vec<i64>, Box<dyn std::error::Error>> {
+        if self.descr != "<i8" {
+            return Err(fel(format!("väntade <i8, fick {}", self.descr)));
+        }
+        Ok(self
+            .data
+            .chunks_exact(8)
+            .map(|b| i64::from_le_bytes(b.try_into().expect("8 byte")))
             .collect())
     }
 

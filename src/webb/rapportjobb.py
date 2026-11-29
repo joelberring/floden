@@ -26,11 +26,13 @@ import threading
 import urllib.parse
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields as dataclass_fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from webb.fel import FlodenWebbFel
+from webb.resultatlager import VATTEN_TROSKEL_MAX_M, VATTEN_TROSKEL_MIN_M
 
 if TYPE_CHECKING:
     from rapport.skissrapport import RapportTjanst
@@ -345,6 +347,50 @@ def _tolka_luft_indata(raw: Any) -> dict[str, Any]:
     }
 
 
+_INSTALLNINGAR_WEBB_FALT: Final[frozenset[str]] = frozenset({"skyfall_troskel_m"})
+
+
+def _tolka_skyfall_troskel(d: Mapping[str, Any], amne: str) -> float | None:
+    """Validerar valfri `skyfall_troskel_m` (toppnivå eller i `installningar`) för riskkarta."""
+    raw_top = d.get("skyfall_troskel_m")
+    raw_inst = d.get("installningar")
+    raw_inre: Any = None
+    if raw_inst is not None:
+        if not isinstance(raw_inst, dict):
+            raise FlodenWebbFel("Fältet 'installningar' måste vara ett JSON-objekt.", status_kod=400)
+        okanda_i = set(raw_inst) - _INSTALLNINGAR_WEBB_FALT
+        if okanda_i:
+            raise FlodenWebbFel(
+                f"Okända fält i 'installningar': {', '.join(sorted(okanda_i))}.",
+                status_kod=400,
+            )
+        raw_inre = raw_inst.get("skyfall_troskel_m")
+
+    def _val(v: Any, namn: str) -> float:
+        tal = _krav_tal(v, namn, minst=VATTEN_TROSKEL_MIN_M)
+        if tal > VATTEN_TROSKEL_MAX_M:
+            raise FlodenWebbFel(
+                f"{namn} måste ligga mellan {VATTEN_TROSKEL_MIN_M:g} och {VATTEN_TROSKEL_MAX_M:g} m (fick {tal:g}).",
+                status_kod=400,
+            )
+        return round(tal, 3)
+
+    v_top = _val(raw_top, "skyfall_troskel_m") if raw_top is not None else None
+    v_inre = _val(raw_inre, "installningar.skyfall_troskel_m") if raw_inre is not None else None
+    if v_top is not None and v_inre is not None and abs(v_top - v_inre) > 1e-9:
+        raise FlodenWebbFel(
+            "Ange 'skyfall_troskel_m' antingen på toppnivå eller i 'installningar', inte olika värden i båda.",
+            status_kod=400,
+        )
+    vald = v_top if v_top is not None else v_inre
+    if vald is not None and amne != "skyfall":
+        raise FlodenWebbFel(
+            "Fältet 'skyfall_troskel_m' får bara anges när ämnet är 'skyfall'.",
+            status_kod=400,
+        )
+    return vald
+
+
 def _skriv_atomiskt(fil: Path, text: str) -> None:
     fil.parent.mkdir(parents=True, exist_ok=True)
     tmp = fil.parent / f".{fil.name}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -561,7 +607,7 @@ class RapportJobbTjanst:
                     "korningar": kor,
                 }
             )
-        from webb.api import aktuellt_konto_id
+        from webb.aktuellt_konto import aktuellt_konto_id
 
         return {"amnen": amnen, "ai": self.ai_mojlighet(aktuellt_konto_id())}
 
@@ -575,8 +621,17 @@ class RapportJobbTjanst:
         if not isinstance(d, dict):
             raise FlodenWebbFel("Kroppen ska vara ett JSON-objekt.", status_kod=400)
         okanda = set(d) - {
-            "amne", "amnen", "korning_id", "bestallning", "fragor", "scenario", "luft", "ai_resonemang",
-        }  # fmt: skip
+            "amne",
+            "amnen",
+            "korning_id",
+            "bestallning",
+            "fragor",
+            "scenario",
+            "luft",
+            "skyfall_troskel_m",
+            "installningar",
+            "ai_resonemang",
+        }
         if okanda:
             raise FlodenWebbFel(f"Okända fält: {', '.join(sorted(okanda))}.", status_kod=400)
         return d
@@ -693,7 +748,7 @@ class RapportJobbTjanst:
     def starta(self, projekt: str, kropp: bytes) -> dict[str, Any]:
         d = self._tolka(kropp)
         amne = self._valj_amne(d)
-        from webb.api import aktuellt_konto_id
+        from webb.aktuellt_konto import aktuellt_konto_id
 
         vill_ai = d.get("ai_resonemang", False)
         if not isinstance(vill_ai, bool):
@@ -722,6 +777,7 @@ class RapportJobbTjanst:
         raw_luft = d.get("luft")
         if raw_luft is not None and amne != "luft":
             raise FlodenWebbFel("Fältet 'luft' får bara anges när ämnet är 'luft'.", status_kod=400)
+        skyfall_troskel_m = _tolka_skyfall_troskel(d, amne)
         if amne == "luft" and sc is not None:
             raise FlodenWebbFel(
                 "Luftunderlaget har före och efter som två serier, inte som ett kartscenario; ange inget scenario.",
@@ -832,6 +888,8 @@ class RapportJobbTjanst:
             post["luft_fraga_ref"] = luft_fraga_ref
         if vill_ai:
             post["ai"] = {"begard": True, "status": "vantar", "kapitel": [], "orsak": None}
+        if skyfall_troskel_m is not None:
+            post["skyfall_troskel_m"] = skyfall_troskel_m
         with self._lock:
             if self._stangd:
                 raise FlodenWebbFel("Rapporttjänsten håller på att stängas.", status_kod=503)
@@ -887,7 +945,7 @@ class RapportJobbTjanst:
                 if klar
                 else dict(steg).get(str(steg_id), "Startar.")
             )
-        return {
+        ut: dict[str, Any] = {
             "kontrakt": "K48/v1",
             "jobb_id": p["jobb_id"],
             "projekt": p["projekt"],
@@ -907,6 +965,9 @@ class RapportJobbTjanst:
             "fel": p.get("fel"),
             "status_url": f"/api/projekt/{urllib.parse.quote(str(p['projekt']), safe='')}/rapporter/jobb/{p['jobb_id']}",
         }
+        if p.get("skyfall_troskel_m") is not None:
+            ut["skyfall_troskel_m"] = float(p["skyfall_troskel_m"])
+        return ut
 
     def status(self, projekt: str, jobb_id: str) -> dict[str, Any]:
         with self._lock:
@@ -961,12 +1022,23 @@ class RapportJobbTjanst:
         luft_ref = p.get("luft_fraga_ref")
         if isinstance(luft_ref, str) and luft_ref:
             self.app.fragor.kor_synkront(luft_ref, str(p["korning_id"]), projekt_id=projekt)
+        inst_arg: dict[str, Any] | None = None
+        troskel_m = p.get("skyfall_troskel_m")
+        if troskel_m is not None:
+            from rapport.installningar import NYCKLAR as INST_NYCKLAR
+            from rapport.installningar import RapportInstallningar
+
+            if "skyfall_troskel_m" in INST_NYCKLAR or any(
+                f.name == "skyfall_troskel_m" for f in dataclass_fields(RapportInstallningar)
+            ):
+                inst_arg = {"skyfall_troskel_m": float(troskel_m)}
         r = rt.skapa(
             projekt=projekt,
             korningar=[str(p["korning_id"])],
             mottagare=mottagare_for(projekt == "demokvarteret" and p["amne"] in ("skyfall", "dagsljus")),
             ai_stod=False,
             av="webb",
+            installningar=inst_arg,
             bestallning=str(p["bestallning_id"]),
         )
         self._satt(jid, rapport_id=r.rapport_id, steg="paastaenden")

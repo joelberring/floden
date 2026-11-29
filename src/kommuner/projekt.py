@@ -24,6 +24,7 @@ import json
 import math
 import os
 import re
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -54,8 +55,93 @@ from kommuner.skapa import (
 
 KONTRAKT_PROJEKT = "floden-projekt/v1"
 SCENARIO_STATUS = ("forslag", "planerat")
+GRUNDFRAGOR: tuple[str, ...] = ("skyfall", "dagsljus", "ekologi", "luft")
 Skriv = Callable[[str], None]
 Rektangel = tuple[float, float, float, float]
+
+
+def grundfraga_ref(projekt_id: str, namn: str) -> str:
+    """Projektbunden, deduplicerad frågereferens för en grundfråga (F21), t.ex. `haga-skyfall`."""
+    p = re.sub(r"[^a-z0-9_\-]+", "-", projekt_id.lower()).strip("-") or "projekt"
+    n = re.sub(r"[^a-z0-9_\-]+", "-", namn.lower()).strip("-") or "fraga"
+    if n.startswith(f"{p}-"):
+        return n
+    return f"{p}-{n}"
+
+
+def hitta_grundfraga_fil(mapp: Path, namn: str, *, projekt_id: str | None = None) -> Path | None:
+    """Hittar en grundfrågefil i `<mapp>/fragor/`: föredrar `<projekt_id>-<namn>.toml`,
+    faller tillbaka på `<namn>.toml` för full bakåtkompatibilitet med befintliga projekt."""
+    fdir = mapp / "fragor"
+    if not fdir.is_dir():
+        return None
+    pid = projekt_id
+    if pid is None and (mapp / "projekt.json").is_file():
+        try:
+            d = json.loads((mapp / "projekt.json").read_text(encoding="utf-8"))
+            if isinstance(d, Mapping) and isinstance(d.get("projekt_id"), str):
+                pid = str(d["projekt_id"])
+        except (OSError, ValueError):
+            pid = None
+    kandidater: list[Path] = []
+    if pid:
+        kandidater.append(fdir / f"{grundfraga_ref(pid, namn)}.toml")
+    kandidater.append(fdir / f"{namn}.toml")
+    for fil in kandidater:
+        if fil.is_file():
+            return fil
+    return None
+
+
+def lista_projekt_grundfragor(projektrot: Path) -> list[dict[str, Any]]:
+    """Deduplicerad katalogvy över grundfrågor för alla projekt under `projektrot` (F21).
+
+    Varje projekt får unika projektbundna referenser (`<projekt_slug>-skyfall` osv.) i stället
+    för anonyma `skyfall-2..skyfall-9`-dubbletter.
+    """
+    if not projektrot.is_dir():
+        return []
+    ut: list[dict[str, Any]] = []
+    for pfil in sorted(projektrot.glob("*/projekt.json")):
+        try:
+            projekt = las_projekt(pfil.parent)
+        except SkapaFel:
+            continue
+        pid = str(projekt["projekt_id"])
+        geografi = str(projekt.get("geografi", ""))
+        for namn in GRUNDFRAGOR:
+            fil = hitta_grundfraga_fil(pfil.parent, namn, projekt_id=pid)
+            if fil is None:
+                continue
+            ref = grundfraga_ref(pid, namn)
+            ut.append(
+                {
+                    "ref": ref,
+                    "fraga_id": ref,
+                    "namn": namn,
+                    "projekt_id": pid,
+                    "register_id": projekt.get("register_id"),
+                    "geografi": geografi,
+                    "fil": str(fil),
+                }
+            )
+    return ut
+
+
+def _skriv_text_atomiskt(fil: Path, text: str) -> None:
+    """Skriver UTF-8-text atomiskt via tempfil i samma mapp + `os.replace`."""
+    fil.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_namn = tempfile.mkstemp(prefix=f".{fil.name}.", suffix=".tmp", dir=str(fil.parent))
+    tmp = Path(tmp_namn)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, fil)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 @dataclass
@@ -528,11 +614,25 @@ def _luft_underlag(
     return luft, vader, vagar
 
 
-def skriv_fragor(mapp: Path, kommun: KommunKonfig, geo_rot: Path, manifest: Mapping[str, Any]) -> list[Path]:
-    """(Åter)skriver projektets K20-frågor: nuläget och ett scenario per post i scenarier.json."""
+def skriv_fragor(
+    mapp: Path,
+    kommun: KommunKonfig,
+    geo_rot: Path,
+    manifest: Mapping[str, Any],
+    *,
+    projektbunden_filnamn: bool = False,
+) -> list[Path]:
+    """(Åter)skriver projektets K20-frågor: nuläget och ett scenario per post i scenarier.json.
+
+    Med `projektbunden_filnamn=True` skrivs `<projekt_id>-skyfall.toml` osv. direkt och ev.
+    äldre odifferentierade `skyfall.toml` tas bort; med `False` (förval för full
+    bakåtkompatibilitet med äldre projekt och tester) behålls `skyfall.toml` medan
+    `fraga_id` och `FragaTjanst` ändå deduplicerar referensen till `<projekt_id>-skyfall` (F21).
+    """
     projekt = las_projekt(mapp)
     avgr: Rektangel = tuple(projekt["avgransning_3011"])
-    scen = json.loads((mapp / "scenarier.json").read_text(encoding="utf-8"))["scenarier"]
+    scen_fil = mapp / "scenarier.json"
+    scen = json.loads(scen_fil.read_text(encoding="utf-8"))["scenarier"] if scen_fil.is_file() else []
     fdir = mapp / "fragor"
     fdir.mkdir(parents=True, exist_ok=True)
     geo = _geo_k1(geo_rot, manifest)
@@ -545,13 +645,25 @@ def skriv_fragor(mapp: Path, kommun: KommunKonfig, geo_rot: Path, manifest: Mapp
     fok = "[" + ", ".join(f"{v:.1f}" for v in fokus) + "]"
     fok_skyfall = "[" + ", ".join(f"{v:.1f}" for v in fokus_skyfall) + "]"
 
+    def _malfil(namn: str) -> Path:
+        prim = fdir / (f"{grundfraga_ref(pid, namn)}.toml" if projektbunden_filnamn else f"{namn}.toml")
+        alt = fdir / (f"{namn}.toml" if projektbunden_filnamn else f"{grundfraga_ref(pid, namn)}.toml")
+        if alt != prim and alt.is_file():
+            alt.unlink(missing_ok=True)
+        return prim
+
+    def _rensa_inaktiv(namn: str) -> None:
+        for kand in (fdir / f"{namn}.toml", fdir / f"{grundfraga_ref(pid, namn)}.toml"):
+            if kand.is_file():
+                kand.unlink(missing_ok=True)
+
     def bas(sc: Path, gren: str) -> str:
         return f'bas = {_toml_str(_rel(fdir, sc))}\n'
 
     vatten = [
         f"# Skyfall i projektet {pid} (geografin {projekt['geografi']}): nuläget och scenarier. Regn: {regn_text}.",
         'kontrakt = "K20/v1"',
-        f'fraga_id = {_toml_str(pid + "-skyfall")}',
+        f'fraga_id = {_toml_str(grundfraga_ref(pid, "skyfall"))}',
         f'beskrivning = {_toml_str("Blåytor (maxdjup) i " + pid + ": " + regn_text)}',
         "",
         "[scenarier.bas]",
@@ -560,7 +672,7 @@ def skriv_fragor(mapp: Path, kommun: KommunKonfig, geo_rot: Path, manifest: Mapp
     dag = [
         f"# Dagsljus i projektet {pid} (geografin {projekt['geografi']}): nuläget och scenarier.",
         'kontrakt = "K20/v1"',
-        f'fraga_id = {_toml_str(pid + "-dagsljus")}',
+        f'fraga_id = {_toml_str(grundfraga_ref(pid, "dagsljus"))}',
         f'beskrivning = {_toml_str("Soltimmar, himmelsexponering (SVF) och dagsljus på fasader i " + pid)}',
         "",
         "[scenarier.bas]",
@@ -596,9 +708,9 @@ def skriv_fragor(mapp: Path, kommun: KommunKonfig, geo_rot: Path, manifest: Mapp
             "", "[[jamforelser]]", 'analys = "sol"', 'utdata = "soltimmar"', 'fore = "bas"', f'efter = "{slugg}"', "troskel = 0.1",
             "", "[[jamforelser]]", 'analys = "svf"', 'utdata = "svf"', 'fore = "bas"', f'efter = "{slugg}"', "troskel = 0.01",
         ]  # fmt: skip
-    fv, fd = fdir / "skyfall.toml", fdir / "dagsljus.toml"
-    fv.write_text("\n".join(vatten) + "\n", encoding="utf-8")
-    fd.write_text("\n".join(dag) + "\n", encoding="utf-8")
+    fv, fd = _malfil("skyfall"), _malfil("dagsljus")
+    _skriv_text_atomiskt(fv, "\n".join(vatten) + "\n")
+    _skriv_text_atomiskt(fd, "\n".join(dag) + "\n")
     skrivna = [fv, fd]
     if _har_ekologi_underlag(manifest):
         gid, gver = tolka_ref(str(projekt["geografi"]))
@@ -607,7 +719,7 @@ def skriv_fragor(mapp: Path, kommun: KommunKonfig, geo_rot: Path, manifest: Mapp
         eko = [
             f"# Ekologi i projektet {pid} (geografin {projekt['geografi']}): nuläget och scenarier.",
             'kontrakt = "K20/v1"',
-            f'fraga_id = {_toml_str(pid + "-ekologi")}',
+            f'fraga_id = {_toml_str(grundfraga_ref(pid, "ekologi"))}',
             f'beskrivning = {_toml_str("Ekologisk konnektivitet (skiss) i " + pid)}',
             "",
             "[scenarier.bas]",
@@ -633,9 +745,11 @@ def skriv_fragor(mapp: Path, kommun: KommunKonfig, geo_rot: Path, manifest: Mapp
                 "", "[[jamforelser]]", 'analys = "konnektivitet"', 'utdata = "kansighet"',
                 'fore = "bas"', f'efter = "{slugg}"', "troskel = 0.01",
             ]
-        fe = fdir / "ekologi.toml"
-        fe.write_text("\n".join(eko) + "\n", encoding="utf-8")
+        fe = _malfil("ekologi")
+        _skriv_text_atomiskt(fe, "\n".join(eko) + "\n")
         skrivna.append(fe)
+    else:
+        _rensa_inaktiv("ekologi")
     luft_info = _luft_underlag(kommun, geo_rot, manifest)
     if luft_info is not None:
         lk, vader_fil, vagar_fil = luft_info
@@ -654,7 +768,7 @@ def skriv_fragor(mapp: Path, kommun: KommunKonfig, geo_rot: Path, manifest: Mapp
         luft_rader = [
             f"# Luft i projektet {pid} (geografin {projekt['geografi']}): nuläget och scenarier.",
             'kontrakt = "K20/v1"',
-            f'fraga_id = {_toml_str(pid + "-luft")}',
+            f'fraga_id = {_toml_str(grundfraga_ref(pid, "luft"))}',
             f"beskrivning = {_toml_str(beskr)}",
             "",
             "[scenarier.bas]",
@@ -717,9 +831,11 @@ def skriv_fragor(mapp: Path, kommun: KommunKonfig, geo_rot: Path, manifest: Mapp
                     f'efter = "{slugg}"',
                     "troskel = 0.1",
                 ]
-        fl = fdir / "luft.toml"
-        fl.write_text("\n".join(luft_rader) + "\n", encoding="utf-8")
+        fl = _malfil("luft")
+        _skriv_text_atomiskt(fl, "\n".join(luft_rader) + "\n")
         skrivna.append(fl)
+    else:
+        _rensa_inaktiv("luft")
     return skrivna
 
 
@@ -816,18 +932,19 @@ def kor_projekt(
         rot=rot, fragemappar=[mapp / "fragor"], cachemapp=rot / STANDARD_CACHEMAPP,
         korningsmapp=rot / STANDARD_KORNINGSMAPP, projektrot=mapp.parent,
     )  # fmt: skip
-    fragor = ["skyfall", "dagsljus"]
-    if (mapp / "fragor" / "ekologi.toml").is_file():
-        fragor.append("ekologi")
-    if (mapp / "fragor" / "luft.toml").is_file():
-        fragor.append("luft")
+    fragor: list[tuple[str, Path]] = []
+    for namn in GRUNDFRAGOR:
+        fil = hitta_grundfraga_fil(mapp, namn, projekt_id=pid)
+        if fil is not None:
+            fragor.append((namn, fil))
     resultat: dict[str, dict[str, Any]] = {}
-    for fraga in fragor:
-        ref = next((r for r in t._fragefiler() if r == fraga or r.startswith(fraga)), fraga)  # noqa: SLF001
-        # Frågornas ref är filnamnet; flera projekt kan ha samma filnamn: -2, -3 läggs till av tjänsten.
-        for r, f in t._fragefiler().items():  # noqa: SLF001
-            if f.resolve() == (mapp / "fragor" / f"{fraga}.toml").resolve():
+    fragefiler = t._fragefiler()  # noqa: SLF001
+    for fraga, fil in fragor:
+        ref = grundfraga_ref(pid, fraga)
+        for r, f in fragefiler.items():
+            if f.resolve() == fil.resolve():
                 ref = r
+                break
         skriv(f"Kör {fraga} ({ref}) ...")
         status, _ = t.kor_synkront(ref, f"{pid}-{fraga}", projekt.get("register_id"))
         resultat[fraga] = status

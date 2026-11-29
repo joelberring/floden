@@ -60,7 +60,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from konto.adapter import Forfragan, Svar, _fel, _json
-from konto.mcptoken import MAX_PER_KONTO, McpTokenFel
+from konto.mcptoken import MAX_PER_KONTO, STANDARD_OMFANG, McpTokenFel
 from konto.nycklar import NyckelForradFel
 from konto.register import ORGROLLER, PROJEKTROLLER, BehorighetFel, RegisterFel
 
@@ -179,8 +179,18 @@ def hantera_mcp_token(adapter: KontoAdapter, req: Forfragan, delar: list[str]) -
                     },
                 )
             if req.metod == "POST":
-                ny = forrad.skapa(konto_id, _json_kropp(req).get("namn"))
-                logg.info("mcp-token skapad konto=%s token=%s", konto_id, ny["id"])
+                kropp = _json_kropp(req)
+                ny = forrad.skapa(
+                    konto_id,
+                    kropp.get("namn"),
+                    omfang=kropp.get("omfang", STANDARD_OMFANG),
+                )
+                logg.info(
+                    "mcp-token skapad konto=%s token=%s omfang=%s",
+                    konto_id,
+                    ny["id"],
+                    ny["omfang"],
+                )
                 return _json(201, {"status": "skapad", **ny})
             return _metod_ej_tillaten()
         if len(delar) != 1 or not _id_ok(delar[0]):

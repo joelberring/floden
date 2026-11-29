@@ -390,15 +390,20 @@ def bildtext(k: Karta, r: Rapport) -> str:
     eff_roll = str(
         k.meta.get("roll") or (jfr.get("utdata") if isinstance(jfr, Mapping) else "") or ""
     )
+    troskel_raw = k.meta.get("troskel_m")
+    troskel_m = float(troskel_raw) if isinstance(troskel_raw, int | float) else None
+    fore_s = jfr["fore"] if jfr else (k.scenario or "fore")
+    efter_s = jfr["efter"] if jfr else (k.scenario or "efter")
     return amnestext.bildtext_sbk(
         r.amne,
         k.typ,
         k.scenario,
-        jfr["fore"] if jfr else "fore",
-        jfr["efter"] if jfr else "efter",
+        fore_s,
+        efter_s,
         k.korning_id,
         _losare(r, k.korning_id, k.analys),
         roll=eff_roll or None,
+        troskel_m=troskel_m,
     )
 
 
@@ -482,57 +487,143 @@ def _bygg_nyckeltalsrad(
     har_jfr = any(bool(k.get("jamforelser")) for k in r.korningar)
 
     if r.amne == "skyfall":
-        b_djup_efter = _hitta_belagg(r, "matvarde.", ".max_djup_m")
-        djup_fore_b = None
-        djup_efter_b = None
-        for p in r.pastaenden:
-            for b in p.belagg:
-                if b.adress.endswith(".max_djup_m"):
-                    if har_jfr and any(j["efter"] in b.scenarier for k in r.korningar for j in k["jamforelser"]):
-                        djup_efter_b = djup_efter_b or b
-                    elif any(j["fore"] in b.scenarier for k in r.korningar for j in k["jamforelser"]):
-                        djup_fore_b = djup_fore_b or b
-                    else:
-                        djup_fore_b = djup_fore_b or b
-        if djup_efter_b is not None:
-            sub = f"före förslaget: {_fmt_belagg(djup_fore_b)}" if djup_fore_b is not None else "högsta djup på mark"
-            kort.append(Nyckeltal("Största djup efter", _fmt_belagg(djup_efter_b), sub, "234B66"))
-        elif djup_fore_b is not None:
-            kort.append(Nyckeltal("Största djup idag", _fmt_belagg(djup_fore_b), "befintligt läge", "234B66"))
-        elif b_djup_efter is not None:
-            kort.append(Nyckeltal("Största vattendjup", _fmt_belagg(b_djup_efter), "över markytan", "234B66"))
+        from rapport.figurer import formatera_troskel_text
 
         tr = pf.trosklar_efter or pf.trosklar_fore
-        if tr is not None:
+        vt = pf.vald_troskel_efter or pf.vald_troskel_fore
+        proj = pf.projekt_har_avgransning
+
+        # 1. Förslagets påverkan inom projektområdet först (när jämförelse finns)
+        if har_jfr:
+            if pf.projekt_yta_okning_m2 is not None:
+                sub_ok = (
+                    f"största ökning: {formatera_tal(pf.projekt_max_okning_m, 'm', 0.01, tecken=True)}"
+                    if pf.projekt_max_okning_m is not None
+                    else "ökning över tröskelvärde"
+                )
+                kort.append(
+                    Nyckeltal(
+                        "Ökat djup i projektområdet" if proj else "Mark med ökat djup",
+                        _fmt_yta(pf.projekt_yta_okning_m2, pf.projekt_cellstorlek_m),
+                        sub_ok,
+                        "8C5A00",
+                    )
+                )
+            else:
+                b_yta_ok = _hitta_belagg(
+                    r, "omrade.projektomrade.skillnad.", ".yta_okning_m2"
+                ) or _hitta_belagg(r, "jamforelse.", ".yta_okning_m2")
+                b_max_ok = _hitta_belagg(
+                    r, "omrade.projektomrade.skillnad.", ".max_okning"
+                ) or _hitta_belagg(r, "jamforelse.", ".max_okning")
+                if b_yta_ok is not None:
+                    sub_ok = (
+                        f"största ökning: {_fmt_belagg(b_max_ok, tecken=True)}"
+                        if b_max_ok is not None
+                        else "ökning över tröskelvärde"
+                    )
+                    kort.append(
+                        Nyckeltal(
+                            "Ökat djup i projektområdet" if proj else "Mark med ökat djup",
+                            _fmt_belagg(b_yta_ok),
+                            sub_ok,
+                            "8C5A00",
+                        )
+                    )
+
+        # 2. Översvämmad markyta ≥ vald tröskel (eller ≥ 20 cm) inom projektområdet
+        if pf.vald_troskel_m is not None and vt is not None:
+            tr_txt = formatera_troskel_text(pf.vald_troskel_m)
+            sub_vt = (
+                f"berörda byggnader inom 1 m: {vt.antal_byggnader} st"
+                if vt.antal_byggnader > 0
+                else (
+                    f"≥ 30 cm (skaderisk): {_fmt_yta(tr.yta_over_0_3m_m2, tr.cellstorlek_m)}"
+                    if tr is not None
+                    else "markyta (tak undantagna)"
+                )
+            )
+            kort.append(
+                Nyckeltal(
+                    f"Markyta ≥ {tr_txt} (projekt)" if proj else f"Markyta ≥ {tr_txt}",
+                    _fmt_yta(vt.yta_m2, vt.cellstorlek_m),
+                    sub_vt,
+                    "4A7D8C",
+                )
+            )
+        elif tr is not None:
             sub20 = f"≥ 30 cm (skaderisk): {_fmt_yta(tr.yta_over_0_3m_m2, tr.cellstorlek_m)}"
             kort.append(
                 Nyckeltal(
-                    "Markyta ≥ 20 cm",
+                    "Markyta ≥ 20 cm (projekt)" if proj else "Markyta ≥ 20 cm",
                     _fmt_yta(tr.yta_over_0_2m_m2, tr.cellstorlek_m),
                     sub20,
                     "4A7D8C",
                 )
             )
-        b_yta_ok = _hitta_belagg(r, "jamforelse.", ".yta_okning_m2")
-        b_max_ok = _hitta_belagg(r, "jamforelse.", ".max_okning")
-        if b_yta_ok is not None:
-            sub_ok = (
-                f"största ökning: {_fmt_belagg(b_max_ok, tecken=True)}"
-                if b_max_ok is not None
-                else "ökning över tröskelvärde"
-            )
-            kort.append(Nyckeltal("Mark med ökat djup", _fmt_belagg(b_yta_ok), sub_ok, "8C5A00"))
-        elif tr is not None:
+
+        # 3. Största vattendjup inom projektområdet (med schaktflagga när mark < −1,0 m RH 2000)
+        if pf.schakt_inom_projekt and pf.projekt_max_djup_utan_schakt_m is not None:
             kort.append(
                 Nyckeltal(
-                    "Markyta ≥ 10 cm",
-                    _fmt_yta(tr.yta_over_0_1m_m2, tr.cellstorlek_m),
-                    "märkbart vatten (tak undantagna)",
-                    "4A7D8C",
+                    "Största djup i projektområdet" if proj else "Största djup på mark",
+                    formatera_tal(pf.projekt_max_djup_utan_schakt_m, "m", 0.01),
+                    "schakt under −1 m RH 2000 flaggat",
+                    "234B66",
                 )
             )
-        elif (b_lagr := _hitta_belagg(r, ".lagrat_m3")) is not None:
-            kort.append(Nyckeltal("Stående vattenvolym", _fmt_belagg(b_lagr), "i lågpunkter", "4A7D8C"))
+        elif tr is not None:
+            if pf.schakt_artefakt is not None and not pf.schakt_inom_projekt:
+                sub_d = "schakt utanför området flaggat"
+            elif har_jfr and pf.trosklar_fore is not None and pf.trosklar_efter is not None:
+                sub_d = f"före förslaget: {formatera_tal(pf.trosklar_fore.max_djup_m, 'm', 0.01)}"
+            else:
+                sub_d = "inom projektområdet" if proj else ("befintligt läge" if not har_jfr else "högsta djup på mark")
+            etik_d = (
+                "Största djup i projektområdet"
+                if proj
+                else ("Största djup efter" if har_jfr else "Största djup idag")
+            )
+            kort.append(Nyckeltal(etik_d, formatera_tal(tr.max_djup_m, "m", 0.01), sub_d, "234B66"))
+        else:
+            b_proj_djup = _hitta_belagg(r, "omrade.projektomrade.", ".max_djup.max")
+            b_djup_efter = _hitta_belagg(r, "matvarde.", ".max_djup_m")
+            djup_fore_b = None
+            djup_efter_b = None
+            for p in r.pastaenden:
+                for b in p.belagg:
+                    if b.adress.endswith(".max_djup_m"):
+                        if har_jfr and any(j["efter"] in b.scenarier for k in r.korningar for j in k["jamforelser"]):
+                            djup_efter_b = djup_efter_b or b
+                        elif any(j["fore"] in b.scenarier for k in r.korningar for j in k["jamforelser"]):
+                            djup_fore_b = djup_fore_b or b
+                        else:
+                            djup_fore_b = djup_fore_b or b
+            if b_proj_djup is not None:
+                kort.append(
+                    Nyckeltal("Största djup i projektområdet", _fmt_belagg(b_proj_djup), "inom projektområdet", "234B66")
+                )
+            elif djup_efter_b is not None:
+                sub = f"före förslaget: {_fmt_belagg(djup_fore_b)}" if djup_fore_b is not None else "högsta djup på mark"
+                kort.append(Nyckeltal("Största djup efter", _fmt_belagg(djup_efter_b), sub, "234B66"))
+            elif djup_fore_b is not None:
+                kort.append(Nyckeltal("Största djup idag", _fmt_belagg(djup_fore_b), "befintligt läge", "234B66"))
+            elif b_djup_efter is not None:
+                kort.append(Nyckeltal("Största vattendjup", _fmt_belagg(b_djup_efter), "över markytan", "234B66"))
+
+        # Vid nuläge (inga jämförelser): fyll på med tredje nyckeltalet (≥ 10 cm eller stående volym)
+        if not har_jfr:
+            if tr is not None:
+                kort.append(
+                    Nyckeltal(
+                        "Markyta ≥ 10 cm (projekt)" if proj else "Markyta ≥ 10 cm",
+                        _fmt_yta(tr.yta_over_0_1m_m2, tr.cellstorlek_m),
+                        "märkbart vatten (tak undantagna)",
+                        "4A7D8C",
+                    )
+                )
+            elif (b_lagr := _hitta_belagg(r, ".lagrat_m3")) is not None:
+                kort.append(Nyckeltal("Stående vattenvolym", _fmt_belagg(b_lagr), "i lågpunkter", "4A7D8C"))
 
     elif r.amne == "dagsljus":
         b_sol = _hitta_belagg(r, "omrade.hela_omradet.", ".soltimmar.medel")
@@ -605,24 +696,93 @@ def _bygg_faktaruta(
     punkter: list[str] = []
     har_jfr = any(bool(k.get("jamforelser")) for k in r.korningar)
 
-    # 1. Vad visar beräkningen?
+    # 1. Vad visar beräkningen? (För skyfall med jämförelse: förslagets påverkan i projektområdet först.)
     if r.amne == "skyfall":
+        from rapport.figurer import formatera_troskel_text
+
         tr = pf.trosklar_efter or pf.trosklar_fore
+        vt = pf.vald_troskel_efter or pf.vald_troskel_fore
+        omr_txt = "inom projektområdet" if pf.projekt_har_avgransning else "på mark"
+        if har_jfr:
+            if pf.projekt_yta_okning_m2 is not None:
+                max_del = (
+                    f" (största ökning {formatera_tal(pf.projekt_max_okning_m, 'm', 0.01, tecken=True)})"
+                    if pf.projekt_max_okning_m is not None
+                    else ""
+                )
+                min_del = (
+                    f", medan djupet minskar på {_fmt_yta(pf.projekt_yta_minskning_m2, pf.projekt_cellstorlek_m)}"
+                    if pf.projekt_yta_minskning_m2 is not None
+                    else ""
+                )
+                punkter.append(
+                    f"Vad förslaget förändrar: Inom projektområdet ökar vattendjupet över tröskelvärdet på "
+                    f"{_fmt_yta(pf.projekt_yta_okning_m2, pf.projekt_cellstorlek_m)} mark{max_del}{min_del}."
+                )
+            else:
+                b_ok = _hitta_belagg(
+                    r, "omrade.projektomrade.skillnad.", ".yta_okning_m2"
+                ) or _hitta_belagg(r, "jamforelse.", ".yta_okning_m2")
+                b_max = _hitta_belagg(
+                    r, "omrade.projektomrade.skillnad.", ".max_okning"
+                ) or _hitta_belagg(r, "jamforelse.", ".max_okning")
+                b_min = _hitta_belagg(
+                    r, "omrade.projektomrade.skillnad.", ".yta_minskning_m2"
+                ) or _hitta_belagg(r, "jamforelse.", ".yta_minskning_m2")
+                if b_ok is not None and b_max is not None:
+                    min_del = f", medan djupet minskar på {_fmt_belagg(b_min)}" if b_min is not None else ""
+                    punkter.append(
+                        f"Vad förslaget förändrar: Vattendjupet ökar över tröskelvärdet på {_fmt_belagg(b_ok)} mark "
+                        f"(största ökning {_fmt_belagg(b_max, tecken=True)}){min_del}."
+                    )
         if tr is not None:
+            djup_v = (
+                pf.projekt_max_djup_utan_schakt_m
+                if (pf.schakt_inom_projekt and pf.projekt_max_djup_utan_schakt_m is not None)
+                else tr.max_djup_m
+            )
+            vt_del = ""
+            if pf.vald_troskel_m is not None and vt is not None:
+                tr_txt = formatera_troskel_text(pf.vald_troskel_m)
+                vt_del = (
+                    f" Vid vald tröskel ({tr_txt}) översvämmas {_fmt_yta(vt.yta_m2, vt.cellstorlek_m)} "
+                    f"och {vt.antal_byggnader} byggnader har vatten över tröskeln inom 1 m."
+                )
             punkter.append(
                 "Vad beräkningen visar: "
-                f"Största vattendjup på mark är {formatera_tal(tr.max_djup_m, 'm', 0.01)}. "
+                f"Största vattendjup {omr_txt} är {formatera_tal(djup_v, 'm', 0.01)}. "
                 f"Markytan med minst 20 cm vattendjup (framkomlighetsgräns) uppgår till "
                 f"{_fmt_yta(tr.yta_over_0_2m_m2, tr.cellstorlek_m)} och markytan med minst 30 cm "
                 f"(skaderisk för byggnader) till {_fmt_yta(tr.yta_over_0_3m_m2, tr.cellstorlek_m)}."
+                + vt_del
             )
         else:
-            b_d = _hitta_belagg(r, ".max_djup_m")
+            b_d = _hitta_belagg(r, "omrade.projektomrade.", ".max_djup.max") or _hitta_belagg(
+                r, ".max_djup_m"
+            )
             punkter.append(
-                f"Vad beräkningen visar: Största beräknade vattendjup är {_fmt_belagg(b_d)}."
+                f"Vad beräkningen visar: Största beräknade vattendjup {omr_txt} är {_fmt_belagg(b_d)}."
                 if b_d is not None
                 else "Vad beräkningen visar: Tidig skyfallssållning över beräkningsområdet."
             )
+        if pf.schakt_artefakt is not None:
+            sa = pf.schakt_artefakt
+            z_txt = formatera_tal(sa.min_markhojd_rh2000_m, "m", 0.01, tecken=True)
+            d_txt = formatera_tal(sa.max_djup_m, "m", 0.01)
+            if pf.schakt_inom_projekt:
+                punkter.append(
+                    "Obs om höjdmodell: En del av projektområdet har markhöjd under −1,0 m i RH 2000 "
+                    f"(lägst {z_txt}, beräknat djup {d_txt}), vilket tyder på ett tillfälligt byggschakt "
+                    "eller en artefakt i höjdmodellen. Nyckeltalet ovan visar därför största djupet på "
+                    "övrig mark och ska granskas mot aktuell marknivå."
+                )
+            else:
+                punkter.append(
+                    "Obs om höjdmodell: I den yttre delen av beräkningsområdet utanför projektområdet "
+                    f"finns mark under −1,0 m i RH 2000 (lägst {z_txt}, beräknat djup {d_txt}), vilket "
+                    "tyder på ett tillfälligt byggschakt eller en artefakt i höjdmodellen. "
+                    "Nyckeltalen ovan avser därför mark inom projektområdet."
+                )
     elif r.amne == "dagsljus":
         b_sol = _hitta_belagg(r, "omrade.hela_omradet.", ".soltimmar.medel")
         punkter.append(
@@ -666,15 +826,8 @@ def _bygg_faktaruta(
             "ingen jämförelse mellan före och efter är gjord."
         )
     elif r.amne == "skyfall":
-        b_ok = _hitta_belagg(r, "jamforelse.", ".yta_okning_m2")
-        b_max = _hitta_belagg(r, "jamforelse.", ".max_okning")
-        b_min = _hitta_belagg(r, "jamforelse.", ".yta_minskning_m2")
-        if b_ok is not None and b_max is not None:
-            min_del = f", medan djupet minskar på {_fmt_belagg(b_min)}" if b_min is not None else ""
-            punkter.append(
-                f"Vad förslaget förändrar: Vattendjupet ökar över tröskelvärdet på {_fmt_belagg(b_ok)} mark "
-                f"(största ökning {_fmt_belagg(b_max, tecken=True)}){min_del}."
-            )
+        # För skyfall med jämförelse står påverkan redan först i punkt 1.
+        pass
     elif r.amne == "dagsljus":
         b_forl = _hitta_belagg(r, "jamforelse.", "yta_minskning_over_1h_m2") or _hitta_belagg(
             r, "jamforelse.", "yta_minskning_m2"
@@ -934,6 +1087,42 @@ def _lagg_till_teknisk_bilaga(
                 liten=True,
             )
         )
+        if r.amne == "skyfall":
+            balansrader: list[tuple[str, str, str]] = []
+            for a in k["analyser"]:
+                if not str(a.get("losare", "")).startswith("vatten."):
+                    continue
+                for s in a["scenarier"]:
+                    try:
+                        svar_b = tj.tjanst.resultat_sammanfattning(
+                            k["korning_id"], analys=a["analys"], scenario=s, ruta=None, max_rader=20
+                        )
+                        rader_b = [rad for tab in svar_b.get("matvarden", []) for rad in tab.get("rader", [])]
+                    except Exception:  # noqa: BLE001
+                        rader_b = []
+                    for rad_b in rader_b:
+                        varden_b = rad_b.get("varden", {})
+                        vf = varden_b.get("volymfel_rel")
+                        if not isinstance(vf, int | float) or isinstance(vf, bool):
+                            vf = varden_b.get("massbalans_fel")
+                        if isinstance(vf, int | float) and not isinstance(vf, bool):
+                            ruta_sfx = f"/{rad_b['ruta']}" if rad_b.get("ruta") and len(rader_b) > 1 else ""
+                            balansrader.append(
+                                (f"{a['analys']}/{s}{ruta_sfx}", str(a["losare"]), _sv(float(vf)))
+                            )
+            if balansrader:
+                dok.stycke(
+                    "Numerisk vattenbalans (modellkontroll, inte mått på indata- eller metodosäkerhet):",
+                    "liten",
+                )
+                dok.block.append(
+                    Tabell(
+                        ("Jobb", "Lösare", "Relativt volymfel (volymfel_rel)"),
+                        tuple(balansrader),
+                        (0.32, 0.34, 0.34),
+                        liten=True,
+                    )
+                )
     if sbk:
         dok.stycke("Metodernas beteckning och valideringsstatus:", "liten")
         dok.block.append(
@@ -1206,6 +1395,34 @@ def bygg_dokument(
                     )
                 )
 
+            if pf.projekt_har_avgransning:
+                dok.stycke(
+                    "Tabellen redovisar översvämmad markyta inom projektområdet (byggnadernas tak undantagna).",
+                    "liten",
+                )
+            if pf.vald_troskel_m is not None and (vt_e := pf.vald_troskel_efter or pf.vald_troskel_fore) is not None:
+                from rapport.figurer import formatera_troskel_text
+
+                tr_txt = formatera_troskel_text(pf.vald_troskel_m)
+                omr_not = "inom projektområdet" if pf.projekt_har_avgransning else "på mark (tak undantagna)"
+                if pf.vald_troskel_fore is not None and pf.vald_troskel_efter is not None:
+                    vt_f = pf.vald_troskel_fore
+                    dok.stycke(
+                        f"Vald tröskelkarta (≥ {tr_txt}) {omr_not}: översvämmad markyta "
+                        f"{_fmt_yta(vt_f.yta_m2, vt_f.cellstorlek_m)} före och "
+                        f"{_fmt_yta(vt_e.yta_m2, vt_e.cellstorlek_m)} efter förslaget; "
+                        f"antal byggnader med vatten ≥ {tr_txt} inom 1 m: "
+                        f"{vt_f.antal_byggnader} st före och {vt_e.antal_byggnader} st efter.",
+                        "liten",
+                    )
+                else:
+                    dok.stycke(
+                        f"Vald tröskelkarta (≥ {tr_txt}) {omr_not}: översvämmad markyta "
+                        f"{_fmt_yta(vt_e.yta_m2, vt_e.cellstorlek_m)}; antal byggnader med "
+                        f"vatten ≥ {tr_txt} inom 1 m: {vt_e.antal_byggnader} st.",
+                        "liten",
+                    )
+
             if pf.lagpunkter:
                 lp_rader = []
                 for lp in pf.lagpunkter:
@@ -1235,6 +1452,15 @@ def bygg_dokument(
                         liten=True,
                     )
                 )
+                if any(
+                    lp.markhojd_rh2000_m is not None and lp.markhojd_rh2000_m < -1.0
+                    for lp in pf.lagpunkter
+                ):
+                    dok.stycke(
+                        "Observera: Lågpunkt med markhöjd under −1,0 m i RH 2000 kan motsvara ett "
+                        "öppet byggschakt eller en artefakt i höjdmodellen och behöver kontrolleras på plats.",
+                        "liten",
+                    )
 
         for extra in (*pf.detaljkartor, *pf.sektioner):
             fig_nr += 1
@@ -1820,10 +2046,15 @@ def _lagg_till_begransningar(
                 "Beräkningen är en statisk fyllning. Den visar läget när regnet har slutat, men inte "
                 "förloppet, infiltrationen i marken eller vattnets hastighet."
                 if statisk
-                else "Beräkningen är dynamisk men har en förenklad koppling till ledningsnätet.",
-                "Vattendjupet anges över markytan. Det är inte en vattennivå i höjdsystemet RH 2000.",
+                else "Beräkningen är dynamisk men har en förenklad koppling till ledningsnätet med schablonmässigt ledningsavdrag.",
+                "Resultaten påverkas av höjdmodellens årgång och upplösning (inklusive eventuella "
+                "tillfälliga byggschakt, kantstenar, portar och trummor), antagen infiltration, "
+                "ledningsavdrag samt val av dimensionerande regn och klimatfaktor.",
+                "Vattendjupet anges över markytan. Det är inte en vattennivå i höjdsystemet RH 2000. "
                 "Taken räknas inte som mark när läget före och efter förslaget jämförs.",
-                f"{bilaga1} anger för varje tal vad det mäter och vid vilken tidpunkt.",
+                f"{bilaga1} anger för varje tal vad det mäter och vid vilken tidpunkt. "
+                "Numerisk vattenbalans (modellkontroll) redovisas i den tekniska bilagan; "
+                "en liten numerisk avvikelse i vattenbalansen säger inget om säkerheten i indata eller modellantaganden.",
             ]
             dok.stycke("Resultatet ska läsas med följande begränsningar:")
         else:
@@ -1831,10 +2062,13 @@ def _lagg_till_begransningar(
                 "Statisk fyllning räknar inget förlopp i tid, ingen infiltration och ingen hastighet; "
                 "kartorna visar läget vid regnets slut."
                 if statisk
-                else "Dynamisk beräkning med förenklad nätkoppling.",
-                "Vattendjupet är djup över markytan, inte vattennivå i RH 2000.",
-                "Byggnadernas tak räknas inte som mark i jämförelserna (samma takmask som webben).",
-                f"Varje beläggs tidsdefinition och statistik står i {bilref1}.",
+                else "Dynamisk beräkning med förenklad nätkoppling och schablonmässigt ledningsavdrag.",
+                "Osäkerheten styrs främst av höjdmodellen (årgång, upplösning, eventuella schakt och "
+                "små hinder), ledningsavdrag, infiltration samt val av regn och klimatfaktor.",
+                "Vattendjupet är djup över markytan, inte vattennivå i RH 2000; byggnadernas tak "
+                "räknas inte som mark i jämförelserna (samma takmask som webben).",
+                f"Varje beläggs tidsdefinition och statistik står i {bilref1}; numerisk vattenbalans "
+                "redovisas i den tekniska bilagan och mäter inte säkerheten i underlagsdata.",
             ]
     dok.block.append(Punktlista(tuple(osak)))
 
@@ -1871,6 +2105,8 @@ __all__ = [
 _FAKTA_PREFIX: Final[dict[str, str]] = {
     "Vad beräkningen visar": "",
     "Vad förslaget förändrar": "",
+    "Förslagets påverkan": "",
+    "Obs om höjdmodell": "",
     "Att säkra i nästa skede": "",
     "Styrande platser": "De platser som styr bedömningen är ",
 }

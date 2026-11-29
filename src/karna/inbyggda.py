@@ -227,6 +227,7 @@ class StatiskFyllning(Analyslosare):
         from sankgraf.fyllning import statisk_fyllning
         from sankgraf.typer import slutsanka_matvarden, slutsanka_varningar
         from testsvit.k1_io import skriv_geotiff
+        from vatten.rimlighet import RimlighetsFel, kontrollera_skyfall_rimlighet
 
         rutor = kontext.scenario.rutor
         p = kontext.parametrar
@@ -245,6 +246,12 @@ class StatiskFyllning(Analyslosare):
             avtappning_mm_h=avt_raster,
             varaktighet_s=varaktighet_s,
         )
+        try:
+            rim = kontrollera_skyfall_rimlighet(
+                res.djup_m, graf.mark_z, graf.markslag, geo, max_hastighet_m_s=None
+            )
+        except RimlighetsFel as exc:
+            raise LosarFel(f"{self.namn}: {exc}") from exc
         skriv_geotiff(
             kontext.utmapp / "max_djup.tif",
             np.asarray(res.djup_m, dtype=np.float32),
@@ -273,10 +280,12 @@ class StatiskFyllning(Analyslosare):
                 "avtappat_m3": float(res.avtappat_m3),
                 "volymbalans": res.volymbalans(),
                 **_sankgraf_info_matvarden(sg_info),
+                **rim.till_matvarden(),
             },
             varningar=(
                 *slutsanka_varningar(res.slutsankor),
                 *takvatten_varningar(graf.takvatten),
+                *rim.varningar,
             ),
         )
 
@@ -496,6 +505,14 @@ class Dynamik(Analyslosare):
             varaktighet_min=varaktighet_min,
             losare=self.namn,
         )
+        from vatten.rimlighet import RimlighetsFel, kontrollera_skyfall_rimlighet
+
+        try:
+            rim = kontrollera_skyfall_rimlighet(
+                res.max_djup_m, graf.mark_z, graf.markslag, geo, max_hastighet_m_s=None
+            )
+        except RimlighetsFel as exc:
+            raise LosarFel(f"{self.namn}: {exc}") from exc
         return LosarUtdata(
             filer={
                 "max_djup": "max_djup.tif",
@@ -516,10 +533,12 @@ class Dynamik(Analyslosare):
                 **vattenantaganden_matvarden(graf.takvatten, avt_info),
                 "volymbalans": res.volymbalans(),
                 **_sankgraf_info_matvarden(sg_info),
+                **rim.till_matvarden(),
             },
             varningar=(
                 *((SLUTSANKA_VARNING,) if res.slutsankor else ()),
                 *takvatten_varningar(graf.takvatten),
+                *rim.varningar,
             ),
         )
 
@@ -1796,6 +1815,19 @@ class TvadLokalTroghet(Analyslosare):
         except (TvadFel, RannstenFel) as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc
 
+        from vatten.rimlighet import RimlighetsFel, kontrollera_skyfall_rimlighet
+
+        try:
+            rim = kontrollera_skyfall_rimlighet(
+                res.max_djup_m,
+                mark_z,
+                markslag,
+                geo,
+                max_hastighet_m_s=res.max_hastighet_m_s,
+            )
+        except RimlighetsFel as exc:
+            raise LosarFel(f"{self.namn}: {exc}") from exc
+
         skriv_komprimerad_cog(
             kontext.utmapp / "max_djup.tif",
             np.asarray(res.max_djup_m, dtype=np.float32),
@@ -1842,9 +1874,10 @@ class TvadLokalTroghet(Analyslosare):
                 **regn_matvarden,
                 **vattenantaganden_matvarden(takvatten, avt_info),
                 **rannsten_info,
+                **rim.till_matvarden(),
                 "volymbalans": res.volymbalans(),
             },
-            varningar=(*takvatten_varningar(takvatten), *extra_varningar),
+            varningar=(*takvatten_varningar(takvatten), *extra_varningar, *rim.varningar),
         )
 
 

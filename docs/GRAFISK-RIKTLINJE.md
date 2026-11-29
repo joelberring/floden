@@ -65,6 +65,9 @@ Alla tre har öppen licens (SIL OFL) och ska ligga på Flodens egen server, inte
 - Svensk sifferform: decimalkomma, fast mellanslag före enhet och i tusental (151 200).
 - Inga rundade hörn, skuggor eller toningar. Block skiljs åt med 3–4 px mellanrum, inte med ramar.
 - Paneler som kan fällas in har en pilknapp med aria-expanded, och läget sparas per användare.
+- Det mossgröna blocket är förbehållet vyns viktigaste handling (Beräkna, Spara, Skapa rapport). Ett valt läge i en knapprad är ett vitt block med ett mossgrönt streck under (`--f-vald-yta`, `--f-vald-streck`), aldrig ett mörkt block. Fällhandtag och kontoknapp är dämpade block.
+- Redigera förslag har samma vänsterblock som nuläget: verktygen står i ett block i det aktiva ämnets färg, med rubriken "Rita förslag", det valda verktyget som vitt block och verktygets hjälptext nederst i blocket. På smala skärmar är verktygen en rad över kartan.
+- Inloggningssidan bär ordmärket i Newsreader Medium Italic över målningen, meningen i Newsreader och en platt vit knapp.
 
 ## Rapporten
 Svarta rubriker, serif i brödtexten och ingen numrering av rubriker eller bilder (enligt rapportstilen från 2026-11-22). Genomförd i PDF-exporten 2026-11-28 (`src/rapport/skissexport.py`, gren `design/c5-rapport`).

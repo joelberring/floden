@@ -32,10 +32,14 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dagsljus.horisont import (
+    HORISONT_META_FIL,
+    KONTRAKT_HORISONT_LAGER,
     Hojdfalt,
+    HorisontFel,
     horisont_mipmap,
     horisont_riktning_ruta,
     horisont_riktning_ruta_pa_enhet,
+    las_horisont_profil,
     riktningar_rad,
     uppdatera_horisont_inkrementellt,
 )
@@ -458,6 +462,197 @@ _HORISONT_LOCK = threading.Lock()
 _HORISONT_CACHE: OrderedDict[tuple[Any, ...], _HorisontCachePost] = OrderedDict()
 _HORISONT_RECEPT_INDEX: dict[tuple[Any, ...], tuple[Any, ...]] = {}
 _HORISONT_GRID_INDEX: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+_FORBERAKNAD_HORISONT_MAPPAR: list[Path] = []
+
+
+def registrera_forberaknad_horisont_mapp(horisont_mapp: str | Path) -> None:
+    """Registrerar en katalog med förberäknade horisontprofiler (`lager.horisont`)."""
+    m = Path(horisont_mapp).resolve()
+    with _HORISONT_LOCK:
+        if m not in _FORBERAKNAD_HORISONT_MAPPAR:
+            _FORBERAKNAD_HORISONT_MAPPAR.append(m)
+
+
+def registrera_forberaknad_horisont(geo_rot: str | Path, ref: str) -> Path | None:
+    """Registrerar `lager.horisont` ur en mappad geografi (`id@version`) om lagret finns."""
+    from geografi.modell import lager_mapp, las_manifest
+
+    rot = Path(geo_rot)
+    manifest, _ = las_manifest(rot, ref, verifiera=False)
+    hor_info = (manifest.get("lager") or {}).get("horisont")
+    if not isinstance(hor_info, Mapping) or not isinstance(hor_info.get("sha256"), str):
+        return None
+    mapp = lager_mapp(rot, str(hor_info["sha256"]))
+    registrera_forberaknad_horisont_mapp(mapp)
+    return mapp
+
+
+def rensa_forberaknad_horisont() -> None:
+    """Rensar registrerade förberäknade horisontkataloger (används i tester)."""
+    with _HORISONT_LOCK:
+        _FORBERAKNAD_HORISONT_MAPPAR.clear()
+
+
+def _k1_dsm_sha256_for_ruta(mapp: Path, *, vegetation: bool) -> dict[str, str]:
+    """SHA-256 för de K1 v2-filer som entydigt bestämmer ytmodellen (DSM) i en ruta."""
+    from gemensamt.hash import sha256_fil
+
+    ut: dict[str, str] = {}
+    for namn in ("terrang.tif", "byggnader.gpkg"):
+        f = mapp / namn
+        if f.is_file():
+            ut[namn] = sha256_fil(f)
+    if vegetation:
+        vf = mapp / "vegetation.tif"
+        if vf.is_file():
+            ut["vegetation.tif"] = sha256_fil(vf)
+    return ut
+
+
+def _kandidat_horisont_mappar(ruta_mapp: Path) -> list[Path]:
+    """Hittar kandidatkataloger för `lager.horisont` (registrerade + geografiupptäckt)."""
+    with _HORISONT_LOCK:
+        kandidater = list(_FORBERAKNAD_HORISONT_MAPPAR)
+    sedda = {p.resolve() for p in kandidater}
+
+    try:
+        rm = ruta_mapp.resolve()
+    except OSError:
+        return kandidater
+
+    # Automatisk upptäckt när K1-rutan ligger i `<geo_rot>/_lager/<k1_sha>/<rut_id>/`
+    if rm.parent.parent.name == "_lager":
+        k1_sha = rm.parent.name
+        geo_rot = rm.parent.parent.parent
+        lager_rot = (geo_rot / "_lager").resolve()
+        if geo_rot.is_dir():
+            for id_mapp in sorted(geo_rot.iterdir()):
+                if (
+                    not id_mapp.is_dir()
+                    or id_mapp.name.startswith("_")
+                    or id_mapp.name.startswith(".")
+                ):
+                    continue
+                for v_mapp in sorted(id_mapp.iterdir()):
+                    man_fil = v_mapp / "manifest.json"
+                    if not v_mapp.is_dir() or v_mapp.name.startswith(".") or not man_fil.is_file():
+                        continue
+                    try:
+                        man = json.loads(man_fil.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if not isinstance(man, Mapping):
+                        continue
+                    lager = man.get("lager")
+                    if not isinstance(lager, Mapping):
+                        continue
+                    k1_info = lager.get("k1_rutnat")
+                    hor_info = lager.get("horisont")
+                    if (
+                        not isinstance(k1_info, Mapping)
+                        or k1_info.get("sha256") != k1_sha
+                        or not isinstance(hor_info, Mapping)
+                        or hor_info.get("k1_sha256") != k1_sha
+                        or not isinstance(hor_info.get("sha256"), str)
+                    ):
+                        continue
+                    hor_sha = str(hor_info["sha256"]).strip()
+                    if not hor_sha or "/" in hor_sha or "\\" in hor_sha or ".." in hor_sha:
+                        continue
+                    hor_dir = (lager_rot / hor_sha).resolve()
+                    if (
+                        hor_dir.is_relative_to(lager_rot)
+                        and hor_dir.is_dir()
+                        and hor_dir not in sedda
+                    ):
+                        sedda.add(hor_dir)
+                        kandidater.append(hor_dir)
+    return kandidater
+
+
+def _hamta_forberaknad_horisont(
+    kontext: LosarKontext,
+    m: Mosaik,
+    *,
+    dsm_sha: str,
+    dsm0_sha: str,
+    antal: int,
+    radie: float,
+) -> tuple[NDArray[np.float32], NDArray[np.float32] | None] | None:
+    """Läser förberäknad horisontkub ur `lager.horisont` när K1-SHA256 och DSM matchar."""
+    assert kontext.ruta is not None
+    r0, r1, c0, c1 = m.fonster
+    forvantad_form = (antal, r1 - r0, c1 - c0)
+    veg = bool(kontext.parametrar["vegetation"])
+    oms = str(kontext.parametrar["omsampling"])
+    rutor_alla = (kontext.ruta, *kontext.grannar)
+    aktuella_rutor_sha: dict[str, dict[str, str]] | None = None
+
+    for hor_dir in _kandidat_horisont_mappar(Path(kontext.ruta.mapp)):
+        meta_fil = hor_dir / HORISONT_META_FIL
+        if not meta_fil.is_file():
+            continue
+        try:
+            meta = json.loads(meta_fil.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, Mapping) or meta.get("kontrakt") != KONTRAKT_HORISONT_LAGER:
+            continue
+        try:
+            if (
+                int(meta["azimutriktningar"]) != antal
+                or abs(float(meta["max_avstand_m"]) - radie) > 1e-6
+                or abs(float(meta["cellstorlek_m"]) - m.falt.cell_m) > 1e-9
+                or str(meta.get("omsampling", "medel")) != oms
+                or bool(meta.get("vegetation", False)) != veg
+            ):
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+
+        rutor_meta = meta.get("rutor")
+        if not isinstance(rutor_meta, Mapping):
+            continue
+        rut_post = rutor_meta.get(kontext.ruta.ruta_id)
+        if not isinstance(rut_post, Mapping):
+            continue
+        fonster_meta = rut_post.get("fonster")
+        if not isinstance(fonster_meta, list) or tuple(int(x) for x in fonster_meta) != m.fonster:
+            continue
+        if (
+            rut_post.get("dsm_sha256") != dsm_sha
+            or str(rut_post.get("dsm0_sha256") or "") != dsm0_sha
+        ):
+            continue
+
+        forv_k1_sha = rut_post.get("k1_rutor_sha256")
+        if not isinstance(forv_k1_sha, Mapping) or not forv_k1_sha:
+            continue
+        if aktuella_rutor_sha is None:
+            aktuella_rutor_sha = {
+                r.ruta_id: _k1_dsm_sha256_for_ruta(Path(r.mapp), vegetation=veg)
+                for r in rutor_alla
+            }
+        if aktuella_rutor_sha != dict(forv_k1_sha):
+            continue
+
+        rel_fil = rut_post.get("fil")
+        if not isinstance(rel_fil, str) or not rel_fil or ".." in rel_fil:
+            continue
+        try:
+            profil_fil = (hor_dir / rel_fil).resolve()
+            if not profil_fil.is_relative_to(hor_dir.resolve()) or not profil_fil.is_file():
+                continue
+            h_rad, h0_rad = las_horisont_profil(profil_fil)
+        except (OSError, HorisontFel):
+            continue
+
+        if h_rad.shape != forvantad_form:
+            continue
+        if (m.falt_utan_standard is None) != (h0_rad is None):
+            continue
+        return h_rad, h0_rad
+    return None
 
 
 def _horisont_post_bytes(post: _HorisontCachePost) -> int:
@@ -517,6 +712,7 @@ def _ruta_recept_nycklar(ruta: Any) -> tuple[str, str]:
     if recept_fil.is_file():
         try:
             egen = sha256_fil(recept_fil)
+            bas = egen
             data = json.loads(recept_fil.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 b = data.get("bas_recept_sha256")
@@ -874,6 +1070,49 @@ def _berakna_horisont_kub(
             inkrementell_orsak=orsak_ex,
             andrade_celler=andrade_ex,
         )
+
+    # 1b. Förberäknat horisontlager (A20): 0 omräkning när K1-SHA256 och DSM matchar exakt.
+    if not ar_andrad_fran_bas:
+        forb = _hamta_forberaknad_horisont(
+            kontext,
+            m,
+            dsm_sha=dsm_sha,
+            dsm0_sha=dsm0_sha,
+            antal=antal,
+            radie=radie,
+        )
+        if forb is not None:
+            h_forb, h0_forb = forb
+            trunk_forb = _berakna_trunk(m.falt, antal, radie, m.fonster, aktiva_riktningar)
+            alla_rikt = frozenset(range(antal))
+            _spara_horisont_i_cache(
+                primar_nyckel,
+                recept_nyckel,
+                grid_nyckel,
+                _HorisontCachePost(
+                    dsm_sha256=dsm_sha,
+                    falt=m.falt,
+                    fonster=m.fonster,
+                    antal_riktningar=antal,
+                    max_avstand_m=radie,
+                    h_rad=h_forb,
+                    trunk=trunk_forb,
+                    trunk_riktningar=behov,
+                    giltiga_riktningar=alla_rikt,
+                    falt_utan_standard=m.falt_utan_standard,
+                    h0_rad=h0_forb,
+                ),
+                ar_andrad_fran_bas=False,
+            )
+            return _HorisontKubResultat(
+                h_rad=h_forb,
+                h0_rad=h0_forb,
+                trunk=trunk_forb,
+                berakningsplats=plats,
+                inkrementell=True,
+                inkrementell_orsak="forberaknad_geografi",
+                andrade_celler=0,
+            )
 
     # 2. Inkrementell uppdatering från cachad bas-horisont vid lokal DSM-ändring.
     bas_post = _hamta_bas_horisont(

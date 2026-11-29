@@ -140,17 +140,29 @@
 
 /* ---------- Skiktpanel (C5): stående ämnesflikar på vänsterkanten + uppfällt block i ämnets färg ---------- */
 .ar-skikt-doman[data-amne="vatten"],
-.ar-skikt-kropp[data-skikt-amne="vatten"] { --ar-amne: var(--f-amne-vatten, #a9d6c0); }
+.ar-skikt-kropp[data-skikt-amne="vatten"],
+.ar-verktyg[data-skikt-amne="vatten"],
+.ar-hjalp[data-skikt-amne="vatten"] { --ar-amne: var(--f-amne-vatten, #a9d6c0); }
 .ar-skikt-doman[data-amne="dagsljus"],
-.ar-skikt-kropp[data-skikt-amne="dagsljus"] { --ar-amne: var(--f-amne-dagsljus, #d4b74f); }
+.ar-skikt-kropp[data-skikt-amne="dagsljus"],
+.ar-verktyg[data-skikt-amne="dagsljus"],
+.ar-hjalp[data-skikt-amne="dagsljus"] { --ar-amne: var(--f-amne-dagsljus, #d4b74f); }
 .ar-skikt-doman[data-amne="mikroklimat"],
-.ar-skikt-kropp[data-skikt-amne="mikroklimat"] { --ar-amne: var(--f-amne-mikroklimat, #d9b39a); }
+.ar-skikt-kropp[data-skikt-amne="mikroklimat"],
+.ar-verktyg[data-skikt-amne="mikroklimat"],
+.ar-hjalp[data-skikt-amne="mikroklimat"] { --ar-amne: var(--f-amne-mikroklimat, #d9b39a); }
 .ar-skikt-doman[data-amne="ekologi"],
-.ar-skikt-kropp[data-skikt-amne="ekologi"] { --ar-amne: var(--f-amne-ekologi, #8b9655); }
+.ar-skikt-kropp[data-skikt-amne="ekologi"],
+.ar-verktyg[data-skikt-amne="ekologi"],
+.ar-hjalp[data-skikt-amne="ekologi"] { --ar-amne: var(--f-amne-ekologi, #8b9655); }
 .ar-skikt-doman[data-amne="luft"],
-.ar-skikt-kropp[data-skikt-amne="luft"] { --ar-amne: var(--f-amne-luft, #b3a3b3); }
+.ar-skikt-kropp[data-skikt-amne="luft"],
+.ar-verktyg[data-skikt-amne="luft"],
+.ar-hjalp[data-skikt-amne="luft"] { --ar-amne: var(--f-amne-luft, #b3a3b3); }
 .ar-skikt-doman[data-amne="buller"],
-.ar-skikt-kropp[data-skikt-amne="buller"] {
+.ar-skikt-kropp[data-skikt-amne="buller"],
+.ar-verktyg[data-skikt-amne="buller"],
+.ar-hjalp[data-skikt-amne="buller"] {
   --ar-amne: var(--f-amne-buller, #a4654c);
   --ar-amne-text: var(--f-amne-buller-text, #fbf8f2);
   --ar-amne-linje: rgba(255, 255, 255, 0.35);
@@ -825,11 +837,14 @@
   border-bottom: 1px solid var(--f-linje, #d9d9d9);
 }
 .ar-regn-chips button,
+.ar-forlust-chips button,
+.ar-troskel-chips button,
 .ar-lagerknappar button,
 .ar-mark-snabb button {
   border-radius: 0;
 }
-.ar-regn-eget {
+.ar-regn-eget,
+.ar-forlust-eget {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -841,6 +856,99 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+}
+.ar-forlust {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--f-linje, #d9d9d9);
+}
+.ar-forlust-kalla {
+  margin: 0;
+  line-height: 1.4;
+}
+.ar-forlust-inf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ar-forlust-inf-kryss {
+  font-size: 12px;
+}
+.ar-troskel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--f-linje, #d9d9d9);
+}
+.ar-troskel-aktiv {
+  font-family: var(--f-mono, "IBM Plex Mono", ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+.ar-troskel-rad {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ar-troskel-eget-falt {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 96px;
+  max-width: 124px;
+}
+.ar-troskel-eget-falt input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid var(--f-linje, #d9d9d9);
+  border-radius: 0;
+  background: var(--f-bakgrund, #ffffff);
+  color: var(--f-text, #1f2414);
+  font-family: var(--f-mono, "IBM Plex Mono", ui-monospace, monospace);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ar-troskel-lage {
+  flex: 1 1 auto;
+}
+.ar-troskel-resultat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--f-yta-dampad, #e2e7e3);
+  border-left: 3px solid var(--f-text, #1f2414);
+}
+.ar-troskel-nyckeltal {
+  margin: 0;
+  font-family: var(--f-mono, "IBM Plex Mono", ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--f-text, #1f2414);
+  font-variant-numeric: tabular-nums;
+}
+.ar-troskel-hela {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.ar-troskel-artefakt {
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  background: var(--f-bakgrund, #ffffff);
+  border-left: 3px solid #b4462b;
+  color: var(--f-text, #1f2414);
+  line-height: 1.4;
+}
+.ar-troskel-rapport,
+.ar-rp-troskel {
+  font-size: 12px;
 }
 .ar-kor-block {
   display: flex;
@@ -2422,4 +2530,125 @@
   border: 0;
   background: var(--f-accent, #1f2414);
   color: var(--f-accent-text, #f7f9f7);
+}
+
+/* ================= Ritpanelen (Redigera förslag): samma block som skiktpanelen ================= */
+/* Verktygen står i ett block i ämnets färg på vänsterkanten, som kartlagren gör i nuläget.
+   På smala skärmar är verktygen en rad över kartan (se mediafrågan längre upp). */
+.ar-verktyg-huvud {
+  display: none;
+}
+@media (min-width: 861px) {
+  .ar-verktyg {
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 200px;
+    gap: 2px;
+    padding: 18px 14px 12px;
+    border: 0;
+    background: var(--ar-amne, var(--f-amne-vatten, #a9d6c0));
+    color: var(--ar-amne-text, var(--f-text, #1f2414));
+    overflow-y: auto;
+    box-sizing: border-box;
+  }
+  .ar-karta.har-botten .ar-verktyg {
+    bottom: 260px;
+  }
+  .ar-verktyg-huvud {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 0 2px 8px;
+  }
+  .ar-verktyg-huvud .ar-skikt-rubrik {
+    padding-top: 10px;
+    border-top: 1px solid var(--ar-amne-linje, rgba(31, 36, 20, 0.25));
+  }
+  .ar-verktyg button,
+  .ar-verktyg summary {
+    height: 36px;
+    padding: 0 10px;
+    color: inherit;
+    font-size: 14px;
+  }
+  .ar-verktyg button:hover:not(:disabled):not([aria-pressed="true"]) {
+    background: rgba(255, 255, 255, 0.35);
+    color: var(--f-text, #1f2414);
+  }
+  .ar-verktyg button:disabled {
+    color: inherit;
+    opacity: 0.5;
+  }
+  .ar-verktyg .flode-verktyg-skil {
+    background: var(--ar-amne-linje, rgba(31, 36, 20, 0.25));
+  }
+  .ar-karta.har-ritpanel .ar-vaxel {
+    left: 212px;
+    max-width: calc(100% - 224px);
+  }
+  .ar-karta.har-ritpanel .ar-vattenunder {
+    left: 212px;
+  }
+  .ar-karta.har-ritpanel .ar-tecken {
+    left: 212px !important;
+  }
+  /* Verktygets hjälptext står nederst i ritpanelen i stället för över kartan. */
+  .ar-karta.har-ritpanel .ar-hjalp {
+    left: 0 !important;
+    bottom: 0 !important;
+    transform: none;
+    z-index: 5;
+    width: 200px;
+    box-sizing: border-box;
+    padding: 12px 16px 16px !important;
+    border: 0 !important;
+    background: var(--ar-amne, var(--f-amne-vatten, #a9d6c0));
+    color: var(--ar-amne-text, var(--f-text, #1f2414));
+    font-size: 13px !important;
+    line-height: 1.4;
+    white-space: normal;
+  }
+  .ar-karta.har-ritpanel.har-botten .ar-hjalp {
+    bottom: 260px !important;
+  }
+}
+
+/* ================= Valda lägen: vitt block med streck i stället för mörkt block ================= */
+.ar-vaxel button[aria-pressed="true"],
+.ar-zoomrad button[aria-pressed="true"],
+.ar-verktyg button[aria-pressed="true"],
+.ar-lagerknappar button[aria-pressed="true"],
+.ar-mark-snabb button[aria-pressed="true"],
+.gk-knapp.aktiv,
+.gk-knapp[aria-pressed="true"],
+.tid-knapp[aria-pressed="true"],
+.ar-linje-kontext button[aria-pressed="true"],
+.ar-vs-forval button[aria-pressed="true"],
+.ar-forlust-chips button[aria-pressed="true"],
+.ar-troskel-chips button[aria-pressed="true"],
+.ar-troskel-lage button[aria-pressed="true"],
+.ar-bl-trafik-chip[aria-pressed="true"] {
+  background: var(--f-vald-yta, #ffffff);
+  border-color: var(--f-vald-yta, #ffffff);
+  color: var(--f-vald-text, #1f2414);
+  box-shadow: var(--f-vald-streck, inset 0 -3px 0 #1f2414);
+  font-weight: 700;
+}
+/* I ritpanelen bär den vita ytan valet; strecket behövs inte mot ämnesfärgen. */
+.ar-verktyg button[aria-pressed="true"],
+.ar-verktyg button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--f-vald-yta, #ffffff);
+  color: var(--f-vald-text, #1f2414);
+  box-shadow: none;
+}
+/* Fällhandtagen är hjälpknappar, inte handlingar: dämpade block. */
+.ar-panel-vaxla,
+.ar-skikt-vaxla {
+  background: var(--f-yta-dampad, #e2e7e3);
+  color: var(--f-text, #1f2414);
+}
+.ar-panel-vaxla:hover,
+.ar-skikt-vaxla:hover {
+  background: #d5dcd7;
 }

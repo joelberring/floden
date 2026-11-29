@@ -43,10 +43,22 @@ EA8A med takvatten (EA:s Test 8A lägger regnet på hela området): maxdjup 0,42
 fara_max 0,191 m²/s. A13: 2D −0,0365 m³ (−1,6 %) i långsidornas tråg och −0,0233 m³ (−9,8 %) i gavlarnas; A12: 2D 1,2e-6 m
 från 106 mm. A0–A11 oförändrade.
 
-### B. Jämförelse med andra verktyg (T09b)
+### B. Jämförelse med andra verktyg (T09b / Etapp 4 `A1` & `A5`)
 
-Provområdet körs i Scalgo och jämförs med SMHI:s kartering (10 × 10 m, beta). Skillnader förklaras en och en:
-terräng, förluster eller dynamik.
+Provområden i Göteborg (Haga, Lindholmen, Guldheden) körs lika-mot-lika med `tools/jamfor_smhi_skyfall.py`
+(`--profil konservativ|smhi_lik|mike21_matchad`) och utvärderas separat mot:
+
+1. **Kretslopp & vatten MIKE 21-utredningar** (`data/referens/goteborg_checkpoints.json`, matchat regn, klimatfaktor
+   och avtappning),
+2. **SMHI 2026 10 m LISFLOOD-FP** (matchad `smhi_lik`-profil med `18 mm` schablonavdrag på hårdgjord yta +
+   Green–Ampt-infiltration på genomsläpplig mark, när lokalt SMHI-referensraster finns tillgängligt), samt
+3. **Äldre LstO-lågpunktskartering** (statisk 2 m NNH-lågpunktsanalys utan 3D-byggnader eller hydrodynamik —
+   redovisas enbart som kompletterande upplysning och **inte** som fullvärdigt hydrodynamiskt facit).
+
+Dagsljus (`dagsljus.vsc_fasad` och `dagsljus.soltimmar_mark`) jämförs mot öppen Radiance (`oconv`/`rtrace`) via
+`tools/validera_radiance.py`. Skillnader förklaras en och en: höjdmodellens årgång och upplösning, markslagsklassning,
+förluster eller dynamik. Samlat underlag för extern fackgranskning ("person X") ligger i
+`docs/validering/granskningspaket-skyfall-dagsljus/README.md`.
 
 ### C. Standardiserade testfall (T09c)
 
@@ -118,6 +130,13 @@ steg), cfl 0,3 → 0,158 (7 416 steg), cfl 0,5 med dx 0,5 m → 0,264 (8 902 ste
 och CFL-steget (inte `dt_max_s`) styr tidssteget. Observera att talet använder u_max från föregående steg: det
 mäter att tidssteget följer regeln, inte att den nya hastigheten efter steget aldrig överstiger den.
 
+**Uppdaterat 2026-11-29 (PR `#213`, Etapp 1A):** Cellcentrumhastigheten beräknas numera kantkonsistent
+($u_x = q_x / h_{\text{flow},x}$, $u_y = q_y / h_{\text{flow},y}$, tröskel `H_VEL_MIN_M = 2 mm`) i både Python och Rust
+(bitidentiskt) samt skyddas av deterministisk rimlighetskontroll (`src/vatten/rimlighet.py`, tak `15,0 m/s`). På en brant
+2 m schaktkant med kort brytpunktsgap (`dt_gap = 0,0006–0,002 s`) sjönk högsta cellhastighet från `125,00–416,67 m/s` till
+**`5,04 m/s`**. `floden testsvit` passerar `18/18` (`EA8A` `v_max` `2,26 → 1,96 m/s`, `MAE` `0,0200 → 0,0199 m`, `IoU 0,930`,
+`fara_max 0,191 m²/s`).
+
 ### G. Ekologisk konnektivitet (`pytest tests/ekologi`)
 
 Analytiska facit för kretsteorikärnan i `src/ekologi/` (G1 homogen korridor, G2 parallella korridorer, G3 port, G4 PC/ECA/dPC
@@ -143,6 +162,65 @@ Dokumenterade skyfall med felanmälningar, räddningstjänstens insatser och fö
 
 Gränserna sätts av en människa när den första omgången resultat finns. Agenter får inte ändra gränserna för att
 få ett test att gå igenom.
+
+## Förhandsbestämda godkännandegränser för Etapp 4 (`A13`, godkända av Joel 2026-11-29)
+
+Dessa godkännandegränser fastställdes av Joel **före** jämförelsekörningarna i Etapp 4 (`A1` Göteborg skyfall lika-mot-lika
+och `A5` dagsljus mot öppen Radiance `rtrace`). Agenter får inte mjuka upp, flytta eller omtolka gränserna i efterhand.
+Ingen metod i `data/mcp/metodstatus.toml` flyttas från `skiss` till `rapport` av en agent — det kräver extern fackgranskning
+("person X") och Joels uttryckliga beslut.
+
+### Skyfall lika-mot-lika (`vatten.2d`, Göteborg, `A1`)
+
+| Delkrav | Referenskälla / villkor | Förhandsbestämd gräns (`A13`) |
+| --- | --- | --- |
+| Massbalans | Alla 2D-körningar (`volymbalans`) | `volymfel_rel < 0,1 %` (`< 0,001`) |
+| Fysikalisk hastighet & rimlighet | `vatten.rimlighet.kontrollera_skyfall_rimlighet` | `0` hastighetsspikar (`max_hastighet_m_s ≤ 15,0 m/s`), `0` `NaN`/`Inf`/negativa djup |
+| Kontrollpunkter – medianavvikelse | Kretslopp & vatten MIKE 21-utredningar (Haga, Lindholmen, Guldheden; matchat regn, `kf`, avtappning) | Medianavvikelse `≤ 0,05 m` |
+| Kontrollpunkter – träffandel | Samma MIKE 21-kontrollpunkter | `≥ 80 %` inom utredningens angivna intervall `± 0,05 m` |
+| Rasteröverlapp (IoU) | SMHI 2026 10 m LISFLOOD-FP (matchad `smhi_lik`-profil: `18 mm` avdrag på hårdgjord yta + Green–Ampt-infiltration) | `IoU ≥ 0,55` vid `≥ 0,20 m` (med särredovisad upplösnings-/årgångsanalys) |
+| Rastertäckning (recall) | Samma SMHI 2026 10 m LISFLOOD-FP | `recall ≥ 0,80` vid `≥ 0,20 m` |
+
+- **Tredelad särredovisning (obligatorisk):** Resultat mot (a) Kretslopp & vattens MIKE 21-utredningar, (b) SMHI 2026 10 m
+  LISFLOOD-FP och (c) äldre LstO-lågpunktskartering ska alltid hållas isär. Äldre LstO-lågpunkter (2 m NNH utan
+  3D-byggnader eller hydrodynamik) ska märkas uttryckligen som **ej fullvärdigt hydrodynamiskt facit**.
+- Om ett externt referensraster (t.ex. SMHI 2026 10 m GeoTIFF) saknas lokalt markeras den delen öppet som ej prövad
+  (`null` / `tillganglig = false`) — aldrig som uppfylld eller ersatt med gissade tal.
+
+### Dagsljus mot öppen Radiance (`rtrace`, `A5`)
+
+| Delkrav | Referenskälla / omfattning | Förhandsbestämd gräns (`A13`) |
+| --- | --- | --- |
+| VSC – medelabsolutfel | CIE mulen himmel (`gensky -c` / `skyfunc`), `≥ 200` fasadpunkter på verkligt kvarter | `MAE ≤ 1,5 procentenheter` |
+| VSC – 95:e percentil | Samma fasadpunkter | `p95 ≤ 3,5 procentenheter` |
+| VSC – systematisk avvikelse | Samma fasadpunkter | `\|bias\| ≤ 1,0 procentenhet` |
+| Direktsol – medelabsolutfel | `soltimmar` på mark, 20 mars & 21 juni (samma solpositioner och tidssteg) | `MAE ≤ 0,25 h` |
+| Direktsol – 95:e percentil | Samma markpunkter, 20 mars & 21 juni | `p95 ≤ 0,50 h` |
+
+- Om `oconv`/`rtrace` inte finns lokalt (varken i `PATH` eller via körbar Docker-image) ska körningen ändå verifiera
+  `.rad`-export, sensorgenerering och K37-utvärderingskedja deterministiskt, men märkas öppet med
+  `"jamford_mot_radiance": false` tills skarp `rtrace`-körning genomförts.
+
+## Tvåhandsprincip för teknisk granskning (`A12`)
+
+För att undvika cirkelbevis där kod, tester och granskningsrapport produceras av samma agent i samma arbetsmapp gäller
+följande obligatoriska tvåhandsprincip för all teknisk granskning av kod, valideringspaket och rapporter:
+
+1. **Oberoende granskarmodell utan arbetslogg:** Teknisk granskning ska utföras av en granskare från en **annan
+   modellfamilj/leverantör** än författaren, **utan tillgång till författarens körlogg eller arbetsmapp** (granskaren får
+   enbart de versionerade artefakterna: kod/diff, K37-JSON, mätdata och text).
+2. **Mänskliga stickprov av Joel:** Maskingranskningen ska alltid kompletteras med mänskliga stickprov av Joel (kartor,
+   nyckeltal, gränsfall och fackmässig rimlighet).
+3. **Obligatoriskt granskningshuvud:** Varje granskningsrapport och valideringsunderlag ska innehålla dessa tre fält i
+   inledningen:
+   ```markdown
+   - **Författare:** <modell/person, kodversion/commit>
+   - **Granskare:** <annan modellfamilj eller extern fackgranskare, utan tillgång till författarens logg/arbetsmapp>
+   - **Stickprov (människa):** <Joel – kontrollerade punkter och datum, eller "Ej utfört ännu">
+   ```
+4. **Förbud mot procentbetyg:** Sammanfattande procentbetyg som *"GODKÄND (100 %)"*, *"98 % korrekt"* eller liknande är
+   **förbjudna**. Redovisa i stället varje enskilt krav med uppmätt värde mot förhandsbestämd gräns samt uttrycklig lista
+   över avvikelser, saknade referensdata och kända begränsningar.
 
 ## Grupp L – Luft
 

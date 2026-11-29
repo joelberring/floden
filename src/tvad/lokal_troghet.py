@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 import time
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -51,10 +51,24 @@ from tvad.subgrid import (
     vattenniva_fran_volym,
     volym_fran_vattenniva,
 )
+from tvad.uppstroms_inflode import (
+    ForberettRandInflode,
+    RandInflode,
+    forbered_rand_inflode,
+)
 
 GRAVITATION_M_S2 = 9.81
 KONTRAKT_K6 = "K6/v1"
 FROUDE_MAX = 2.0
+H_VEL_MIN_M = 2e-3
+"""Minsta flödes- och celldjup (m) för kantkonsistent hastighets- och faradiagnostik.
+
+Satt till 2 mm (samma nivå som EA8A `min_djup_m=2e-3`): maskar ut sub-millimeter
+tunnfilmsbrus vid torr vätfront samtidigt som analytiska tunnfilmsfacit
+(`test_hastighet_facit.py` vid x=10 m med h=3–4,5 mm och `A4_lutande_plan` med
+maxdjup=2,6 mm) behålls oförändrade. Tillsammans med kantkonsistent kanthastighet
+`u_kant = q / h_flow` (per konstruktion begränsad av `FROUDE_MAX * sqrt(g * h_flow)`)
+förhindras hastighetsspikar vid alla djup och tidssteg."""
 MARKSLAG_VATTEN = 8
 RUST_MIN_CELLER = 20_000
 """Minsta antal celler (höjd × bredd) för automatisk Rust-dispatch (`anvand_rust=None`).
@@ -403,6 +417,29 @@ def berakna_rand_utflode_konfig(
     )
 
 
+def tillampa_inflode_pa_rand_konfig(
+    rand_konfig: RandUtflodeKonfig,
+    forberett: ForberettRandInflode | None,
+) -> RandUtflodeKonfig:
+    """Stänger utflödesranden på celler som tar emot uppströms randinflöde."""
+    if forberett is None or forberett.tom:
+        return rand_konfig
+    return RandUtflodeKonfig(
+        vast_mask=np.asarray(rand_konfig.vast_mask & (~forberett.stang_vast), dtype=np.bool_),
+        vast_lutning=rand_konfig.vast_lutning,
+        vast_bredd_andel=rand_konfig.vast_bredd_andel,
+        ost_mask=np.asarray(rand_konfig.ost_mask & (~forberett.stang_ost), dtype=np.bool_),
+        ost_lutning=rand_konfig.ost_lutning,
+        ost_bredd_andel=rand_konfig.ost_bredd_andel,
+        norr_mask=np.asarray(rand_konfig.norr_mask & (~forberett.stang_norr), dtype=np.bool_),
+        norr_lutning=rand_konfig.norr_lutning,
+        norr_bredd_andel=rand_konfig.norr_bredd_andel,
+        soder_mask=np.asarray(rand_konfig.soder_mask & (~forberett.stang_soder), dtype=np.bool_),
+        soder_lutning=rand_konfig.soder_lutning,
+        soder_bredd_andel=rand_konfig.soder_bredd_andel,
+    )
+
+
 def utjamna_flode_x(
     qx: NDArray[np.float64],
     u_giltig: NDArray[np.bool_],
@@ -710,6 +747,8 @@ def _kor_lokal_troghet_xp(
     t_klocka_0: float,
     vatten_mask_np: NDArray[np.bool_] | None = None,
     vatten_mal_vol_np: NDArray[np.float64] | None = None,
+    forberett_inflode: ForberettRandInflode | None = None,
+    kor_varningar: Sequence[str] = (),
 ) -> TvadResultat:
     """Tät 2D lokal-tröghetsloop på valfri array-backend (`cupy` eller `numpy`)."""
     hojd, bredd = z_bed_np.shape
@@ -762,6 +801,12 @@ def _kor_lokal_troghet_xp(
     ut_vol = xp.zeros((hojd, bredd), dtype=dtyp)
     q_cell_x = xp.zeros((hojd, bredd), dtype=dtyp)
     q_cell_y = xp.zeros((hojd, bredd), dtype=dtyp)
+    u_cell_x = xp.zeros((hojd, bredd), dtype=dtyp)
+    u_cell_y = xp.zeros((hojd, bredd), dtype=dtyp)
+    h_u = xp.zeros((hojd, max(0, bredd - 1)), dtype=dtyp)
+    h_v = xp.zeros((max(0, hojd - 1), bredd), dtype=dtyp)
+    h_vel_min_f = max(min_djup_m, H_VEL_MIN_M)
+    h_vel_min_t = dtyp(h_vel_min_f)
 
     noll = dtyp(0.0)
     halv = dtyp(0.5)
@@ -787,11 +832,17 @@ def _kor_lokal_troghet_xp(
             zs = z_bed + h_eff
             max_djup = xp.maximum(max_djup, h_eff)
 
+    bryt_tider: Sequence[float] = (
+        sorted({*tider, *forberett_inflode.brytpunkter.tolist()})
+        if forberett_inflode is not None and not forberett_inflode.tom
+        else tider
+    )
+
     while t_nu < t_slut - 1e-12:
         h_max = float(till_numpy(xp.max(h_eff))) if h_eff.size > 0 else 0.0
         vaghast = math.sqrt(GRAVITATION_M_S2 * max(h_max, min_djup_m)) + u_max
         dt_cfl = cfl * min_dx / vaghast
-        nasta_t = nasta_regnbrytpunkt(t_nu, tider, t_slut)
+        nasta_t = nasta_regnbrytpunkt(t_nu, bryt_tider, t_slut)
         dt = min(dt_cfl, dt_max_s, nasta_t - t_nu)
         if dt < _DT_MIN_S and (t_slut - t_nu) > _DT_MIN_S:
             dt = min(_DT_MIN_S, nasta_t - t_nu)
@@ -801,10 +852,29 @@ def _kor_lokal_troghet_xp(
 
         regn_m = integrera_regn_m(t_nu, t_nu + dt, tider, intens_m_s)
         regn_summa_m += regn_m
+        vol_andrad = False
         if regn_m > 0.0 and total_regn_area > 0.0:
             volym = volym + regn_area * dtyp(regn_m)
             in_m3 += total_regn_area * regn_m
             ut_m3 += tak_ut_m2 * regn_m
+            vol_andrad = True
+        if forberett_inflode is not None and not forberett_inflode.tom:
+            dv_inf = forberett_inflode.integrera_steg(t_nu, t_nu + dt)
+            dv_inf_tot = float(np.sum(dv_inf))
+            if dv_inf_tot > 0.0:
+                delta_np = np.zeros((hojd, bredd), dtype=np.float64)
+                for k_idx in range(dv_inf.size):
+                    dv_k = float(dv_inf[k_idx])
+                    if dv_k > 0.0:
+                        delta_np[
+                            int(forberett_inflode.rader[k_idx]),
+                            int(forberett_inflode.kolumner[k_idx]),
+                        ] += dv_k
+                volym = volym + till_enhet(delta_np, xp, dtype=dtyp)
+                in_m3 += dv_inf_tot
+                rand_in_m3 += dv_inf_tot
+                vol_andrad = True
+        if vol_andrad:
             if har_vatten_rand and vatten_mask is not None and vatten_mal_vol is not None:
                 diff_v = xp.where(vatten_mask, vatten_mal_vol - volym, noll)
                 dv_in = float(till_numpy(xp.sum(xp.maximum(diff_v, noll))))
@@ -912,23 +982,63 @@ def _kor_lokal_troghet_xp(
         max_djup = xp.maximum(max_djup, h_eff)
 
         q_cell_x[...] = noll
+        u_cell_x[...] = noll
         if bredd > 1:
             q_cell_x[:, :-1] += halv * qx
             q_cell_x[:, 1:] += halv * qx
+            ux_kant = xp.where(
+                h_u >= h_vel_min_t,
+                qx / xp.where(h_u >= h_vel_min_t, h_u, dtyp(1.0)),
+                noll,
+            )
+            u_cell_x[:, :-1] += halv * ux_kant
+            u_cell_x[:, 1:] += halv * ux_kant
+        u_vast = xp.where(
+            h_fore[:, 0] >= h_vel_min_t,
+            q_vast / xp.where(h_fore[:, 0] >= h_vel_min_t, h_fore[:, 0], dtyp(1.0)),
+            noll,
+        )
+        u_ost = xp.where(
+            h_fore[:, -1] >= h_vel_min_t,
+            q_ost / xp.where(h_fore[:, -1] >= h_vel_min_t, h_fore[:, -1], dtyp(1.0)),
+            noll,
+        )
         q_cell_x[:, 0] -= halv * q_vast
         q_cell_x[:, -1] += halv * q_ost
+        u_cell_x[:, 0] -= halv * u_vast
+        u_cell_x[:, -1] += halv * u_ost
 
         q_cell_y[...] = noll
+        u_cell_y[...] = noll
         if hojd > 1:
             q_cell_y[:-1, :] += halv * qy
             q_cell_y[1:, :] += halv * qy
+            uy_kant = xp.where(
+                h_v >= h_vel_min_t,
+                qy / xp.where(h_v >= h_vel_min_t, h_v, dtyp(1.0)),
+                noll,
+            )
+            u_cell_y[:-1, :] += halv * uy_kant
+            u_cell_y[1:, :] += halv * uy_kant
+        u_norr = xp.where(
+            h_fore[0, :] >= h_vel_min_t,
+            q_norr / xp.where(h_fore[0, :] >= h_vel_min_t, h_fore[0, :], dtyp(1.0)),
+            noll,
+        )
+        u_soder = xp.where(
+            h_fore[-1, :] >= h_vel_min_t,
+            q_soder / xp.where(h_fore[-1, :] >= h_vel_min_t, h_fore[-1, :], dtyp(1.0)),
+            noll,
+        )
         q_cell_y[0, :] -= halv * q_norr
         q_cell_y[-1, :] += halv * q_soder
+        u_cell_y[0, :] -= halv * u_norr
+        u_cell_y[-1, :] += halv * u_soder
 
         q_mag = xp.hypot(q_cell_x, q_cell_y)
         h_vel = xp.maximum(h_fore, h_eff)
-        vat_nu = aktiv & (h_vel > dtyp(min_djup_m))
-        hast = xp.where(vat_nu, q_mag / xp.where(vat_nu, h_vel, dtyp(1.0)), noll)
+        vat_nu = aktiv & (h_vel >= h_vel_min_t)
+        hast = xp.where(vat_nu, xp.hypot(u_cell_x, u_cell_y), noll)
         u_max = float(till_numpy(xp.max(hast))) if hast.size > 0 else 0.0
         max_hast = xp.maximum(max_hast, hast)
         max_fara = xp.maximum(max_fara, xp.where(vat_nu, q_mag, noll))
@@ -966,6 +1076,7 @@ def _kor_lokal_troghet_xp(
         rand_in_m3=rand_in_m3,
         courant_hast_max=courant_hast_max,
         berakningsplats=berakningsplats(enhet_namn, dtyp),
+        varningar=tuple(kor_varningar),
     )
 
 
@@ -993,6 +1104,11 @@ def kor_2d_lokal_troghet(
     precision: Literal["f64", "f32"] = "f64",
     vattenniva_rh2000_m: float | None = None,
     anvand_rust: bool | None = None,
+    rand_inflode: RandInflode | None = None,
+    steg_observator: Callable[
+        [float, float, NDArray[np.float64], NDArray[np.float64]], None
+    ]
+    | None = None,
 ) -> TvadResultat:
     """Kör 2D ytvattenberäkning med Bates m.fl. (2010) lokala tröghetsformulering.
 
@@ -1075,6 +1191,7 @@ def kor_2d_lokal_troghet(
         and not har_vatten
         and enhet == "cpu"
         and precision == "f64"
+        and steg_observator is None
     ):
         from tvad.rust_backend import hitta_tvad_karna, kor_2d_lokal_troghet_rust
 
@@ -1083,6 +1200,9 @@ def kor_2d_lokal_troghet(
         except TvadFel:
             binar_sokvag = None
         if binar_sokvag is not None:
+            rust_extra: dict[str, Any] = {}
+            if rand_inflode is not None:
+                rust_extra["rand_inflode"] = rand_inflode
             res_rust = kor_2d_lokal_troghet_rust(
                 mark_z,
                 markslag,
@@ -1101,6 +1221,7 @@ def kor_2d_lokal_troghet(
                 theta=theta,
                 binar=binar_sokvag,
                 takvatten=takvatten,
+                **rust_extra,
             )
             res_rust.anvande_rust = True
             return res_rust
@@ -1168,9 +1289,21 @@ def kor_2d_lokal_troghet(
             elif c0 == c1 and r1 == r0 + 1 and hojd > 1:
                 z_kant_fin_v[r0, c0] = max(float(z_kant_fin_v[r0, c0]), kant_z)
 
+    try:
+        forberett_inflode = forbered_rand_inflode(
+            rand_inflode,
+            hojd_fin=hojd_fin,
+            bredd_fin=bredd_fin,
+            aktiv_losare=aktiv,
+            subgrid_faktor=subgrid_faktor,
+        )
+    except ValueError as exc:
+        raise TvadFel(str(exc)) from exc
+
     rand_konfig = berakna_rand_utflode_konfig(
         z_bed, aktiv, dx, dy, oppna_rander=oppna_rander, subgrid=subgrid
     )
+    rand_konfig = tillampa_inflode_pa_rand_konfig(rand_konfig, forberett_inflode)
 
     if subgrid is not None:
         f_sub = subgrid.faktor
@@ -1197,18 +1330,22 @@ def kor_2d_lokal_troghet(
             vatten_mal_vol = np.zeros((hojd, bredd), dtype=np.float64)
 
     kor_varningar: list[str] = []
+    if rand_inflode is not None and rand_inflode.varningar:
+        kor_varningar.extend(rand_inflode.varningar)
     if ar_gpu_backend(xp) or precision == "f32":
-        if subgrid is not None or kalltermer is not None:
+        if subgrid is not None or kalltermer is not None or steg_observator is not None:
             if enhet == "cuda":
                 raise TvadFel(
-                    "GPU-vägen i kor_2d_lokal_troghet stöder inte subgrid_faktor > 1 eller "
-                    "kalltermer ännu; använd enhet='cpu' eller enhet='auto'."
+                    "GPU-vägen i kor_2d_lokal_troghet stöder inte subgrid_faktor > 1, "
+                    "kalltermer eller steg_observator ännu; använd enhet='cpu' eller enhet='auto'."
                 )
             orsaker: list[str] = []
             if subgrid is not None:
                 orsaker.append(f"subgrid_faktor={subgrid_faktor}")
             if kalltermer is not None:
                 orsaker.append("kalltermer")
+            if steg_observator is not None:
+                orsaker.append("steg_observator")
             orsak_txt = " och ".join(orsaker)
             if precision == "f32":
                 v_txt = (
@@ -1261,6 +1398,8 @@ def kor_2d_lokal_troghet(
                 t_klocka_0=t_klocka_0,
                 vatten_mask_np=vatten_mask if har_vatten_rand else None,
                 vatten_mal_vol_np=vatten_mal_vol if har_vatten_rand else None,
+                forberett_inflode=forberett_inflode,
+                kor_varningar=kor_varningar,
             )
 
     volym = np.zeros((hojd, bredd), dtype=np.float64)
@@ -1306,6 +1445,11 @@ def kor_2d_lokal_troghet(
     ut_vol = np.zeros((hojd, bredd), dtype=np.float64)
     q_cell_x = np.zeros((hojd, bredd), dtype=np.float64)
     q_cell_y = np.zeros((hojd, bredd), dtype=np.float64)
+    u_cell_x = np.zeros((hojd, bredd), dtype=np.float64)
+    u_cell_y = np.zeros((hojd, bredd), dtype=np.float64)
+    h_u_kant = np.zeros((hojd, max(0, bredd - 1)), dtype=np.float64)
+    h_v_kant = np.zeros((max(0, hojd - 1), bredd), dtype=np.float64)
+    h_vel_min = max(min_djup_m, H_VEL_MIN_M)
 
     if har_vatten_rand and bool(np.any(vatten_mal_vol > 0.0)):
         volym = np.where(vatten_mask, vatten_mal_vol, volym)
@@ -1321,11 +1465,17 @@ def kor_2d_lokal_troghet(
         np.maximum(max_zs, zs, out=max_zs)
         np.maximum(max_djup_grov, h_eff, out=max_djup_grov)
 
+    bryt_tider: Sequence[float] = (
+        sorted({*tider, *forberett_inflode.brytpunkter.tolist()})
+        if forberett_inflode is not None and not forberett_inflode.tom
+        else tider
+    )
+
     while t_nu < t_slut - 1e-12:
         h_max = float(np.max(h_eff)) if h_eff.size > 0 else 0.0
         vaghast = math.sqrt(GRAVITATION_M_S2 * max(h_max, min_djup_m)) + u_max
         dt_cfl = cfl * min_dx / vaghast
-        nasta_t = nasta_regnbrytpunkt(t_nu, tider, t_slut)
+        nasta_t = nasta_regnbrytpunkt(t_nu, bryt_tider, t_slut)
         dt = min(dt_cfl, dt_max_s, nasta_t - t_nu)
         if dt < _DT_MIN_S and (t_slut - t_nu) > _DT_MIN_S:
             dt = min(_DT_MIN_S, nasta_t - t_nu)
@@ -1333,13 +1483,32 @@ def kor_2d_lokal_troghet(
             break
         courant_hast_max = max(courant_hast_max, u_max * dt / min_dx)
 
-        # 1. Regntillskott under [t_nu, t_nu + dt]
+        # 1. Regntillskott och uppströms randinflöde under [t_nu, t_nu + dt]
         regn_m = integrera_regn_m(t_nu, t_nu + dt, tider, intens_m_s)
         regn_summa_m += regn_m
+        vol_andrad = False
         if regn_m > 0.0 and total_regn_area > 0.0:
             volym += regn_area * regn_m
             in_m3 += total_regn_area * regn_m
             ut_m3 += tak_ut_m2 * regn_m
+            vol_andrad = True
+
+        if forberett_inflode is not None and not forberett_inflode.tom:
+            dv_inf = forberett_inflode.integrera_steg(t_nu, t_nu + dt)
+            dv_inf_tot = float(np.sum(dv_inf))
+            if dv_inf_tot > 0.0:
+                for k_idx in range(dv_inf.size):
+                    dv_k = float(dv_inf[k_idx])
+                    if dv_k > 0.0:
+                        volym[
+                            int(forberett_inflode.rader[k_idx]),
+                            int(forberett_inflode.kolumner[k_idx]),
+                        ] += dv_k
+                in_m3 += dv_inf_tot
+                rand_in_m3 += dv_inf_tot
+                vol_andrad = True
+
+        if vol_andrad:
             if har_vatten_rand:
                 diff_v = np.where(vatten_mask, vatten_mal_vol - volym, 0.0)
                 dv_in = float(np.sum(np.maximum(diff_v, 0.0)))
@@ -1373,6 +1542,7 @@ def kor_2d_lokal_troghet(
             n_u_akt = int(np.count_nonzero(u_akt))
             if n_u_akt == 0:
                 qx.fill(0.0)
+                h_u_kant.fill(0.0)
             else:
                 if subgrid is not None:
                     h_u, ba_u = kant_flode_geometri_u(zs, subgrid)
@@ -1398,10 +1568,13 @@ def kor_2d_lokal_troghet(
                     )
                     qx.fill(0.0)
                     qx[ur, uc] = q_ny_u
+                    h_u_kant.fill(0.0)
+                    h_u_kant[ur, uc] = h_u[ur, uc]
                 else:
+                    h_u_akt = np.asarray(np.where(u_akt, h_u, 0.0), dtype=np.float64)
                     q_ny_u = uppdatera_bates_flode_1d(
                         qx.ravel(),
-                        np.asarray(np.where(u_akt, h_u, 0.0), dtype=np.float64).ravel(),
+                        h_u_akt.ravel(),
                         sx.ravel(),
                         manning_u.ravel(),
                         dt,
@@ -1410,12 +1583,14 @@ def kor_2d_lokal_troghet(
                         bredd_andel=ba_u.ravel() if ba_u is not None else None,
                     )
                     qx = q_ny_u.reshape((hojd, bredd - 1))
+                    h_u_kant = h_u_akt
 
         if hojd > 1:
             v_akt = (vat[:-1, :] | vat[1:, :]) & v_giltig if gles_front else v_giltig
             n_v_akt = int(np.count_nonzero(v_akt))
             if n_v_akt == 0:
                 qy.fill(0.0)
+                h_v_kant.fill(0.0)
             else:
                 if subgrid is not None:
                     h_v, ba_v = kant_flode_geometri_v(zs, subgrid)
@@ -1441,10 +1616,13 @@ def kor_2d_lokal_troghet(
                     )
                     qy.fill(0.0)
                     qy[vr, vc] = q_ny_v
+                    h_v_kant.fill(0.0)
+                    h_v_kant[vr, vc] = h_v[vr, vc]
                 else:
+                    h_v_akt = np.asarray(np.where(v_akt, h_v, 0.0), dtype=np.float64)
                     q_ny_v = uppdatera_bates_flode_1d(
                         qy.ravel(),
-                        np.asarray(np.where(v_akt, h_v, 0.0), dtype=np.float64).ravel(),
+                        h_v_akt.ravel(),
                         sy.ravel(),
                         manning_v.ravel(),
                         dt,
@@ -1453,6 +1631,7 @@ def kor_2d_lokal_troghet(
                         bredd_andel=ba_v.ravel() if ba_v is not None else None,
                     )
                     qy = q_ny_v.reshape((hojd - 1, bredd))
+                    h_v_kant = h_v_akt
 
         # 4. Öppna randutflöden
         q_vast = berakna_rand_q(
@@ -1515,6 +1694,8 @@ def kor_2d_lokal_troghet(
             q_soder = q_soder * skala[-1, :]
 
         # 6. Volymuppdatering (exakt massbevarande)
+        if steg_observator is not None:
+            steg_observator(t_nu, dt, qx, qy)
         if bredd > 1:
             dv_x = qx * (dy * dt)
             volym[:, :-1] -= dv_x
@@ -1574,26 +1755,65 @@ def kor_2d_lokal_troghet(
         np.maximum(max_zs, zs, out=max_zs)
         np.maximum(max_djup_grov, h_eff, out=max_djup_grov)
 
-        q_cell_x.fill(0.0)
-        if bredd > 1:
-            q_cell_x[:, :-1] += 0.5 * qx
-            q_cell_x[:, 1:] += 0.5 * qx
-        q_cell_x[:, 0] -= 0.5 * q_vast
-        q_cell_x[:, -1] += 0.5 * q_ost
-
-        q_cell_y.fill(0.0)
-        if hojd > 1:
-            q_cell_y[:-1, :] += 0.5 * qy
-            q_cell_y[1:, :] += 0.5 * qy
-        q_cell_y[0, :] -= 0.5 * q_norr
-        q_cell_y[-1, :] += 0.5 * q_soder
-
-        q_mag = np.hypot(q_cell_x, q_cell_y)
         h_vel = np.maximum(h_fore, h_eff)
-        vat_nu = aktiv & (h_vel > min_djup_m)
+        vat_nu = aktiv & (h_vel >= h_vel_min)
         if bool(np.any(vat_nu)):
-            hast = np.zeros((hojd, bredd), dtype=np.float64)
-            hast[vat_nu] = q_mag[vat_nu] / h_vel[vat_nu]
+            q_cell_x.fill(0.0)
+            u_cell_x.fill(0.0)
+            if bredd > 1:
+                q_cell_x[:, :-1] += 0.5 * qx
+                q_cell_x[:, 1:] += 0.5 * qx
+                ux_kant = np.where(
+                    h_u_kant >= h_vel_min,
+                    qx / np.where(h_u_kant >= h_vel_min, h_u_kant, 1.0),
+                    0.0,
+                )
+                u_cell_x[:, :-1] += 0.5 * ux_kant
+                u_cell_x[:, 1:] += 0.5 * ux_kant
+            u_vast = np.where(
+                h_fore[:, 0] >= h_vel_min,
+                q_vast / np.where(h_fore[:, 0] >= h_vel_min, h_fore[:, 0], 1.0),
+                0.0,
+            )
+            u_ost = np.where(
+                h_fore[:, -1] >= h_vel_min,
+                q_ost / np.where(h_fore[:, -1] >= h_vel_min, h_fore[:, -1], 1.0),
+                0.0,
+            )
+            q_cell_x[:, 0] -= 0.5 * q_vast
+            q_cell_x[:, -1] += 0.5 * q_ost
+            u_cell_x[:, 0] -= 0.5 * u_vast
+            u_cell_x[:, -1] += 0.5 * u_ost
+
+            q_cell_y.fill(0.0)
+            u_cell_y.fill(0.0)
+            if hojd > 1:
+                q_cell_y[:-1, :] += 0.5 * qy
+                q_cell_y[1:, :] += 0.5 * qy
+                uy_kant = np.where(
+                    h_v_kant >= h_vel_min,
+                    qy / np.where(h_v_kant >= h_vel_min, h_v_kant, 1.0),
+                    0.0,
+                )
+                u_cell_y[:-1, :] += 0.5 * uy_kant
+                u_cell_y[1:, :] += 0.5 * uy_kant
+            u_norr = np.where(
+                h_fore[0, :] >= h_vel_min,
+                q_norr / np.where(h_fore[0, :] >= h_vel_min, h_fore[0, :], 1.0),
+                0.0,
+            )
+            u_soder = np.where(
+                h_fore[-1, :] >= h_vel_min,
+                q_soder / np.where(h_fore[-1, :] >= h_vel_min, h_fore[-1, :], 1.0),
+                0.0,
+            )
+            q_cell_y[0, :] -= 0.5 * q_norr
+            q_cell_y[-1, :] += 0.5 * q_soder
+            u_cell_y[0, :] -= 0.5 * u_norr
+            u_cell_y[-1, :] += 0.5 * u_soder
+
+            q_mag = np.hypot(q_cell_x, q_cell_y)
+            hast = np.where(vat_nu, np.hypot(u_cell_x, u_cell_y), 0.0)
             u_max = float(np.max(hast))
             np.maximum(max_hast_grov, hast, out=max_hast_grov)
             fara_steg = np.where(vat_nu, q_mag, 0.0)
@@ -1685,6 +1905,7 @@ def skriv_tvad_resultat_k6(
     kodversion: str | None = None,
     start: str | None = None,
     varningar: Sequence[str] | None = None,
+    extra_matvarden: Mapping[str, Any] | None = None,
 ) -> dict[str, Path]:
     """Skriver 2D- eller hybridresultat enligt kontrakt K6/v1 + K0/v1 (`run.json`)."""
     if resultat.niva not in ("full2d", "hybrid"):
@@ -1748,33 +1969,42 @@ def skriv_tvad_resultat_k6(
     )
     max_fara_val = float(np.nanmax(resultat.fara_m2_s)) if resultat.fara_m2_s.size > 0 else 0.0
 
+    matvarden_dict: dict[str, Any] = {
+        "in_m3": float(resultat.in_m3),
+        "lagrat_m3": float(resultat.lagrat_m3),
+        "ut_m3": float(resultat.ut_m3),
+        "volymfel_rel": float(resultat.volymfel_rel),
+        "kortid_s": float(resultat.kortid_s),
+        "antal_tidssteg": int(resultat.antal_tidssteg),
+        "aktiv_cell_andel": float(resultat.aktiv_cell_andel),
+        "max_djup_m": max_djup_val,
+        "max_hastighet_m_s": max_hast_val,
+        "max_fara_m2_s": max_fara_val,
+        **(
+            {
+                "avtappat_m3": float(resultat.avtappat_m3),
+                "infiltrerat_m3": float(resultat.infiltrerat_m3),
+                "initial_forlust_m3": float(resultat.initial_forlust_m3),
+            }
+            if resultat.sanktermer is not None
+            else {}
+        ),
+        **(
+            {"rand_in_m3": float(resultat.rand_in_m3)}
+            if resultat.rand_in_m3 > 0.0
+            else {}
+        ),
+    }
+    if extra_matvarden:
+        matvarden_dict.update(extra_matvarden)
+
     alla_varningar = list(dict.fromkeys([*resultat.varningar, *(varningar or ())]))
     manifest = skapa_manifest(
         modul="tvad",
         indata=list(indata) if indata is not None else [],
         parametrar=param_dict,
         utdata=utdata_poster,
-        matvarden={
-            "in_m3": float(resultat.in_m3),
-            "lagrat_m3": float(resultat.lagrat_m3),
-            "ut_m3": float(resultat.ut_m3),
-            "volymfel_rel": float(resultat.volymfel_rel),
-            "kortid_s": float(resultat.kortid_s),
-            "antal_tidssteg": int(resultat.antal_tidssteg),
-            "aktiv_cell_andel": float(resultat.aktiv_cell_andel),
-            "max_djup_m": max_djup_val,
-            "max_hastighet_m_s": max_hast_val,
-            "max_fara_m2_s": max_fara_val,
-            **(
-                {
-                    "avtappat_m3": float(resultat.avtappat_m3),
-                    "infiltrerat_m3": float(resultat.infiltrerat_m3),
-                    "initial_forlust_m3": float(resultat.initial_forlust_m3),
-                }
-                if resultat.sanktermer is not None
-                else {}
-            ),
-        },
+        matvarden=matvarden_dict,
         varningar=alla_varningar,
         kodversion=kodversion,
         start=start,
