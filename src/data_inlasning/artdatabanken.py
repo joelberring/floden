@@ -31,6 +31,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -353,6 +354,20 @@ def _ar_sant_flagg(v: Any) -> bool:
     return False
 
 
+def _ar_osl_sant_eller_osaker(v: Any) -> bool:
+    """Fail-closed tolkning av booleska OSL-nycklar: icke-ändliga tal och behållare blockeras."""
+    if v is None:
+        return False
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, int | float):
+        x = float(v)
+        return (not math.isfinite(x)) or x != 0.0
+    if isinstance(v, str):
+        return v.strip().lower() not in _FALSKA_STRANGAR
+    return True
+
+
 def _tal(v: Any) -> float | None:
     if v is None or isinstance(v, bool):
         return None
@@ -369,15 +384,33 @@ def ar_skyddsklassad_eller_diffuserad(post: Mapping[str, Any]) -> bool:
     Princip: fail-closed (vid minsta indikation kastas koordinaterna ovillkorligt).
     """
     for nyckel, varde in _iter_nyckel_varden(post):
-        if nyckel in _OSL_BOOL_NYCKLAR and _ar_sant_flagg(varde):
+        if nyckel in _OSL_BOOL_NYCKLAR and _ar_osl_sant_eller_osaker(varde):
             return True
-        if nyckel in _OSL_TEXT_NYCKLAR and isinstance(varde, str) and varde.strip().lower() not in _FALSKA_STRANGAR:
-            return True
-        if nyckel in _OSL_RADIE_NYCKLAR:
-            r = _tal(varde)
-            if r is not None and r > 0.0:
+        if nyckel in _OSL_TEXT_NYCKLAR and varde is not None:
+            if isinstance(varde, bool):
+                if varde:
+                    return True
+            elif isinstance(varde, str):
+                if varde.strip():
+                    return True
+            elif isinstance(varde, Mapping | list | tuple | AbstractSet):
+                if len(varde) > 0:
+                    return True
+            else:
                 return True
-            if isinstance(varde, str) and varde.strip().lower() not in _FALSKA_STRANGAR:
+        if nyckel in _OSL_RADIE_NYCKLAR and varde is not None:
+            if isinstance(varde, bool):
+                return True
+            if isinstance(varde, int | float):
+                r = float(varde)
+                if not math.isfinite(r) or r != 0.0:
+                    return True
+            elif isinstance(varde, str):
+                if varde != "":
+                    r_str = _tal(varde)
+                    if r_str is None or r_str != 0.0:
+                        return True
+            else:
                 return True
         if nyckel in _OSL_OSAKERHET_NYCKLAR and varde is not None:
             u = _tal(varde)
@@ -390,8 +423,10 @@ def ar_skyddsklassad_eller_diffuserad(post: Mapping[str, Any]) -> bool:
             if not s or s not in _PUBLIKA_ACCESSVARDEN:
                 return True
         if nyckel in _OSL_NIVA_NYCKLAR and varde is not None:
+            if isinstance(varde, str) and not varde.strip():
+                return True
             s = str(varde).strip().lower()
-            if s not in _OPROTECTED_NIVAVARDEN:
+            if not s or s not in _OPROTECTED_NIVAVARDEN:
                 return True
     return False
 
@@ -554,6 +589,46 @@ def _extrahera_observation_id(post: Mapping[str, Any]) -> str | None:
     return None
 
 
+def sammanfatta_artlista(
+    fynd: Sequence[PubliktArtfynd],
+    karna_3011: tuple[float, float, float, float],
+) -> tuple[ArtSammanfattning, ...]:
+    """Aggregerar och sorterar unik artlista deterministiskt ur godkända publika fynd."""
+    karna_box = box(*karna_3011)
+    per_taxon: dict[int, list[PubliktArtfynd]] = {}
+    for f in fynd:
+        per_taxon.setdefault(f.taxon_id, []).append(f)
+
+    artlista: list[ArtSammanfattning] = []
+    for tid, grupp in sorted(per_taxon.items()):
+        forsta = grupp[0]
+        min_avst = min(float(Point(f.e_m, f.n_m).distance(karna_box)) for f in grupp)
+        artlista.append(
+            ArtSammanfattning(
+                taxon_id=tid,
+                svenskt_namn=forsta.svenskt_namn,
+                vetenskapligt_namn=forsta.vetenskapligt_namn,
+                rodlistekategori=forsta.rodlistekategori,
+                fridlyst=any(f.fridlyst for f in grupp),
+                antal_fynd=len(grupp),
+                senaste_fyndar=max(f.fyndar for f in grupp),
+                minsta_avstand_m=round(min_avst, 2),
+            )
+        )
+
+    rl_ordning = {"RE": 0, "CR": 1, "EN": 2, "VU": 3, "NT": 4}
+    artlista.sort(
+        key=lambda a: (
+            rl_ordning.get(a.rodlistekategori or "", 9),
+            0 if a.fridlyst else 1,
+            a.minsta_avstand_m,
+            a.svenskt_namn.lower(),
+            a.taxon_id,
+        )
+    )
+    return tuple(artlista)
+
+
 def _tolka_sos_rutor(
     rutor: Sequence[tuple[tuple[float, float, float, float], Sequence[Mapping[str, Any]]]],
     *,
@@ -566,7 +641,6 @@ def _tolka_sos_rutor(
     kalla_sha256: str = "",
     subtiling_aktiv: bool = False,
 ) -> ArtfyndResultat:
-    karna_box = box(*karna_3011)
     fynd: list[PubliktArtfynd] = []
     skyddade_filtrerade = 0
     ej_prioriterade = 0
@@ -631,13 +705,14 @@ def _tolka_sos_rutor(
             if not (math.isfinite(e_m) and math.isfinite(n_m)):
                 continue
 
-            e_r = round(e_m, 2)
-            n_r = round(n_m, 2)
             if subtiling_aktiv and obs_id is None:
-                in_x = (tx0 <= e_r <= tx1) if abs(tx1 - outer_e1) <= 1.0e-6 else (tx0 <= e_r < tx1)
-                in_y = (ty0 <= n_r <= ty1) if abs(ty1 - outer_n1) <= 1.0e-6 else (ty0 <= n_r < ty1)
+                in_x = (tx0 <= e_m <= tx1) if abs(tx1 - outer_e1) <= 1.0e-6 else (tx0 <= e_m < tx1)
+                in_y = (ty0 <= n_m <= ty1) if abs(ty1 - outer_n1) <= 1.0e-6 else (ty0 <= n_m < ty1)
                 if not (in_x and in_y):
                     continue
+
+            e_r = round(e_m, 2)
+            n_r = round(n_m, 2)
 
             fyndar = _extrahera_fyndar(post)
             if fyndar is None:
@@ -659,38 +734,7 @@ def _tolka_sos_rutor(
 
     fynd.sort(key=lambda f: (f.taxon_id, -f.fyndar, f.e_m, f.n_m))
 
-    # Aggregera artlista
-    per_taxon: dict[int, list[PubliktArtfynd]] = {}
-    for f in fynd:
-        per_taxon.setdefault(f.taxon_id, []).append(f)
-
-    artlista: list[ArtSammanfattning] = []
-    for tid, grupp in sorted(per_taxon.items()):
-        forsta = grupp[0]
-        min_avst = min(float(Point(f.e_m, f.n_m).distance(karna_box)) for f in grupp)
-        artlista.append(
-            ArtSammanfattning(
-                taxon_id=tid,
-                svenskt_namn=forsta.svenskt_namn,
-                vetenskapligt_namn=forsta.vetenskapligt_namn,
-                rodlistekategori=forsta.rodlistekategori,
-                fridlyst=any(f.fridlyst for f in grupp),
-                antal_fynd=len(grupp),
-                senaste_fyndar=max(f.fyndar for f in grupp),
-                minsta_avstand_m=round(min_avst, 2),
-            )
-        )
-
-    rl_ordning = {"RE": 0, "CR": 1, "EN": 2, "VU": 3, "NT": 4}
-    artlista.sort(
-        key=lambda a: (
-            rl_ordning.get(a.rodlistekategori or "", 9),
-            0 if a.fridlyst else 1,
-            a.minsta_avstand_m,
-            a.svenskt_namn.lower(),
-            a.taxon_id,
-        )
-    )
+    artlista = sammanfatta_artlista(fynd, karna_3011)
     if skyddade_filtrerade > 0:
         varningar.append(
             f"{skyddade_filtrerade} skyddsklassad(e)/diffuserad(e) post(er) filtrerades bort helt utan koordinater (OSL 20 kap. 1 §)."
@@ -702,7 +746,7 @@ def _tolka_sos_rutor(
         start_ar=int(start_ar),
         slut_ar=int(slut_ar),
         fynd=tuple(fynd),
-        artlista=tuple(artlista),
+        artlista=artlista,
         antal_skyddsklassade_filtrerade=skyddade_filtrerade,
         antal_bortfiltrerade_ej_prioriterade=ej_prioriterade,
         kalla_sha256=kalla_sha256,
@@ -790,15 +834,63 @@ def _hamta_sos_ruta(
         try:
             dok = json.loads(ra.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ArtdatabankenFel(f"SLU Artdatabanken svarade med ogiltig JSON: {exc}") from None
+            raise ArtdatabankenFel(
+                _sanera_feltext(f"SLU Artdatabanken svarade med ogiltig JSON: {exc}", ren_nyckel)
+            ) from None
 
         if isinstance(dok, list):
             records = dok
             total = None
         elif isinstance(dok, Mapping):
-            rec_raw = dok.get("records", dok.get("observations", dok.get("items", [])))
-            if not isinstance(rec_raw, list):
-                raise ArtdatabankenFel("SLU Artdatabanken-svaret saknar lista med observationer.")
+            err_val = dok.get("error") if dok.get("error") is not None else dok.get("errors")
+            msg_val = dok.get("message")
+            sc_raw = dok.get("statusCode")
+            sc_ogiltig = False
+            if sc_raw is not None:
+                if isinstance(sc_raw, bool):
+                    sc_ogiltig = True
+                else:
+                    try:
+                        sc_int = int(sc_raw)
+                        sc_ogiltig = not (200 <= sc_int < 300)
+                    except (TypeError, ValueError):
+                        sc_ogiltig = True
+            if (
+                err_val not in (None, "", [], {})
+                or msg_val not in (None, "", [], {})
+                or sc_ogiltig
+            ):
+                detalj = (
+                    err_val
+                    if err_val not in (None, "", [], {})
+                    else (
+                        msg_val
+                        if msg_val not in (None, "", [], {})
+                        else f"statusCode={sc_raw!r}"
+                    )
+                )
+                raise ArtdatabankenFel(
+                    _sanera_feltext(
+                        f"SLU Artdatabanken returnerade felobjekt: {detalj}",
+                        ren_nyckel,
+                    )
+                )
+
+            rec_raw: Any = None
+            hittad_nyckel = False
+            for k in ("records", "observations", "items"):
+                if k in dok:
+                    rec_raw = dok[k]
+                    hittad_nyckel = True
+                    break
+            if not hittad_nyckel or not isinstance(rec_raw, list):
+                nycklar = ", ".join(sorted(str(k) for k in dok)[:10])
+                raise ArtdatabankenFel(
+                    _sanera_feltext(
+                        f"SLU Artdatabanken-svaret saknar lista med observationer (nycklar: {nycklar or '(inga)'}).",
+                        ren_nyckel,
+                    )
+                )
             records = rec_raw
             total_raw = dok.get("totalCount")
             total = int(total_raw) if isinstance(total_raw, int) and not isinstance(total_raw, bool) else None
@@ -983,5 +1075,6 @@ __all__ = [
     "PubliktArtfynd",
     "ar_skyddsklassad_eller_diffuserad",
     "hamta_publika_artfynd",
+    "sammanfatta_artlista",
     "tolka_och_filtrera_sos_svar",
 ]

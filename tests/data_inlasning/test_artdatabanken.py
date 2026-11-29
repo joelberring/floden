@@ -514,3 +514,183 @@ def test_artdatabanken_publik_fridlyst_och_null_osakerhet_tillats() -> None:
     assert res.fynd[0].fridlyst is True
     assert res.fynd[0].osakerhet_m is None
     assert res.antal_skyddsklassade_filtrerade == 0
+
+
+@pytest.mark.parametrize(
+    "osl_mutation",
+    [
+        {"blurRadius": True},
+        {"blurRadius": False},
+        {"blurRadius": float("nan")},
+        {"blurRadius": float("inf")},
+        {"blurRadius": float("-inf")},
+        {"blurRadius": -100.0},
+        {"blurRadius": {"meters": 500}},
+        {"blurRadius": [500]},
+        {"blurRadius": "abc"},
+        {"blurRadius": "   "},
+        {"blurRadius": "false"},
+        {"informationWithheld": True},
+        {"informationWithheld": ["Secret"]},
+        {"informationWithheld": {"reason": "OSL"}},
+        {"informationWithheld": 1},
+        {"informationWithheld": 0},
+        {"informationWithheld": float("nan")},
+        {"dataGeneralizations": ["5 km"]},
+        {"isProtected": float("nan")},
+        {"isProtected": float("inf")},
+        {"isProtected": ["x"]},
+        {"isProtected": {"a": 1}},
+        {"isProtected": {}},
+        {"sensitivityLevel": ""},
+        {"sensitivityLevel": "   "},
+        {"sensitivityLevel": True},
+        {"protectionLevel": {"lvl": 0}},
+    ],
+)
+def test_artdatabanken_osl_fail_closed_avvisar_malformerade_och_typfelaktiga_varden(
+    osl_mutation: dict[str, Any],
+) -> None:
+    """Fail-closed OSL 20 kap. 1 §: bool, nan/inf, negativa radier, blanksteg och behållare blockeras."""
+    post = _publik_post(**osl_mutation)
+    assert ar_skyddsklassad_eller_diffuserad(post) is True
+    res = tolka_och_filtrera_sos_svar([post], karna_3011=KARNA_3011)
+    assert res.fynd == ()
+    assert res.artlista == ()
+    assert res.antal_skyddsklassade_filtrerade == 1
+
+
+@pytest.mark.parametrize(
+    "publik_mutation",
+    [
+        {"blurRadius": None},
+        {"blurRadius": 0},
+        {"blurRadius": 0.0},
+        {"blurRadius": ""},
+        {"blurRadius": "0"},
+        {"informationWithheld": None},
+        {"informationWithheld": False},
+        {"informationWithheld": ""},
+        {"informationWithheld": "   "},
+        {"informationWithheld": []},
+        {"informationWithheld": {}},
+        {"isProtected": False},
+        {"isProtected": 0},
+        {"isProtected": None},
+        {"sensitivityLevel": "public"},
+        {"sensitivityLevel": 0},
+        {"sensitivityLevel": False},
+        {"sensitivityLevel": None},
+    ],
+)
+def test_artdatabanken_publika_noll_och_tomma_falt_tillats(
+    publik_mutation: dict[str, Any],
+) -> None:
+    """Uttryckligen harmlösa publika värden (None/False/0/tom text/tom samling) ska inte falsklarmas."""
+    post = _publik_post(**publik_mutation)
+    assert ar_skyddsklassad_eller_diffuserad(post) is False
+    res = tolka_och_filtrera_sos_svar([post], karna_3011=KARNA_3011)
+    assert len(res.fynd) == 1
+    assert res.antal_skyddsklassade_filtrerade == 0
+
+
+@pytest.mark.parametrize(
+    "ovantad_json",
+    [
+        {"error": "quota exceeded key=slu-200-secret", "statusCode": 429},
+        {"errors": ["bad query"]},
+        {"message": "Unauthorized"},
+        {"statusCode": 503, "records": []},
+        {"unexpected": []},
+        {},
+        {"records": "not-a-list"},
+    ],
+)
+def test_artdatabanken_http_200_felobjekt_eller_saknade_poster_ger_fel_och_saneras(
+    ovantad_json: dict[str, Any],
+) -> None:
+    """HTTP 200 med felobjekt eller saknad records/observations/items-lista får aldrig ge tyst 0-retur."""
+    hemlig = "slu-200-secret"
+    with pytest.raises(ArtdatabankenFel):
+        hamta_publika_artfynd(
+            KARNA_3011,
+            api_nyckel=hemlig,
+            hamtare=lambda _u, _h, _b: json.dumps(ovantad_json).encode("utf-8"),
+        )
+
+    # Kontrollera explicit att API-nyckel saneras när den ingår i felobjektet
+    with pytest.raises(ArtdatabankenFel) as exc_info:
+        hamta_publika_artfynd(
+            KARNA_3011,
+            api_nyckel=hemlig,
+            hamtare=lambda _u, _h, _b: json.dumps({"error": f"denied {hemlig}"}).encode("utf-8"),
+        )
+    assert hemlig not in str(exc_info.value)
+
+
+def test_artdatabanken_http_200_giltigt_tomt_svar_fungerar() -> None:
+    """Ett giltigt tomt SOS-svar med tom records-lista ska ge 0 fynd utan fel."""
+    res = hamta_publika_artfynd(
+        KARNA_3011,
+        api_nyckel="slu-key",
+        hamtare=lambda _u, _h, _b: json.dumps({"records": [], "totalCount": 0}).encode("utf-8"),
+    )
+    assert res.fynd == ()
+    assert res.artlista == ()
+    assert res.antal_skyddsklassade_filtrerade == 0
+
+
+def test_artdatabanken_id_los_punkt_nara_inre_skarv_avrundas_efter_rutagande() -> None:
+    """ID-lös publik punkt vid mid_e - 0.004 behålls i västra rutan (avrundning sker först efter ruttilldelning)."""
+    import urllib.parse
+
+    from gemensamt.koordinater import EPSG_INTERN, transformera
+
+    karna = (-212461.09, 6411565.29, -207461.09, 6416565.29)
+    buffert_m = 1500.0
+    mid_e = -209961.09
+    punkt_e = mid_e - 0.004
+    punkt_n = 6412000.0
+
+    id_los_grans = {
+        "taxon": {
+            "id": 777,
+            "vernacularName": "Skarvbagge",
+            "scientificName": "Scarabeus margo",
+            "redListCategory": "VU",
+            "isProtectedSpecies": True,
+        },
+        "event": {"startDate": "2024-06-01"},
+        "location": {
+            "e_m": punkt_e,
+            "n_m": punkt_n,
+            "coordinateUncertaintyInMeters": 10,
+            "accessLevel": "public",
+        },
+    }
+
+    def fake_sos(_url: str, _headers: dict[str, str], kropp: bytes) -> bytes:
+        ring = json.loads(kropp.decode("utf-8"))["geographics"]["geometries"][0]["coordinates"][0]
+        lons = [transformera(lon, lat, 4326, EPSG_INTERN)[0] for lon, lat in ring]
+        lats = [transformera(lon, lat, 4326, EPSG_INTERN)[1] for lon, lat in ring]
+        e0_p, e1_p = min(lons), max(lons)
+        n0_p, n1_p = min(lats), max(lats)
+        if (e1_p - e0_p) > 6000.0:
+            return json.dumps({"totalCount": 5, "records": [id_los_grans]}).encode("utf-8")
+        # Returnera enbart från SV-delrutan (som ju täcker mid_e - 0.004)
+        if e0_p < mid_e - 100.0 and n0_p < punkt_n < n1_p:
+            return json.dumps({"totalCount": 1, "records": [id_los_grans]}).encode("utf-8")
+        return json.dumps({"totalCount": 0, "records": []}).encode("utf-8")
+
+    # Kontrollera att urllib.parse inte oanvänds; behåll enkel signatur
+    _ = urllib.parse.urlsplit
+    res = hamta_publika_artfynd(
+        karna,
+        api_nyckel="slu-key",
+        buffert_m=buffert_m,
+        sidstorlek=2,
+        max_sidor=1,
+        hamtare=fake_sos,
+    )
+    assert len(res.fynd) == 1
+    assert res.fynd[0].taxon_id == 777

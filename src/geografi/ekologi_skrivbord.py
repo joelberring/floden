@@ -27,6 +27,8 @@ from data_inlasning.artdatabanken import (
     OSL_VARNING,
     RODLISTEKATEGORIER,
     ArtfyndResultat,
+    PubliktArtfynd,
+    sammanfatta_artlista,
 )
 from data_inlasning.skyddad_natur import (
     SkogligtNaturvarde,
@@ -385,20 +387,27 @@ def bygg_artfynd_publika_lager(
         shutil.rmtree(mapp)
     mapp.mkdir(parents=True, exist_ok=True)
 
-    # Extra försvarslinje: avvisa ovillkorligt icke-ändliga koordinater samt osäkerhet < 0, >= 5000 m eller icke-ändlig.
+    # Extra försvarslinje: avvisa ovillkorligt booleska värden, icke-ändliga koordinater samt osäkerhet < 0, >= 5000 m eller icke-ändlig.
     features: list[dict[str, Any]] = []
+    godkanda_fynd: list[PubliktArtfynd] = []
     extra_filtrerade = 0
     for f in resultat.fynd:
-        if not (math.isfinite(f.e_m) and math.isfinite(f.n_m)):
+        if (
+            isinstance(f.e_m, bool)
+            or isinstance(f.n_m, bool)
+            or not (math.isfinite(f.e_m) and math.isfinite(f.n_m))
+        ):
             extra_filtrerade += 1
             continue
         if f.osakerhet_m is not None and (
-            not math.isfinite(f.osakerhet_m)
+            isinstance(f.osakerhet_m, bool)
+            or not math.isfinite(f.osakerhet_m)
             or f.osakerhet_m < 0.0
             or f.osakerhet_m >= MAX_TILLATEN_OSAKERHET_M
         ):
             extra_filtrerade += 1
             continue
+        godkanda_fynd.append(f)
         features.append(f.som_geojson_feature())
 
     fc = {
@@ -411,6 +420,11 @@ def bygg_artfynd_publika_lager(
         encoding="utf-8",
     )
 
+    eff_artlista = (
+        sammanfatta_artlista(godkanda_fynd, karna_3011)
+        if extra_filtrerade > 0
+        else resultat.artlista
+    )
     antal_skyddade = resultat.antal_skyddsklassade_filtrerade + extra_filtrerade
     artlista_dok = {
         "format": FORMAT_ARTFYND_PUBLIKA,
@@ -419,15 +433,15 @@ def bygg_artfynd_publika_lager(
         "buffert_m": float(resultat.buffert_m),
         "period_ar": [resultat.start_ar, resultat.slut_ar],
         "antal_publika_fynd": len(features),
-        "antal_unika_arter": len(resultat.artlista),
+        "antal_unika_arter": len(eff_artlista),
         "antal_rodlistade_arter": sum(
-            1 for a in resultat.artlista if a.rodlistekategori in RODLISTEKATEGORIER
+            1 for a in eff_artlista if a.rodlistekategori in RODLISTEKATEGORIER
         ),
-        "antal_fridlysta_arter": sum(1 for a in resultat.artlista if a.fridlyst),
+        "antal_fridlysta_arter": sum(1 for a in eff_artlista if a.fridlyst),
         "antal_skyddsklassade_filtrerade": antal_skyddade,
         "osl_begransning": True,
         "osl_varning": OSL_VARNING,
-        "arter": [a.som_dict() for a in resultat.artlista],
+        "arter": [a.som_dict() for a in eff_artlista],
         "kalla_sha256": resultat.kalla_sha256,
         "licens": resultat.licens,
         "kalla": resultat.kalla,
@@ -451,7 +465,7 @@ def bygg_artfynd_publika_lager(
         "sha256": lg.sha256,
         "buffert_m": float(resultat.buffert_m),
         "antal_publika_fynd": len(features),
-        "antal_unika_arter": len(resultat.artlista),
+        "antal_unika_arter": len(eff_artlista),
         "antal_skyddsklassade_filtrerade": antal_skyddade,
         "osl_begransning": True,
         "filer": [{"fil": f, "sha256": s} for f, s in lg.filer],

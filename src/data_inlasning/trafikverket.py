@@ -685,6 +685,141 @@ def tolka_trafikverket_svar(
     return lankar
 
 
+def _kompatibla_tv_attribut(a: TrafikLank, b: TrafikLank) -> bool:
+    return (
+        a.gatunamn == b.gatunamn
+        and a.vagnummer == b.vagnummer
+        and a.vaghallare == b.vaghallare
+        and a.hastighet_km_h == b.hastighet_km_h
+        and a.korfalt == b.korfalt
+        and a.adt_fordon_dygn == b.adt_fordon_dygn
+        and a.andel_tung_pct == b.andel_tung_pct
+        and a.matar == b.matar
+        and a.adt_kalla == b.adt_kalla
+        and a.osaker == b.osaker
+    )
+
+
+def _kanonisk_koordinat_nyckel(
+    pts: tuple[tuple[float, float], ...],
+) -> tuple[tuple[float, float], ...]:
+    rev = tuple(reversed(pts))
+    return pts if pts <= rev else rev
+
+
+def _forsok_skarva_linjer(
+    a: tuple[tuple[float, float], ...],
+    b: tuple[tuple[float, float], ...],
+    *,
+    tol_m: float = 1.0e-2,
+) -> tuple[tuple[float, float], ...] | None:
+    if math.hypot(a[-1][0] - b[0][0], a[-1][1] - b[0][1]) <= tol_m:
+        return a + b[1:]
+    if math.hypot(b[-1][0] - a[0][0], b[-1][1] - a[0][1]) <= tol_m:
+        return b + a[1:]
+    if math.hypot(a[-1][0] - b[-1][0], a[-1][1] - b[-1][1]) <= tol_m:
+        return a + tuple(reversed(b))[1:]
+    if math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1]) <= tol_m:
+        return tuple(reversed(b)) + a[1:]
+    return None
+
+
+def _sla_samman_och_gor_unika_lankar(lankar: Sequence[TrafikLank]) -> list[TrafikLank]:
+    """Deduplicerar, skarvar delrutor och garanterar unika `lank_id` utan geometriförlust."""
+    grupper: dict[str, list[TrafikLank]] = {}
+    for lk in lankar:
+        grupper.setdefault(lk.lank_id, []).append(lk)
+
+    sammanslagna_grupper: dict[str, list[TrafikLank]] = {}
+    for orig_id in sorted(grupper):
+        grupp = grupper[orig_id]
+        if len(grupp) == 1:
+            sammanslagna_grupper[orig_id] = list(grupp)
+            continue
+
+        ordnad = sorted(
+            grupp,
+            key=lambda lk: (
+                _kanonisk_koordinat_nyckel(lk.koordinater_3011),
+                lk.koordinater_3011,
+            ),
+        )
+        unika: list[TrafikLank] = []
+        for lk in ordnad:
+            k_pts = _kanonisk_koordinat_nyckel(lk.koordinater_3011)
+            if any(
+                _kompatibla_tv_attribut(u, lk)
+                and _kanonisk_koordinat_nyckel(u.koordinater_3011) == k_pts
+                for u in unika
+            ):
+                continue
+            unika.append(lk)
+
+        skarvade = list(unika)
+        andrad = True
+        while andrad and len(skarvade) > 1:
+            andrad = False
+            i = 0
+            while i < len(skarvade) and not andrad:
+                j = i + 1
+                while j < len(skarvade):
+                    if _kompatibla_tv_attribut(skarvade[i], skarvade[j]):
+                        ny_geom = _forsok_skarva_linjer(
+                            skarvade[i].koordinater_3011,
+                            skarvade[j].koordinater_3011,
+                        )
+                        if ny_geom is not None:
+                            skarvade[i] = replace(skarvade[i], koordinater_3011=ny_geom)
+                            skarvade.pop(j)
+                            andrad = True
+                            break
+                    j += 1
+                i += 1
+
+        sammanslagna_grupper[orig_id] = skarvade
+
+    ut: list[TrafikLank] = []
+    sedda_lank_ids: set[str] = set()
+
+    # Reservera först rena enstaka grupper så deras ursprungliga lank_id behålls orörda.
+    for orig_id in sorted(sammanslagna_grupper):
+        grupp = sammanslagna_grupper[orig_id]
+        if len(grupp) == 1:
+            lid = orig_id
+            nr = 0
+            while lid in sedda_lank_ids:
+                lid = f"{orig_id}#{nr}"
+                nr += 1
+            sedda_lank_ids.add(lid)
+            lk = grupp[0]
+            ut.append(lk if lk.lank_id == lid else replace(lk, lank_id=lid))
+
+    # Disambiguera deterministiskt när flera disjunkta/oförenliga delar delar samma bas-ID.
+    for orig_id in sorted(sammanslagna_grupper):
+        grupp = sammanslagna_grupper[orig_id]
+        if len(grupp) <= 1:
+            continue
+        grupp_sort = sorted(
+            grupp,
+            key=lambda lk: (
+                lk.koordinater_3011,
+                lk.gatunamn or "",
+                lk.adt_fordon_dygn if lk.adt_fordon_dygn is not None else -1.0,
+            ),
+        )
+        nr = 0
+        for lk in grupp_sort:
+            lid = f"{orig_id}#{nr}"
+            while lid in sedda_lank_ids:
+                nr += 1
+                lid = f"{orig_id}#{nr}"
+            sedda_lank_ids.add(lid)
+            nr += 1
+            ut.append(replace(lk, lank_id=lid))
+
+    return ut
+
+
 def hamta_trafikverket_vagnat(
     bbox_3011: Rektangel,
     *,
@@ -811,6 +946,9 @@ def hamta_trafikverket_vagnat(
     except DataInlasningFel as exc:
         raise DataInlasningFel(_sanera_feltext(str(exc), ren_nyckel)) from None
 
+    lankar = _sla_samman_och_gor_unika_lankar(lankar)
+    if len({lk.lank_id for lk in lankar}) != len(lankar):
+        raise DataInlasningFel("Internt fel: duplicerade lank_id kvarstår efter sammanslagning.")
     lankar.sort(key=lambda lk: (lk.lank_id, lk.koordinater_3011))
     return lankar
 

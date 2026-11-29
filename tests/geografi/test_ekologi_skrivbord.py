@@ -346,3 +346,110 @@ def test_bygg_artfynd_publika_lager_sekundar_osl_sparr_avvisar_ogiltig_osakerhet
     fc = json.loads((art_mapp / PUBLIKA_FYND_FIL).read_text(encoding="utf-8"))
     assert len(fc["features"]) == 1
     assert fc["features"][0]["properties"]["svenskt_namn"] == "Ekoxe"
+
+
+def test_bygg_artfynd_publika_lager_avvisar_bool_och_raknar_om_artlista(
+    tmp_path: Path,
+) -> None:
+    """Andra försvarslinjen avvisar booleska fält och räknar om artlista.json från kvarvarande godkända fynd."""
+    from data_inlasning.artdatabanken import ArtfyndResultat, ArtSammanfattning, PubliktArtfynd
+
+    geo_rot = tmp_path / "geo"
+    bygge = tmp_path / "bygge"
+
+    ok_fynd = PubliktArtfynd(
+        taxon_id=1,
+        svenskt_namn="Ekoxe",
+        vetenskapligt_namn="Lucanus cervus",
+        rodlistekategori="NT",
+        fridlyst=True,
+        fyndar=2024,
+        osakerhet_m=25.0,
+        e_m=-209_700.0,
+        n_m=6_413_700.0,
+    )
+    bool_osak = PubliktArtfynd(
+        taxon_id=2,
+        svenskt_namn="Kungsörn",
+        vetenskapligt_namn="Aquila chrysaetos",
+        rodlistekategori="NT",
+        fridlyst=True,
+        fyndar=2024,
+        osakerhet_m=True,  # type: ignore[arg-type]
+        e_m=-209_650.0,
+        n_m=6_413_650.0,
+    )
+    bool_koord = PubliktArtfynd(
+        taxon_id=3,
+        svenskt_namn="Pilgrimsfalk",
+        vetenskapligt_namn="Falco peregrinus",
+        rodlistekategori="NT",
+        fridlyst=True,
+        fyndar=2024,
+        osakerhet_m=10.0,
+        e_m=True,  # type: ignore[arg-type]
+        n_m=6_413_650.0,
+    )
+
+    art_res = ArtfyndResultat(
+        karna_3011=KARNA_3011,
+        buffert_m=1000.0,
+        start_ar=2016,
+        slut_ar=2026,
+        fynd=(ok_fynd, bool_osak, bool_koord),
+        artlista=(
+            ArtSammanfattning(
+                taxon_id=1,
+                svenskt_namn="Ekoxe",
+                vetenskapligt_namn="Lucanus cervus",
+                rodlistekategori="NT",
+                fridlyst=True,
+                antal_fynd=1,
+                senaste_fyndar=2024,
+                minsta_avstand_m=0.0,
+            ),
+            ArtSammanfattning(
+                taxon_id=2,
+                svenskt_namn="Kungsörn",
+                vetenskapligt_namn="Aquila chrysaetos",
+                rodlistekategori="NT",
+                fridlyst=True,
+                antal_fynd=1,
+                senaste_fyndar=2024,
+                minsta_avstand_m=0.0,
+            ),
+            ArtSammanfattning(
+                taxon_id=3,
+                svenskt_namn="Pilgrimsfalk",
+                vetenskapligt_namn="Falco peregrinus",
+                rodlistekategori="NT",
+                fridlyst=True,
+                antal_fynd=1,
+                senaste_fyndar=2024,
+                minsta_avstand_m=0.0,
+            ),
+        ),
+        antal_skyddsklassade_filtrerade=1,
+        antal_bortfiltrerade_ej_prioriterade=0,
+        kalla_sha256="b" * 64,
+    )
+
+    lg_art, _, _ = bygg_artfynd_publika_lager(
+        geo_rot, bygge, KARNA_3011, resultat=art_res, villkor_kontrollerade=True
+    )
+    assert lg_art["antal_publika_fynd"] == 1
+    assert lg_art["antal_unika_arter"] == 1
+    assert lg_art["antal_skyddsklassade_filtrerade"] == 3
+
+    art_mapp = lager_mapp(geo_rot, lg_art["sha256"])
+    fc = json.loads((art_mapp / PUBLIKA_FYND_FIL).read_text(encoding="utf-8"))
+    assert len(fc["features"]) == 1
+    assert fc["features"][0]["properties"]["svenskt_namn"] == "Ekoxe"
+
+    artlista_dok = json.loads((art_mapp / ARTLISTA_FIL).read_text(encoding="utf-8"))
+    assert artlista_dok["antal_publika_fynd"] == 1
+    assert artlista_dok["antal_unika_arter"] == 1
+    assert artlista_dok["antal_skyddsklassade_filtrerade"] == 3
+    assert [a["svenskt_namn"] for a in artlista_dok["arter"]] == ["Ekoxe"]
+    assert "Kungsörn" not in json.dumps(artlista_dok, ensure_ascii=False)
+    assert "Pilgrimsfalk" not in json.dumps(artlista_dok, ensure_ascii=False)
