@@ -223,6 +223,7 @@ import {
   type TidsspelareTillstand,
 } from "./tidsspelare.ts";
 import {
+  aktuellForlust,
   aterladdaSparadeVyer,
   bedomInstallningsStatus,
   forslagKropp,
@@ -1122,7 +1123,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   let skiktHopfalld = typeof window !== "undefined" && window.innerWidth <= 860;
   let avtappningFel = false;
   let regnFel: string | null = valideraRegnVal(t.regn);
-  let forlustFel: string | null = valideraForlustVal(t.forlust, t.skyfallMetod);
+  let forlustFel: string | null = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
   let solFel: string | null = valideraSolVal(t.sol);
 
   // Tröskelläge för översvämmade ytor (Etapp 1C): serverberäknade m² och cachad PNG-mask
@@ -1744,8 +1745,9 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     const regnPlats = el("ar-regn-plats");
     const visaRegn = amne === "vatten" || lage === "redigera";
     regnPlats.hidden = !visaRegn;
+    const forlustNu = aktuellForlust(t);
     regnPlats.innerHTML = visaRegn
-      ? regnValHtml(t.regn, info?.regn_forval, t.avtappning, regnFel, avtappningFel, t.skyfallMetod, t.forlust, forlustFel)
+      ? regnValHtml(t.regn, info?.regn_forval, t.avtappning, regnFel, avtappningFel, t.skyfallMetod, forlustNu, forlustFel)
       : "";
 
     const pagar = arPagaende(t);
@@ -1780,7 +1782,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
             ? vyerFor("lage").length > 0 || vyerFor("ritat").length > 0 || vyerFor("projekt").length > 0
             : false;
     const visatRegn = korAmne === "vatten" ? korningRegnRad() : null;
-    const valtRegn = korAmne === "vatten" ? valdRegnText(t.regn, info?.regn_forval, t.avtappning, t.skyfallMetod, t.forlust) : null;
+    const valtRegn = korAmne === "vatten" ? valdRegnText(t.regn, info?.regn_forval, t.avtappning, t.skyfallMetod, forlustNu) : null;
     const aktivVarning =
       arEkologiUtanNmd && lage !== "redigera"
         ? EKOLOGI_UTAN_NMD_TEXT
@@ -1863,7 +1865,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     if (visaTomKort) {
       const tomBeskrivning =
         amne === "vatten"
-          ? `Kör en skyfallsberäkning för projektets befintliga läge med <strong>${esc(valdRegnText(t.regn, info?.regn_forval, t.avtappning, t.skyfallMetod, t.forlust))}</strong> så visas vattendjup och flödesvägar direkt på kartan.`
+          ? `Kör en skyfallsberäkning för projektets befintliga läge med <strong>${esc(valdRegnText(t.regn, info?.regn_forval, t.avtappning, t.skyfallMetod, forlustNu))}</strong> så visas vattendjup och flödesvägar direkt på kartan.`
           : amne === "dagsljus"
             ? "Kör en nulägesberäkning för projektets befintliga läge så visas soltimmar och skuggning direkt på kartan."
             : amne === "ekologi"
@@ -3944,7 +3946,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
           ? forvaldaAnalyser()
           : aktivaAnalyser();
     regnFel = valideraRegnVal(t.regn);
-    forlustFel = valideraForlustVal(t.forlust, t.skyfallMetod);
+    forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
     solFel = valideraSolVal(t.sol);
     if (!kanStartaKorningForAnalyser(analyser, regnFel, avtappningFel, solFel, forlustFel)) return;
     korAutoByt = "nulage";
@@ -3959,7 +3961,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
           ? forvaldaAnalyser()
           : aktivaAnalyser();
     regnFel = valideraRegnVal(t.regn);
-    forlustFel = valideraForlustVal(t.forlust, t.skyfallMetod);
+    forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
     solFel = valideraSolVal(t.sol);
     if (!kanStartaKorningForAnalyser(analyser, regnFel, avtappningFel, solFel, forlustFel)) return;
     const ok = await sparaNu();
@@ -4291,14 +4293,15 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     if (m.dataset.skyfallMetod) {
       t.skyfallMetod = m.dataset.skyfallMetod === "2d" ? "2d" : "graf";
       regnFel = valideraRegnVal(t.regn);
-      forlustFel = valideraForlustVal(t.forlust, t.skyfallMetod);
+      forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
       sparaTillstand(t);
       ritaRegnOchKor();
       return;
     }
     if (m.dataset.forlustProfil) {
       const profil = m.dataset.forlustProfil as ForlustProfilId;
-      t.forlust = { ...t.forlust, profil };
+      t.forlust = { ...aktuellForlust(t), profil };
+      if (profil !== "eget") avtappningFel = false;
       forlustFel = valideraForlustVal(t.forlust, t.skyfallMetod);
       sparaTillstand(t);
       ritaRegnOchKor();
@@ -4776,22 +4779,24 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     if (m.dataset.forlustKryss) {
       const k = m.dataset.forlustKryss;
       const checked = (m as HTMLInputElement).checked;
-      if (k === "infiltrationAktiv") t.forlust = { ...t.forlust, infiltrationAktiv: checked };
-      else if (k === "hog_markfukt") t.forlust = { ...t.forlust, hog_markfukt: checked };
-      else if (k === "tjale") t.forlust = { ...t.forlust, tjale: checked };
-      forlustFel = valideraForlustVal(t.forlust, t.skyfallMetod);
+      const nuF = aktuellForlust(t);
+      if (k === "infiltrationAktiv") t.forlust = { ...nuF, infiltrationAktiv: checked };
+      else if (k === "hog_markfukt") t.forlust = { ...nuF, hog_markfukt: checked };
+      else if (k === "tjale") t.forlust = { ...nuF, tjale: checked };
+      forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
       sparaTillstand(t);
       ritaRegnOchKor();
       return;
     }
     if (m.dataset.forlustFalt) {
       const k = m.dataset.forlustFalt;
+      const nuF = aktuellForlust(t);
       if (k === "jordart") {
-        t.forlust = { ...t.forlust, jordart: m.value as JordartId };
+        t.forlust = { ...nuF, jordart: m.value as JordartId };
       } else if (k === "initial_mm") {
-        t.forlust = { ...t.forlust, initial_mm: tolkaRegnTal(m.value) };
+        t.forlust = { ...nuF, initial_mm: tolkaRegnTal(m.value) };
       }
-      forlustFel = valideraForlustVal(t.forlust, t.skyfallMetod);
+      forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
       if (!forlustFel) sparaTillstand(t);
       ritaRegnOchKor();
       return;
@@ -4823,6 +4828,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         avtappningFel = !res.ok;
         if (res.ok) {
           t.avtappning = res.varde;
+          t.forlust = { ...aktuellForlust(t), profil: "eget" };
           sparaTillstand(t);
         }
       } else {

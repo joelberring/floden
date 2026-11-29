@@ -2844,9 +2844,11 @@ class FragaTjanst:
         return traff
 
     @staticmethod
-    def _sampla_mark_z(mappar: Sequence[Path], e: float, n: float) -> float | None:
-        """Läser `mark_z` (m RH 2000) i en punkt ur djupast täckande K1-rutas `mark.tif`."""
-        basta: tuple[float, float] | None = None
+    def _sampla_mark_och_slag(
+        mappar: Sequence[Path], e: float, n: float
+    ) -> tuple[float, int | None] | None:
+        """Läser `(mark_z, markslag)` ur djupast täckande K1-rutas mark/markslag-raster."""
+        basta: tuple[float, float, int | None] | None = None
         for mapp in mappar:
             fil = mapp / "mark.tif"
             if not fil.is_file():
@@ -2862,11 +2864,23 @@ class FragaTjanst:
                     col = min(ds.width - 1, max(0, int((e - b.left) // px_x)))
                     row = min(ds.height - 1, max(0, int((b.top - n) // px_y)))
                     val = float(ds.read(1, window=Window(col, row, 1, 1))[0, 0])
-                    if math.isfinite(val):
-                        basta = (inne, val)
+                    if not math.isfinite(val):
+                        continue
+                slag: int | None = None
+                slag_fil = mapp / "markslag.tif"
+                if slag_fil.is_file():
+                    with rasterio.open(slag_fil) as ds_s:
+                        bs = ds_s.bounds
+                        if bs.left <= e <= bs.right and bs.bottom <= n <= bs.top:
+                            spx_x = abs(float(ds_s.transform.a))
+                            spx_y = abs(float(ds_s.transform.e))
+                            scol = min(ds_s.width - 1, max(0, int((e - bs.left) // spx_x)))
+                            srow = min(ds_s.height - 1, max(0, int((bs.top - n) // spx_y)))
+                            slag = int(ds_s.read(1, window=Window(scol, srow, 1, 1))[0, 0])
+                basta = (inne, val, slag)
             except (OSError, rasterio.errors.RasterioError, ValueError):
                 continue
-        return None if basta is None else basta[1]
+        return None if basta is None else (basta[1], basta[2])
 
     @classmethod
     def _kolla_schakt_artefakt(
@@ -2878,15 +2892,20 @@ class FragaTjanst:
         *,
         schakt_grans_z_m: float = -1.0,
     ) -> str | None:
-        """Flaggar om högsta vattendjupet ligger i markcell med `mark_z < -1,0 m` RH 2000."""
+        """Flaggar om högsta vattendjup ligger i landcell med `mark_z < -1,0 m` RH 2000.
+
+        Kända vattenytor (`markslag == 8`, t.ex. älv, kanal eller hav) undantas eftersom deras
+        botten naturligt kan ligga under −1,0 m RH 2000.
+        """
         if not mappar:
             return None
         u = mosaik.utbredning
         px = float(mosaik.pixelstorlek_m)
         raster = mosaik.raster
+        markslag_vatten = 8
 
         def _sv(v: float, dec: int = 2) -> str:
-            return f"{v:.{dec}f}".replace(".", ",")
+            return f"{v:.{dec}f}".replace(".", ",").replace("-", "−")
 
         def _kolla_del(del_mask: np.ndarray[Any, Any], etikett: str) -> str | None:
             if not bool(np.any(del_mask)):
@@ -2900,8 +2919,13 @@ class FragaTjanst:
             for r_i, c_i in zip(rr.tolist()[:16], cc.tolist()[:16], strict=True):
                 e_m = u.x_min + (c_i + 0.5) * px
                 n_m = u.y_max - (r_i + 0.5) * px
-                z_val = cls._sampla_mark_z(mappar, e_m, n_m)
-                if z_val is not None and (lagsta_z is None or z_val < lagsta_z):
+                prov = cls._sampla_mark_och_slag(mappar, e_m, n_m)
+                if prov is None:
+                    continue
+                z_val, slag = prov
+                if slag == markslag_vatten:
+                    continue
+                if lagsta_z is None or z_val < lagsta_z:
                     lagsta_z = z_val
             if lagsta_z is not None and lagsta_z < schakt_grans_z_m:
                 return (

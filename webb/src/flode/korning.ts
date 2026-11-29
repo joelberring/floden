@@ -14,7 +14,7 @@ import { formatera } from "../tal.ts";
 import type { ProjektVy } from "../types.ts";
 import { regnSignaturFranKorningar, tillForlustParam, tillRegnParam } from "./regnval.ts";
 import { solSignaturFranKorningar, tillSolParam } from "./solval.ts";
-import type { FlodeTillstand } from "./tillstand.ts";
+import { aktuellForlust, type FlodeTillstand } from "./tillstand.ts";
 
 export interface KorningApi {
   korScenario: (
@@ -314,7 +314,7 @@ export async function startaKorning(
   const harVatten = mallar.has("vatten");
   const harSol = mallar.has("dagsljus");
   const fp = harVatten
-    ? tillForlustParam(t.forlust, t.avtappning, t.skyfallMetod)
+    ? tillForlustParam(aktuellForlust(t), t.avtappning, t.skyfallMetod)
     : { avtappning_mm_h: null, forlust_profil: null, infiltration: null };
   let svar: unknown;
   try {
@@ -366,7 +366,7 @@ export async function startaLageIdag(
   const harVatten = mallar.has("vatten");
   const harSol = mallar.has("dagsljus");
   const fp = harVatten
-    ? tillForlustParam(t.forlust, t.avtappning, t.skyfallMetod)
+    ? tillForlustParam(aktuellForlust(t), t.avtappning, t.skyfallMetod)
     : { avtappning_mm_h: null, forlust_profil: null, infiltration: null };
   let svar: unknown;
   try {

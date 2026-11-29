@@ -520,7 +520,31 @@ def test_troskel_endpoint_exakta_m2_byggnader_cache_och_schaktvarning(tmp_path: 
     ds = json.loads(body_s)
     assert ds["schakt_artefakt_varning"] is not None
     assert "−1,0 m" in ds["schakt_artefakt_varning"]
-    assert "-2,50" in ds["schakt_artefakt_varning"]
+    assert "−2,50" in ds["schakt_artefakt_varning"]
+
+    # Känd vattenyta (markslag == 8, t.ex. älv/kanal/hav) med botten under -1,0 m ska INTE flaggas som schaktartefakt
+    djup_alv = np.zeros((10, 10), dtype=np.float32)
+    djup_alv[5, 1] = 4.20
+    mark_alv = np.full((10, 10), 10.0, dtype=np.float32)
+    mark_alv[5, 1] = -4.0
+    markslag_alv = np.full((10, 10), 2, dtype=np.uint8)
+    markslag_alv[5, 1] = 8  # MARKSLAG_VATTEN
+    _skapa_syntetisk_korning(
+        tmp_path,
+        korning_id="k-troskel-alv",
+        projekt_id="proj-a",
+        djup_fore=djup_alv,
+        mark_z=mark_alv,
+        markslag=markslag_alv,
+    )
+    st_alv, _, body_alv = app.hantera_forfragan(
+        "GET",
+        "/api/analys/troskel?projekt=proj-a&korning_id=k-troskel-alv&scenario=fore&min_djup_m=0.20",
+        b"",
+    )
+    assert st_alv == 200
+    d_alv = json.loads(body_alv)
+    assert d_alv["schakt_artefakt_varning"] is None
 
 
 # ------------------------------------------------------------------ 4. RBAC & IDOR på /api/analys/troskel

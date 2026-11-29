@@ -24,6 +24,7 @@ import {
   valideraRegnVal,
 } from "./regnval.ts";
 import { flodesBreddKlass, vektorTillKarta } from "./analyslager.ts";
+import { aktuellForlust, bedomInstallningsStatus, tillstandFor } from "./tillstand.ts";
 
 test("snabbval ger exakta parametrar enligt backend-kontraktet", () => {
   assert.equal(tillRegnParam(STANDARD_REGNVAL), null);
@@ -292,4 +293,74 @@ test("Etapp 1B: källangivna förlustförval, saklig graf-upplysning och flödes
   });
   assert.equal(karta.fc.features[0]?.properties?.bredd_klass, 3);
   assert.equal(karta.fc.features[1]?.properties?.bredd_klass, 1);
+});
+
+test("konservativ förlustprofil läcker aldrig kvarvarande avtappning och #ar-regn-avt visas endast i Eget", () => {
+  const konservativ = { ...STANDARD_FORLUSTVAL, profil: "konservativ" as const };
+  const p110 = { ...STANDARD_FORLUSTVAL, profil: "p110_schablon" as const };
+  const smhi = { ...STANDARD_FORLUSTVAL, profil: "smhi_lik" as const };
+  const eget = { ...STANDARD_FORLUSTVAL, profil: "eget" as const };
+
+  // 1. Explicit konservativ nollställer alltid avtappning (0 mm/h) i API-parametrar, signatur och sammanfattning
+  assert.deepEqual(tillForlustParam(konservativ, 20, "2d"), {
+    avtappning_mm_h: null,
+    forlust_profil: null,
+    infiltration: null,
+  });
+  assert.deepEqual(tillForlustParam(konservativ, 20, "graf"), {
+    avtappning_mm_h: null,
+    forlust_profil: null,
+    infiltration: null,
+  });
+  assert.equal(
+    regnSignatur(STANDARD_REGNVAL, 20, "2d", konservativ),
+    regnSignatur(STANDARD_REGNVAL, null, "2d", konservativ),
+  );
+  assert.equal(
+    regnSignatur(STANDARD_REGNVAL, 20, "graf", konservativ),
+    regnSignatur(STANDARD_REGNVAL, null, "graf"),
+  );
+  assert.doesNotMatch(valdRegnText(STANDARD_REGNVAL, null, 20, "2d", konservativ), /20,0 mm\/h/);
+  assert.match(valdRegnText(STANDARD_REGNVAL, null, 20, "2d", eget), /avtappning 20,0 mm\/h/);
+
+  // 2. #ar-regn-avt (och dess feltext) renderas ALDRIG utanför förlustprofil "eget", inte ens med eget regn
+  const egetRegn = { ...STANDARD_REGNVAL, forval: "eget" as const, egetLage: "idf" as const };
+  for (const prof of [konservativ, p110, smhi]) {
+    const html = regnValHtml(egetRegn, null, 20, null, true, "graf", prof);
+    assert.doesNotMatch(html, /id="ar-regn-avt"/);
+    assert.doesNotMatch(html, /Avtappningen måste vara minst 0 mm\/h/);
+  }
+  const htmlEget = regnValHtml(egetRegn, null, 20, null, true, "graf", eget);
+  assert.match(htmlEget, /id="ar-regn-avt"/);
+  assert.match(htmlEget, /Avtappningen måste vara minst 0 mm\/h/);
+
+  // 3. Bakåtkompatibilitet med server och äldre sessionStorage utan `forlust`-fält
+  assert.equal(forlustValFranServer({ avtappning_mm_h: 15 }).profil, "eget");
+  assert.equal(forlustValFranServer({ avtappning_mm_h: 0 }).profil, "konservativ");
+
+  const tLegacy = tillstandFor("proj-legacy-test");
+  tLegacy.avtappning = 15;
+  assert.equal(aktuellForlust(tLegacy).profil, "eget");
+
+  const tKonservativ = tillstandFor("proj-konservativ-test");
+  tKonservativ.avtappning = 20;
+  tKonservativ.forlust = konservativ;
+  assert.equal(aktuellForlust(tKonservativ).profil, "konservativ");
+  tKonservativ.lageVyer = [
+    {
+      id: "vy-v",
+      avsnitt: "vatten",
+      rubrik: "Skyfall",
+      mattnamn: "Vattendjup",
+      korning_id: "k-1",
+      fore_lager: "l1",
+      efter_lager: null,
+      skillnad_lager: "l1",
+      efter_namn: "Läget idag",
+      andring: "",
+      lage_idag: true,
+    },
+  ];
+  tKonservativ.lageRegnSignatur = regnSignatur(STANDARD_REGNVAL, null, "graf");
+  assert.equal(bedomInstallningsStatus(tKonservativ, "vatten").regnUtdaterat, false);
 });

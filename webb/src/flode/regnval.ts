@@ -266,29 +266,25 @@ export function tillForlustParam(
   forlust_profil: ForlustProfilId | null;
   infiltration: InfiltrationParam | null;
 } {
+  if (forlust.profil === "konservativ") {
+    return { avtappning_mm_h: null, forlust_profil: null, infiltration: null };
+  }
   if (forlust.profil === "p110_schablon" || forlust.profil === "smhi_lik") {
     return { avtappning_mm_h: null, forlust_profil: forlust.profil, infiltration: null };
   }
-  if (forlust.profil === "eget") {
-    const inf: InfiltrationParam | null =
-      skyfallMetod === "2d" && forlust.infiltrationAktiv
-        ? {
-            jordart: forlust.jordart,
-            initial_mm: forlust.initial_mm ?? 2,
-            hog_markfukt: forlust.hog_markfukt,
-            tjale: forlust.tjale,
-          }
-        : null;
-    return {
-      avtappning_mm_h: avtappning,
-      forlust_profil: "eget",
-      infiltration: inf,
-    };
-  }
+  const inf: InfiltrationParam | null =
+    skyfallMetod === "2d" && forlust.infiltrationAktiv
+      ? {
+          jordart: forlust.jordart,
+          initial_mm: forlust.initial_mm ?? 2,
+          hog_markfukt: forlust.hog_markfukt,
+          tjale: forlust.tjale,
+        }
+      : null;
   return {
     avtappning_mm_h: avtappning,
-    forlust_profil: null,
-    infiltration: null,
+    forlust_profil: "eget",
+    infiltration: inf,
   };
 }
 
@@ -307,13 +303,20 @@ function normaliseraJordart(v: unknown): JordartId {
 export function forlustValFranServer(
   k: Pick<KorningPost, "forlust_profil" | "infiltration" | "avtappning_mm_h">,
 ): ForlustVal {
+  const inf = k.infiltration && typeof k.infiltration === "object" ? k.infiltration : null;
+  const harAvt =
+    typeof k.avtappning_mm_h === "number" &&
+    Number.isFinite(k.avtappning_mm_h) &&
+    k.avtappning_mm_h > 0;
   const profil: ForlustProfilId =
     k.forlust_profil === "p110_schablon" ||
     k.forlust_profil === "smhi_lik" ||
-    k.forlust_profil === "eget"
+    k.forlust_profil === "eget" ||
+    k.forlust_profil === "konservativ"
       ? k.forlust_profil
-      : "konservativ";
-  const inf = k.infiltration && typeof k.infiltration === "object" ? k.infiltration : null;
+      : harAvt || inf !== null
+        ? "eget"
+        : "konservativ";
   return {
     profil,
     infiltrationAktiv: Boolean(inf),
@@ -334,10 +337,14 @@ export function regnSignatur(
   skyfallMetod: SkyfallMetod = "graf",
   forlust?: ForlustVal,
 ): string {
+  const harProfil = forlust !== undefined;
   const f = forlust ?? STANDARD_FORLUSTVAL;
   const arForvalProfil = f.profil === "p110_schablon" || f.profil === "smhi_lik";
   const harEgenInf = f.profil === "eget" && skyfallMetod === "2d" && f.infiltrationAktiv;
-  const effAvt = arForvalProfil ? null : (avtappning ?? null);
+  // Explicit `konservativ` ger alltid 0 mm/h (`null`) oavsett kvarvarande värde i avtappning;
+  // utelämnad `forlust` behåller bakåtkompatibel avtappning för äldre anrop.
+  const effAvt =
+    arForvalProfil || (harProfil && f.profil === "konservativ") ? null : (avtappning ?? null);
   const forlustExtra = arForvalProfil
     ? { forlustProfil: f.profil }
     : harEgenInf
@@ -500,12 +507,15 @@ export function valdRegnText(
       : val.berakningstyp === "dynamisk"
         ? ` · dynamisk (${effektivRegntyp(val) === "cds" ? "CDS" : "block"})`
         : "";
+  const harProfil = forlust !== undefined;
   const f = forlust ?? STANDARD_FORLUSTVAL;
   let forlustDel = "";
   if (f.profil === "p110_schablon") {
     forlustDel = " · P110 schablon";
   } else if (f.profil === "smhi_lik") {
     forlustDel = " · SMHI-lik";
+  } else if (harProfil && f.profil === "konservativ") {
+    forlustDel = "";
   } else {
     const avt = avtappning !== null && avtappning > 0 ? ` · avtappning ${formatera(avtappning, 1)} mm/h` : "";
     const inf =
@@ -525,9 +535,10 @@ export function regnValHtml(
   fel: string | null,
   avtappningFel: boolean,
   skyfallMetod: SkyfallMetod = "graf",
-  forlust: ForlustVal = STANDARD_FORLUSTVAL,
+  forlust?: ForlustVal,
   forlustFel: string | null = null,
 ): string {
+  const effForlust = forlust ?? STANDARD_FORLUSTVAL;
   const knappar = REGN_SNABBVAL.map(
     (s) =>
       `<button type="button" data-regn-forval="${s.id}" aria-pressed="${val.forval === s.id}" title="${esc(s.beskrivning)}">${esc(s.namn)}</button>`,
@@ -582,33 +593,32 @@ export function regnValHtml(
                     <input id="ar-regn-kf" type="text" inputmode="decimal" data-regn-falt="klimatfaktor" value="${esc(numStr(val.klimatfaktor, 2))}" placeholder="1,25" autocomplete="off" /></div>
                 </div>`
           }
-          ${forlust.profil === "eget" ? "" : avtInputHtml}
         </div>`
       : "";
 
-  const forlustMeta = FORLUST_PROFILER.find((p) => p.id === forlust.profil) ?? FORLUST_PROFILER[0]!;
+  const forlustMeta = FORLUST_PROFILER.find((p) => p.id === effForlust.profil) ?? FORLUST_PROFILER[0]!;
   const forlustKnappar = FORLUST_PROFILER.map(
     (p) =>
-      `<button type="button" data-forlust-profil="${p.id}" aria-pressed="${forlust.profil === p.id}" title="${esc(p.kalla)}">${esc(p.namn)}</button>`,
+      `<button type="button" data-forlust-profil="${p.id}" aria-pressed="${effForlust.profil === p.id}" title="${esc(p.kalla)}">${esc(p.namn)}</button>`,
   ).join("");
   const infDel =
     skyfallMetod === "2d"
       ? `<label class="flode-kryss ar-forlust-inf-kryss">
-            <input type="checkbox" data-forlust-kryss="infiltrationAktiv"${forlust.infiltrationAktiv ? " checked" : ""} />
+            <input type="checkbox" data-forlust-kryss="infiltrationAktiv"${effForlust.infiltrationAktiv ? " checked" : ""} />
             <span>Markinfiltration per K1-markslag (Green–Ampt)</span>
           </label>${
-            forlust.infiltrationAktiv
+            effForlust.infiltrationAktiv
               ? `<div class="ar-forlust-inf-grid">
                   <div class="flode-falt"><label for="ar-forlust-jordart">Jordart</label>
-                    <select id="ar-forlust-jordart" data-forlust-falt="jordart">${JORDARTER.map((j) => `<option value="${j.id}"${forlust.jordart === j.id ? " selected" : ""}>${esc(j.namn)}</option>`).join("")}</select></div>
+                    <select id="ar-forlust-jordart" data-forlust-falt="jordart">${JORDARTER.map((j) => `<option value="${j.id}"${effForlust.jordart === j.id ? " selected" : ""}>${esc(j.namn)}</option>`).join("")}</select></div>
                   <div class="flode-falt"><label for="ar-forlust-init">Initial förlust (mm)</label>
-                    <input id="ar-forlust-init" type="text" inputmode="decimal" data-forlust-falt="initial_mm" value="${esc(numStr(forlust.initial_mm, 1))}" placeholder="2" autocomplete="off" /></div>
+                    <input id="ar-forlust-init" type="text" inputmode="decimal" data-forlust-falt="initial_mm" value="${esc(numStr(effForlust.initial_mm, 1))}" placeholder="2" autocomplete="off" /></div>
                 </div>`
               : ""
           }`
       : `<p class="flode-liten flode-dampad ar-regn-notis">Markinfiltration per K1-markslag tillämpas i 2D lokal tröghet; i sänkgrafen används ledningsavtappning (mm/h).</p>`;
   const forlustEgetDel =
-    forlust.profil === "eget"
+    effForlust.profil === "eget"
       ? `<div class="ar-forlust-eget">${avtInputHtml}${infDel}</div>`
       : "";
   const forlustDel = `<div class="ar-forlust" aria-label="Avrinning och förluster">
@@ -620,7 +630,7 @@ export function regnValHtml(
 
   const felHtml = fel
     ? `<p class="flode-fel flode-liten" role="alert">${esc(fel)}</p>`
-    : avtappningFel
+    : avtappningFel && effForlust.profil === "eget"
       ? `<p class="flode-fel flode-liten" role="alert">Avtappningen måste vara minst 0 mm/h.</p>`
       : forlustFel
         ? `<p class="flode-fel flode-liten" role="alert">${esc(forlustFel)}</p>`

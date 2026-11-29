@@ -82,8 +82,8 @@ export interface FlodeTillstand {
   regn: RegnVal;
   /** Vald skyfallsmetod (`"graf"` = sänkgraf standard, `"2d"` = fördjupad 2D lokal tröghet). */
   skyfallMetod: SkyfallMetod;
-  /** Vald förlustprofil (Konservativ, P110 schablon, SMHI-lik eller Eget). */
-  forlust: ForlustVal;
+  /** Vald förlustprofil (null = ej uttryckligen vald; om avtappning > 0 tolkas det som "eget", annars "konservativ"). */
+  forlust: ForlustVal | null;
   /** Vald visningströskel och riskkarta för skyfall (≥ 2–300 cm, klasser/varningsmask). */
   troskel: TroskelVal;
   /** Vald solinställning (datum, brukstid, sammanhängande soltimmar, VSC). */
@@ -112,9 +112,24 @@ interface Sparat {
   avtappning?: number | null;
   regn?: RegnVal;
   skyfallMetod?: SkyfallMetod;
-  forlust?: ForlustVal;
+  forlust?: ForlustVal | null;
   troskel?: TroskelVal;
   sol?: SolVal;
+}
+
+/**
+ * Effektiv förlustprofil för tillståndet:
+ * - Om användaren uttryckligen valt en profil (`t.forlust !== null`) gäller den (även `"konservativ"` med 0 mm/h).
+ * - Annars, om äldre kod/sessionStorage enbart satt `avtappning > 0`, migreras den till `"eget"`.
+ */
+export function aktuellForlust(
+  t: Pick<FlodeTillstand, "avtappning"> & { forlust?: ForlustVal | null },
+): ForlustVal {
+  if (t.forlust) return t.forlust;
+  if (typeof t.avtappning === "number" && Number.isFinite(t.avtappning) && t.avtappning > 0) {
+    return { ...STANDARD_FORLUSTVAL, profil: "eget" };
+  }
+  return { ...STANDARD_FORLUSTVAL };
 }
 
 export const FORVAL_BESTALLNING: Bestallning = {
@@ -138,7 +153,7 @@ export function tillstandFor(projekt: string): FlodeTillstand {
     avtappning: null,
     regn: { ...STANDARD_REGNVAL },
     skyfallMetod: STANDARD_SKYFALL_METOD,
-    forlust: { ...STANDARD_FORLUSTVAL },
+    forlust: null,
     troskel: { ...STANDARD_TROSKELVAL },
     sol: { ...STANDARD_SOLVAL },
     lageRegnSignatur: null,
@@ -159,7 +174,11 @@ export function tillstandFor(projekt: string): FlodeTillstand {
       t.avtappning = typeof s.avtappning === "number" && Number.isFinite(s.avtappning) && s.avtappning >= 0 ? s.avtappning : null;
       t.regn = lasRegnVal(s.regn);
       t.skyfallMetod = s.skyfallMetod === "2d" ? "2d" : STANDARD_SKYFALL_METOD;
-      t.forlust = lasForlustVal(s.forlust);
+      t.forlust = s.forlust
+        ? lasForlustVal(s.forlust)
+        : t.avtappning !== null && t.avtappning > 0
+          ? { ...STANDARD_FORLUSTVAL, profil: "eget" }
+          : null;
       t.troskel = lasTroskelVal(s.troskel);
       t.sol = lasSolVal(s.sol);
     }
@@ -342,12 +361,12 @@ export function bedomInstallningsStatus(
     | "ritRegnSignatur"
     | "lageSolSignatur"
     | "ritSolSignatur"
-  > & { skyfallMetod?: SkyfallMetod; forlust?: ForlustVal },
+  > & { skyfallMetod?: SkyfallMetod; forlust?: ForlustVal | null },
   amne: string,
   projektVyer?: readonly Pick<ProjektVy, "avsnitt">[] | null,
 ): InstallningsStatus {
   const skyfallMetod: SkyfallMetod = t.skyfallMetod === "2d" ? "2d" : "graf";
-  const forlust: ForlustVal = t.forlust ?? STANDARD_FORLUSTVAL;
+  const forlust: ForlustVal = aktuellForlust(t);
   const regnSignNu = regnSignatur(t.regn, t.avtappning, skyfallMetod, forlust);
   const solSignNu = solSignatur(t.sol);
   const harProjektVatten = (projektVyer ?? []).some((v) => v.avsnitt === "vatten");
@@ -361,8 +380,7 @@ export function bedomInstallningsStatus(
     skyfallMetod === "graf" &&
     forlust.profil === "konservativ" &&
     t.regn.forval === "standard" &&
-    t.regn.berakningstyp === "statisk" &&
-    t.avtappning === null;
+    t.regn.berakningstyp === "statisk";
   const harNulageForRegn =
     (harLageVatten && t.lageRegnSignatur === regnSignNu) ||
     (harRitVatten && t.ritRegnSignatur === regnSignNu) ||
