@@ -37,9 +37,12 @@ from shapely.geometry.base import BaseGeometry
 
 from geografi.modell import (
     MANIFEST_NAMN,
+    STATUS_UTKAST,
     GeografiFel,
+    ar_utkast_version,
     lager_mapp,
     las_manifest,
+    manifest_status,
     tolka_ref,
     versionsmapp,
 )
@@ -69,6 +72,8 @@ from webb.fel import FlodenWebbFel
 MAX_TORRKOR_SKYFALL_CELLER = 400_000
 STANDARD_TORRKOR_REGN_MM = 50.0
 SKYFALL_TROSKEL_M = 0.20
+STATUS_TORRKORT = "torrkort"
+STATUS_FLYTTAT = "flyttat"
 _MARKSLAG_TAK = 2
 _MARKSLAG_BYGGNAD_KODER = (int(MARKSLAG_BYGGNAD), _MARKSLAG_TAK)
 
@@ -569,6 +574,29 @@ def _berakna_skyfall_diff(
     )
 
 
+def _kontrollera_malgeografi_publicerad(
+    ny_ref: str,
+    ny_manifest: Mapping[str, Any],
+) -> None:
+    """Nekar hårt (HTTP 409) att flytta skarpt projekt till utkast eller grindunderkänd geografi (K6)."""
+    if manifest_status(ny_manifest) == STATUS_UTKAST:
+        raise ProjektflyttFel(
+            f"Målgeografin {ny_ref} har status 'utkast' och kan inte användas för projektflytt. "
+            "Publicera geografin med godkänd kvalitetsgrind (floden geografi publicera) först.",
+            status_kod=409,
+        )
+    grind = ny_manifest.get("kvalitetsgrind")
+    flaggor = ny_manifest.get("flaggor")
+    if (isinstance(grind, Mapping) and grind.get("godkand") is False) or (
+        isinstance(flaggor, Mapping) and flaggor.get("kvalitetsgrind_godkand") is False
+    ):
+        raise ProjektflyttFel(
+            f"Målgeografin {ny_ref} har underkänd kvalitetsgrind och kan inte användas för projektflytt. "
+            "Åtgärda kvalitetsfelen och publicera en godkänd version först.",
+            status_kod=409,
+        )
+
+
 def torrkor_projektflytt(
     projekt_mapp: str | Path,
     geo_rot: str | Path,
@@ -577,6 +605,7 @@ def torrkor_projektflytt(
     inkluder_skyfall: bool = True,
     regn_mm: float | None = None,
     max_skyfall_celler: int = MAX_TORRKOR_SKYFALL_CELLER,
+    tillat_utkast: bool = False,
 ) -> ProjektflyttDiff:
     """Verifierar målgeografin och beräknar deterministisk nuläges-diff utan att ändra några filer."""
     pmapp = Path(projekt_mapp)
@@ -596,12 +625,21 @@ def torrkor_projektflytt(
     except GeografiFel as exc:
         raise ProjektflyttFel(str(exc), status_kod=400) from exc
 
+    if not tillat_utkast and ar_utkast_version(gver):
+        raise ProjektflyttFel(
+            f"Målgeografin {ny_ref} har status 'utkast' och kan inte användas för projektflytt. "
+            "Publicera geografin med godkänd kvalitetsgrind (floden geografi publicera) först.",
+            status_kod=409,
+        )
     if not (versionsmapp(grot, gid, gver) / MANIFEST_NAMN).is_file():
         raise ProjektflyttFel(f"Målgeografin {ny_ref} finns inte.", status_kod=404)
     try:
         ny_manifest, ny_sha = las_manifest(grot, ny_ref, verifiera=True)
     except GeografiFel as exc:
         raise ProjektflyttFel(f"Målgeografin {ny_ref} kan inte användas: {exc}", status_kod=409) from exc
+
+    if not tillat_utkast:
+        _kontrollera_malgeografi_publicerad(ny_ref, ny_manifest)
 
     fran_ref = str(projekt.get("geografi", "")).strip()
     if not fran_ref:
@@ -630,8 +668,11 @@ def torrkor_projektflytt(
             f"{andel:.0f} % av avgränsningen ligger utanför målgeografins giltiga kärna "
             f"({', '.join(f'{v:.0f}' for v in ny_karna)}): buffertens villkor är inte garanterade."
         )
-    if ny_manifest.get("status") == "utkast":
-        varningar.append(f"Målgeografin {ny_ref} har status 'utkast' och är ännu inte publicerad.")
+    if manifest_status(ny_manifest) == STATUS_UTKAST:
+        varningar.append(
+            f"Målgeografin {ny_ref} har status 'utkast' och är ännu inte publicerad "
+            "(endast torrkörning; skarp flytt nekas tills geografin publicerats)."
+        )
 
     try:
         gammal_manifest, _ = las_manifest(grot, fran_ref, verifiera=False)
@@ -749,10 +790,12 @@ def flytta_projekt(
         inkluder_skyfall=inkluder_skyfall,
         regn_mm=regn_mm,
         max_skyfall_celler=max_skyfall_celler,
+        tillat_utkast=False,
     )
     projekt = las_projekt(pmapp)
     ny_ref = diff.till_geografi
     ny_manifest, ny_sha = las_manifest(grot, ny_ref, verifiera=True)
+    _kontrollera_malgeografi_publicerad(ny_ref, ny_manifest)
     kommun_konfig = _los_kommun(projekt, ny_ref, kommun=kommun, konfig_rot=konfig_rot)
 
     avgr = _las_rektangel(projekt.get("avgransning_3011"), "projekt.json avgransning_3011")

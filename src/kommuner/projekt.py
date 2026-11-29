@@ -37,9 +37,11 @@ from gemensamt import avgransning as avgr_mod
 from gemensamt.hash import sha256_fil
 from geografi.modell import (
     MANIFEST_NAMN,
+    STATUS_UTKAST,
     GeografiFel,
     lager_mapp,
     las_manifest,
+    manifest_status,
     tolka_ref,
     versionsmapp,
 )
@@ -381,6 +383,22 @@ def skapa_projekt(
         manifest, manifest_sha = las_manifest(geo_rot, ref)
     except GeografiFel as exc:
         raise SkapaFel(str(exc)) from exc
+    geo_status = manifest_status(manifest)
+    if geo_status == STATUS_UTKAST:
+        raise SkapaFel(
+            f"Geografin {ref} har status 'utkast' och är ännu inte publicerad. "
+            "Publicera geografin med godkänd kvalitetsgrind (floden geografi publicera) "
+            "innan ett projekt skapas."
+        )
+    grind = manifest.get("kvalitetsgrind")
+    flaggor = manifest.get("flaggor")
+    if (isinstance(grind, Mapping) and grind.get("godkand") is False) or (
+        isinstance(flaggor, Mapping) and flaggor.get("kvalitetsgrind_godkand") is False
+    ):
+        raise SkapaFel(
+            f"Geografin {ref} har underkänd kvalitetsgrind och kan inte användas för skarpa projekt. "
+            "Åtgärda kvalitetsfelen och publicera en godkänd geografiversion."
+        )
     pid = slug(namn)
     mapp = projektrot / pid
     karna = tuple(manifest["karna_3011"])

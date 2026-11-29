@@ -47,7 +47,13 @@ from gemensamt import avgransning as avgr
 from gemensamt.hash import sha256_fil
 from karna.analyslosare import LosarFel, hamta_losare
 from karna.geometri import GeometriFel, las_byggnader
-from karna.korplan import Plan, kor_utredning, planera
+from karna.korplan import (
+    ForhandsgranskningResultat,
+    Plan,
+    forhandsgranska,
+    kor_utredning,
+    planera,
+)
 from karna.resultatcache import CacheFel, ResultatCache
 from karna.rutscenario import ScenarioFel, materialisera_scenario
 from karna.utredning import FragaFel, KorbarFraga, las_fraga
@@ -84,6 +90,7 @@ from webb.subproc_kor import (
     SubprocMinneFel,
     SubprocTimeoutFel,
     befintlig_sokvag,
+    inre_tidsgrans_s,
     kor_fraga_i_barnprocess,
     kor_vektor_i_barnprocess,
     las_framsteg,
@@ -97,20 +104,38 @@ LAGER_VERSION = 13
 STANDARD_MAX_KO = 16
 STANDARD_EXEKUTOR = "trad"
 STANDARD_MIN_LEDIG_DISK_MB = 500.0
-_GILTIGA_EXEKUTORER = frozenset({"trad", "process"})
+_GILTIGA_EXEKUTORER = frozenset({"trad", "process", "jobbko"})
+_JOBBKO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
 
 
 def las_exekutor_lage(varde: str | None = None) -> str:
-    """Läser exekutorläge (`'trad'` eller `'process'`): argument > `FLODEN_EXEKUTOR` > `'trad'`."""
+    """Läser exekutorläge (`'trad'`, `'process'` eller opt-in `'jobbko'`).
+
+    Prioritet: argument > `FLODEN_EXEKUTOR` > `'trad'`.
+    """
     raw = varde if varde is not None else os.environ.get("FLODEN_EXEKUTOR")
     if raw is None or not raw.strip():
         return STANDARD_EXEKUTOR
     lage = raw.strip().lower()
     if lage not in _GILTIGA_EXEKUTORER:
         raise ValueError(
-            f"Ogiltigt värde för FLODEN_EXEKUTOR={raw!r}: förväntade 'trad' eller 'process'."
+            f"Ogiltigt värde för FLODEN_EXEKUTOR={raw!r}: "
+            "förväntade 'trad', 'process' eller 'jobbko'."
         )
     return lage
+
+
+def _saker_jobbko_id(varde: str | None, *, standard: str = "lokal") -> str:
+    """Normaliserar ett anonymt ID för `JobbKo` (0 PII, aldrig e-postadresser)."""
+    if not isinstance(varde, str):
+        return standard
+    ren = varde.strip()
+    if not ren or "@" in ren:
+        return standard
+    ren = re.sub(r"[^A-Za-z0-9_.\-]+", "-", ren).strip("-_.")[:128]
+    if not ren or not _JOBBKO_ID_RE.match(ren):
+        return standard
+    return ren
 
 
 def _las_positivt_tal_env(
@@ -253,6 +278,8 @@ class Korning:
     projekt_id: str | None = None
     """Projektet körningen hör till (valfritt tillägg i `korning.json`). Saknas det hör körningen
     inte till något projekt, utom demokörningarna som `demo.json` pekar ut."""
+    jobbko_id: str | None = None
+    """Valfritt jobb-ID i `drift.jobbko.JobbKo` när `FLODEN_EXEKUTOR=jobbko` används (K5)."""
 
     @property
     def utmapp(self) -> Path:
@@ -260,8 +287,10 @@ class Korning:
 
     def som_dict(self) -> dict[str, Any]:
         projekt = {} if self.projekt_id is None else {"projekt_id": self.projekt_id}
+        jobbko = {} if self.jobbko_id is None else {"jobbko_id": self.jobbko_id}
         return {
             **projekt,
+            **jobbko,
             "korning_id": self.korning_id,
             "ref": self.ref,
             "fraga_id": self.fraga_id,
@@ -294,6 +323,7 @@ class FragaTjanst:
         jobb_max_ram_mb: float | None = None,
         jobb_max_tid_s: float | None = None,
         min_ledig_disk_mb: float | None = None,
+        jobbko_rot: Path | None = None,
     ) -> None:
         if max_ko < 0:
             raise ValueError("max_ko måste vara >= 0.")
@@ -309,7 +339,13 @@ class FragaTjanst:
         self.exekutor_lage = las_exekutor_lage(exekutor)
         self.jobb_max_ram_mb = las_jobb_max_ram_mb(jobb_max_ram_mb)
         self.jobb_max_tid_s = las_jobb_max_tid_s(jobb_max_tid_s)
+        self._env_ram_vid_start = os.environ.get("FLODEN_JOBB_MAX_RAM_MB")
+        self._env_tid_vid_start = os.environ.get("FLODEN_JOBB_MAX_TID_S")
+        self._ram_vid_start = self.jobb_max_ram_mb
+        self._tid_vid_start = self.jobb_max_tid_s
         self.min_ledig_disk_mb = las_min_ledig_disk_mb(min_ledig_disk_mb)
+        self.jobbko_rot = jobbko_rot
+        self._jobbko_instans: Any = None
         self._cache: ResultatCache | None = None
         self._lock = threading.RLock()
         self._korningslas: dict[str, threading.RLock] = {}
@@ -666,6 +702,94 @@ class FragaTjanst:
             **_beskriv_plan(plan),
         }
 
+    def _effektiv_jobb_max_ram_mb(self) -> float:
+        if self.jobb_max_ram_mb != self._ram_vid_start:
+            return self.jobb_max_ram_mb
+        if os.environ.get("FLODEN_JOBB_MAX_RAM_MB") != self._env_ram_vid_start:
+            return las_jobb_max_ram_mb()
+        return self.jobb_max_ram_mb
+
+    def _effektiv_jobb_max_tid_s(self) -> float:
+        if self.jobb_max_tid_s != self._tid_vid_start:
+            return self.jobb_max_tid_s
+        if os.environ.get("FLODEN_JOBB_MAX_TID_S") != self._env_tid_vid_start:
+            return las_jobb_max_tid_s()
+        return self.jobb_max_tid_s
+
+    def forhandsgranska_fraga(self, ref: str) -> ForhandsgranskningResultat:
+        """Deterministisk A9-förhandsgranskning av frågan `ref` mot serverns RAM-/tidsgräns."""
+        _, fraga = self._las(ref)
+        plan = self._planera(fraga)
+        return forhandsgranska(
+            plan,
+            ram_grans_mb=self._effektiv_jobb_max_ram_mb(),
+            tid_grans_s=self._effektiv_jobb_max_tid_s(),
+        )
+
+    def _jobbko(self) -> Any:
+        """Öppnar SQLite-pullkön `drift.jobbko.JobbKo` för opt-in `FLODEN_EXEKUTOR=jobbko` (K5)."""
+        from drift.arbetare_cli import (
+            FLODEN_JOBBKO_ROT_ENV,
+            STANDARD_KO_FILNAMN,
+            STANDARD_KO_ROT,
+            los_ko_databas,
+        )
+        from drift.jobbko import JobbKo, OrgKvot
+
+        with self._lock:
+            if self._jobbko_instans is None:
+                if self.jobbko_rot is not None:
+                    db = los_ko_databas(self.jobbko_rot)
+                elif os.environ.get(FLODEN_JOBBKO_ROT_ENV, "").strip():
+                    db = los_ko_databas(None)
+                else:
+                    db = self.rot / STANDARD_KO_ROT / STANDARD_KO_FILNAMN
+                self._jobbko_instans = JobbKo(
+                    db,
+                    standard_kvot=OrgKvot(
+                        max_aktiva_jobb=max(1, self.max_ko),
+                        manadsbudget_sek=0.0,
+                    ),
+                )
+            return self._jobbko_instans
+
+    def _synka_jobbko_status(self, k: Korning) -> None:
+        """Speglar live-status från `JobbKo` in i `Korning` och `korning.json`."""
+        if not k.jobbko_id or k.status not in ("ko", "kor"):
+            return
+        from drift.jobbko import JobbKoFel
+
+        try:
+            post = self._jobbko().hamta_jobb(k.jobbko_id)
+        except (JobbKoFel, OSError) as exc:
+            _logg.warning("Kunde inte läsa jobbstatus från JobbKo (%s): %s", k.jobbko_id, exc)
+            return
+        if post is None:
+            return
+        with self._lock:
+            if k.status not in ("ko", "kor"):
+                return
+            andrad = False
+            if post.status == "pagaende" and k.status != "kor":
+                k.status = "kor"
+                k.start = k.start or _nu()
+                andrad = True
+            elif post.status == "klar":
+                k.status = "klar"
+                k.start = k.start or _nu()
+                k.slut = k.slut or _nu()
+                k.plan = None
+                andrad = True
+            elif post.status in ("misslyckad", "avbruten"):
+                k.status = "fel"
+                k.slut = k.slut or _nu()
+                k.fel = post.feltext or f"Jobb i pull-kön avslutades med status '{post.status}'."
+                k.plan = None
+                andrad = True
+            if andrad:
+                self._skriv_status(k)
+                self._uppdatera_ko_snapshot()
+
     # ------------------------------------------------------------------ körningar
 
     def _skriv_status(self, k: Korning) -> None:
@@ -712,10 +836,13 @@ class FragaTjanst:
                         projekt_id=(
                             d["projekt_id"] if isinstance(d.get("projekt_id"), str) else None
                         ),
+                        jobbko_id=(
+                            d["jobbko_id"] if isinstance(d.get("jobbko_id"), str) else None
+                        ),
                     )
                 except (OSError, ValueError, KeyError):
                     continue  # en trasig post hindrar inte de andra
-                if forsta and k.status in ("ko", "kor"):
+                if forsta and k.status in ("ko", "kor") and not k.jobbko_id:
                     k.status = "fel"
                     k.fel = "Körningen avbröts när servern stoppades."
                     k.slut = k.slut or _nu()
@@ -726,7 +853,10 @@ class FragaTjanst:
         """Alla körningar (på disk och i minnet) vars `korning.json` har projektets id."""
         self._lasta_korningar()
         with self._lock:
-            return [k for k in self._korningar.values() if k.projekt_id == projekt_id]
+            lista = [k for k in self._korningar.values() if k.projekt_id == projekt_id]
+        for k in lista:
+            self._synka_jobbko_status(k)
+        return lista
 
     def glom_korningar(self, korning_ids: list[str]) -> None:
         """Tar körningarna ur minnet (filerna har tagits bort av anroparen)."""
@@ -792,7 +922,44 @@ class FragaTjanst:
             # Omkontroll under `_lock` efter `_planera` för att förhindra TOCTOU-dubbelkörning.
             befintlig = self._hitta_pagande(ref, projekt_id, plan_nyckel)
             if befintlig is not None:
-                return {**self._status(befintlig), "ateranvand": True}
+                self._synka_jobbko_status(befintlig)
+                if befintlig.status in ("ko", "kor"):
+                    return {**self._status(befintlig), "ateranvand": True}
+            if self.exekutor_lage == "jobbko":
+                fraga_fil = fraga.kalla
+                if fraga_fil is None:
+                    raise FlodenWebbFel(
+                        "Frågan saknar källfil och kan inte läggas i pull-jobbkön.",
+                        status_kod=500,
+                    )
+                from drift.jobbko import JobbKoFel, KvotOverskridenFel
+
+                try:
+                    post = self._jobbko().lagg_till(
+                        org_id="webb",
+                        konto_id="webb",
+                        projekt_id=_saker_jobbko_id(projekt_id, standard="lokal"),
+                        typ="2d",
+                        nyttolast={
+                            "fraga_fil": str(fraga_fil.resolve()),
+                            "cache_mapp": str(self.cachemapp.resolve()),
+                            "ut_mapp": str(k.utmapp.resolve()),
+                            "korning_id": k.korning_id,
+                        },
+                        uppskattad_kostnad_sek=0.0,
+                    )
+                except KvotOverskridenFel as exc:
+                    raise KoFullFel(str(exc), retry_after_s=10) from exc
+                except JobbKoFel as exc:
+                    raise FlodenWebbFel(
+                        f"Kunde inte lägga körningen i pull-jobbkön: {exc}",
+                        status_kod=500,
+                    ) from exc
+                k.jobbko_id = post.jobb_id
+                self._korningar[korning_id] = k
+                self._skriv_status(k)
+                self._uppdatera_ko_snapshot()
+                return {**self._status(k), "ateranvand": False}
             if len(self._aktiva_korningar) + len(self._ko_ordning) >= 1 + self.max_ko:
                 raise KoFullFel(
                     f"Körningskön är full ({len(self._ko_ordning)}/{self.max_ko} köade jobb). "
@@ -921,12 +1088,13 @@ class FragaTjanst:
                     cachemapp=self.cachemapp,
                     utmapp=k.utmapp,
                     status_fil=k.mapp / "framsteg.json",
-                    max_ram_mb=self.jobb_max_ram_mb,
-                    max_tid_s=self.jobb_max_tid_s,
+                    max_ram_mb=self._effektiv_jobb_max_ram_mb(),
+                    max_tid_s=self._effektiv_jobb_max_tid_s(),
                     hanterare=self._subproc,
                 )
             else:
-                kor_utredning(fraga, self.cache(), k.utmapp, plan=plan)
+                tidsgrans_s = inre_tidsgrans_s(self._effektiv_jobb_max_tid_s())
+                kor_utredning(fraga, self.cache(), k.utmapp, plan=plan, tidsgrans_s=tidsgrans_s)
         except SubprocAvbrutenFel:
             with self._lock:
                 k.status, k.slut = "fel", _nu()
@@ -958,6 +1126,7 @@ class FragaTjanst:
             k = self._korningar.get(korning_id)
         if k is None:
             raise FlodenWebbFel(f"Okänd körning '{korning_id}'.", status_kod=404)
+        self._synka_jobbko_status(k)
         return k
 
     def korning_eller_none(self, korning_id: str) -> Korning | None:
@@ -968,6 +1137,7 @@ class FragaTjanst:
             return None
 
     def _status(self, k: Korning) -> dict[str, Any]:
+        self._synka_jobbko_status(k)
         with self._lock:
             bas = k.som_dict()
             status = k.status

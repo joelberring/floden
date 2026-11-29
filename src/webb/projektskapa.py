@@ -32,8 +32,11 @@ from gemensamt.avgransning import MIN_YTA_M2 as _MIN_YTA
 from gemensamt.avgransning import AvgransningFel, kontrollera_yta, till_geojson
 from geografi.modell import (
     LAGERMAPP,
+    STATUS_UTKAST,
     GeografiFel,
+    ar_utkast_version,
     las_manifest,
+    manifest_status,
     tolka_ref,
     versionsmapp,
 )
@@ -127,16 +130,30 @@ class ProjektSkapaTjanst:
                     ref = f"{idmapp.name}@{vmapp.name}"
                     try:
                         d, sha = las_manifest(self.geomapp, ref, verifiera=False)
+                        status = manifest_status(d)
                         karna = [float(v) for v in d["karna_3011"]]
                         gransen = [float(v) for v in d["gransen_3011"]]
                     except (GeografiFel, KeyError, TypeError, ValueError):
                         _logg.warning("geografi hoppas över (manifestet går inte att läsa): %s", ref)
+                        continue
+                    grind = d.get("kvalitetsgrind")
+                    flaggor = d.get("flaggor")
+                    grind_godkand: bool | None = None
+                    if isinstance(grind, Mapping) and "godkand" in grind:
+                        grind_godkand = bool(grind["godkand"])
+                    elif isinstance(flaggor, Mapping) and "kvalitetsgrind_godkand" in flaggor:
+                        grind_godkand = bool(flaggor["kvalitetsgrind_godkand"])
+                    # Filtrera bort opublicerade utkast och grindunderkända geografier från
+                    # standardlistan för nya skarpa projekt (K6).
+                    if status == STATUS_UTKAST or grind_godkand is False:
                         continue
                     ut.append(
                         {
                             "ref": ref,
                             "id": str(d.get("id", idmapp.name)),
                             "version": str(d.get("version", vmapp.name)),
+                            "status": status,
+                            "kvalitetsgrind_godkand": grind_godkand,
                             "namn": str(d.get("namn", idmapp.name)),
                             "kommun": str(d.get("kommun", "")),
                             "epsg": 3011,
@@ -210,8 +227,35 @@ class ProjektSkapaTjanst:
             gid, version = tolka_ref(ref)
         except GeografiFel as exc:
             raise FlodenWebbFel(str(exc), status_kod=400) from exc
+        if ar_utkast_version(version):
+            raise FlodenWebbFel(
+                f"Geografin {ref} har status 'utkast' och kan inte användas för skarpa projekt. "
+                "Publicera geografin med godkänd kvalitetsgrind (floden geografi publicera) först.",
+                status_kod=409,
+            )
         if not (versionsmapp(self.geomapp, gid, version) / "manifest.json").is_file():
             raise FlodenWebbFel(f"Geografin {ref} finns inte.", status_kod=404)
+        try:
+            geo_manifest, _ = las_manifest(self.geomapp, ref, verifiera=False)
+            geo_status = manifest_status(geo_manifest)
+        except GeografiFel as exc:
+            raise FlodenWebbFel(f"Geografin {ref} går inte att använda: {exc}", status_kod=409) from exc
+        if geo_status == STATUS_UTKAST:
+            raise FlodenWebbFel(
+                f"Geografin {ref} har status 'utkast' och kan inte användas för skarpa projekt. "
+                "Publicera geografin med godkänd kvalitetsgrind (floden geografi publicera) först.",
+                status_kod=409,
+            )
+        geo_grind = geo_manifest.get("kvalitetsgrind")
+        geo_flaggor = geo_manifest.get("flaggor")
+        if (isinstance(geo_grind, Mapping) and geo_grind.get("godkand") is False) or (
+            isinstance(geo_flaggor, Mapping) and geo_flaggor.get("kvalitetsgrind_godkand") is False
+        ):
+            raise FlodenWebbFel(
+                f"Geografin {ref} har underkänd kvalitetsgrind och kan inte användas för skarpa projekt. "
+                "Åtgärda kvalitetsfelen och publicera en godkänd geografiversion.",
+                status_kod=409,
+            )
         try:
             avgr, avgr_polygon = tolka_avgransning_objekt_form(payload.get("avgransning"))
         except SkapaFel as exc:

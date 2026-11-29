@@ -310,5 +310,16 @@ if ! vanta_pa_halsa "$HALSA_TIMEOUT_S"; then
   exit 1
 fi
 
+# f) Rensa enbart otaggade dangling-avbildningar efter verifierad frisk uppgradering (A16).
+# Rör aldrig taggade avbildningar (som floden-rollback:senaste) eller aktiv container;
+# prune-fel loggas bara och rullar aldrig tillbaka en redan frisk driftsättning.
+logga "Rensar otaggade Docker-avbildningar (docker image prune -f; behåller $ROLLBACK_TAG) …"
+if PRUNE_UT="$(docker image prune -f 2>&1)"; then
+  PRUNE_SAM="$(printf '%s\n' "$PRUNE_UT" | tail -n 1 || true)"
+  logga "Docker image prune klart${PRUNE_SAM:+: $PRUNE_SAM}."
+else
+  logga "Varning: docker image prune -f misslyckades (ignoreras; driftsättningen är redan frisk)."
+fi || true
+
 logga "Uppgradering slutförd: $GAMMAL_IMAGE_ID -> $NY_IMAGE_ID ($MAL_IMAGE)."
 exit 0

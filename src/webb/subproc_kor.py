@@ -42,6 +42,8 @@ STANDARD_JOBB_MAX_RAM_MB = 2200.0
 STANDARD_JOBB_MAX_TID_S = 300.0
 STANDARD_POLL_INTERVALL_S = 0.15
 STANDARD_AVSLUT_GRACE_S = 1.5
+STANDARD_DISK_VARNING_GB = 8.0
+DISK_VARNING_GB_ENV = "FLODEN_DISK_VARNING_GB"
 
 BARN_TRAD_ENV: dict[str, str] = {
     "OPENBLAS_NUM_THREADS": "1",
@@ -139,6 +141,35 @@ def disk_ledig_gb(mapp: Path) -> float | None:
     except OSError:
         return None
     return round(anvandning.free / (1024**3), 2)
+
+
+def las_disk_varning_gb(miljo: Mapping[str, str] | None = None) -> float:
+    """Läser varningsgränsen för låg disk i GB (`FLODEN_DISK_VARNING_GB`, standard `8.0`)."""
+    env = os.environ if miljo is None else miljo
+    raw = env.get(DISK_VARNING_GB_ENV)
+    if raw is None or not str(raw).strip():
+        return STANDARD_DISK_VARNING_GB
+    try:
+        varde = float(str(raw).strip())
+    except ValueError:
+        return STANDARD_DISK_VARNING_GB
+    if not math.isfinite(varde) or varde <= 0.0:
+        return STANDARD_DISK_VARNING_GB
+    return varde
+
+
+def inre_tidsgrans_s(max_tid_s: float | None) -> float | None:
+    """Beräknar mjuk A10-tidsgräns för `kor_utredning` (`max(10.0, max_tid_s - 5.0)`),
+    så att `TidsgransFel` med antal sparade jobb hinner kastas innan watchdog dödar processen."""
+    if max_tid_s is None or isinstance(max_tid_s, bool):
+        return None
+    try:
+        tal = float(max_tid_s)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(tal) or tal <= 0.0:
+        return None
+    return max(10.0, tal - 5.0)
 
 
 def _proc_vmrss_kb(pid: int) -> int | None:
@@ -567,6 +598,12 @@ def overvaka_barnprocess(
                 ursprunglig_typ="SubprocMinneFel",
                 returkod=rc,
             )
+        if fel_typ == "TidsgransFel":
+            raise SubprocTimeoutFel(
+                fel_msg or f"Beräkningen nådde tidsgränsen (returkod {rc}).",
+                ursprunglig_typ="TidsgransFel",
+                returkod=rc,
+            )
         raise SubprocFel(
             fel_msg or f"Beräkningsprocessen misslyckades (returkod {rc}).",
             ursprunglig_typ=fel_typ,
@@ -664,6 +701,7 @@ def _kor_spec_fil(spec_fil: Path) -> int:
     cachemapp = Path(spec["cachemapp"])
     utmapp = Path(spec["utmapp"])
     status_fil = Path(spec["status_fil"])
+    tidsgrans_s = inre_tidsgrans_s(spec.get("max_tid_s"))
 
     def _skriv_status(
         status: str,
@@ -735,7 +773,7 @@ def _kor_spec_fil(spec_fil: Path) -> int:
         cache.bind_plan(plan)
         totalt = len(plan.jobb)
         _skriv_status("kor", klara=cache.antal_klara(), totalt=totalt)
-        kor_utredning(fraga, cache, utmapp, plan=plan)
+        kor_utredning(fraga, cache, utmapp, plan=plan, tidsgrans_s=tidsgrans_s)
         _skriv_status("klar", klara=totalt, totalt=totalt)
         return 0
     except MemoryError as exc:

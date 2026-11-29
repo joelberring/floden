@@ -31,12 +31,12 @@ NMD_URL = "https://geodata.naturvardsverket.se/nedladdning/marktacke/NMD2018/bas
 
 
 def _bygg_kompletta_paket(tmp: Path) -> dict[str, bytes]:
-    # 1) Höjdmodell (EPSG:3007)
+    # 1) Höjdmodell (EPSG:3007) som täcker hela 500 m-K1-rutnätet utan NaN-luckor
     t = tmp / "p.tif"
     rader = np.arange(1000, dtype=np.float32)[:, None] * np.ones((1, 1000), dtype=np.float32)
     with rasterio.open(
         t, "w", driver="GTiff", height=1000, width=1000, count=1, dtype="float32", crs="EPSG:3007",
-        transform=from_origin(147000.0, 6398000.0, 1.0, 1.0), nodata=-9999.0,
+        transform=from_origin(146500.0, 6399000.0, 2.5, 2.5), nodata=-9999.0,
     ) as d:
         d.write((5.0 + 0.01 * (999.5 - rader)).astype(np.float32), 1)
     zh = tmp / "h.zip"

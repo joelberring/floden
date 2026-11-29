@@ -2016,6 +2016,16 @@ def _registrera_geografi_och_projekt_tillagg(subparsers: Any) -> None:
     geo_parser = choices.get("geografi")
     if isinstance(geo_parser, argparse.ArgumentParser):
         geo_sub = _hitta_underparser_action(geo_parser)
+        mappa_parser = geo_sub.choices.get("mappa") if isinstance(geo_sub.choices, dict) else None
+        if isinstance(mappa_parser, argparse.ArgumentParser):
+            mappa_parser.add_argument(
+                "--utkast",
+                action="store_true",
+                help=(
+                    "Mappa som om-mappningsbart utkast (<id>@utkast, status='utkast') utan att "
+                    "bränna vN (publicera senare med 'floden geografi publicera')."
+                ),
+            )
         pub = geo_sub.add_parser(
             "publicera",
             help="Publicera ett godkänt geografiutkast till nästa oföränderliga vN (A7).",
@@ -2251,7 +2261,12 @@ def _kor_projekt_flytta_kommando(args: argparse.Namespace) -> int:
     """Tunt CLI-steg för `floden projekt flytta <projekt_id> --till <ref> [--torrkor]`."""
     from geografi.modell import GeografiFel
     from lantmateriet.nycklar import _lokal_konfig_och_rot
-    from webb.projektflytt import ProjektflyttFel, flytta_projekt, torrkor_projektflytt
+    from webb.projektflytt import (
+        STATUS_TORRKORT,
+        ProjektflyttFel,
+        flytta_projekt,
+        torrkor_projektflytt,
+    )
 
     projekt_id = str(args.projekt_id).strip()
     if not projekt_id or "/" in projekt_id or "\\" in projekt_id or projekt_id in (".", ".."):
@@ -2277,7 +2292,7 @@ def _kor_projekt_flytta_kommando(args: argparse.Namespace) -> int:
             if args.json:
                 print(
                     json.dumps(
-                        {"status": "torrkord", "torrkor": True, **diff_dict},
+                        {"status": STATUS_TORRKORT, "torrkor": True, **diff_dict},
                         indent=2,
                         ensure_ascii=False,
                     )
@@ -2358,6 +2373,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.kommando == "projekt" and getattr(args, "projekt_kommando", None) == "flytta":
         return _kor_projekt_flytta_kommando(args)
     if args.kommando in ("projekt", "geografi"):
+        if (
+            args.kommando == "geografi"
+            and getattr(args, "geografi_kommando", None) == "mappa"
+            and bool(getattr(args, "utkast", False))
+        ):
+            from geografi.modell import UTKAST_VERSION
+
+            args.version = UTKAST_VERSION
         from kommuner.cli import kor as kor_kommuner
 
         return kor_kommuner(args)

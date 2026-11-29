@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any
 from karna.korplan import (
     ForhandsgranskningFel,
     ForhandsgranskningResultat,
-    forhandsgranska,
 )
 from webb.api_gemensamt import (
     BERAKNINGS_SOKVAGAR,
@@ -26,9 +25,10 @@ from webb.api_gemensamt import (
     _utan_cors,
 )
 from webb.fel import FlodenWebbFel
-from webb.kartverktyg import LAGE_IDAG_PREFIX
+from webb.kartverktyg import LAGE_IDAG_PREFIX, ForhandsgranskningWebbFel
 from webb.projekt import PROJEKT_ID as PROJEKT_ID_DEMO
 from webb.projektflytt import (
+    STATUS_TORRKORT,
     flytta_projekt,
     torrkor_projektflytt,
 )
@@ -117,12 +117,23 @@ def projekt_for_start(app: FlodenApiApp, ref: str, kropp: bytes) -> str | None:
 
 def _forhandsgranska_fraga_ref(app: FlodenApiApp, ref: str) -> ForhandsgranskningResultat:
     """Kör deterministisk förhandsgranskning (A9) mot serverns RAM- och tidsgräns."""
-    _, fraga = app.fragor._las(ref)  # noqa: SLF001 - samma paket
-    plan = app.fragor._planera(fraga)  # noqa: SLF001 - samma paket
-    return forhandsgranska(
-        plan,
-        ram_grans_mb=app.fragor.jobb_max_ram_mb,
-        tid_grans_s=app.fragor.jobb_max_tid_s,
+    return app.fragor.forhandsgranska_fraga(ref)
+
+
+def _forhandsgranskning_422_svar(
+    granskning: ForhandsgranskningResultat,
+    fel_text: str | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    meddelande = fel_text or str(ForhandsgranskningFel(granskning))
+    return _json_svar(
+        422,
+        {
+            "fel": meddelande,
+            "status": 422,
+            "hinder": list(granskning.hinder),
+            "atgarder": list(granskning.atgarder),
+            "forhandsgranskning": granskning.till_dict(),
+        },
     )
 
 
@@ -204,7 +215,7 @@ def flytta_projekt_endpoint(
             regn_mm=float(regn_mm) if regn_mm is not None else None,
         )
         return {
-            "status": "torrkort",
+            "status": STATUS_TORRKORT,
             "torrkor": True,
             "projekt_id": projekt_id,
             "fran_geografi": diff.fran_geografi,
@@ -269,17 +280,7 @@ def _hantera_fragor(
         app.fragor._kontrollera_diskutrymme()  # noqa: SLF001 - 507 före cachemapp skapas
         granskning = app._forhandsgranska_fraga_ref(delar[0])
         if not granskning.godkand:
-            fel = ForhandsgranskningFel(granskning)
-            return _json_svar(
-                422,
-                {
-                    "fel": str(fel),
-                    "status": 422,
-                    "hinder": list(granskning.hinder),
-                    "atgarder": list(granskning.atgarder),
-                    "forhandsgranskning": granskning.till_dict(),
-                },
-            )
+            return _forhandsgranskning_422_svar(granskning)
         svar = app.fragor.starta_korning(delar[0], projekt_id)
         return _json_svar(202, svar)
     return _json_svar(404, {"fel": f"Okänd endpoint: {verb} {sokvag}", "status": 404})
@@ -404,19 +405,22 @@ def _hantera_kartverktyg(
                 ),
             )
         if verb == "POST" and rest == ["lage-idag", "kor"]:
-            return _json_svar(
-                202,
-                kv.kor_lage_idag(
-                    projekt,
-                    valda_l,
-                    avt_l,
-                    regn_l,
-                    sol_l,
-                    metod_l,
-                    forlust_profil=forlust_l,
-                    infiltration=inf_l,
-                ),
-            )
+            try:
+                return _json_svar(
+                    202,
+                    kv.kor_lage_idag(
+                        projekt,
+                        valda_l,
+                        avt_l,
+                        regn_l,
+                        sol_l,
+                        metod_l,
+                        forlust_profil=forlust_l,
+                        infiltration=inf_l,
+                    ),
+                )
+            except ForhandsgranskningWebbFel as exc:
+                return _forhandsgranskning_422_svar(exc.granskning, str(exc))
         if verb == "GET" and rest == ["lage-idag", "status"]:
             return _json_svar(200, kv.status_lage_idag(projekt))
         return _json_svar(404, {"fel": f"Okänd endpoint: {verb} {sokvag}", "status": 404})
@@ -460,20 +464,23 @@ def _hantera_kartverktyg(
                 ),
             )
         if verb == "POST" and tail == ["kor"]:
-            return _json_svar(
-                202,
-                kv.kor(
-                    projekt,
-                    namn,
-                    valda,
-                    avt,
-                    regn,
-                    sol,
-                    metod_d,
-                    forlust_profil=forlust_d,
-                    infiltration=inf_d,
-                ),
-            )
+            try:
+                return _json_svar(
+                    202,
+                    kv.kor(
+                        projekt,
+                        namn,
+                        valda,
+                        avt,
+                        regn,
+                        sol,
+                        metod_d,
+                        forlust_profil=forlust_d,
+                        infiltration=inf_d,
+                    ),
+                )
+            except ForhandsgranskningWebbFel as exc:
+                return _forhandsgranskning_422_svar(exc.granskning, str(exc))
         if verb == "GET" and tail == ["status"]:
             return _json_svar(200, kv.status(projekt, namn))
     return _json_svar(404, {"fel": f"Okänd endpoint: {verb} {sokvag}", "status": 404})
