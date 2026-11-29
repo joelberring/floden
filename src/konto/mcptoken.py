@@ -35,7 +35,21 @@ MAX_PER_KONTO = 5
 SLUTAR_PA_TECKEN = 4
 MAX_NAMN = 60
 SENAST_ANVAND_UPPLOSNING_S = 60
+TOKEN_OMFANG: tuple[str, ...] = ("lasare", "utredare", "superadmin")
+STANDARD_OMFANG: str = "utredare"
 _FORMAT = re.compile(r"^fl_mcp_[A-Za-z0-9_-]{43}$")  # 32 byte base64url utan utfyllnad = 43 tecken
+
+
+def validera_omfang(omfang: object) -> str:
+    """Validerar tokenomfång (`lasare` | `utredare` | `superadmin`). Förval: `utredare`."""
+    if omfang is None:
+        return STANDARD_OMFANG
+    if not isinstance(omfang, str):
+        raise McpTokenFel("ogiltigt", "omfang måste vara lasare, utredare eller superadmin")
+    rent = omfang.strip()
+    if rent not in TOKEN_OMFANG:
+        raise McpTokenFel("ogiltigt", "omfang måste vara lasare, utredare eller superadmin")
+    return rent
 
 
 class McpTokenFel(Exception):
@@ -67,27 +81,40 @@ class McpTokenForrad:
         self._register = register
 
     @staticmethod
-    def _rad(r: Any) -> dict[str, Any]:
+    def _rad(r: Any, *, med_konto: bool = False) -> dict[str, Any]:
         senast = None if r["senast_anvand"] is None else int(r["senast_anvand"])
-        return {
+        rad: dict[str, Any] = {
             "id": str(r["id"]),
             "namn": str(r["namn"]),
+            "omfang": str(r["omfang"]),
             "skapad": int(r["skapad"]),
             "skapad_datum": datum_text(int(r["skapad"])),
             "senast_anvand": senast,
             "senast_anvand_datum": datum_text(senast),
             "slutar_pa": str(r["slutar_pa"]),
         }
+        if med_konto:
+            rad["konto_id"] = str(r["konto_id"])
+        return rad
 
     def lista(self, konto_id: str) -> list[dict[str, Any]]:
         """Kontots aktiva token (äldst först). Aldrig token eller hash."""
         with self._register.db.lasning() as c:
             rader = c.execute(
-                "SELECT id, namn, skapad, senast_anvand, slutar_pa FROM mcp_token"
+                "SELECT id, namn, omfang, skapad, senast_anvand, slutar_pa FROM mcp_token"
                 " WHERE konto_id = ? AND aterkallad IS NULL ORDER BY skapad, id",
                 (konto_id,),
             ).fetchall()
         return [self._rad(r) for r in rader]
+
+    def lista_alla(self) -> list[dict[str, Any]]:
+        """Alla aktiva token över samtliga konton (0 PII, 0 hemligheter, 0 hash)."""
+        with self._register.db.lasning() as c:
+            rader = c.execute(
+                "SELECT id, konto_id, namn, omfang, skapad, senast_anvand, slutar_pa FROM mcp_token"
+                " WHERE aterkallad IS NULL ORDER BY skapad, id"
+            ).fetchall()
+        return [self._rad(r, med_konto=True) for r in rader]
 
     @staticmethod
     def _rent_namn(namn: object) -> str:
@@ -98,18 +125,33 @@ class McpTokenForrad:
             raise McpTokenFel("ogiltigt", f"namn måste vara 1 till {MAX_NAMN} synliga tecken")
         return rent
 
-    def skapa(self, konto_id: str, namn: object) -> dict[str, Any]:
-        """Skapar en token och returnerar den **en gång** (`token`) tillsammans med dess uppgifter."""
+    def skapa(
+        self, konto_id: str, namn: object, *, omfang: object = STANDARD_OMFANG
+    ) -> dict[str, Any]:
+        """Skapar en token och returnerar den **en gång** (`token`) tillsammans med dess uppgifter.
+
+        Säkert förval för nyutfärdade tokens är `omfang='utredare'`. Endast superadmin-konton får
+        skapa tokens med `omfang='superadmin'`.
+        """
         rent = self._rent_namn(namn)
+        rent_omfang = validera_omfang(omfang)
         token = ny_token()
         nu = self._register.nu()
         tid = secrets.token_hex(16)
         with self._register.db.transaktion() as c:
-            konto = c.execute("SELECT sparrad FROM konto WHERE id = ?", (konto_id,)).fetchone()
+            konto = c.execute(
+                "SELECT sparrad, superadmin FROM konto WHERE id = ?", (konto_id,)
+            ).fetchone()
             if konto is None:
                 raise McpTokenFel("okant-konto", "Okänt konto", 404)
             if konto["sparrad"] is not None:
                 raise McpTokenFel("sparrat", "Kontot är spärrat", 403)
+            if rent_omfang == "superadmin" and not bool(konto["superadmin"]):
+                raise McpTokenFel(
+                    "ingen-behorighet",
+                    "Bara superadmin-konton kan skapa en MCP-token med omfang 'superadmin'",
+                    403,
+                )
             antal = c.execute(
                 "SELECT COUNT(*) FROM mcp_token WHERE konto_id = ? AND aterkallad IS NULL",
                 (konto_id,),
@@ -121,14 +163,17 @@ class McpTokenForrad:
                     409,
                 )
             c.execute(
-                "INSERT INTO mcp_token (id, konto_id, namn, token_hash, slutar_pa, skapad)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (tid, konto_id, rent, hash_token(token), token[-SLUTAR_PA_TECKEN:], nu),
+                "INSERT INTO mcp_token (id, konto_id, namn, token_hash, slutar_pa, skapad, omfang)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (tid, konto_id, rent, hash_token(token), token[-SLUTAR_PA_TECKEN:], nu, rent_omfang),
             )
-            self._register.notera(c, "mcp-token-skapad", konto_id, f"token={tid}")
+            self._register.notera(
+                c, "mcp-token-skapad", konto_id, f"token={tid} omfang={rent_omfang}"
+            )
         return {
             "id": tid,
             "namn": rent,
+            "omfang": rent_omfang,
             "skapad": nu,
             "skapad_datum": datum_text(nu),
             "senast_anvand": None,
@@ -149,8 +194,8 @@ class McpTokenForrad:
                 self._register.notera(c, "mcp-token-aterkallad", konto_id, f"token={token_id}")
         return bool(n)
 
-    def verifiera(self, token: str) -> tuple[str, str] | None:
-        """(konto-id, token-id) för en giltig token, annars None.
+    def verifiera_med_omfang(self, token: str) -> tuple[str, str, str] | None:
+        """(konto-id, token-id, omfang) för en giltig token, annars None.
 
         Ogiltig form, okänd, återkallad och spärrat konto ger samma svar. Uppslaget sker på
         sha256 av token, så ingen jämförelse av hemligheten görs i klartext."""
@@ -158,7 +203,7 @@ class McpTokenForrad:
             return None
         with self._register.db.lasning() as c:
             rad = c.execute(
-                "SELECT t.id, t.konto_id, t.senast_anvand FROM mcp_token t"
+                "SELECT t.id, t.konto_id, t.senast_anvand, t.omfang FROM mcp_token t"
                 " JOIN konto k ON k.id = t.konto_id"
                 " WHERE t.token_hash = ? AND t.aterkallad IS NULL AND k.sparrad IS NULL",
                 (hash_token(token),),
@@ -173,4 +218,11 @@ class McpTokenForrad:
                     c.execute("UPDATE mcp_token SET senast_anvand = ? WHERE id = ?", (nu, rad["id"]))
             except Exception as exc:  # noqa: BLE001 - att stämpla tiden får aldrig fälla ett anrop
                 logg.warning("mcp-token: senast_anvand kunde inte sparas fel=%s", type(exc).__name__)
-        return str(rad["konto_id"]), str(rad["id"])
+        return str(rad["konto_id"]), str(rad["id"]), str(rad["omfang"])
+
+    def verifiera(self, token: str) -> tuple[str, str] | None:
+        """(konto-id, token-id) för en giltig token, annars None."""
+        traff = self.verifiera_med_omfang(token)
+        if traff is None:
+            return None
+        return traff[0], traff[1]

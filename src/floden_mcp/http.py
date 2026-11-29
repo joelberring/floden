@@ -117,11 +117,12 @@ class KontoSkydd:
                 rubriker[kl] = v
         konto_id: str | None = None
         token_id: str | None = None
+        token_omfang: str | None = None
         auth = rubriker.get("authorization")
         if auth is not None and self.konto.aktiv:
             schema, _, varde = auth.partition(" ")
             traff = (
-                await asyncio.to_thread(self.konto.kontrollera_bearer, varde.strip())
+                await asyncio.to_thread(self.konto.kontrollera_bearer_med_omfang, varde.strip())
                 if schema.lower() == "bearer"
                 else None
             )
@@ -136,7 +137,7 @@ class KontoSkydd:
                     [("www-authenticate", self.www_authenticate("invalid_token"))],
                 )
                 return
-            konto_id, token_id = traff
+            konto_id, token_id, token_omfang = traff
         else:
             req = Forfragan(
                 metod=str(scope["method"]).upper(),
@@ -158,6 +159,7 @@ class KontoSkydd:
                 return
             if kontroll.inloggad is not None:
                 konto_id = kontroll.inloggad.konto_id
+                token_omfang = "superadmin" if kontroll.inloggad.superadmin else "utredare"
         sid = rubriker.get("mcp-session-id")
         if self._bunden_till_annat_konto(sid, konto_id):
             await self._neka(send, 404, "okand-session", "Okänd session", [])
@@ -166,6 +168,8 @@ class KontoSkydd:
             scope["floden_konto"] = konto_id
         if token_id is not None:
             scope["floden_token"] = token_id
+        if token_omfang is not None:
+            scope["floden_token_omfang"] = token_omfang
         if konto_id is None:
             await self.app(scope, receive, send)
             return

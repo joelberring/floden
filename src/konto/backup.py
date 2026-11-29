@@ -15,14 +15,15 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from gemensamt.hash import sha256_fil
@@ -37,6 +38,7 @@ STANDARD_S3_PREFIX: str = "backup/konto"
 STANDARD_BACKUP_MAPP: Path = Path("data/lokal/backup/konto")
 MANIFEST_FORMAT: str = "floden-konto-backup/v1"
 OBLIGATORISK_TABELL: str = "konto"
+OBLIGATORISKA_TABELLER: tuple[str, ...] = ("konto", "projekt")
 
 _SQLITE_MAGI: bytes = b"SQLite format 3\x00"
 _BACKUP_FIL_RE = re.compile(r"^konto-(\d{8}T\d{6}Z)(?:-(\d+))?\.sqlite$")
@@ -102,6 +104,40 @@ class VerifieringsResultat:
             "storlek_byte": self.storlek_byte,
             "integrity_check": self.integrity_check,
             "foreign_key_check_ok": self.foreign_key_check_ok,
+            "tabellrader": dict(self.tabellrader),
+        }
+
+
+@dataclass(frozen=True)
+class AterlasningsprovResultat:
+    """Resultat från återläsningsprov (`verifiera_senaste_backup`, 0 PII, 0 hemligheter)."""
+
+    kalla: Literal["s3", "lokal"]
+    objekt_nyckel: str | None
+    filnamn: str
+    manifest_verifierat: bool
+    sha256: str
+    storlek_byte: int
+    integrity_check: str
+    foreign_key_check_ok: bool
+    konto_rader: int
+    projekt_rader: int
+    tabellrader: dict[str, int]
+    ok: bool = True
+
+    def till_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "kalla": self.kalla,
+            "objekt_nyckel": self.objekt_nyckel,
+            "filnamn": self.filnamn,
+            "manifest_verifierat": self.manifest_verifierat,
+            "sha256": self.sha256,
+            "storlek_byte": self.storlek_byte,
+            "integrity_check": self.integrity_check,
+            "foreign_key_check_ok": self.foreign_key_check_ok,
+            "konto_rader": self.konto_rader,
+            "projekt_rader": self.projekt_rader,
             "tabellrader": dict(self.tabellrader),
         }
 
@@ -176,10 +212,12 @@ def _inspektera_sqlite_ro(
             ).fetchall()
         ]
         har_konto = OBLIGATORISK_TABELL in tabeller
-        if kraver_konto_tabell and not har_konto:
-            raise BackupFel(
-                f"Databasen {sokvag.name} saknar obligatorisk tabell '{OBLIGATORISK_TABELL}'."
-            )
+        if kraver_konto_tabell:
+            for obligatorisk in OBLIGATORISKA_TABELLER:
+                if obligatorisk not in tabeller:
+                    raise BackupFel(
+                        f"Databasen {sokvag.name} saknar obligatorisk tabell '{obligatorisk}'."
+                    )
 
         tabellrader: dict[str, int] = {}
         for tabell in tabeller:
@@ -493,6 +531,146 @@ def verifiera_backup(backup_fil: Path | str) -> VerifieringsResultat:
         tabellrader=tabellrader,
         ok=True,
     )
+
+
+def _valj_senaste_backup_nyckel(nycklar: Sequence[str]) -> str | None:
+    """Väljer senaste `konto-YYYYMMDDTHHMMSSZ[-NN].sqlite` (eller senaste `.sqlite`)."""
+    tids_kandidater: list[tuple[datetime, int, str]] = []
+    ovrig_sqlite: list[str] = []
+    for nyckel in nycklar:
+        namn = nyckel.rsplit("/", 1)[-1]
+        if not namn.endswith(".sqlite"):
+            continue
+        m = _BACKUP_FIL_RE.match(namn)
+        if m:
+            dt = datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+            sekvens = int(m.group(2)) if m.group(2) is not None else 0
+            tids_kandidater.append((dt, sekvens, nyckel))
+        else:
+            ovrig_sqlite.append(nyckel)
+    if tids_kandidater:
+        tids_kandidater.sort(key=lambda rad: (rad[0], rad[1], rad[2]), reverse=True)
+        return tids_kandidater[0][2]
+    if ovrig_sqlite:
+        ovrig_sqlite.sort(reverse=True)
+        return ovrig_sqlite[0]
+    return None
+
+
+def verifiera_senaste_backup(
+    *,
+    objektlagring: ObjektLagring | None = None,
+    s3_prefix: str = STANDARD_S3_PREFIX,
+    backup_mapp: Path | str | None = None,
+    backup_fil: Path | str | None = None,
+    tmp_rot_foralder: Path | str | None = None,
+) -> AterlasningsprovResultat:
+    """Laddar ned/kopierar senaste SQLite-backup till tempkatalog och återläsningsprovar den.
+
+    Temporärkatalogen (och nedladdad SQLite-kopia) raderas garanterat i `finally`.
+    Verifierar SHA-256 (om `.manifest.json` finns), öppnar i read-only-läge, kör
+    `PRAGMA integrity_check` + `PRAGMA foreign_key_check` samt verifierar läsbarhet för
+    `konto` och `projekt`. Returnerar enbart 0-PII radantal och metadata.
+    """
+    if objektlagring is not None and backup_fil is not None:
+        raise BackupFel("Ange antingen objektlagring (--s3) eller lokal fil (--fil), inte båda.")
+
+    tmp_foralder: str | None = None
+    if tmp_rot_foralder is not None:
+        rot_p = Path(tmp_rot_foralder)
+        rot_p.mkdir(parents=True, exist_ok=True)
+        tmp_foralder = str(rot_p)
+
+    tmp_mapp = Path(tempfile.mkdtemp(prefix="floden-backup-prov-", dir=tmp_foralder))
+    os.chmod(tmp_mapp, 0o700)
+    try:
+        kalla: Literal["s3", "lokal"]
+        objekt_nyckel: str | None = None
+        filnamn: str
+
+        if objektlagring is not None:
+            kalla = "s3"
+            ren_prefix = s3_prefix.strip().strip("/")
+            sok_prefix = f"{ren_prefix}/" if ren_prefix else ""
+            try:
+                nycklar = objektlagring.lista_prefix(sok_prefix)
+            except ObjektLagringFel as exc:
+                raise BackupFel(
+                    f"Kunde inte lista backuper i objektlagringen under '{sok_prefix}': {exc}"
+                ) from exc
+            vald_nyckel = _valj_senaste_backup_nyckel(nycklar)
+            if vald_nyckel is None:
+                raise BackupFel(
+                    f"Ingen SQLite-backup hittades i objektlagringen under prefix '{sok_prefix}'."
+                )
+            objekt_nyckel = vald_nyckel
+            filnamn = vald_nyckel.rsplit("/", 1)[-1]
+            if "/" in vald_nyckel:
+                nyckel_mapp = vald_nyckel.rsplit("/", 1)[0]
+                manifest_nyckel = f"{nyckel_mapp}/{Path(filnamn).stem}.manifest.json"
+            else:
+                manifest_nyckel = f"{Path(filnamn).stem}.manifest.json"
+
+            lokal_db = tmp_mapp / filnamn
+            try:
+                objektlagring.ladda_ner_fil(vald_nyckel, lokal_db)
+                os.chmod(lokal_db, 0o600)
+                if manifest_nyckel in nycklar or objektlagring.finns(manifest_nyckel):
+                    lokal_manifest = tmp_mapp / Path(manifest_nyckel).name
+                    objektlagring.ladda_ner_fil(manifest_nyckel, lokal_manifest)
+                    os.chmod(lokal_manifest, 0o600)
+            except (ObjektLagringFel, OSError) as exc:
+                raise BackupFel(
+                    f"Kunde inte ladda ned backup '{vald_nyckel}' från objektlagringen: {exc}"
+                ) from exc
+        else:
+            kalla = "lokal"
+            if backup_fil is not None:
+                kall_fil = Path(backup_fil)
+                if not kall_fil.exists():
+                    raise BackupFel(f"Backupfilen finns inte: {kall_fil}")
+                if not kall_fil.is_file():
+                    raise BackupFel(f"Backupfilen är inte en vanlig fil: {kall_fil}")
+            else:
+                mapp = Path(backup_mapp) if backup_mapp is not None else STANDARD_BACKUP_MAPP
+                if not mapp.is_dir():
+                    raise BackupFel(f"Backupmappen finns inte: {mapp}")
+                lokala_filer = [p.name for p in mapp.iterdir() if p.is_file()]
+                valt_namn = _valj_senaste_backup_nyckel(lokala_filer)
+                if valt_namn is None:
+                    raise BackupFel(f"Ingen SQLite-backup hittades i mappen: {mapp}")
+                kall_fil = mapp / valt_namn
+
+            filnamn = kall_fil.name
+            lokal_db = tmp_mapp / filnamn
+            try:
+                shutil.copyfile(kall_fil, lokal_db)
+                os.chmod(lokal_db, 0o600)
+                kall_manifest = _manifest_sokvag_for(kall_fil)
+                if kall_manifest.is_file():
+                    lokal_manifest = tmp_mapp / kall_manifest.name
+                    shutil.copyfile(kall_manifest, lokal_manifest)
+                    os.chmod(lokal_manifest, 0o600)
+            except OSError as exc:
+                raise BackupFel(f"Kunde inte kopiera lokal backup '{filnamn}': {exc}") from exc
+
+        ver = verifiera_backup(lokal_db)
+        return AterlasningsprovResultat(
+            kalla=kalla,
+            objekt_nyckel=objekt_nyckel,
+            filnamn=filnamn,
+            manifest_verifierat=ver.manifest_verifierat,
+            sha256=ver.sha256,
+            storlek_byte=ver.storlek_byte,
+            integrity_check=ver.integrity_check,
+            foreign_key_check_ok=ver.foreign_key_check_ok,
+            konto_rader=ver.tabellrader["konto"],
+            projekt_rader=ver.tabellrader["projekt"],
+            tabellrader=ver.tabellrader,
+            ok=True,
+        )
+    finally:
+        shutil.rmtree(tmp_mapp, ignore_errors=True)
 
 
 def _las_app_konfig(konfig_fil: Path | None) -> tuple[dict[str, Any], Path | None, str | None]:

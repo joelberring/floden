@@ -59,7 +59,8 @@ def montera_mcp(webb_app: Any, rot: Path, *, host: str) -> MonteradMcp:
     if utv_flagga:
         if konto.aktiv:
             _logg.warning(
-                "MCP-utvecklingsläge (utv_*) är AKTIVT på /mcp: varje utv_*-anrop kräver inloggat superadmin-konto."
+                "MCP-utvecklingsläge (utv_*) är AKTIVT på /mcp: varje utv_*-anrop kräver trippellås "
+                "(FLODEN_MCP_UTVECKLINGSLAGE=1, superadmin-konto och token med omfang='superadmin')."
             )
         else:
             _logg.warning(

@@ -195,7 +195,7 @@ class Sessionstillstand:
             f"s-{uuid.uuid4().hex[:12]}", self._standard_modell, self._standard_roll
         )
         self._sessioner: dict[str, _SessionData] = {}
-        self._aktiv: ContextVar[tuple[_SessionData, str | None] | None] = ContextVar(
+        self._aktiv: ContextVar[tuple[_SessionData, str | None, str | None] | None] = ContextVar(
             f"floden_mcp_session_{id(self)}", default=None
         )
 
@@ -211,11 +211,11 @@ class Sessionstillstand:
         return data
 
     def aktivera(
-        self, sid: str | None, konto: str | None
-    ) -> Token[tuple[_SessionData, str | None] | None]:
-        return self._aktiv.set((self._for_sid(sid), konto))
+        self, sid: str | None, konto: str | None, token_omfang: str | None = None
+    ) -> Token[tuple[_SessionData, str | None, str | None] | None]:
+        return self._aktiv.set((self._for_sid(sid), konto, token_omfang))
 
-    def aterstall(self, token: Token[tuple[_SessionData, str | None] | None]) -> None:
+    def aterstall(self, token: Token[tuple[_SessionData, str | None, str | None] | None]) -> None:
         self._aktiv.reset(token)
 
     def _nu(self) -> _SessionData:
@@ -226,6 +226,11 @@ class Sessionstillstand:
     def konto(self) -> str | None:
         aktiv = self._aktiv.get()
         return None if aktiv is None else aktiv[1]
+
+    @property
+    def token_omfang(self) -> str | None:
+        aktiv = self._aktiv.get()
+        return None if aktiv is None else aktiv[2]
 
     @property
     def session_id(self) -> str:
@@ -570,17 +575,20 @@ def bygg_server(
             return {"namn": "okand", "version": None}
         return {"namn": rensa_text(info.name) or "okand", "version": rensa_text(info.version)}
 
-    def _http(ctx: ServerRequestContext[Any, Any]) -> tuple[str | None, str | None, str | None]:
-        """(Mcp-Session-Id, konto-id, token-id) när anropet kom över HTTP."""
+    def _http(
+        ctx: ServerRequestContext[Any, Any],
+    ) -> tuple[str | None, str | None, str | None, str | None]:
+        """(Mcp-Session-Id, konto-id, token-id, token-omfang) när anropet kom över HTTP."""
         req = ctx.request
         if req is None:
-            return None, None, None
+            return None, None, None, None
         sid = getattr(req, "headers", {}).get("mcp-session-id")
         scope = getattr(req, "scope", {})
         return (
             rensa_text(sid),
             rensa_text(scope.get("floden_konto")),
             rensa_text(scope.get("floden_token")),
+            rensa_text(scope.get("floden_token_omfang")),
         )
 
     LOGGADE = {"tools/call", "resources/read", "prompts/get"}
@@ -601,8 +609,8 @@ def bygg_server(
         else:
             vilket = "prompt:" + str(params.get("name"))
         klient = _klient(ctx)
-        sid, konto, token_id = _http(ctx)
-        token = tillstand.aktivera(sid, konto)
+        sid, konto, token_id, token_omfang = _http(ctx)
+        token = tillstand.aktivera(sid, konto, token_omfang)
         exp_token = explicit_projekt_var.set("projekt" in argument)
         try:
             modell = rensa_text(argument.pop("modell", None)) or tillstand.modell
@@ -683,12 +691,17 @@ def bygg_server(
                 "roll": roll,
                 "konto": konto,
                 "token": token_id,
+                "token_omfang": token_omfang,
                 "verktyg": vilket,
                 "indata_hash": hash_av(argument),
                 "indata_nycklar": sorted(argument),
                 "dataklass": effektiv.value,
                 "rapport_id": rapporter_set,
             }
+            if token_omfang is not None and token_omfang not in ("lasare", "utredare", "superadmin"):
+                text = f"403 Nekad: ogiltigt token-omfång. {_FEL_PREFIX}403"
+                _skriv(logg, post, "nekad_behorighet", korningar, "403 ogiltigt token-omfång", None, t0)
+                return _neka_svar(ctx.method, text)
             if ctx.method == "tools/call" and (vilket in utv_verktyg or vilket.startswith(UTV_PREFIX)):
                 if not utvecklingslage_aktivt(env):
                     text = (
@@ -712,6 +725,39 @@ def bygg_server(
                     )
                     _skriv(logg, post, "nekad_behorighet", korningar, "403 kräver superadmin", None, t0)
                     return _result_fel(text)
+                if token_omfang != "superadmin":
+                    text = (
+                        "403 Nekad: utvecklingsverktyg (utv_*) kräver en token med "
+                        f"omfang='superadmin' (aktivt omfång: {token_omfang or 'okänt'}). "
+                        f"{_FEL_PREFIX}403"
+                    )
+                    _skriv(
+                        logg,
+                        post,
+                        "nekad_behorighet",
+                        korningar,
+                        "403 kräver token omfang=superadmin",
+                        None,
+                        t0,
+                    )
+                    return _result_fel(text)
+            elif ctx.method == "tools/call" and token_omfang == "lasare" and (
+                vilket in SKRIVVERKTYG or vilket == "projekt_skapa"
+            ):
+                text = (
+                    f"403 Nekad: token med omfang='lasare' tillåter inte skrivverktyget '{vilket}'. "
+                    f"Använd en token med omfang='utredare' för ändringar och körningar. {_FEL_PREFIX}403"
+                )
+                _skriv(
+                    logg,
+                    post,
+                    "nekad_behorighet",
+                    korningar,
+                    "403 token omfang=lasare nekar skrivverktyg",
+                    None,
+                    t0,
+                )
+                return _result_fel(text)
             elif behorighet is not None and ctx.method == "tools/call" and vilket not in UTAN_ROLLKRAV:
                 minst = "utredare" if vilket in SKRIVVERKTYG else "lasare"
                 if konto is None:

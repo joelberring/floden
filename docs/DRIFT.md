@@ -419,16 +419,45 @@ sudo systemctl disable --now floden-auto-uppdatera.timer
 
 Vill du behålla timern aktiv men frysa en viss version sätter du `FLODEN_TAG=<commit-sha>` i `/srv/floden/.env`.
 
-### Växla MCP-utvecklingsläge (`FLODEN_MCP_UTVECKLINGSLAGE`)
+### Växla MCP-utvecklingsläge (`FLODEN_MCP_UTVECKLINGSLAGE`) och begränsade agent-token (`omfang`, A14)
 
-Superadmin-utvecklingsläget på `/mcp` (`utv_*`-verktyg, se `docs/MCP.md`) är **avstängt som förval** (`FLODEN_MCP_UTVECKLINGSLAGE=0`). För att slå på eller av det på servern, ändra raden i `/srv/floden/.env` och starta om enbart `floden`:
+Superadmin-utvecklingsläget på `/mcp` (`utv_*`-verktyg, se `docs/MCP.md`) är **avstängt som förval** (`FLODEN_MCP_UTVECKLINGSLAGE=0`) och skyddas av ett **trippellås**:
+
+1. Miljövariabeln `FLODEN_MCP_UTVECKLINGSLAGE=1` är satt på servern.
+2. Inloggat konto är superadmin (`Register.ar_superadmin(konto_id)`).
+3. Anropets MCP-token har uttryckligen **`omfang = "superadmin"`**.
+
+Varje personlig MCP-token bär ett omfång (`lasare` | `utredare` | `superadmin`, kontodatabas schemaversion 9):
+
+- **`lasare`:** får endast köra läsande MCP-verktyg; alla skrivverktyg (`SKRIVVERKTYG`, `projekt_skapa`) och alla `utv_*`-verktyg nekas med `403` även om kontot har högre roll.
+- **`utredare` (säkert förval för alla nyutfärdade tokens):** får köra normala projekt- och rapportverktyg enligt kontots projektroller, men får alltid hård `403` på samtliga `utv_*`-verktyg (inkl. `utv_projekt_radera`, `utv_lagring_stada`, `utv_disk_stada`, `utv_projekt_roll_satt`), även om token ägs av ett superadmin-konto. Samma `utredare`-begränsning gäller OAuth-anslutningar (t.ex. Claude-appen).
+- **`superadmin`:** kan endast skapas av superadmin-konton och krävs för `utv_*` när utvecklingsläget är på. Befintliga tokens skapade före schemaversion 9 migreras idempotent till `superadmin` så pågående inloggning inte bryts vid uppgradering och roteras manuellt till en begränsad agent-token (`--omfang utredare`).
 
 ```bash
-# Slå på utvecklingsläget (kräver både flaggan och inloggat superadmin-konto):
+# Skapa begränsad agent-token (förval --omfang utredare; token visas en gång)
+docker compose -f docker-compose.prod.yml exec floden \
+  floden konto mcp-token skapa --konto <konto-id> --namn "Agent" --omfang utredare
+
+# Skapa läs-token (nekar skrivverktyg och utv_*)
+docker compose -f docker-compose.prod.yml exec floden \
+  floden konto mcp-token skapa --konto <konto-id> --namn "Granskare" --omfang lasare
+
+# Lista aktiva tokens med omfång (0 hemligheter, 0 PII)
+docker compose -f docker-compose.prod.yml exec floden floden konto mcp-token lista
+
+# Återkalla en token direkt
+docker compose -f docker-compose.prod.yml exec floden \
+  floden konto mcp-token aterkalla --konto <konto-id> <token-id>
+```
+
+För att slå på eller av utvecklingsläget på servern, ändra raden i `/srv/floden/.env` och starta om enbart `floden`:
+
+```bash
+# Slå på utvecklingsläget (kräver trippellås: flagga=1 + superadmin-konto + token omfang=superadmin):
 #   FLODEN_MCP_UTVECKLINGSLAGE=1   i /srv/floden/.env
 docker compose -f docker-compose.prod.yml up -d --no-deps floden
 
-# Slå av utvecklingsläget igen (standard för normal drift):
+# Slå av utvecklingsläget igen (rekommenderad standard för normal drift):
 #   FLODEN_MCP_UTVECKLINGSLAGE=0   i /srv/floden/.env (eller ta bort raden)
 docker compose -f docker-compose.prod.yml up -d --no-deps floden
 ```
@@ -447,11 +476,11 @@ FLODEN_DOMAIN=localhost FLODEN_TILLAT_UTAN_INLOGGNING=1 docker compose -f docker
 
 Koden och systemd-enheterna för S4 finns på `main`, medan skarp driftsättning av Hetzner Object Storage-bucket och timers på `floden.berring.se` görs av Joel. Bara `data/konto/konto.sqlite` går inte att räkna om (beslut 2026-11-22).
 
-### Hetzner Object Storage (S3) och lokal LRU-cache
+### Hetzner Object Storage (S3, region `nbg1`) och lokal LRU-cache
 
-Objektlagring konfigureras i `config.local.toml` (`[lagring]` och `[lagring.lokal_cache]`, se `deploy/config.local.toml.example` och `docs/ARKITEKTUR-DRIFT.md` avsnitt 4b) samt med miljövariabler i `.env` som `docker-compose.prod.yml` skickar in i containern:
+Objektlagringen för `floden.berring.se` ligger hos **Hetzner Object Storage i region `nbg1`** (Nürnberg, endpoint `https://nbg1.your-objectstorage.com`, bucket `floden` — tidigare driftanteckningar som angav `hel1` är inaktuella). Den konfigureras i `config.local.toml` (`[lagring]` och `[lagring.lokal_cache]`, se `deploy/config.local.toml.example` och `docs/ARKITEKTUR-DRIFT.md` avsnitt 4b) samt med miljövariabler i `.env` som `docker-compose.prod.yml` skickar in i containern:
 
-- `FLODEN_S3_TYP` (`s3` eller `lokal`), `FLODEN_S3_ENDPOINT`, `FLODEN_S3_BUCKET`, `FLODEN_S3_REGION`, `FLODEN_S3_ACCESS_KEY`, `FLODEN_S3_SECRET_KEY`, `FLODEN_S3_PREFIX`
+- `FLODEN_S3_TYP` (`s3` eller `lokal`), `FLODEN_S3_ENDPOINT` (`https://nbg1.your-objectstorage.com`), `FLODEN_S3_BUCKET`, `FLODEN_S3_REGION` (`nbg1`), `FLODEN_S3_ACCESS_KEY`, `FLODEN_S3_SECRET_KEY`, `FLODEN_S3_PREFIX`
 - `FLODEN_LOKAL_CACHE_MAPP` (t.ex. `data/cache/s3_lru`), `FLODEN_LOKAL_CACHE_MAX_GB` (t.ex. `10.0`)
 
 Använd webbserverns läs-/projektnyckel i `.env` (aldrig batch-skrivnyckeln) och separera alltid öppen grunddata (`floden-oppen-eu`) från icke-öppen stadsdata. Tre-lagers rensning:
@@ -472,6 +501,16 @@ docker compose -f docker-compose.prod.yml exec floden \
 # Verifiera en enskild backupfil mot SHA-256-manifest och SQLite-integritet
 docker compose -f docker-compose.prod.yml exec floden \
   floden konto verifiera data/lokal/backup/konto/konto-<tidpunkt>.sqlite [--json]
+
+# Automatiskt återläsningsprov från S3 (A15): laddar ned senaste backup till tempkatalog
+# (raderas alltid i finally), verifierar SHA-256, PRAGMA integrity_check, foreign_key_check
+# samt läsbarhet för tabellerna `konto` och `projekt` (0 PII; slutkod 0 = OK, 2 = fel)
+docker compose -f docker-compose.prod.yml exec floden \
+  floden konto verifiera-backup --s3 [--s3-prefix backup/konto] [--json]
+
+# Motsvarande återläsningsprov mot lokal backupmapp (utan S3)
+docker compose -f docker-compose.prod.yml exec floden \
+  floden konto verifiera-backup --mapp data/lokal/backup/konto [--json]
 
 # Kontrollera driftsstatus (konto-DB WAL/integrity, FLODEN_NYCKELHEMLIGHET, S3-konfig; slutkod 0 = OK, 1 = fel)
 docker compose -f docker-compose.prod.yml exec floden floden konto halsa [--json]
@@ -616,9 +655,15 @@ När behovet växer läggs lagring och beräkningsnoder på stegvis utan kodänd
 
 1. **Lokal förberäknad mapp (`data/forberaknat/`):** förberäknade kommunrutor kan läggas direkt på basserverns disk under `data/forberaknat/` (eller synkas ner dit) för omedelbar visning utan S3.
 2. **Hetzner Object Storage (S3):** fyll i `FLODEN_S3_TYP=s3` samt `FLODEN_S3_ENDPOINT`, `FLODEN_S3_BUCKET`, `FLODEN_S3_REGION`, `FLODEN_S3_ACCESS_KEY`, `FLODEN_S3_SECRET_KEY` i `.env` (se *Lagring, cachestädning och backup (S4)* ovan).
-3. **Enhetlig arbetare (`floden drift arbetare`):** samma avbildning startas som pull-arbetare mot jobbkön (`src/drift/jobbko.py`, S5k):
+3. **Enhetlig arbetare (`floden drift arbetare`) och `floden-arbetare` i Compose (A11):** samma avbildning startas antingen som lättviktig bakgrundsarbetare direkt i `docker-compose.prod.yml` (`floden-arbetare`, opt-in via profilen `arbetare`) eller som tillfällig Colab/GPU-nod mot samma S3-kö (`src/drift/jobbko.py`, S5k):
+
+   - **CX23-minnesbudget (4 GB RAM) när `floden-arbetare` aktiveras på basservern:** sänk webbens tak till `FLODEN_MEM_LIMIT=2g` (och `FLODEN_JOBB_MAX_RAM_MB=1400`) i `.env` så att totalen ligger tryggt inom 4 GB: **`floden 2g + floden-arbetare 1,5g (1536m) + caddy 192m <= 4 GB`**. Utan `--profile arbetare` (eller `COMPOSE_PROFILES=arbetare`) startas inte arbetaren, så befintlig drift med `FLODEN_MEM_LIMIT=3g` OOM:ar aldrig vid vanlig `docker compose up`.
+   - **Konfigurerbara miljövariabler för arbetaren:** `FLODEN_ARBETARE_LAGRING` (förval `s3`, eller `lokal`), `FLODEN_ARBETARE_ENHET` (förval `auto`), `FLODEN_ARBETARE_MEM_LIMIT` (förval `1536m`), `FLODEN_ARBETARE_CPUS` (förval `1.0`).
 
 ```bash
+# Aktivera lättviktig bakgrundsarbetare på CX23 (med FLODEN_MEM_LIMIT=2g i .env)
+docker compose -f docker-compose.prod.yml --profile arbetare up -d
+
 # Fristående lokal CPU-arbetare (ingen S3, ingen GPU; väljer automatiskt CUDA om det finns)
 docker compose -f docker-compose.prod.yml run --rm floden \
   floden drift arbetare --lagring lokal --enhet auto --ko-rot /app/data/lokal/drift
@@ -672,9 +717,13 @@ docker compose -f docker-compose.prod.yml exec floden \
 | --- | --- | --- |
 | `minne_rss_mb` | Webbprocessens verkliga fysiska RAM (MiB) via `/proc/self/status` (`VmRSS`). | Vanligtvis `150`–`500` MiB; ska inte växa obegränsat mellan körningar. |
 | `minne_grans_mb` | Containerns cgroup-minnestak i MiB (från `/sys/fs/cgroup/memory.max` eller cgroup v1; `null` utanför container). | `3072.0` vid `FLODEN_MEM_LIMIT=3g` (`6144.0` på CX33). |
-| `disk_ledig_gb` | Ledigt diskutrymme i GB på filsystemet för `data/cache`. | Tydligt över `0.5` GB (gärna `> 5` GB). |
+| `disk_ledig_gb` | Ledigt diskutrymme i GB på filsystemet för `data/cache`. | Tydligt över `8,0` GB (`FLODEN_DISK_VARNING_GB`, under `8,0` GB larmar `utv_drift_halsa` i `varningar`; under `0,5` GB stoppar diskvakten nya körningar med HTTP `507`). |
 | `exekutor` | Aktivt körläge för tunga K20-utredningar (`process` eller `trad`). | `process` i produktion (isolerade barnprocesser skyddar webbservern från OOM). |
 | `ko` | Ögonblicksbild `{koade, pagaende, max_ko}` för webbens körkö. | `koade < max_ko` (`max_ko` standard `16`). |
+
+### Diskfördelning och låg-disk-varning (`< 8,0 GB`, A16)
+
+I `utv_drift_halsa` redovisas nu en PII- och K38-fri **`disk_fordelning_mb`** (`lokal_mb`, `cache_mb`, `konto_mb`, `demo_mb` och heltalet `geografi_versioner`) samt automatisk varning i `varningar` så snart `disk_ledig_gb < FLODEN_DISK_VARNING_GB` (standard `8,0 GB`, konfigurerbar i `.env` / `docker-compose.prod.yml`). Växer diskutrymmet snabbt på CX23 (40 GB SSD), kontrollera först `disk_fordelning_mb` (`lokal_mb` växer bl.a. av `_filcache` och gamla geografiversioner), rensa lokal cache med `floden drift stada-disk` och gamla Docker-lager på värden med `docker image prune -f`.
 
 ### Vanliga driftfel och åtgärder
 
