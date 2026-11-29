@@ -1,6 +1,6 @@
 # Väntar på Joel (`A19`)
 
-**Senast uppdaterad:** 2026-11-29 (utgångsläge: `main` @ `116ccf7`, efter PR `#213–#219`)
+**Senast uppdaterad:** 2026-11-29 (utgångsläge: `main` @ `057ac76`, efter PR `#213–#221` + Våg 4-härdning)
 
 Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskningar som bara en människa (Joel) kan göra**. Tanken är ett kort veckovist beslutspass (`A19`) där poster bockas av och flyttas till `docs/BESLUT.md` eller utförs på servern.
 
@@ -58,8 +58,9 @@ Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskninga
     docker compose -f /srv/floden/docker-compose.prod.yml exec floden \
       floden konto verifiera-backup --s3
     ```
-- [ ] **`A16` & `A11` – Diskbevakning och opt-in bakgrundsarbetare på CX23:**
-  - Kontrollera `disk_fordelning_mb` och `varningar` (`< 8,0 GB` ledigt) i `utv_drift_halsa` efter driftsättning och rensa eventuella gamla Docker-avbildningar (`docker image prune`).
+- [ ] **`A16` & `A11` – Akut CX23-diskläge (`4,53 GB` ledigt) och opt-in bakgrundsarbetare:**
+  - **Live-fynd på `floden.berring.se` (`057ac76`, 2026-11-29):** `disk_ledig_gb` har sjunkit från `6,90 GB` (`116ccf7`) → `5,71 GB` (`1cb9393`) → **`4,53 GB`** (`057ac76`), tydligt under `8,0 GB`-varningsgränsen i `A16`. Orsak: (1) orenade gamla Docker-avbildningar vid auto-deploy i `deploy/floden-auto-uppdatera.sh` (`~1,2 GB` per ny avbildning; `docker image prune -f` efter frisk deploy införs i Våg 4), samt (2) **`6,31 GB` fördelat på 17 geografiversioner** på servern.
+  - Kör engångsrensning av otaggade Docker-avbildningar (`docker image prune -f`) på CX23, granska `disk_fordelning_mb` i `utv_drift_halsa` och gallra arkiverade geografiversioner som inte längre binds av aktiva projekt.
   - Avgör om valfri `floden-arbetare` (`docker compose -f docker-compose.prod.yml --profile arbetare up -d`) ska slås på för tunga S3-köjobb.
 
 ---

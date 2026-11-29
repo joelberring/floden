@@ -1,7 +1,7 @@
 # Grenstädning – inventering av fjärrgrenar (`A18` del 1)
 
 **Inventeringsdatum:** 2026-11-29  
-**Referens:** `origin/main` @ `116ccf7` (efter sammanslagning av PR `#213–#219`)  
+**Referens:** `origin/main` @ `057ac76` (efter sammanslagning av PR `#213–#221`; PR-grenarna `#213–#221` städades vid sammanslagning, Våg 4-härdning pågår i egna arbetsgrenar)  
 **Status:** **INGA GRENAR HAR RADERATS.** Denna fil är en godkännandeklar inventering för Joel (`docs/VANTAR-PA-JOEL.md`).
 
 ## Sammanfattning
@@ -22,7 +22,7 @@
 
 | Gren | Senaste datum | Commit | PR-status | Senaste commit-titel | Klassning | Förslag |
 | --- | --- | --- | --- | --- | --- | --- |
-| `origin/rapport/ai-resonemang` | 2026-11-29 | `4e0d19f` | #211 (OPEN) | Rapport: valfri löptext skriven av en språkmodell med användarens nyckel | `pågående PR` | **behåll** tills PR avgörs |
+| `origin/rapport/ai-resonemang` | 2026-11-29 | `a950089` | #211 (OPEN) | docs: VANTAR-PA-JOEL efter beslut om PR #211 | `pågående PR` | **behåll** tills PR avgörs |
 | `origin/forberakning-s3-webb` | 2026-11-26 | `c6fa647` | #142 (MERGED) | geografi/webb: S3-läsning med lokal LRU-cache och webb-API för förberäknade rutor | `ersatt/äldre experiment` | kan raderas (squash-sammanslagen PR) |
 | `origin/inkrementell-k21` | 2026-11-26 | `9a5511b` | #141 (MERGED) | kärna: inkrementell sänkgraf och dagsljushorisont i K21 | `ersatt/äldre experiment` | kan raderas (squash-sammanslagen PR) |
 | `origin/nulage-persistens-och-menyer` | 2026-11-26 | `9ffaa9c` | #140 (MERGED) | Återladda sparat nuläge/förslag och gör kartmenyer hopfällbara | `ersatt/äldre experiment` | kan raderas (squash-sammanslagen PR) |
