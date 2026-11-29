@@ -353,12 +353,61 @@ def _rel(fran: Path, till: Path) -> str:
     return Path(os.path.relpath(till.resolve(), fran.resolve())).as_posix()
 
 
+S3_VY_MAPPNAMN = "_s3_vy"
+
+
 def _geo_k1(geo_rot: Path, manifest: Mapping[str, Any]) -> Path:
     return lager_mapp(geo_rot, str(manifest["lager"]["k1_rutnat"]["sha256"]))
 
 
 def _geo_radata(geo_rot: Path, manifest: Mapping[str, Any]) -> Path:
     return lager_mapp(geo_rot, str(manifest["lager"]["radata"]["sha256"]))
+
+
+def _s3_projekt_bbox(avgransning: Rektangel, vatten_ruta: Rektangel | None = None) -> Rektangel:
+    if vatten_ruta is None:
+        return avgransning
+    return (
+        min(avgransning[0], vatten_ruta[0]),
+        min(avgransning[1], vatten_ruta[1]),
+        max(avgransning[2], vatten_ruta[2]),
+        max(avgransning[3], vatten_ruta[3]),
+    )
+
+
+def _sakerstall_projekt_k1(
+    mapp: Path,
+    geo_rot: Path,
+    manifest: Mapping[str, Any],
+    *,
+    avgransning: Rektangel,
+    vatten_ruta: Rektangel | None = None,
+    konfig: Mapping[str, Any] | None = None,
+    lagring: Any | None = None,
+    cache_rot: Path | None = None,
+) -> Path:
+    """Returnerar lokal K1-rot för ett projekt: direkt `_lager/<sha>` för lokal geografi,
+    eller on-demand materialiserad S3-rutvy (`<projekt>/_s3_vy/k1`) för S3-stadsgeografi."""
+    from geografi.rutindex import ar_s3_geografi
+
+    if not ar_s3_geografi(manifest):
+        return _geo_k1(geo_rot, manifest)
+    from geografi.s3_rutkalla import sakerstall_rutor_lokalt
+
+    mal_bbox = _s3_projekt_bbox(avgransning, vatten_ruta)
+    vy = sakerstall_rutor_lokalt(
+        geo_rot,
+        manifest,
+        mal_bbox,
+        buffert_m=0.0,
+        lager=("k1", "sankgraf_k2", "horisont"),
+        lagring=lagring,
+        cache_rot=cache_rot,
+        vy_rot=mapp / S3_VY_MAPPNAMN,
+        konfig=konfig,
+        registrera_forberaknade=True,
+    )
+    return vy.k1_rot
 
 
 def skapa_projekt(
@@ -376,6 +425,8 @@ def skapa_projekt(
     skriv: Skriv = print,
     register: Any = None,
     polygon: Polygon | None = None,
+    lagring: Any = None,
+    cache_rot: Path | None = None,
 ) -> ProjektResultat:
     from lantmateriet.nycklar import inloggning_pa
 
@@ -445,8 +496,19 @@ def skapa_projekt(
         return ProjektResultat(pid, mapp, False, list(gammal.get("varningar", [])), registrerat)
 
     # Skyfall, dagsljus och (när NMD-lager finns) ekologi använder geografins flerruts-K1-rutnät
-    # (innehållsadresserat och dimensionerat efter förberäknad tillrinning i manifestet).
-    geo_k1 = _geo_k1(geo_rot, manifest)
+    # (innehållsadresserat och dimensionerat efter förberäknad tillrinning i manifestet, eller
+    # strömmat on-demand ur S3 för stadsgeografier).
+    vatten_ruta = _vatten_ruta(avgransning, gransen, kommun.lantmateriet.kontext_m)
+    geo_k1 = _sakerstall_projekt_k1(
+        mapp,
+        geo_rot,
+        manifest,
+        avgransning=avgransning,
+        vatten_ruta=vatten_ruta,
+        konfig=konfig,
+        lagring=lagring,
+        cache_rot=cache_rot,
+    )
     if not _rutor(geo_k1):
         raise SkapaFel(f"Geografin {ref} saknar K1-rutor i lagret k1_rutnat.")
     raw_buffert = manifest.get("buffert")
@@ -477,7 +539,6 @@ def skapa_projekt(
         ),
     )
 
-    vatten_ruta = _vatten_ruta(avgransning, gransen, kommun.lantmateriet.kontext_m)
     projekt = {
         "kontrakt": KONTRAKT_PROJEKT,
         "projekt_id": pid,
@@ -494,7 +555,7 @@ def skapa_projekt(
     }
     _skriv_json(mapp / "projekt.json", projekt)
     _skriv_json(mapp / "scenarier.json", {"kontrakt": "floden-scenarier/v1", "scenarier": []})
-    skriv_fragor(mapp, kommun, geo_rot, manifest)
+    skriv_fragor(mapp, kommun, geo_rot, manifest, k1_mapp=geo_k1, lagring=lagring, cache_rot=cache_rot)
     registrerat = _registrera(reg, org, konto_id, mapp, namn)
     for w in varningar:
         skriv(f"Varning: {w}")
@@ -506,7 +567,18 @@ def _licens(mapp: Path, geo_rot: Path, manifest: Mapping[str, Any]) -> str:
     from kommuner.skapa import _strangaste_licens
 
     k = manifest.get("kallor", {})
-    return _strangaste_licens([str((k.get("hojd") or k["lantmateriet"])["licens"]), str(k["byggnader"]["licens"])])
+    if not isinstance(k, Mapping):
+        return "CC0-1.0" if manifest.get("oppen_for_mcp") is True else "intern"
+    hojd = k.get("hojd") or k.get("lantmateriet")
+    bygg = k.get("byggnader")
+    licenser: list[str] = []
+    if isinstance(hojd, Mapping) and hojd.get("licens"):
+        licenser.append(str(hojd["licens"]))
+    if isinstance(bygg, Mapping) and bygg.get("licens"):
+        licenser.append(str(bygg["licens"]))
+    if not licenser:
+        return "CC0-1.0" if manifest.get("oppen_for_mcp") is True else "intern"
+    return _strangaste_licens(licenser)
 
 
 def _registrera(reg: Any, org: str | None, konto_id: str | None, mapp: Path, namn: str) -> bool:
@@ -639,6 +711,9 @@ def skriv_fragor(
     manifest: Mapping[str, Any],
     *,
     projektbunden_filnamn: bool = False,
+    k1_mapp: Path | None = None,
+    lagring: Any = None,
+    cache_rot: Path | None = None,
 ) -> list[Path]:
     """(Åter)skriver projektets K20-frågor: nuläget och ett scenario per post i scenarier.json.
 
@@ -653,7 +728,19 @@ def skriv_fragor(
     scen = json.loads(scen_fil.read_text(encoding="utf-8"))["scenarier"] if scen_fil.is_file() else []
     fdir = mapp / "fragor"
     fdir.mkdir(parents=True, exist_ok=True)
-    geo = _geo_k1(geo_rot, manifest)
+    geo = (
+        k1_mapp
+        if k1_mapp is not None
+        else _sakerstall_projekt_k1(
+            mapp,
+            geo_rot,
+            manifest,
+            avgransning=avgr,
+            vatten_ruta=_giltig_rektangel(projekt.get("vatten_ruta_3011")),
+            lagring=lagring,
+            cache_rot=cache_rot,
+        )
+    )
     rutor_k1 = _rutor(geo)
     fokus = _fokus(rutor_k1, avgr, projekt_polygon(projekt))
     fokus_skyfall = _fokus_for_skyfall(rutor_k1, projekt, kommun, manifest)
@@ -893,7 +980,13 @@ def skapa_scenario_hus(
         "geometri": {"type": "Polygon", "coordinates": [ring]},
         "egenskaper": {"hojd_m": float(hojd_m), "namn": namn},
     }
-    geo_k1 = _geo_k1(geo_rot, manifest)
+    geo_k1 = _sakerstall_projekt_k1(
+        mapp,
+        geo_rot,
+        manifest,
+        avgransning=tuple(projekt["avgransning_3011"]),
+        vatten_ruta=_giltig_rektangel(projekt.get("vatten_ruta_3011")),
+    )
     rutor_geo = [r for _, r in _rutor(geo_k1)]
     try:
         kontroll = kontrollera_andringar([andring], rutor_geo)
@@ -921,7 +1014,7 @@ def skapa_scenario_hus(
     d = json.loads(fil.read_text(encoding="utf-8"))
     d["scenarier"] = [s for s in d["scenarier"] if s["slug"] != slugg] + [post]
     _skriv_json(fil, d)
-    skriv_fragor(mapp, kommun, geo_rot, manifest)
+    skriv_fragor(mapp, kommun, geo_rot, manifest, k1_mapp=geo_k1)
     ut.update(post)
     skriv(
         f"Scenario '{slugg}' ({status}): diff mot nuläget = {len(diff.tillagda)} tillagda, {len(diff.borttagna)} borttagna, "
@@ -946,6 +1039,15 @@ def kor_projekt(
 
     projekt = las_projekt(mapp)
     pid = str(projekt["projekt_id"])
+    s3_vy = mapp / S3_VY_MAPPNAMN
+    if (s3_vy / "horisont").is_dir():
+        from dagsljus.floden_losare import registrera_forberaknad_horisont_mapp
+
+        registrera_forberaknad_horisont_mapp(s3_vy / "horisont")
+    if (s3_vy / "sankgraf_k2").is_dir():
+        from vatten.losare import registrera_forberaknad_sankgraf_mapp
+
+        registrera_forberaknad_sankgraf_mapp(s3_vy / "sankgraf_k2")
     t = tjanst or FragaTjanst(
         rot=rot, fragemappar=[mapp / "fragor"], cachemapp=rot / STANDARD_CACHEMAPP,
         korningsmapp=rot / STANDARD_KORNINGSMAPP, projektrot=mapp.parent,

@@ -40,7 +40,8 @@ from geografi.modell import (
     tolka_ref,
     versionsmapp,
 )
-from kommuner.konfig import KommunKonfig, KommunKonfigFel, hitta_kommun_for_geografi
+from geografi.rutindex import LAGRING_LOKAL, LAGRING_S3, ar_s3_geografi, las_rutindex_for_manifest
+from kommuner.konfig import KommunKonfig, KommunKonfigFel, hitta_kommun_for_geografi, las_kommun
 from kommuner.projekt import skapa_projekt, slug, tolka_avgransning_objekt_form
 from kommuner.skapa import SkapaFel
 from konto.register import BehorighetFel, RegisterFel
@@ -59,6 +60,79 @@ _PERSONNUMMER = re.compile(r"(?<!\d)(\d{6}|\d{8})[-+]?\d{4}(?!\d)")
 _FEL_ORG = (
     "Du får inte skapa projekt här: det kräver superadmin, eller organisationsadmin eller ägare i en organisation."
 )
+
+
+_TILLAGGSLAGER_ORDNING: tuple[str, ...] = (
+    "horisont",
+    "sankgraf_k2",
+    "nmd",
+    "vmi",
+    "skyddad_natur",
+    "artfynd_publika",
+    "tradpunkter",
+    "vader_luft",
+    "trafik",
+)
+
+
+def _s3_geografi_sammanfattning(
+    geomapp: Path, manifest: Mapping[str, Any]
+) -> tuple[str, int | None, list[str]]:
+    """Extraherar `(lagring, antal_rutor, tillaggslager)` för `GET /api/geografier`."""
+    s3_geo = ar_s3_geografi(manifest)
+    lagring = LAGRING_S3 if s3_geo else LAGRING_LOKAL
+    raw_lager = manifest.get("lager")
+    lager: Mapping[str, Any] = raw_lager if isinstance(raw_lager, Mapping) else {}
+    raw_forb = manifest.get("forberakningar")
+    forb: Mapping[str, Any] = raw_forb if isinstance(raw_forb, Mapping) else {}
+    k1_info = lager.get("k1_rutnat")
+
+    antal_rutor: int | None = None
+    if isinstance(k1_info, Mapping):
+        antal_raw = k1_info.get("antal_rutor")
+        if isinstance(antal_raw, int) and not isinstance(antal_raw, bool) and antal_raw >= 0:
+            antal_rutor = antal_raw
+        elif isinstance(k1_info.get("rutor"), list):
+            antal_rutor = len(k1_info["rutor"])
+
+    forb_hor = forb.get("horisont")
+    forb_sg = forb.get("sankgraf")
+    har_hor = isinstance(lager.get("horisont"), Mapping) or (
+        isinstance(forb_hor, Mapping) and bool(forb_hor.get("forberaknad"))
+    )
+    har_sg = isinstance(lager.get("sankgraf_k2"), Mapping) or (
+        isinstance(forb_sg, Mapping) and bool(forb_sg.get("forberaknad"))
+    )
+
+    if s3_geo and (antal_rutor is None or not har_hor or not har_sg):
+        try:
+            _, idx = las_rutindex_for_manifest(geomapp, manifest, verifiera_sha256=False)
+        except GeografiFel:
+            idx = None
+        if idx is not None:
+            if antal_rutor is None:
+                antal_rutor = len(idx.rutor)
+            if not har_hor and any(p.horisont_sha256 is not None for p in idx.rutor.values()):
+                har_hor = True
+            if not har_sg and any(p.sankgraf_k2_sha256 is not None for p in idx.rutor.values()):
+                har_sg = True
+
+    narvarande: set[str] = set()
+    if har_hor:
+        narvarande.add("horisont")
+    if har_sg:
+        narvarande.add("sankgraf_k2")
+    for namn in ("nmd", "vmi", "skyddad_natur", "artfynd_publika", "tradpunkter", "vader_luft", "trafik"):
+        if isinstance(lager.get(namn), Mapping):
+            narvarande.add(namn)
+    if isinstance(lager.get("artfynd"), Mapping):
+        narvarande.add("artfynd_publika")
+    luft_obj = manifest.get("luft")
+    if isinstance(luft_obj, Mapping) and str(luft_obj.get("vader_fil", "")).strip():
+        narvarande.add("vader_luft")
+
+    tillagg = [namn for namn in _TILLAGGSLAGER_ORDNING if namn in narvarande]
+    return lagring, antal_rutor, tillagg
 
 
 def _polygon(b: list[float]) -> dict[str, Any]:
@@ -147,6 +221,7 @@ class ProjektSkapaTjanst:
                     # standardlistan för nya skarpa projekt (K6).
                     if status == STATUS_UTKAST or grind_godkand is False:
                         continue
+                    lagring, antal_rutor, tillaggslager = _s3_geografi_sammanfattning(self.geomapp, d)
                     ut.append(
                         {
                             "ref": ref,
@@ -165,6 +240,9 @@ class ProjektSkapaTjanst:
                             "varningar": [str(v) for v in d.get("varningar", [])],
                             "manifest_sha256": sha,
                             "far_skapa_projekt": bool(orgar),
+                            "lagring": lagring,
+                            "antal_rutor": antal_rutor,
+                            "tillaggslager": tillaggslager,
                         }
                     )
         return {
@@ -270,9 +348,17 @@ class ProjektSkapaTjanst:
                 f"Avgränsningen är för liten: minst {MIN_YTA_M2:.0f} m² (till exempel 10 x 10 m).", status_kod=400
             )
         try:
-            kommun = (
-                self.kommun_for(gid) if self.kommun_for else hitta_kommun_for_geografi(gid, rot=self.rot)
-            )
+            if self.kommun_for:
+                kommun = self.kommun_for(gid)
+            else:
+                try:
+                    kommun = hitta_kommun_for_geografi(gid, rot=self.rot)
+                except KommunKonfigFel:
+                    kommun_id = str(geo_manifest.get("kommun", "")).strip()
+                    if ar_s3_geografi(geo_manifest) and kommun_id:
+                        kommun = las_kommun(kommun_id, rot=self.rot)
+                    else:
+                        raise
         except KommunKonfigFel as exc:
             raise FlodenWebbFel(f"Geografin {ref} saknar kommunfil på servern: {exc}", status_kod=409) from exc
         try:

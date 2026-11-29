@@ -18,12 +18,14 @@ import { Kartmotor, type PekarLyssnare, type RasterLager } from "../karta/kartmo
 import { lasOsmVal, OSM_ID, OSM_KALLA, sparaOsmVal, webbLagringOsm } from "../karta/osm.ts";
 import { esc } from "../sidor.ts";
 import { swerefTillWgs84 } from "../sweref.ts";
-import type { GeografiPost, GeografierSvar, Rektangel3011, SkapaProjektSvar } from "../types.ts";
+import type { GeografierSvar, Rektangel3011, SkapaProjektSvar } from "../types.ts";
 import { flodeAdress } from "./adress.ts";
 import { felBeskedHtml, ingenGeografi, kopplaLaddaOm, nyttProjektFel, type FelBesked } from "./felhandling.ts";
 import {
   arealText,
   formularFel,
+  geografiEtiketterText,
+  geografiValEtikett,
   omslutande,
   placering,
   placeringText,
@@ -32,6 +34,7 @@ import {
   rektangelPolygon,
   skapaBegaran,
   vridningText,
+  type GeografiMedStadsinfo,
   type Pkt,
 } from "./nyttprojekt-logik.ts";
 import { varningarHtml } from "./varningar.ts";
@@ -49,7 +52,7 @@ export function visaNyttProjekt(rot: HTMLElement): Avslutbar {
   let avslutad = false;
   let motor: Kartmotor | null = null;
   let svar: GeografierSvar | null = null;
-  let geo: GeografiPost | null = null;
+  let geo: GeografiMedStadsinfo | null = null;
   let slag: Slag = "rektangel";
   let pkt: Pkt[] = []; // klickade punkter (rektangel: 1-2, polygon: fler)
   let mus: Pkt | null = null;
@@ -202,8 +205,9 @@ export function visaNyttProjekt(rot: HTMLElement): Avslutbar {
       k.hidden = true;
       return;
     }
+    const etiketter = geografiEtiketterText(geo);
     k.hidden = false;
-    k.innerHTML = `<strong>${esc(geo.namn)} (${esc(geo.version)})</strong><span class="flode-dampad">Grönt: giltig kärna. Streckat: yttre gräns.${avgr ? ` Avgränsning ${esc(arealText(avgr, riktigPolygon(f)))}.` : ""}</span>`;
+    k.innerHTML = `<strong>${esc(geografiValEtikett(geo))}</strong><span class="flode-dampad">${etiketter ? `${esc(etiketter)}. ` : ""}Grönt: giltig kärna. Streckat: yttre gräns.${avgr ? ` Avgränsning ${esc(arealText(avgr, riktigPolygon(f)))}.` : ""}</span>`;
   };
 
   const visaFel = (b: FelBesked): string => felBeskedHtml(b, esc, "np-felbesked");
@@ -225,7 +229,11 @@ export function visaNyttProjekt(rot: HTMLElement): Avslutbar {
       return;
     }
     if (!svar.far_skapa_projekt) {
-      inn.innerHTML = `${visaFel(nyttProjektFel(new ApiFel("Saknar rätt", 403), kontoLage()))}<ul class="flode-liten flode-dampad" id="np-geolista" aria-label="Mappade geografier">${svar.geografier.map((g) => `<li>${esc(g.namn)} (${esc(g.ref)})</li>`).join("")}</ul>`;
+      inn.innerHTML = `${visaFel(nyttProjektFel(new ApiFel("Saknar rätt", 403), kontoLage()))}<ul class="flode-liten flode-dampad" id="np-geolista" aria-label="Mappade geografier">${svar.geografier.map((g) => {
+        const gs = g as GeografiMedStadsinfo;
+        const et = geografiEtiketterText(gs);
+        return `<li>${esc(g.namn)} (${esc(g.ref)})${et ? ` — ${esc(et)}` : ""}</li>`;
+      }).join("")}</ul>`;
       return;
     }
     const flera = svar.organisationer.length > 1;
@@ -237,10 +245,16 @@ export function visaNyttProjekt(rot: HTMLElement): Avslutbar {
     // Självkorsning syns direkt under ritandet, och polygonens övriga fel när formen är klar.
     const polFel = slag === "polygon" && (klarForm || pkt.length >= 4) ? polygonFel(pkt) : null;
     const polygonRuta = polFel && (klarForm || polFel.startsWith("Polygonen korsar")) ? polFel : null;
+    const valdEtiketter = geo ? geografiEtiketterText(geo) : null;
     inn.innerHTML = `
       <div class="flode-falt"><label for="np-geo">Geografi</label>
-        <select id="np-geo">${svar.geografier.map((g) => `<option value="${esc(g.ref)}"${g.ref === geo?.ref ? " selected" : ""}>${esc(g.namn)} (${esc(g.version)})</option>`).join("")}</select></div>
-      <ul class="flode-liten flode-dampad" id="np-geolista" aria-label="Mappade geografier">${svar.geografier.map((g) => `<li>${esc(g.namn)} (${esc(g.ref)})${g.kommun ? `, ${esc(g.kommun)}` : ""}: kärna ${Math.round(g.karna_3011[2] - g.karna_3011[0])} x ${Math.round(g.karna_3011[3] - g.karna_3011[1])} m${g.buffert_m != null ? `, buffert ${Math.round(g.buffert_m)} m` : ""}</li>`).join("")}</ul>
+        <select id="np-geo">${svar.geografier.map((g) => `<option value="${esc(g.ref)}"${g.ref === geo?.ref ? " selected" : ""}>${esc(geografiValEtikett(g as GeografiMedStadsinfo))}</option>`).join("")}</select></div>
+      ${valdEtiketter ? `<p class="flode-liten" id="np-geo-etiketter">${esc(valdEtiketter)}</p>` : ""}
+      <ul class="flode-liten flode-dampad" id="np-geolista" aria-label="Mappade geografier">${svar.geografier.map((g) => {
+        const gs = g as GeografiMedStadsinfo;
+        const et = geografiEtiketterText(gs);
+        return `<li>${esc(g.namn)} (${esc(g.ref)})${g.kommun ? `, ${esc(g.kommun)}` : ""}: kärna ${Math.round(g.karna_3011[2] - g.karna_3011[0])} x ${Math.round(g.karna_3011[3] - g.karna_3011[1])} m${g.buffert_m != null ? `, buffert ${Math.round(g.buffert_m)} m` : ""}${et ? ` · ${esc(et)}` : ""}</li>`;
+      }).join("")}</ul>
       ${geo && geo.varningar.length > 0 ? `<div class="flode-liten flode-dampad">${varningarHtml(geo.varningar, "vid mappningen", "np-geovarningar")}</div>` : ""}
       ${geo && vridningText(geo.gransen_3011) ? `<p class="flode-liten flode-dampad" id="np-vridning">${esc(vridningText(geo.gransen_3011) ?? "")}</p>` : ""}
       <fieldset class="flode-fieldset"><legend>Rita avgränsningen</legend>
