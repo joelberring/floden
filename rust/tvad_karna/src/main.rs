@@ -8,7 +8,7 @@ mod karna;
 mod losare;
 mod npy;
 
-use losare::{Indata, Rand};
+use losare::{Indata, Rand, RandInflodeIndata};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -37,6 +37,50 @@ fn las_rand(kat: &Path, sida: &str, langd: usize) -> Result<Rand, Fel> {
         lutning: las_f64(kat, &format!("rand_{sida}_lutning.npy"), langd)?,
         bredd: las_f64(kat, &format!("rand_{sida}_bredd.npy"), langd)?,
     })
+}
+
+fn las_rand_inflode(kat: &Path, n_celler: usize) -> Result<Option<RandInflodeIndata>, Fel> {
+    let cell_fil = kat.join("rand_inflode_celler.npy");
+    if !cell_fil.is_file() {
+        return Ok(None);
+    }
+    let celler_i64 = npy::las(&cell_fil)?.i64()?;
+    let offset_i64 = npy::las(&kat.join("rand_inflode_offset.npy"))?.i64()?;
+    let tider = npy::las(&kat.join("rand_inflode_tider.npy"))?.f64()?;
+    let q_m3_s = npy::las(&kat.join("rand_inflode_q.npy"))?.f64()?;
+    let brytpunkter = npy::las(&kat.join("rand_inflode_brytpunkter.npy"))?.f64()?;
+    if offset_i64.len() != celler_i64.len() + 1 {
+        return Err("rand_inflode_offset måste ha längd len(celler) + 1".into());
+    }
+    if tider.len() != q_m3_s.len() {
+        return Err("rand_inflode_tider och rand_inflode_q måste ha samma längd".into());
+    }
+    let mut celler = Vec::with_capacity(celler_i64.len());
+    for &c in &celler_i64 {
+        if c < 0 || (c as usize) >= n_celler {
+            return Err(format!("rand_inflode cellindex utanför rutnät: {c}").into());
+        }
+        celler.push(c as usize);
+    }
+    let mut offset = Vec::with_capacity(offset_i64.len());
+    for &o in &offset_i64 {
+        if o < 0 || (o as usize) > tider.len() {
+            return Err(format!("rand_inflode offset utanför intervall: {o}").into());
+        }
+        offset.push(o as usize);
+    }
+    for k in 0..celler.len() {
+        if offset[k + 1] < offset[k] || offset[k + 1] - offset[k] < 2 {
+            return Err(format!("rand_inflode punkt {k} måste ha minst 2 tidpunkter").into());
+        }
+    }
+    Ok(Some(RandInflodeIndata {
+        celler,
+        offset,
+        tider,
+        q_m3_s,
+        brytpunkter,
+    }))
 }
 
 fn kor(args: &[String]) -> Result<(), Fel> {
@@ -99,6 +143,7 @@ fn kor(args: &[String]) -> Result<(), Fel> {
         } else {
             0.0
         },
+        rand_inflode: las_rand_inflode(kat, n)?,
     };
 
     let start = Instant::now();
@@ -120,13 +165,15 @@ fn kor(args: &[String]) -> Result<(), Fel> {
         res.sum_aktiv_andel,
         kortid,
         rayon::current_num_threads() as f64,
+        res.rand_in_m3,
     ];
     npy::skriv_f64(&ut.join("matvarden.npy"), &[matv.len()], &matv)?;
     // Läsbar kopia; Rust skriver flyttal med kortaste exakta representation.
     let json = format!(
-        "{{\"in_m3\": {:?}, \"ut_m3\": {:?}, \"antal_steg\": {}, \"kortid_s\": {:?}, \"tradar\": {}}}\n",
+        "{{\"in_m3\": {:?}, \"ut_m3\": {:?}, \"rand_in_m3\": {:?}, \"antal_steg\": {}, \"kortid_s\": {:?}, \"tradar\": {}}}\n",
         res.in_m3,
         res.ut_m3,
+        res.rand_in_m3,
         res.antal_steg,
         kortid,
         rayon::current_num_threads()
