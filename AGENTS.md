@@ -84,3 +84,6 @@ Nästa: …
 ```
 
 Uppdatera statusen för uppdraget i `PLAN.md` (`redo`, `pågår`, `klar`, `blockerad`).
+
+Ändrar arbetet vad användaren ser, hur något fungerar eller vad som är begränsat: uppdatera hjälpen i
+`data/hjalp/*.toml` (regler i `data/hjalp/README.md`) och kör `python tools/generera_hjalp.py`.

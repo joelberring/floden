@@ -17,11 +17,13 @@ import base64
 import contextlib
 import functools
 import hashlib
+import inspect
 import json
 import os
 import re
 import stat
 import time
+import tomllib
 import urllib.parse
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -47,6 +49,7 @@ from floden_mcp.utveckling import (
     registrera_utvecklingsverktyg,
     utvecklingslage_aktivt,
 )
+from gemensamt import hjalp as hjalpen
 from rapport.bestallning import (
     BESTALLNINGSAMNEN,
     MOTTAGARROLLER,
@@ -106,6 +109,8 @@ ingressen), rapport_installningar, pastaende_lagg_till (tal bara som platshålla
 exporterad PDF/DOCX som base64 för verifierat öppna rapporter), rapport_hamta.
 Koordinater är EPSG:3011 (SWEREF 99 18 00) i meter. Du kan ange modell och roll i anropen eller
 med session_deklarera; det loggas i körloggen (korlogg_hamta).
+Hjälp om hur Floden används och fungerar: hjalp. Läs hjalp(del='begransningar') innan du redovisar
+resultat för en användare.
 """
 
 _FEL_PREFIX = "[floden]"
@@ -254,10 +259,18 @@ class Sessionstillstand:
 
 
 UTAN_ROLLKRAV = frozenset(
-    {"session_deklarera", "korlogg_hamta", "metoder_lista", "projekt_lista", "fragekatalog_sok", "projekt_skapa"}
+    {
+        "session_deklarera",
+        "korlogg_hamta",
+        "metoder_lista",
+        "hjalp",
+        "projekt_lista",
+        "fragekatalog_sok",
+        "projekt_skapa",
+    }
 )
 """Verktyg som inte rör ett projekts data: de kräver ingen projektroll (projekt_lista visar bara
-kontots egna projekt, korlogg_hamta bara kontots egna rader)."""
+kontots egna projekt, korlogg_hamta bara kontots egna rader, hjalp bara repots hjälptext)."""
 
 SKRIVVERKTYG = frozenset(
     {
@@ -330,7 +343,7 @@ def bygg_server(
     )
     # Verktygets dataklass (alla öppna i R0) och om det gäller ett projekt.
     klasser: dict[str, DataKlass] = {}
-    utan_projekt = {"session_deklarera", "korlogg_hamta", "metoder_lista", "projekt_skapa"}
+    utan_projekt = {"session_deklarera", "korlogg_hamta", "metoder_lista", "hjalp", "projekt_skapa"}
     utv_verktyg: set[str] = set()
     explicit_projekt_var: ContextVar[bool] = ContextVar(
         f"floden_mcp_explicit_projekt_{id(server)}", default=False
@@ -1209,6 +1222,26 @@ def bygg_server(
     )
     def metoder_lista(modell: Modell = None, roll: Roll = None) -> dict[str, Any]:
         return tjanst.metoder_lista()
+
+    def hjalp(**argument: Any) -> dict[str, Any]:
+        # `del` är ett reserverat ord i Python: argumenten tas emot med namn (se `_hjalp_signatur`).
+        mapp = Path(env.get("FLODEN_HJALP_MAPP") or hjalpen.HJALP_MAPP)
+        return hjalp_svar(
+            mapp,
+            del_id=argument.get("del"),
+            avsnitt=argument.get("avsnitt"),
+            steg=argument.get("steg"),
+            amne=argument.get("amne"),
+            sok=argument.get("sok"),
+        )
+
+    hjalp.__signature__ = inspect.signature(_hjalp_signatur)  # type: ignore[attr-defined]
+    verktyg(
+        "hjalp",
+        "Hjälp om Floden: hur programmet används, hur det fungerar tekniskt och begränsningarna just "
+        "nu. Samma innehåll som sidan Hjälp i webben. Utan argument: innehållsförteckning; ange del, "
+        "avsnitt, steg, amne eller sok för att läsa texten.",
+    )(hjalp)
 
     @verktyg(
         "karta_bild",
@@ -2224,6 +2257,102 @@ def _rapport_svar(rapporter: RapportTjanst, rapport_id: str) -> dict[str, Any]:
     return d
 
 
+def _hjalp_signatur(
+    del_: Annotated[
+        str | None,
+        Field(alias="del", description="Del: 'anvanda', 'teknik' eller 'begransningar'."),
+    ] = None,
+    avsnitt: Annotated[
+        str | None, Field(description="Avsnittets id ur innehållsförteckningen, t.ex. 'kom-igang'.")
+    ] = None,
+    steg: Annotated[
+        str | None,
+        Field(description="Var i appen: 'projekt', 'karta', 'rapport', 'installningar' eller 'mcp'."),
+    ] = None,
+    amne: Annotated[
+        str | None,
+        Field(
+            description="Ämne: 'skyfall', 'dagsljus', 'ekologi', 'luft', 'buller' eller 'mikroklimat'."
+        ),
+    ] = None,
+    sok: Annotated[
+        str | None, Field(description="Fritext, skiftlägesokänslig, i rubriker och text.")
+    ] = None,
+    modell: Modell = None,
+    roll: Roll = None,
+) -> dict[str, Any]:
+    """Bara signaturen (schemat) för verktyget `hjalp`; anropet görs av `hjalp` i `bygg_server`."""
+    raise NotImplementedError
+
+
+def _hjalp_val(namn: str, varde: Any, tillatna: Sequence[str]) -> str | None:
+    if varde is None:
+        return None
+    if not isinstance(varde, str):
+        raise ValueError(f"{namn} ska vara en textsträng")
+    v = varde.strip()
+    if not v:
+        return None
+    if tillatna and v not in tillatna:
+        raise ValueError(f"okänt värde {v!r} för {namn}; välj ett av {', '.join(tillatna)}")
+    return v
+
+
+def hjalp_svar(
+    mapp: Path,
+    *,
+    del_id: Any = None,
+    avsnitt: Any = None,
+    steg: Any = None,
+    amne: Any = None,
+    sok: Any = None,
+) -> dict[str, Any]:
+    """Svaret från MCP-verktyget `hjalp`. Filerna läses vid varje anrop, så ändringar syns utan omstart.
+
+    Utan urval: innehållsförteckning och metodstatus (litet svar). Med urval: hela texten för de avsnitt
+    som matchar; inga träffar ger en tom lista och innehållsförteckningen, inte ett fel."""
+    urval = {
+        "del": _hjalp_val("del", del_id, hjalpen.DELAR),
+        "avsnitt": _hjalp_val("avsnitt", avsnitt, ()),
+        "steg": _hjalp_val("steg", steg, tuple(hjalpen.STEG)),
+        "amne": _hjalp_val("amne", amne, tuple(hjalpen.AMNEN)),
+        "sok": _hjalp_val("sok", sok, ()),
+    }
+    try:
+        data = hjalpen.las_hjalp(mapp)
+        metodstatus = hjalpen.metodantal()
+    except OSError as exc:
+        raise ValueError(f"hjälpen kunde inte läsas ({type(exc).__name__})") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"en hjälpfil är inte giltig TOML: {exc}") from exc
+    svar: dict[str, Any] = {"uppdaterad": data["uppdaterad"], "metodstatus": metodstatus}
+    lasta = {d.get("id") for d in data["delar"]}
+    saknade = [d for d in hjalpen.DELAR if d not in lasta]
+    if saknade:
+        svar["saknade_delar"] = saknade
+    valda = {k: v for k, v in urval.items() if v is not None}
+    if not valda:
+        return {
+            **svar,
+            "innehall": hjalpen.innehall(data),
+            "tips": "Ange del, avsnitt, steg, amne eller sok för att läsa text.",
+        }
+    traff = hjalpen.filtrera(
+        data,
+        del_id=urval["del"],
+        avsnitt=urval["avsnitt"],
+        steg=urval["steg"],
+        amne=urval["amne"],
+        sok=urval["sok"],
+    )
+    antal = sum(len(d["avsnitt"]) for d in traff["delar"])
+    svar.update({"urval": valda, "antal_avsnitt": antal, "delar": traff["delar"]})
+    if not antal:
+        svar["innehall"] = hjalpen.innehall(data)
+        svar["tips"] = "Inga avsnitt matchade urvalet. Välj ett avsnitt ur innehall eller ändra urvalet."
+    return svar
+
+
 def _feltext(exc: BaseException, reserv: str) -> str:
     text = " ".join(str(exc).split())
     return text or reserv
@@ -2433,4 +2562,4 @@ def _registrera_resurser(server: MCPServer, tjanst: FlodenTjanst) -> None:
         )
 
 
-__all__ = ["INSTRUKTIONER", "bygg_server"]
+__all__ = ["INSTRUKTIONER", "bygg_server", "hjalp_svar"]
