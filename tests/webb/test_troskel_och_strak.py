@@ -742,6 +742,10 @@ def test_rapportjobb_tolkar_och_vidarebefordrar_skyfall_troskel_bakatkompatibelt
     import rapport.installningar as r_inst
 
     @dataclass(frozen=True)
+    class _AldreInst:
+        pass
+
+    @dataclass(frozen=True)
     class _FramtidaInst:
         skyfall_troskel_m: float | None = None
 
@@ -781,12 +785,22 @@ def test_rapportjobb_tolkar_och_vidarebefordrar_skyfall_troskel_bakatkompatibelt
         "skyfall_troskel_m": 0.2,
     }
     # 1. Utan fältet i RapportInstallningar (före merge): installningar=None (kraschar inte!)
+    monkeypatch.setattr(r_inst, "RapportInstallningar", _AldreInst)
+    monkeypatch.setattr(
+        r_inst,
+        "NYCKLAR",
+        tuple(k for k in r_inst.NYCKLAR if k != "skyfall_troskel_m"),
+    )
     tjanst._kor_inre(post)  # noqa: SLF001
     assert mottagna[-1] is None
 
     # 2. Med fältet i RapportInstallningar (efter merge): installningar={"skyfall_troskel_m": 0.2}
     monkeypatch.setattr(r_inst, "RapportInstallningar", _FramtidaInst)
-    monkeypatch.setattr(r_inst, "NYCKLAR", (*r_inst.NYCKLAR, "skyfall_troskel_m"))
+    monkeypatch.setattr(
+        r_inst,
+        "NYCKLAR",
+        tuple(dict.fromkeys((*r_inst.NYCKLAR, "skyfall_troskel_m"))),
+    )
     tjanst._kor_inre(post)  # noqa: SLF001
     assert mottagna[-1] == {"skyfall_troskel_m": 0.2}
     tjanst.stang(vanta=False)
