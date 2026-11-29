@@ -26,9 +26,13 @@ x = x_min + (j + 0,5)·cell_m, y = y_max - (i + 0,5)·cell_m.
 
 from __future__ import annotations
 
+import io
 import math
+import os
+import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
@@ -633,3 +637,112 @@ def horisont_mipmap(
 
 
 Metod = Literal["referens", "mipmap"]
+
+KONTRAKT_HORISONT_LAGER = "floden-horisont-lager/v1"
+HORISONT_PROFIL_FIL = "horisont.npz"
+HORISONT_META_FIL = "horisont_meta.json"
+_DETERMINISTISK_ZIP_TID = (1980, 1, 1, 0, 0, 0)
+
+
+def kvantisera_horisont_uint16(h_rad: NDArray[np.float32]) -> NDArray[np.uint16]:
+    """Kvantiserar horisontvinklar (rad) till `uint16` i 0,01 grader (`dagsljus-horisont/v1`)."""
+    arr = np.asarray(h_rad, dtype=np.float64)
+    if not np.isfinite(arr).all():
+        raise HorisontFel("Horisontprofilen innehåller icke-ändliga värden (NaN/inf).")
+    return np.asarray(np.rint(np.degrees(arr) * 100.0), dtype=np.uint16)
+
+
+def avkvantisera_horisont_uint16(h_centideg: NDArray[np.uint16]) -> NDArray[np.float32]:
+    """Konverterar `uint16` (0,01 grader) tillbaka till `float32` radianer."""
+    rad = np.radians(np.asarray(h_centideg, dtype=np.float64) / 100.0)
+    return np.asarray(rad, dtype=np.float32)
+
+
+def skriv_horisont_profil(
+    sokvag: str | Path,
+    h_rad: NDArray[np.float32],
+    *,
+    h0_rad: NDArray[np.float32] | None = None,
+    lagra_exakt_f32: bool = True,
+) -> Path:
+    """Skriver en deterministisk, deflate-komprimerad horisontprofil (`.npz`) per K1-ruta.
+
+    Innehåller alltid `h_centideg` (`uint16`, 0,01 grader) samt — när `lagra_exakt_f32=True`
+    (förval) — exakt `h_rad` (`float32`, radianer) så att återanvändning i `dagsljus.svf_mark`,
+    `dagsljus.soltimmar_mark` och `dagsljus.horisont` ger 100 % bitidentiskt resultat.
+    ZIP-poster skrivs med fast tidsstämpel så att filens SHA-256 är reproducerbar byte för byte.
+    """
+    h32 = np.ascontiguousarray(h_rad, dtype=np.float32)
+    if h32.ndim != 3 or h32.size == 0:
+        raise HorisontFel(f"Horisontkuben måste vara 3D (K, rad, kol), fick {h32.shape}.")
+    if not np.isfinite(h32).all():
+        raise HorisontFel("Horisontkuben innehåller icke-ändliga värden (NaN/inf).")
+
+    poster: dict[str, NDArray[Any]] = {
+        "h_centideg.npy": kvantisera_horisont_uint16(h32),
+    }
+    if lagra_exakt_f32:
+        poster["h_rad.npy"] = h32
+
+    if h0_rad is not None:
+        h0_32 = np.ascontiguousarray(h0_rad, dtype=np.float32)
+        if h0_32.shape != h32.shape:
+            raise HorisontFel(f"h0_rad har form {h0_32.shape}, väntade {h32.shape}.")
+        if not np.isfinite(h0_32).all():
+            raise HorisontFel("h0_rad innehåller icke-ändliga värden (NaN/inf).")
+        if lagra_exakt_f32:
+            poster["h0_rad.npy"] = h0_32
+        else:
+            poster["h0_centideg.npy"] = kvantisera_horisont_uint16(h0_32)
+
+    mal = Path(sokvag)
+    mal.parent.mkdir(parents=True, exist_ok=True)
+    tmp = mal.parent / f".{mal.name}.tmp"
+    try:
+        with zipfile.ZipFile(
+            tmp, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
+        ) as zf:
+            for namn in sorted(poster):
+                buf = io.BytesIO()
+                np.save(buf, poster[namn], allow_pickle=False)
+                info = zipfile.ZipInfo(filename=namn, date_time=_DETERMINISTISK_ZIP_TID)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(info, buf.getvalue())
+        os.replace(tmp, mal)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    return mal
+
+
+def las_horisont_profil(
+    sokvag: str | Path,
+) -> tuple[NDArray[np.float32], NDArray[np.float32] | None]:
+    """Läser tillbaka en förberäknad horisontprofil (`.npz`) till `(h_rad, h0_rad)` (`float32`)."""
+    fil = Path(sokvag)
+    if not fil.is_file():
+        raise HorisontFel(f"Förberäknad horisontprofil saknas: {fil.name}.")
+    try:
+        with np.load(fil, allow_pickle=False) as arkiv:
+            if "h_rad" in arkiv:
+                h_rad = np.ascontiguousarray(arkiv["h_rad"], dtype=np.float32)
+            elif "h_centideg" in arkiv:
+                h_rad = avkvantisera_horisont_uint16(arkiv["h_centideg"])
+            else:
+                raise HorisontFel(f"Horisontprofilen {fil.name} saknar 'h_rad' och 'h_centideg'.")
+
+            h0_rad: NDArray[np.float32] | None = None
+            if "h0_rad" in arkiv:
+                h0_rad = np.ascontiguousarray(arkiv["h0_rad"], dtype=np.float32)
+            elif "h0_centideg" in arkiv:
+                h0_rad = avkvantisera_horisont_uint16(arkiv["h0_centideg"])
+    except HorisontFel:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HorisontFel(f"Kunde inte läsa horisontprofilen {fil.name}: {exc}") from exc
+
+    if h_rad.ndim != 3 or h_rad.size == 0 or not np.isfinite(h_rad).all():
+        raise HorisontFel(f"Ogiltig horisontkub i {fil.name}: form {h_rad.shape}.")
+    if h0_rad is not None and (h0_rad.shape != h_rad.shape or not np.isfinite(h0_rad).all()):
+        raise HorisontFel(f"Ogiltig h0-kub i {fil.name}: form {h0_rad.shape}.")
+    return h_rad, h0_rad

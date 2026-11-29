@@ -22,16 +22,21 @@ med ett scenario som har förälder.
 from __future__ import annotations
 
 import json
+import shutil
+import threading
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from gemensamt.hash import sha256_fil
 from karna.fraga import AnalysSteg, registrera_analystyp
 from karna.graf import Losare, Nod
 from karna.scenario import Andring, Planscenario, platta_ut
+from sankgraf.k2_las import FILER as K2_FILER
 from sankgraf.k2_las import las_sankgraf_k2
+from sankgraf.persistens import filtrera_persistens
 from sankgraf.typer import SankGraf, skriv_sankgraf_k2
 from vatten.blaytor import (
     BlaytorFel,
@@ -47,9 +52,177 @@ from vatten.scenario_lapp import tillampa_scenario
 MODUL = "vatten"
 K1_ROLLER = ("mark", "osakerhet", "markslag", "brytlinjer", "oppningar")
 K2_MAPP = "k2"
+KONTRAKT_SANKGRAF_K2_LAGER = "floden-sankgraf-k2-lager/v1"
+SANKGRAF_K2_META_FIL = "sankgraf_k2_meta.json"
+_K2_KOPIERA_FILER: tuple[str, ...] = (*K2_FILER, "sankgraf.parquet", "run.json")
 
 _BASER: dict[str, dict[str, Path]] = {}
 _SCENARIER: dict[str, Planscenario] = {}
+_FORBERAKNAD_SANKGRAF_LOCK = threading.Lock()
+_FORBERAKNAD_SANKGRAF_MAPPAR: list[Path] = []
+
+
+def registrera_forberaknad_sankgraf_mapp(sankgraf_k2_mapp: str | Path) -> None:
+    """Registrerar ett förberäknat `lager.sankgraf_k2` för återanvändning i `vatten.sankgraf`."""
+    m = Path(sankgraf_k2_mapp).resolve()
+    with _FORBERAKNAD_SANKGRAF_LOCK:
+        if m not in _FORBERAKNAD_SANKGRAF_MAPPAR:
+            _FORBERAKNAD_SANKGRAF_MAPPAR.append(m)
+
+
+def registrera_forberaknad_sankgraf(geo_rot: str | Path, ref: str) -> Path | None:
+    """Registrerar `lager.sankgraf_k2` ur en mappad geografi (`id@version`) om lagret finns."""
+    from geografi.modell import lager_mapp, las_manifest
+
+    rot = Path(geo_rot)
+    manifest, _ = las_manifest(rot, ref, verifiera=False)
+    sg_info = (manifest.get("lager") or {}).get("sankgraf_k2")
+    if not isinstance(sg_info, Mapping) or not isinstance(sg_info.get("sha256"), str):
+        return None
+    mapp = lager_mapp(rot, str(sg_info["sha256"]))
+    registrera_forberaknad_sankgraf_mapp(mapp)
+    return mapp
+
+
+def rensa_forberaknad_sankgraf() -> None:
+    """Rensar registrerade förberäknade sänkgrafskataloger (används i tester)."""
+    with _FORBERAKNAD_SANKGRAF_LOCK:
+        _FORBERAKNAD_SANKGRAF_MAPPAR.clear()
+
+
+def _k1_sha256_for_indata(k1_map: Mapping[str, Path]) -> dict[str, str]:
+    return {roll: sha256_fil(sokvag) for roll, sokvag in sorted(k1_map.items())}
+
+
+def _kandidat_sankgraf_mappar(mark_fil: Path) -> list[Path]:
+    """Hittar kandidatkataloger för `lager.sankgraf_k2` (registrerade + geografiupptäckt)."""
+    with _FORBERAKNAD_SANKGRAF_LOCK:
+        kandidater = list(_FORBERAKNAD_SANKGRAF_MAPPAR)
+    sedda = {p.resolve() for p in kandidater}
+
+    try:
+        rut_mapp = mark_fil.resolve().parent
+    except OSError:
+        return kandidater
+
+    if rut_mapp.parent.parent.name == "_lager":
+        k1_sha = rut_mapp.parent.name
+        geo_rot = rut_mapp.parent.parent.parent
+        lager_rot = (geo_rot / "_lager").resolve()
+        if geo_rot.is_dir():
+            for id_mapp in sorted(geo_rot.iterdir()):
+                if (
+                    not id_mapp.is_dir()
+                    or id_mapp.name.startswith("_")
+                    or id_mapp.name.startswith(".")
+                ):
+                    continue
+                for v_mapp in sorted(id_mapp.iterdir()):
+                    man_fil = v_mapp / "manifest.json"
+                    if not v_mapp.is_dir() or v_mapp.name.startswith(".") or not man_fil.is_file():
+                        continue
+                    try:
+                        man = json.loads(man_fil.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if not isinstance(man, Mapping):
+                        continue
+                    lager = man.get("lager")
+                    if not isinstance(lager, Mapping):
+                        continue
+                    k1_info = lager.get("k1_rutnat")
+                    sg_info = lager.get("sankgraf_k2")
+                    if (
+                        not isinstance(k1_info, Mapping)
+                        or k1_info.get("sha256") != k1_sha
+                        or not isinstance(sg_info, Mapping)
+                        or sg_info.get("k1_sha256") != k1_sha
+                        or not isinstance(sg_info.get("sha256"), str)
+                    ):
+                        continue
+                    sg_sha = str(sg_info["sha256"]).strip()
+                    if not sg_sha or "/" in sg_sha or "\\" in sg_sha or ".." in sg_sha:
+                        continue
+                    sg_dir = (lager_rot / sg_sha).resolve()
+                    if (
+                        sg_dir.is_relative_to(lager_rot)
+                        and sg_dir.is_dir()
+                        and sg_dir not in sedda
+                    ):
+                        sedda.add(sg_dir)
+                        kandidater.append(sg_dir)
+    return kandidater
+
+
+def _hitta_forberaknad_sankgraf_k2(
+    k1_map: Mapping[str, Path],
+    persistens_faktor: float | None,
+) -> tuple[Path, dict[str, Any], float | None] | None:
+    """Returnerar `(k2_dir, rut_meta, meta_pf)` om förberäknat lager matchar K1 SHA-256."""
+    mark_fil = k1_map.get("mark")
+    if mark_fil is None:
+        return None
+    kandidater = _kandidat_sankgraf_mappar(mark_fil)
+    if not kandidater:
+        return None
+    aktuell_sha = _k1_sha256_for_indata(k1_map)
+    rut_namn = mark_fil.parent.name
+
+    for sg_dir in kandidater:
+        meta_fil = sg_dir / SANKGRAF_K2_META_FIL
+        if not meta_fil.is_file():
+            continue
+        try:
+            meta = json.loads(meta_fil.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, Mapping) or meta.get("kontrakt") != KONTRAKT_SANKGRAF_K2_LAGER:
+            continue
+        meta_pf_raw = meta.get("persistens_faktor")
+        meta_pf = None if meta_pf_raw is None else float(meta_pf_raw)
+        exakt_pf = (meta_pf is None and persistens_faktor is None) or (
+            meta_pf is not None
+            and persistens_faktor is not None
+            and abs(meta_pf - float(persistens_faktor)) <= 1e-12
+        )
+        kan_filtrera = meta_pf is None and persistens_faktor is not None
+        if not (exakt_pf or kan_filtrera):
+            continue
+
+        rutor_meta = meta.get("rutor")
+        if not isinstance(rutor_meta, Mapping):
+            continue
+
+        vald_id: str | None = None
+        vald_post: Mapping[str, Any] | None = None
+        direkt = rutor_meta.get(rut_namn)
+        if isinstance(direkt, Mapping) and direkt.get("k1_filer_sha256") == aktuell_sha:
+            vald_id = rut_namn
+            vald_post = direkt
+        else:
+            for cand_id, cand_post in rutor_meta.items():
+                if (
+                    isinstance(cand_post, Mapping)
+                    and cand_post.get("k1_filer_sha256") == aktuell_sha
+                ):
+                    vald_id = str(cand_id)
+                    vald_post = cand_post
+                    break
+        if vald_id is None or vald_post is None:
+            continue
+
+        if "/" in vald_id or "\\" in vald_id or ".." in vald_id:
+            continue
+        try:
+            k2_dir = (sg_dir / vald_id).resolve()
+            if not k2_dir.is_relative_to(sg_dir.resolve()) or not k2_dir.is_dir():
+                continue
+        except OSError:
+            continue
+        if not all((k2_dir / f).is_file() for f in K2_FILER):
+            continue
+        return k2_dir, dict(vald_post), meta_pf
+    return None
 
 
 def registrera_bas(bas_recept_sha256: str, k1_mapp: str | Path) -> None:
@@ -90,13 +263,46 @@ def _las_graf(katalog: Path) -> SankGraf:
 
 
 def _kor_sankgraf(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[str, Any]:
-    k1 = las_k1(_k1_ur_indata(indata))
-    graf = bygg_graf(k1, p.get("persistens_faktor"))
+    k1_map = _k1_ur_indata(indata)
+    pf_raw = p.get("persistens_faktor")
+    pf = None if pf_raw is None else float(pf_raw)
+    traff = _hitta_forberaknad_sankgraf_k2(k1_map, pf)
+    if traff is not None:
+        k2_kalla, rut_post, meta_pf = traff
+        exakt_pf = (meta_pf is None and pf is None) or (
+            meta_pf is not None and pf is not None and abs(meta_pf - pf) <= 1e-12
+        )
+        if exakt_pf:
+            mal = ut / K2_MAPP
+            mal.mkdir(parents=True, exist_ok=True)
+            for filnamn in _K2_KOPIERA_FILER:
+                kalla_fil = k2_kalla / filnamn
+                if kalla_fil.is_file():
+                    shutil.copy2(kalla_fil, mal / filnamn)
+            return {
+                "antal_noder": int(rut_post["antal_noder"]),
+                "antal_lovnoder": int(rut_post["antal_lovnoder"]),
+                "max_sankvolym_m3": float(rut_post["max_sankvolym_m3"]),
+                "forberaknad_ateranvand": True,
+            }
+        assert pf is not None
+        graf = filtrera_persistens(las_sankgraf_k2(k2_kalla), faktor=pf)
+        skriv_sankgraf_k2(graf, ut / K2_MAPP)
+        return {
+            "antal_noder": len(graf.noder),
+            "antal_lovnoder": len(graf.lovnoder()),
+            "max_sankvolym_m3": max((n.max_volym_m3 for n in graf.noder.values()), default=0.0),
+            "forberaknad_ateranvand": True,
+        }
+
+    k1 = las_k1(k1_map)
+    graf = bygg_graf(k1, pf)
     skriv_sankgraf_k2(graf, ut / K2_MAPP)
     return {
         "antal_noder": len(graf.noder),
         "antal_lovnoder": len(graf.lovnoder()),
         "max_sankvolym_m3": max((n.max_volym_m3 for n in graf.noder.values()), default=0.0),
+        "forberaknad_ateranvand": False,
     }
 
 

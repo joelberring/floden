@@ -13,8 +13,10 @@ Når tillrinningsområdet kanten av det som hämtats vidgas området (högst `ma
 det är det en varning i manifestet.
 
 Lager (innehållsadresserade, `geografi.modell`): `k1_rutnat` (K1 v2 per 500 m-ruta: DTM `mark.tif`,
-DSM/terräng, byggnader, markklass) och `radata` (Lantmäteriets filer och kommunens byggnader). Sänkgrafen
-förberäknas inte här: den bygges och cachas av kärnan (K22) vid första körningen.
+DSM/terräng, byggnader, markklass), `radata` (Lantmäteriets filer och kommunens byggnader) samt vid
+publicering även förberäknad `sankgraf_k2` och komprimerade horisontprofiler `horisont` (A20).
+Publicering skyddas av kvalitetsgrinden (A6: 0 NaN i kärna + dagsljusbuffert samt röktest läget idag)
+och livscykeln `utkast` → `publicerad` → `arkiverad` (A7).
 """
 
 from __future__ import annotations
@@ -30,11 +32,19 @@ from typing import Any
 
 import numpy as np
 
+from geografi.kvalitetsgrind import kor_kvalitetsgrind
 from geografi.modell import (
     KONTRAKT_GEOGRAFI,
+    STATUS_PUBLICERAD,
+    STATUS_UTKAST,
+    UTKAST_VERSION,
     GeografiFel,
+    ar_utkast_version,
+    arkivera_publicerade_versioner,
+    lager_mapp,
     lagra,
     las_manifest,
+    manifest_status,
     skriv_manifest,
     versionsmapp,
 )
@@ -65,6 +75,318 @@ class MappaResultat:
     nytt: bool
     varningar: list[str] = field(default_factory=list)
     oppen_for_mcp: bool = False
+    status: str = STATUS_PUBLICERAD
+    kvalitetsgrind: dict[str, Any] | None = None
+
+
+def forberakna_sankgraf_k2_lager(
+    geo_rot: Path,
+    bygge: Path,
+    *,
+    k1_mapp: Path,
+    k1_sha256: str,
+    persistens_faktor: float | None = None,
+    skriv: Skriv = print,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Förberäknar K2-sänkgraf per K1-ruta och lagrar innehållsadresserat i `_lager/<sha>/` (A20)."""
+    from sankgraf.typer import skriv_sankgraf_k2
+    from vatten.blaytor import bygg_graf, k1_filer, las_k1
+    from vatten.losare import (
+        KONTRAKT_SANKGRAF_K2_LAGER,
+        SANKGRAF_K2_META_FIL,
+        _k1_sha256_for_indata,
+    )
+
+    k1_rutor = [p for p in sorted(k1_mapp.iterdir()) if p.is_dir() and (p / "mark.tif").is_file()]
+    if not k1_rutor and (k1_mapp / "mark.tif").is_file():
+        k1_rutor = [k1_mapp]
+    if not k1_rutor:
+        raise GeografiFel("Kan inte förberäkna sänkgraf: inga K1-rutor med mark.tif hittades.")
+
+    sg_bygge = bygge / "sankgraf_k2"
+    if sg_bygge.exists():
+        shutil.rmtree(sg_bygge)
+    sg_bygge.mkdir(parents=True, exist_ok=True)
+
+    rutor_meta: dict[str, dict[str, Any]] = {}
+    tot_noder = 0
+    for rut_mapp in k1_rutor:
+        rut_id = rut_mapp.name
+        filer_map = k1_filer(rut_mapp)
+        k1 = las_k1(filer_map)
+        graf = bygg_graf(k1, persistens_faktor)
+        skriv_sankgraf_k2(graf, sg_bygge / rut_id, start="1970-01-01T00:00:00Z")
+        antal_noder = len(graf.noder)
+        tot_noder += antal_noder
+        rutor_meta[rut_id] = {
+            "k1_filer_sha256": _k1_sha256_for_indata(filer_map),
+            "antal_noder": antal_noder,
+            "antal_lovnoder": len(graf.lovnoder()),
+            "max_sankvolym_m3": max(
+                (float(n.max_volym_m3) for n in graf.noder.values()), default=0.0
+            ),
+        }
+
+    meta_payload: dict[str, Any] = {
+        "kontrakt": KONTRAKT_SANKGRAF_K2_LAGER,
+        "k1_sha256": k1_sha256,
+        "persistens_faktor": persistens_faktor,
+        "rutor": rutor_meta,
+    }
+    (sg_bygge / SANKGRAF_K2_META_FIL).write_text(
+        json.dumps(meta_payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    lager_sg = lagra(geo_rot, sg_bygge)
+    skriv(
+        f"Förberäknade lager.sankgraf_k2 ({len(rutor_meta)} rutor, {tot_noder} noder, "
+        f"sha256 {lager_sg.sha256[:12]})."
+    )
+    lager_post = {
+        "sankgraf_k2": {
+            "sha256": lager_sg.sha256,
+            "k1_sha256": k1_sha256,
+            "persistens_faktor": persistens_faktor,
+            "rutor": sorted(rutor_meta),
+            "filer": [{"fil": f, "sha256": s} for f, s in lager_sg.filer],
+        }
+    }
+    forb_post = {
+        "sankgraf": {
+            "forberaknad": True,
+            "lager_sha256": lager_sg.sha256,
+            "k1_sha256": k1_sha256,
+            "persistens_faktor": persistens_faktor,
+            "antal_rutor": len(rutor_meta),
+            "antal_noder_totalt": tot_noder,
+        }
+    }
+    return lager_post, forb_post
+
+
+def forberakna_horisont_lager(
+    geo_rot: Path,
+    bygge: Path,
+    *,
+    k1_mapp: Path,
+    k1_sha256: str,
+    karna_3011: tuple[float, float, float, float] | None = None,
+    azimutriktningar: int = 64,
+    hojd_max_m: float = 60.0,
+    h_min_grader: float = 5.0,
+    cellstorlek_m: float | None = None,
+    omsampling: str = "medel",
+    vegetation: bool = False,
+    skriv: Skriv = print,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Förberäknar komprimerade horisontprofiler per K1-ruta i `_lager/<sha>/` (A20)."""
+    from dagsljus.floden_losare import _dsm_sha256, _k1_dsm_sha256_for_ruta
+    from dagsljus.horisont import (
+        HORISONT_META_FIL,
+        HORISONT_PROFIL_FIL,
+        KONTRAKT_HORISONT_LAGER,
+        horisont_riktning_ruta,
+        riktningar_rad,
+        skriv_horisont_profil,
+    )
+    from dagsljus.ruta import bygg_mosaik, fonster_koordinater
+    from karna.paverkan import dagsljus_paverkansradie_m
+    from karna.rutscenario import _las_ruta
+    from testsvit.k1_io import las_geotiff
+
+    k1_rutor_mappar = [
+        p for p in sorted(k1_mapp.iterdir()) if p.is_dir() and (p / "terrang.tif").is_file()
+    ]
+    if not k1_rutor_mappar and (k1_mapp / "terrang.tif").is_file():
+        k1_rutor_mappar = [k1_mapp]
+    if not k1_rutor_mappar:
+        raise GeografiFel("Kan inte förberäkna horisontprofiler: inga K1 v2-rutor med terrang.tif hittades.")
+
+    alla_rutor = tuple(_las_ruta(m, ruta_id=m.name) for m in k1_rutor_mappar)
+    if cellstorlek_m is None:
+        _, g0 = las_geotiff(k1_rutor_mappar[0] / "terrang.tif")
+        eff_cell_m = float(g0.pixelstorlek_x)
+    else:
+        eff_cell_m = float(cellstorlek_m)
+
+    radie_m = dagsljus_paverkansradie_m(float(hojd_max_m), float(h_min_grader))
+    paverkansradie_m = radie_m + math.sqrt(2.0) * eff_cell_m
+
+    if karna_3011 is None:
+        mal_rutor = alla_rutor
+    else:
+        kx0, ky0, kx1, ky1 = karna_3011
+        mal_rutor = tuple(
+            r for r in alla_rutor if r.x_max > kx0 and r.x_min < kx1 and r.y_max > ky0 and r.y_min < ky1
+        )
+        if not mal_rutor:
+            mal_rutor = alla_rutor
+
+    hor_bygge = bygge / "horisont"
+    if hor_bygge.exists():
+        shutil.rmtree(hor_bygge)
+    hor_bygge.mkdir(parents=True, exist_ok=True)
+
+    antal_k = int(azimutriktningar)
+    phi_rad_alla = riktningar_rad(antal_k)
+    rutor_meta: dict[str, dict[str, Any]] = {}
+
+    for r in mal_rutor:
+        grannar = tuple(
+            g for g in alla_rutor if g.ruta_id != r.ruta_id and r.avstand_m(g) < paverkansradie_m
+        )
+        mosaik = bygg_mosaik(
+            r.mapp,
+            tuple(g.mapp for g in grannar),
+            eff_cell_m,
+            omsampling,  # type: ignore[arg-type]
+            vegetation=vegetation,
+            radie_m=radie_m,
+        )
+        r0, r1, c0, c1 = mosaik.fonster
+        h_rad = np.zeros((antal_k, r1 - r0, c1 - c0), dtype=np.float32)
+        h0_rad = (
+            np.zeros((antal_k, r1 - r0, c1 - c0), dtype=np.float32)
+            if mosaik.falt_utan_standard is not None
+            else None
+        )
+        for idx_k, phi in enumerate(phi_rad_alla):
+            h_k, _ = horisont_riktning_ruta(mosaik.falt, float(phi), radie_m, fonster=mosaik.fonster)
+            h_rad[idx_k] = h_k
+            if mosaik.falt_utan_standard is not None and h0_rad is not None:
+                h0_k, _ = horisont_riktning_ruta(
+                    mosaik.falt_utan_standard, float(phi), radie_m, fonster=mosaik.fonster
+                )
+                h0_rad[idx_k] = h0_k
+
+        rut_ut = hor_bygge / r.ruta_id
+        rut_ut.mkdir(parents=True, exist_ok=True)
+        skriv_horisont_profil(rut_ut / HORISONT_PROFIL_FIL, h_rad, h0_rad=h0_rad)
+
+        x_min, y_max = fonster_koordinater(mosaik)
+        dsm_sha = _dsm_sha256(mosaik.falt)
+        dsm0_sha = "" if mosaik.falt_utan_standard is None else _dsm_sha256(mosaik.falt_utan_standard)
+        k1_rutor_sha = {
+            t.ruta_id: _k1_dsm_sha256_for_ruta(Path(t.mapp), vegetation=vegetation)
+            for t in (r, *grannar)
+        }
+        rut_json = {
+            "kontrakt": "dagsljus-horisont/v1",
+            "enhet": "0,01 grader (uint16) + float32 radianer i komprimerad .npz",
+            "form": ["riktning", "rad", "kolumn"],
+            "azimutriktningar": antal_k,
+            "azimut": "phi_k = 2 pi k / K, norr = 0, medurs",
+            "x_min_m": x_min,
+            "y_max_m": y_max,
+            "cellstorlek_m": mosaik.falt.cell_m,
+            "omsampling": omsampling,
+            "vegetation": vegetation,
+            "epsg": 3011,
+            "max_avstand_m": radie_m,
+            "fonster": list(mosaik.fonster),
+            "dsm_sha256": dsm_sha,
+            "dsm0_sha256": dsm0_sha,
+            "har_standardhojd": h0_rad is not None,
+        }
+        (rut_ut / "horisont.json").write_text(
+            json.dumps(rut_json, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        rutor_meta[r.ruta_id] = {
+            "fil": f"{r.ruta_id}/{HORISONT_PROFIL_FIL}",
+            "dsm_sha256": dsm_sha,
+            "dsm0_sha256": dsm0_sha,
+            "fonster": list(mosaik.fonster),
+            "form": [int(s) for s in h_rad.shape],
+            "x_min_m": x_min,
+            "y_max_m": y_max,
+            "har_standardhojd": h0_rad is not None,
+            "k1_rutor_sha256": k1_rutor_sha,
+        }
+
+    meta_payload: dict[str, Any] = {
+        "kontrakt": KONTRAKT_HORISONT_LAGER,
+        "k1_sha256": k1_sha256,
+        "azimutriktningar": antal_k,
+        "hojd_max_m": float(hojd_max_m),
+        "h_min_grader": float(h_min_grader),
+        "max_avstand_m": radie_m,
+        "cellstorlek_m": eff_cell_m,
+        "omsampling": omsampling,
+        "vegetation": vegetation,
+        "rutor": rutor_meta,
+    }
+    (hor_bygge / HORISONT_META_FIL).write_text(
+        json.dumps(meta_payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    lager_hor = lagra(geo_rot, hor_bygge)
+    skriv(
+        f"Förberäknade lager.horisont ({len(rutor_meta)} rutor, K={antal_k}, "
+        f"cell={eff_cell_m:g} m, sha256 {lager_hor.sha256[:12]})."
+    )
+    lager_post = {
+        "horisont": {
+            "sha256": lager_hor.sha256,
+            "k1_sha256": k1_sha256,
+            "azimutriktningar": antal_k,
+            "cellstorlek_m": eff_cell_m,
+            "max_avstand_m": round(radie_m, 3),
+            "rutor": sorted(rutor_meta),
+            "filer": [{"fil": f, "sha256": s} for f, s in lager_hor.filer],
+        }
+    }
+    forb_post = {
+        "horisont": {
+            "forberaknad": True,
+            "lager_sha256": lager_hor.sha256,
+            "k1_sha256": k1_sha256,
+            "azimutriktningar": antal_k,
+            "cellstorlek_m": eff_cell_m,
+            "max_avstand_m": round(radie_m, 3),
+            "antal_rutor": len(rutor_meta),
+            "rutor": sorted(rutor_meta),
+        }
+    }
+    return lager_post, forb_post
+
+
+def forberakna_geografi_lager(
+    geo_rot: Path,
+    bygge: Path,
+    *,
+    k1_mapp: Path,
+    k1_sha256: str,
+    karna_3011: tuple[float, float, float, float] | None = None,
+    azimutriktningar: int = 64,
+    hojd_max_m: float = 60.0,
+    h_min_grader: float = 5.0,
+    cellstorlek_m: float | None = None,
+    persistens_faktor: float | None = None,
+    skriv: Skriv = print,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Förberäknar både `lager.sankgraf_k2` och `lager.horisont` för en geografi (A20)."""
+    sg_lager, sg_info = forberakna_sankgraf_k2_lager(
+        geo_rot,
+        bygge,
+        k1_mapp=k1_mapp,
+        k1_sha256=k1_sha256,
+        persistens_faktor=persistens_faktor,
+        skriv=skriv,
+    )
+    hor_lager, hor_info = forberakna_horisont_lager(
+        geo_rot,
+        bygge,
+        k1_mapp=k1_mapp,
+        k1_sha256=k1_sha256,
+        karna_3011=karna_3011,
+        azimutriktningar=azimutriktningar,
+        hojd_max_m=hojd_max_m,
+        h_min_grader=h_min_grader,
+        cellstorlek_m=cellstorlek_m,
+        skriv=skriv,
+    )
+    return {**sg_lager, **hor_lager}, {**sg_info, **hor_info}
 
 
 def _mosaik(k1: Path) -> tuple[np.ndarray[Any, Any], tuple[float, float, float], list[str]]:
@@ -345,6 +667,11 @@ def mappa_geografi(
     vmi_hamtare: Any | None = None,
     artdatabanken_nyckel: str | None = None,
     artdatabanken_hamtare: Any | None = None,
+    utkast: bool = False,
+    publicera: bool = True,
+    kor_grind: bool = True,
+    kor_roktest: bool = True,
+    forberakna: bool = True,
 ) -> MappaResultat:
     from karna.paverkan import dagsljus_paverkansradie_m
     from kommuner.baskarta import (
@@ -367,7 +694,9 @@ def mappa_geografi(
     if gdef is None:
         raise SkapaFel(f"Kommunen {kommun.id} har ingen geografi '{geografi_id}'.")
     omrade = kommun.omrade(gdef.omrade)
-    ref = f"{geografi_id}@{version}"
+    ar_utkast = bool(utkast) or ar_utkast_version(version)
+    eff_version = UTKAST_VERSION if ar_utkast else version
+    ref = f"{geografi_id}@{eff_version}"
     yta = beraekna_yta(kommun, omrade)
     karna = yta.studie_3011
     skriv(f"Geografi {ref}: {gdef.namn}")
@@ -388,14 +717,20 @@ def mappa_geografi(
     else:
         skriv("Inloggning är av: ingen behörighetskontroll (lokal körning).")
 
-    # 2. Finns versionen redan? Då är mappningen klar och oförändrad.
-    if (versionsmapp(geo_rot, geografi_id, version) / "manifest.json").is_file():
+    # 2. Finns versionen redan? För oföränderliga vN är mappningen klar; utkast får mappas om fritt.
+    if not ar_utkast and (versionsmapp(geo_rot, geografi_id, eff_version) / "manifest.json").is_file():
         d, sha = las_manifest(geo_rot, ref)
         skriv(f"{ref} finns redan och stämmer (manifest sha256 {sha[:12]}). Inget att göra.")
         return MappaResultat(
-            ref, versionsmapp(geo_rot, geografi_id, version) / "manifest.json", sha, False,
-            list(d.get("varningar", [])), bool(d.get("oppen_for_mcp")),
-        )  # fmt: skip
+            ref,
+            versionsmapp(geo_rot, geografi_id, eff_version) / "manifest.json",
+            sha,
+            False,
+            list(d.get("varningar", [])),
+            bool(d.get("oppen_for_mcp")),
+            status=manifest_status(d),
+            kvalitetsgrind=d.get("kvalitetsgrind"),
+        )
 
     for _f, _n in (
         (nmd_fil, "NMD"),
@@ -449,7 +784,7 @@ def mappa_geografi(
             raise SkapaFel("Byggnader ur en lokal baskartefil kräver höjd från Lantmäteriets laser ([hojd] kalla = lantmateriet).")
     elif baskarta_filer:
         raise SkapaFel("--baskarta-fil hör till byggnader ur en lokal fil (kalla = lokal_fil i kommunfilen).")
-    bygge = geo_rot / geografi_id / f".bygge-{version}"
+    bygge = geo_rot / geografi_id / f".bygge-{eff_version}"
     varningar: list[str] = []
     hojd_anvand = "lantmateriet"
     buffert = math.ceil(r_dagsljus)
@@ -1255,6 +1590,60 @@ def mappa_geografi(
         licenser.append(fk.baskarta.licens)
     elif stangd_baskarta:
         licenser.append(kommun.byggnader.licens)
+    # 5. A6 – Kvalitetsgrind (0 NaN i kärna + dagsljusbuffert samt röktest läget idag).
+    dagsljus_cell_m = float(kommun.dagsljus["cellstorlek_m"])
+    dagsljus_azimut = int(kommun.dagsljus["azimutriktningar"])
+    grind_dict: dict[str, Any] | None = None
+    grind_godkand = True
+    if kor_grind:
+        grind_res = kor_kvalitetsgrind(
+            lager_k1.mapp,
+            karna_3011=karna,
+            dagsljus_buffert_m=r_dagsljus,
+            hojd_max_m=hojd_max,
+            h_min_grader=h_min,
+            dagsljus_cell_m=dagsljus_cell_m,
+            k1_sha256=lager_k1.sha256,
+            hojd_kvalitet=hojd_kvalitet,
+            kor_roktest=kor_roktest,
+            skriv=skriv,
+        )
+        grind_dict = grind_res.till_dict()
+        grind_godkand = grind_res.godkand
+        for grind_v in grind_res.varningar:
+            _lagg_till_varning(grind_v)
+
+    if ar_utkast or not publicera:
+        status = STATUS_UTKAST
+    elif kor_grind and not grind_godkand:
+        status = STATUS_UTKAST
+        assert grind_dict is not None
+        fel_sam = "; ".join(str(x) for x in grind_dict.get("fel", [])[:5])
+        grind_varn = (
+            f"Kvalitetsgrinden stoppade publicering av {ref} (sparad med status='utkast'): {fel_sam}"
+        )
+        _lagg_till_varning(grind_varn)
+        skriv(f"VARNING: {grind_varn}")
+    else:
+        status = STATUS_PUBLICERAD
+
+    # 6. A20 – Förberäkna K2-sänkgraf och komprimerade horisontprofiler vid publicering.
+    forb_lager: dict[str, Any] = {}
+    forb_info: dict[str, Any] = {}
+    if forberakna and status == STATUS_PUBLICERAD:
+        forb_lager, forb_info = forberakna_geografi_lager(
+            geo_rot,
+            bygge,
+            k1_mapp=lager_k1.mapp,
+            k1_sha256=lager_k1.sha256,
+            karna_3011=karna,
+            azimutriktningar=dagsljus_azimut,
+            hojd_max_m=hojd_max,
+            h_min_grader=h_min,
+            cellstorlek_m=dagsljus_cell_m,
+            skriv=skriv,
+        )
+
     lic = _strangaste_licens(licenser)
     skriv_oppenhet_toml(
         lager_ra.mapp, oppen=False, licens="intern" if stangd_baskarta else kommun.lantmateriet.licens,
@@ -1263,7 +1652,7 @@ def mappa_geografi(
         anledning="Rådata: punktmoln kan innehålla personuppgifter enligt Lantmäteriets villkor, och villkoren "
         "för ortofoto och byggnader är inte kontrollerade. Lämnas aldrig ut via MCP.",
     )  # fmt: skip
-    oppna_k1 = villkor_kontrollerade and not stangd_baskarta
+    oppna_k1 = villkor_kontrollerade and not stangd_baskarta and (status == STATUS_PUBLICERAD)
     kalla_text = f"Härlett ur Lantmäteriet (laser) och {kommun.namn} (byggnader). ©Lantmäteriet."
     if stangd_baskarta:
         kalla_text = f"Härlett ur Lantmäteriet (laser) och {kommun.namn}s baskarta (byggnader), som inte är öppna data."
@@ -1272,11 +1661,22 @@ def mappa_geografi(
         "oavsett --villkor-kontrollerade. Ändras bara av en människa."
         if stangd_baskarta
         else "Villkoren är kontrollerade (--villkor-kontrollerade): markmodell och resultat är öppna."
-        if villkor_kontrollerade
+        if oppna_k1
+        else "Geografin har status 'utkast' (inte publicerad): stängt för MCP tills kvalitetsgrinden passerat och geografin publicerats."
+        if status == STATUS_UTKAST and villkor_kontrollerade
         else "Villkoren för Lantmäteriets och kommunens data är inte kontrollerade av Floden. Stängt för MCP tills "
         "geografin mappas om med --villkor-kontrollerade (ny version) eller oppenhet.toml ändras av en människa."
     )
-    for mapp in (lager_k1.mapp, versionsmapp(geo_rot, geografi_id, version)):
+    harledda_mappar: list[Path] = [versionsmapp(geo_rot, geografi_id, eff_version)]
+    # Nedgradera inte delad öppen `oppenhet.toml` på befintligt `_lager/<k1_sha>/` från en
+    # redan publicerad version när ett utkast råkar dela samma K1-hash (stängd baskarta stänger alltid).
+    k1_oppen_fil = lager_k1.mapp / "oppenhet.toml"
+    if status == STATUS_PUBLICERAD or stangd_baskarta or lager_k1.nytt or not k1_oppen_fil.is_file():
+        harledda_mappar.append(lager_k1.mapp)
+    for forb_namn in ("sankgraf_k2", "horisont"):
+        if forb_namn in forb_lager:
+            harledda_mappar.append(lager_mapp(geo_rot, str(forb_lager[forb_namn]["sha256"])))
+    for mapp in harledda_mappar:
         skriv_oppenhet_toml(mapp, oppen=oppna_k1, licens=lic, kalla=kalla_text, anledning=anledning)
 
     forberaknad_bas_info: dict[str, Any] | None = None
@@ -1292,7 +1692,8 @@ def mappa_geografi(
     manifest: dict[str, Any] = {
         "kontrakt": KONTRAKT_GEOGRAFI,
         "id": geografi_id,
-        "version": version,
+        "version": eff_version,
+        "status": status,
         "namn": gdef.namn,
         "kommun": kommun.id,
         "koordinater": {
@@ -1311,9 +1712,16 @@ def mappa_geografi(
             "tillrinning_nar_kanten": tr["nar_kanten"],
         },
         "parametrar": {
-            "hojd_max_m": hojd_max, "h_min_grader": h_min, "upplosning_m": kommun.lantmateriet.upplosning_m,
-            "ruta_storlek_m": 500.0, "byggnadskalla": kalla_bygg, "hojdkalla": hojd_anvand,
-        },  # fmt: skip
+            "hojd_max_m": hojd_max,
+            "h_min_grader": h_min,
+            "upplosning_m": kommun.lantmateriet.upplosning_m,
+            "dagsljus_cellstorlek_m": dagsljus_cell_m,
+            "dagsljus_azimutriktningar": dagsljus_azimut,
+            "ruta_storlek_m": 500.0,
+            "byggnadskalla": kalla_bygg,
+            "hojdkalla": hojd_anvand,
+            "villkor_kontrollerade": bool(villkor_kontrollerade),
+        },
         "lager": {
             "k1_rutnat": {
                 "sha256": lager_k1.sha256,
@@ -1327,6 +1735,7 @@ def mappa_geografi(
             },
             **mark_lager,
             **extra_lager,
+            **forb_lager,
         },
         "forberakningar": {
             "terrang_karna": terr,
@@ -1334,11 +1743,17 @@ def mappa_geografi(
             **({"vattenytor": vatten_info} if vatten_info else {}),
             "hojdmodell_kvalitet": hojd_kvalitet,
             **({"forberaknad_bas": forberaknad_bas_info} if forberaknad_bas_info else {}),
-            "sankgraf": "inte förberäknad: byggs och cachas av kärnan (K22) vid första körningen",
+            "sankgraf": forb_info.get(
+                "sankgraf",
+                "inte förberäknad: byggs och cachas av kärnan (K22) vid första körningen",
+            ),
+            **({"horisont": forb_info["horisont"]} if "horisont" in forb_info else {}),
         },
         "flaggor": {
             "hojdmodell_hog_nan": hog_nan_flagga,
+            **({"kvalitetsgrind_godkand": bool(grind_godkand)} if grind_dict is not None else {}),
         },
+        **({"kvalitetsgrind": grind_dict} if grind_dict is not None else {}),
         "kallor": {
             "hojd": {
                 "kalla": hojd_anvand,
@@ -1372,14 +1787,33 @@ def mappa_geografi(
         "varningar": varningar,
     }
     fil, sha = skriv_manifest(geo_rot, manifest)
+    if status == STATUS_PUBLICERAD:
+        arkivera_publicerade_versioner(geo_rot, geografi_id, utom_version=eff_version)
     shutil.rmtree(bygge, ignore_errors=True)
     skriv(
-        f"Klart: {ref}, manifest sha256 {sha[:12]}. Lager k1_rutnat {lager_k1.sha256[:12]} "
+        f"Klart: {ref} (status={status}), manifest sha256 {sha[:12]}. Lager k1_rutnat {lager_k1.sha256[:12]} "
         f"({'nytt' if lager_k1.nytt else 'delas med en tidigare version'}), radata {lager_ra.sha256[:12]}."
     )
     if not oppna_k1:
         skriv("MCP: härledd data är STÄNGD tills villkoren är kontrollerade (--villkor-kontrollerade).")
-    return MappaResultat(ref, fil, sha, True, varningar, oppna_k1)
+    return MappaResultat(
+        ref,
+        fil,
+        sha,
+        True,
+        varningar,
+        oppna_k1,
+        status=status,
+        kvalitetsgrind=grind_dict,
+    )
 
 
-__all__ = ["GeografiFel", "MappaResultat", "mappa_geografi", "skalfel_langd"]
+__all__ = [
+    "GeografiFel",
+    "MappaResultat",
+    "forberakna_geografi_lager",
+    "forberakna_horisont_lager",
+    "forberakna_sankgraf_k2_lager",
+    "mappa_geografi",
+    "skalfel_langd",
+]
