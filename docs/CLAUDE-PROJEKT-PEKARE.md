@@ -25,7 +25,7 @@ Google Drive används enbart som **arkiv** för källor och färdiga skarpa rapp
 
 ---
 
-## 2. Faktisk nulägesbild (2026-11-29, `main` @ `116ccf7`)
+## 2. Faktisk nulägesbild (2026-11-29, `main` @ `057ac76`)
 
 - **Metodstatus:** Samtliga **16 av 16 metoder** i `data/mcp/metodstatus.toml` har status **`skiss`** (`0` har `rapport`-status). Ingen metod får klassas som `rapport` utan extern fackgranskning ("person X") och Joels uttryckliga beslut. `nord2000_konform = False` (formella bullerrapporter spärrade).
 - **Faktisk teknikstack:** Python (`3.11–3.13`) + två egna Rust-kärnor (`rust/sankgraf_karna`, `rust/tvad_karna`) + TypeScript/Vite/MapLibre/Three.js (`webb/`) + ZSTD-COG/GeoTIFF/GeoPackage/SHA-256 (`K1 v2`, `K46`, `K50`) + Hetzner CX23 (CPU-först, inget GPU-krav) + Hetzner Object Storage S3 i region **`nbg1`**. **JAX, Zarr och BLAKE3 är bortvalda sedan 2026-11-21** (`docs/BESLUT.md`).

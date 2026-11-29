@@ -164,7 +164,8 @@ def test_hela_berakningsomradet_byts_till_inom_projektets_polygon() -> None:
         == "Djupet i hela beräkningsområdet är 0,3 m."
     )
 
-    # Via rt.kalla.har_avgransning(korning_id) på skyfall läget idag
+    # Via rt.kalla.har_avgransning(korning_id) på skyfall läget idag utan registrerat
+    # omrade.projektomrade: helområdes-matvarde får ALDRIG märkas om till projektpolygon (K7.1).
     r_skyfall = _mock_rapport_skyfall(med_jamforelse=False, scenarier=["bas"])
     rt_poly = _mock_rt(har_avgransning=True)
     assert har_avgransningspolygon(rt_poly, r_skyfall) is True
@@ -172,10 +173,25 @@ def test_hela_berakningsomradet_byts_till_inom_projektets_polygon() -> None:
     ps_skyfall = pastaenden_for(rt_poly, r_skyfall)
     sk01 = next(p for p in ps_skyfall if p["fraga_id"] == "SK-01")
     sk12 = next(p for p in ps_skyfall if p["fraga_id"] == "SK-12")
-    assert INOM_PROJEKTETS_POLYGON in str(sk01["text"])
-    assert "hela beräkningsområdet" not in str(sk01["text"])
-    assert INOM_PROJEKTETS_POLYGON in str(sk12["text"])
-    assert "hela beräkningsområdet" not in str(sk12["text"])
+    assert sk01["belagg"] == ["matvarde.skyfall.bas.max_djup_m"]
+    assert "hela beräkningsområdet" in str(sk01["text"])
+    assert INOM_PROJEKTETS_POLYGON not in str(sk01["text"])
+    assert sk12["belagg"] == ["matvarde.skyfall.bas.max_djup_m"]
+    assert "hela beräkningsområdet" in str(sk12["text"])
+    assert INOM_PROJEKTETS_POLYGON not in str(sk12["text"])
+
+    # Med omrade.projektomrade registrerat binds SK-01 och SK-12 till projektområdesbelägg.
+    r_skyfall_po = _mock_rapport_skyfall(med_jamforelse=False, scenarier=["bas"])
+    r_skyfall_po.mottagare = [SimpleNamespace(namn="projektomrade", beskrivning="projektområdet")]
+    ps_po = pastaenden_for(rt_poly, r_skyfall_po)
+    sk01_po = next(p for p in ps_po if p["fraga_id"] == "SK-01")
+    sk12_po = next(p for p in ps_po if p["fraga_id"] == "SK-12")
+    assert sk01_po["belagg"] == ["omrade.projektomrade.skyfall.bas.max_djup.max"]
+    assert INOM_PROJEKTETS_POLYGON in str(sk01_po["text"])
+    assert "hela beräkningsområdet" not in str(sk01_po["text"])
+    assert sk12_po["belagg"] == ["omrade.projektomrade.skyfall.bas.max_djup.max"]
+    assert INOM_PROJEKTETS_POLYGON in str(sk12_po["text"])
+    assert "hela beräkningsområdet" not in str(sk12_po["text"])
 
     # Via dagsljus på läget idag med avgränsningspolygon
     r_sol = SimpleNamespace(

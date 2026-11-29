@@ -1,6 +1,6 @@
 # Arkitektur och systemdesign
 
-**Senast uppdaterad:** 2026-11-29 (gäller `main` @ `116ccf7`, efter PR `#213–#219`)
+**Senast uppdaterad:** 2026-11-29 (gäller `main` @ `057ac76`, efter PR `#213–#221` + Våg 4-härdning)
 
 ## 1. En sanningskälla (`A17`)
 
@@ -102,7 +102,7 @@ All koppling mellan lager sker via filkontrakten i [`docs/DATAKONTRAKT.md`](DATA
 | `src/buller/`, `src/luft/`, `src/ekologi/` | Domänspecifika skisskedjor med egna indata: Nord2000 (`nord2000_konform = False`), LBM-LES/MKN (`MIT`), konnektivitet & GYF | `KB1–KB4`, `K43–K45`, `K47` | Python |
 | `src/karna/`, `src/drift/`, `src/gemensamt/` | Beräkningsgraf, körplan med förhandsnekande (`A9`) & delresultat (`A10`), resultatcache, S3/lokal lagring, bakgrundsarbetare & diskstädning | `K0`, `K20–K22`, `K37` | Python |
 | `src/rapport/`, `src/floden_mcp/`, `src/konto/` | Rapportmall v2 (PDF/Word + Teknisk bilaga), beläggskontroll, konton/RBAC/backup (`A15`) och MCP med begränsade tokens (`A14`) | `K30–K33`, `K38` | Python |
-| `src/webb/`, `webb/`, `src/floden/` | HTTP/ASGI-API, projektflytt (`A8`), tröskelanalys (`≥ 20 cm`), 3-stegs webbklient (C5) och CLI (`floden`) | API + K50 | Python + TypeScript |
+| `src/webb/`, `webb/`, `src/floden/` | Acykliskt uppdelat HTTP/ASGI-API (`api.py`, `api_analys.py`, `api_gemensamt.py`, `api_simulering.py`, `api_projekt.py`, `api_http.py`, alla `< 2 000` rader, `#221`), projektflytt (`A8`), tröskelanalys (`≥ 20 cm`), 3-stegs webbklient i C5 (`arbetsyta*.ts`, alla `< 2 000` rader) och CLI (`floden`, `#220`) | API + K50 | Python + TypeScript |
 
 ---
 

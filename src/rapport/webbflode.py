@@ -8,16 +8,23 @@ i en geografi (scenarierna `bas` och projektets egna) och även när körningen 
 utan ritförslag). Texterna och beläggsformen är oförändrade; ingen modell används och inget tal skrivs för hand
 (talen är platshållare som Floden fyller).
 
-När projektet har en avgränsningspolygon ersätts `"hela beräkningsområdet"` med `"inom projektets polygon"`.
+När `omrade.projektomrade` finns registrerat och läsbart används projektområdets egna belägg
+(`omrade.projektomrade.*`) för skyfallspåståenden så att text och nämnare alltid stämmer.
+Helområdes-`matvarde.*`-belägg märks aldrig om till `"inom projektets polygon"`.
 Ämnen som saknar rapportmall (`AMNEN_MED_MALL`) kan inte skapas här; `saknad_mall` förklarar varför.
 """
 
 from __future__ import annotations
 
+import json
+import math
+import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from rapport.referensflode import JFR, gardens_mottagare, pastaenden
+from rapport.belaggskalla import HELA_OMRADET_NAMN, PROJEKTOMRADE_NAMN
+from rapport.referensflode import JFR, gardens_mottagare, pastaenden, sk05_pastaende
 from rapport.referensflode_dagsljus import DagsljusKontekst, kontekst_fran_rapport
 from rapport.referensflode_dagsljus import pastaenden as pastaenden_dagsljus
 from rapport.referensflode_ekologi import EkologiKontekst, _kalla_kort
@@ -35,16 +42,71 @@ AMNEN_MED_MALL: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luf
 AMNESNAMN: Final[dict[str, str]] = {"skyfall": "Skyfall", "dagsljus": "Dagsljus och sol", "ekologi": "Ekologi", "luft": "Luft"}
 
 INOM_PROJEKTETS_POLYGON: Final[str] = "inom projektets polygon"
-"""Ersätter 'hela beräkningsområdet' i webbflödets påståenden när projektet har en avgränsningspolygon."""
+"""Ersätter 'hela beräkningsområdet' i webbflödets påståenden när beläggen gäller projektpolygonen."""
+
+_PARAMETER_MATVARDEN: Final[frozenset[str]] = frozenset(
+    {
+        "datum",
+        "aterkomsttid_ar",
+        "varaktighet_min",
+        "klimatfaktor",
+        "regn_mm",
+        "avtappning_mm_h",
+        "takvatten_andel_ledning",
+        "lat_grader",
+        "lon_grader",
+        "cellstorlek_m",
+    }
+)
+"""Indata- och parametermätvärden som gäller hela körningen och inte är en helområdesstatistik."""
+
+_MATVARDE_PLATS_RE: Final[re.Pattern[str]] = re.compile(
+    r"\{\{\s*matt\s*:\s*(matvarde\.[^}|]+?)\s*(?:\|[^}]*)?\}\}"
+)
 
 
 def _m(adress: str, opt: str = "") -> str:
     return "{{matt:" + adress + (f"|{opt}" if opt else "") + "}}"
 
 
-def anpassa_omradestext(text: str, *, har_avgransning: bool) -> str:
-    """Ersätter 'hela beräkningsområdet' med 'inom projektets polygon' när en projektpolygon finns."""
+def _ar_helomrades_matvarde_adress(adress: str) -> bool:
+    """Sant om beläggsadressen är ett helområdes-`matvarde.*` som aldrig får märkas om till projektpolygon."""
+    ren = adress.strip()
+    if not ren.startswith("matvarde."):
+        return False
+    matt = ren.rsplit(".", 1)[-1]
+    return matt not in _PARAMETER_MATVARDEN
+
+
+def _har_helomrades_matvarde(p: Mapping[str, Any]) -> bool:
+    """Sant om påståendet använder minst ett helområdes-`matvarde.*` (i `belagg` eller platshållare)."""
+    belagg = p.get("belagg")
+    if isinstance(belagg, Sequence) and not isinstance(belagg, str | bytes):
+        for adr in belagg:
+            if isinstance(adr, str) and _ar_helomrades_matvarde_adress(adr):
+                return True
+    text = p.get("text")
+    if isinstance(text, str):
+        for m in _MATVARDE_PLATS_RE.finditer(text):
+            if _ar_helomrades_matvarde_adress(m.group(1)):
+                return True
+    return False
+
+
+def anpassa_omradestext(
+    text: str,
+    *,
+    har_avgransning: bool,
+    belagg: Sequence[str] = (),
+) -> str:
+    """Ersätter 'hela beräkningsområdet' med 'inom projektets polygon' när en projektpolygon finns.
+
+    Märker aldrig om text som lutar sig på ett helområdes-`matvarde.*`-belägg (t.ex. `max_djup_m`),
+    eftersom sådana mått alltid avser hela beräkningsområdet.
+    """
     if not har_avgransning:
+        return text
+    if _har_helomrades_matvarde({"belagg": belagg, "text": text}):
         return text
     return (
         text.replace("i hela beräkningsområdet", INOM_PROJEKTETS_POLYGON)
@@ -54,18 +116,113 @@ def anpassa_omradestext(text: str, *, har_avgransning: bool) -> str:
 
 def _anpassa_pastaende(p: Mapping[str, Any], *, har_avgransning: bool) -> dict[str, Any]:
     d = dict(p)
-    if not har_avgransning:
+    if not har_avgransning or _har_helomrades_matvarde(d):
         return d
+    belagg_raw = d.get("belagg")
+    belagg: Sequence[str] = (
+        [str(b) for b in belagg_raw]
+        if isinstance(belagg_raw, Sequence) and not isinstance(belagg_raw, str | bytes)
+        else ()
+    )
     if "text" in d and isinstance(d["text"], str):
-        d["text"] = anpassa_omradestext(d["text"], har_avgransning=True)
+        d["text"] = anpassa_omradestext(d["text"], har_avgransning=True, belagg=belagg)
     if "motivering" in d and isinstance(d["motivering"], str):
-        d["motivering"] = anpassa_omradestext(d["motivering"], har_avgransning=True)
+        d["motivering"] = anpassa_omradestext(d["motivering"], har_avgransning=True, belagg=belagg)
     if "saknat_underlag" in d and isinstance(d["saknat_underlag"], list):
         d["saknat_underlag"] = [
-            anpassa_omradestext(s, har_avgransning=True) if isinstance(s, str) else s
+            anpassa_omradestext(s, har_avgransning=True, belagg=belagg) if isinstance(s, str) else s
             for s in d["saknat_underlag"]
         ]
     return d
+
+
+def _mottagarnamn(r: Rapport) -> list[str]:
+    ut: list[str] = []
+    for m in getattr(r, "mottagare", None) or ():
+        namn = m.get("namn") if isinstance(m, Mapping) else getattr(m, "namn", None)
+        if isinstance(namn, str) and namn:
+            ut.append(namn)
+    return ut
+
+
+def _har_extra_delmottagare(r: Rapport) -> bool:
+    return any(
+        namn not in (PROJEKTOMRADE_NAMN, HELA_OMRADET_NAMN) for namn in _mottagarnamn(r)
+    )
+
+
+def har_projektomrade(
+    r: Rapport,
+    *,
+    rt: RapportTjanst | None = None,
+    analys: str | None = None,
+    scenarier: Sequence[str] = (),
+    jamforelse: str | None = None,
+) -> bool:
+    """Sant om `omrade.projektomrade.*` finns registrerat och läsbart för rapportens skyfallslager."""
+    registrerad = PROJEKTOMRADE_NAMN in _mottagarnamn(r)
+    k = r.korningar[0] if getattr(r, "korningar", None) else None
+    kid = str(k["korning_id"]) if isinstance(k, Mapping) and k.get("korning_id") else None
+    kalla = getattr(rt, "kalla", None) if rt is not None else None
+    res: Mapping[str, Any] | None = None
+
+    if kalla is not None and kid is not None and hasattr(kalla, "_resultat"):
+        try:
+            r_raw = kalla._resultat(kid)  # noqa: SLF001
+            if isinstance(r_raw, Mapping):
+                res = r_raw
+        except Exception:  # noqa: BLE001
+            res = None
+
+    if not registrerad:
+        if kalla is None or kid is None or not hasattr(kalla, "projektomrade_polygon"):
+            return False
+        try:
+            poly = kalla.projektomrade_polygon(kid, projekt=getattr(r, "projekt", None))
+        except Exception:  # noqa: BLE001
+            return False
+        if poly is None or len(poly) < 3:
+            return False
+        if res is not None and res.get("lager"):
+            px0 = min(float(p[0]) for p in poly)
+            px1 = max(float(p[0]) for p in poly)
+            py0 = min(float(p[1]) for p in poly)
+            py1 = max(float(p[1]) for p in poly)
+            overlappar = False
+            for la in res.get("lager", ()):
+                u = la.get("utbredning") if isinstance(la, Mapping) else None
+                if not isinstance(u, Mapping):
+                    continue
+                if (
+                    px1 > float(u["x_min"])
+                    and px0 < float(u["x_max"])
+                    and py1 > float(u["y_min"])
+                    and py0 < float(u["y_max"])
+                ):
+                    overlappar = True
+                    break
+            if not overlappar:
+                return False
+
+    if (
+        kalla is not None
+        and kid is not None
+        and analys
+        and scenarier
+        and hasattr(kalla, "har_max_djup_raster")
+    ):
+        try:
+            if not all(bool(kalla.har_max_djup_raster(kid, analys, str(s))) for s in scenarier):
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+
+    if jamforelse and res is not None and res.get("lager"):
+        lager_ider = {str(la.get("id")) for la in res.get("lager", ()) if isinstance(la, Mapping)}
+        if f"skillnad.{jamforelse}" not in lager_ider:
+            return False
+
+    return True
 
 
 def har_avgransningspolygon(rt: RapportTjanst | None, r: Rapport) -> bool:
@@ -175,6 +332,218 @@ def _regnkalla_och_typ(
     return standard
 
 
+def _las_jobbparametrar(
+    k: Mapping[str, Any],
+    analys_post: Mapping[str, Any],
+    analys: str,
+    scenario: str,
+    *,
+    rt: RapportTjanst | None = None,
+) -> dict[str, Any]:
+    """Läser körningens faktiska parametrar ur jobbets `run.json` (med säker reserv till körningsposten)."""
+    par: dict[str, Any] = {}
+    for kalla_par in (k.get("parametrar"), analys_post.get("parametrar")):
+        if isinstance(kalla_par, Mapping):
+            par.update(kalla_par)
+    for nyckel in ("avtappning_mm_h", "infiltration", "forlust_profil", "avtappning_omraden"):
+        if nyckel not in par and nyckel in analys_post:
+            par[nyckel] = analys_post[nyckel]
+        if nyckel not in par and nyckel in k:
+            par[nyckel] = k[nyckel]
+    underlag = k.get("underlag")
+    if isinstance(underlag, Mapping) and "forlust_profil" not in par and underlag.get("forlust_profil"):
+        par["forlust_profil"] = underlag["forlust_profil"]
+
+    kid = str(k["korning_id"]) if k.get("korning_id") else None
+    kalla = getattr(rt, "kalla", None) if rt is not None else None
+    if kalla is not None and kid is not None:
+        if hasattr(kalla, "jobbparametrar"):
+            try:
+                fran_json = kalla.jobbparametrar(kid, analys, scenario)
+                if isinstance(fran_json, Mapping):
+                    par.update(fran_json)
+                    return par
+            except Exception:  # noqa: BLE001
+                pass
+        if hasattr(kalla, "utmapp"):
+            try:
+                rot = Path(kalla.utmapp(kid))
+                fil = rot / analys / scenario / "run.json"
+                if not fil.is_file():
+                    kandidater = sorted((rot / analys / scenario).glob("*/run.json"))
+                    fil = kandidater[0] if kandidater else fil
+                if fil.is_file():
+                    dok = json.loads(fil.read_text(encoding="utf-8"))
+                    if isinstance(dok, Mapping) and isinstance(dok.get("parametrar"), Mapping):
+                        par.update(dok["parametrar"])
+            except Exception:  # noqa: BLE001
+                pass
+    return par
+
+
+def _skyfall_forlustkontext(
+    r: Rapport,
+    analys_post: Mapping[str, Any],
+    analys: str,
+    scenario: str,
+    *,
+    rt: RapportTjanst | None = None,
+) -> dict[str, Any]:
+    """Sammanställer faktisk lösare och förlustparametrar ur `run.json` och `matvarden` för SK-05."""
+    k = r.korningar[0]
+    losare = str(analys_post.get("losare") or "vatten.statisk_fyllning")
+    par = _las_jobbparametrar(k, analys_post, analys, scenario, rt=rt)
+
+    varden: dict[str, Any] = {}
+    tjanst = getattr(rt, "tjanst", None) if rt is not None else None
+    kid = str(k["korning_id"]) if k.get("korning_id") else None
+    if tjanst is not None and kid is not None and hasattr(tjanst, "resultat_sammanfattning"):
+        try:
+            svar = tjanst.resultat_sammanfattning(
+                kid, analys=analys, scenario=scenario, ruta=None, max_rader=500
+            )
+            rader = [x for t in svar.get("matvarden", ()) for x in t.get("rader", ())]
+            if rader and isinstance(rader[0].get("varden"), Mapping):
+                varden = dict(rader[0]["varden"])
+        except Exception:  # noqa: BLE001
+            varden = {}
+
+    def _tal_eller_noll(val: Any) -> float:
+        if isinstance(val, bool) or not isinstance(val, int | float):
+            return 0.0
+        fv = float(val)
+        return fv if math.isfinite(fv) else 0.0
+
+    avt_raw = par.get("avtappning_mm_h")
+    if avt_raw is None:
+        avt_raw = varden.get("avtappning_mm_h")
+    avtappning_mm_h = _tal_eller_noll(avt_raw)
+
+    avt_omr_raw = par.get("avtappning_omraden")
+    har_avtappning_omraden = bool(
+        isinstance(avt_omr_raw, Sequence)
+        and not isinstance(avt_omr_raw, str | bytes)
+        and len(avt_omr_raw) > 0
+    )
+
+    inf_raw = par.get("infiltration")
+    har_infiltration = isinstance(inf_raw, Mapping) and len(inf_raw) > 0
+    if (
+        not har_infiltration
+        and losare == "vatten.2d"
+        and (
+            _tal_eller_noll(varden.get("infiltrerat_m3")) > 0.0
+            or _tal_eller_noll(varden.get("initial_forlust_m3")) > 0.0
+        )
+    ):
+        har_infiltration = True
+
+    har_infiltrationsbelagg = (
+        losare == "vatten.2d"
+        and isinstance(varden.get("infiltrerat_m3"), int | float)
+        and not isinstance(varden.get("infiltrerat_m3"), bool)
+        and isinstance(varden.get("initial_forlust_m3"), int | float)
+        and not isinstance(varden.get("initial_forlust_m3"), bool)
+    )
+
+    fp_raw = par.get("forlust_profil")
+    forlust_profil = str(fp_raw).strip() if isinstance(fp_raw, str) and fp_raw.strip() else None
+
+    return {
+        "losare": losare,
+        "avtappning_mm_h": avtappning_mm_h,
+        "har_infiltration": har_infiltration,
+        "forlust_profil": forlust_profil,
+        "har_infiltrationsbelagg": har_infiltrationsbelagg,
+        "har_avtappning_omraden": har_avtappning_omraden,
+    }
+
+
+def _sk07_projektomrade_lage_idag(
+    po_bas: str,
+    *,
+    sprakprofil: str,
+    har_extra_delmottagare: bool,
+) -> dict[str, Any]:
+    sbk = sprakprofil == "sbk"
+    delmott_txt = (
+        "Utöver projektområdet finns separata delmottagare registrerade i rapporten för riktad uppföljning."
+        if har_extra_delmottagare
+        else (
+            "Enskilda byggnader, entréer eller grannfastigheter har inte pekats ut som separata delmottagare."
+            if sbk
+            else "Enskilda byggnader, entréer eller grannfastigheter är inte angivna som separata delmottagare."
+        )
+    )
+    text = (
+        f"Analysen avser projektområdet som helhet; i läget idag är det största vattendjupet på mark "
+        f"{INOM_PROJEKTETS_POLYGON} {_m(po_bas + '.max')} och den översvämmade markytan över vald tröskel "
+        f"{_m(po_bas + '.yta_over_troskel_m2')}. {delmott_txt}"
+        if sbk
+        else f"Analysen avser projektområdet som helhet: i läget idag är största vattendjup på mark "
+        f"{INOM_PROJEKTETS_POLYGON} {_m(po_bas + '.max')} och översvämmad markyta över vald tröskel "
+        f"{_m(po_bas + '.yta_over_troskel_m2')}. {delmott_txt}"
+    )
+    return {
+        "fraga_id": "SK-07",
+        "status": "underlag_saknas",
+        "fordjupning": "ja",
+        "mottagare": PROJEKTOMRADE_NAMN,
+        "text": text,
+        "belagg": [f"{po_bas}.max", f"{po_bas}.yta_over_troskel_m2"],
+        "saknat_underlag": [
+            "Separata delmottagare (enskilda byggnader, entréer, grannfastigheter och mottagare nedströms) "
+            "som polygoner i EPSG:3011 samt jämförelse mot ett ritförslag."
+        ],
+    }
+
+
+def _sk07_projektomrade_jamforelse(
+    po_efter: str,
+    po_jf: str,
+    *,
+    sprakprofil: str,
+    har_extra_delmottagare: bool,
+) -> dict[str, Any]:
+    sbk = sprakprofil == "sbk"
+    delmott_txt = (
+        "Utöver projektområdet finns separata delmottagare registrerade i rapporten för riktad uppföljning."
+        if har_extra_delmottagare
+        else (
+            "Enskilda byggnader, entréer eller grannfastigheter har inte pekats ut som separata delmottagare."
+            if sbk
+            else "Enskilda byggnader, entréer eller grannfastigheter är inte angivna som separata delmottagare."
+        )
+    )
+    text = (
+        f"Analysen avser projektområdet som helhet; efter förslaget är det största vattendjupet på mark "
+        f"{INOM_PROJEKTETS_POLYGON} {_m(po_efter + '.max')}, den översvämmade markytan över vald tröskel "
+        f"{_m(po_efter + '.yta_over_troskel_m2')} och vattendjupet ökar mer än tröskelvärdet på "
+        f"{_m(po_jf + '.yta_okning_m2')} mark. {delmott_txt}"
+        if sbk
+        else f"Analysen avser projektområdet som helhet: efter förslaget är största vattendjup på mark "
+        f"{INOM_PROJEKTETS_POLYGON} {_m(po_efter + '.max')}, översvämmad markyta över vald tröskel "
+        f"{_m(po_efter + '.yta_over_troskel_m2')} och djupet ökar mer än tröskeln på "
+        f"{_m(po_jf + '.yta_okning_m2')}. {delmott_txt}"
+    )
+    return {
+        "fraga_id": "SK-07",
+        "status": "underlag_saknas",
+        "fordjupning": "ja",
+        "mottagare": PROJEKTOMRADE_NAMN,
+        "text": text,
+        "belagg": [
+            f"{po_efter}.max",
+            f"{po_efter}.yta_over_troskel_m2",
+            f"{po_jf}.yta_okning_m2",
+        ],
+        "saknat_underlag": [
+            "Separata delmottagare (enskilda byggnader, entréer, grannfastigheter och mottagare nedströms) "
+            "som polygoner i EPSG:3011."
+        ],
+    }
+
+
 def _skyfall_pastaenden_lage_idag(
     analys: str,
     bas: str,
@@ -184,13 +553,58 @@ def _skyfall_pastaenden_lage_idag(
     sprakprofil: str,
     regnkalla: str = "Stockholmsregn 2024 (Tabell 7)",
     regntyp: str | None = "block",
+    har_projektomrade: bool = False,
+    har_extra_delmottagare: bool = False,
+    losare: str = "vatten.statisk_fyllning",
+    avtappning_mm_h: float = 0.0,
+    har_infiltration: bool = False,
+    forlust_profil: str | None = None,
+    har_infiltrationsbelagg: bool = False,
+    har_avtappning_omraden: bool = False,
 ) -> list[Mapping[str, Any]]:
     """Påståenden för en skyfallsrapport som enbart redovisar läget idag (utan ritförslag)."""
     mv = f"matvarde.{analys}.{bas}"
+    po = f"omrade.{PROJEKTOMRADE_NAMN}.{analys}.{bas}.max_djup"
     sbk = sprakprofil == "sbk"
     regntyp_del = f" som {regntyp}regn" if regntyp else ""
-    ut: list[Mapping[str, Any]] = [
-        {
+
+    if har_projektomrade:
+        sk01: dict[str, Any] = {
+            "fraga_id": "SK-01",
+            "status": "underlag_saknas",
+            "fordjupning": "ja",
+            "mottagare": PROJEKTOMRADE_NAMN,
+            "text": (
+                f"I läget idag är det största vattendjupet på mark {INOM_PROJEKTETS_POLYGON} {_m(po + '.max')}. "
+                "Rapporten avser enbart befintligt läge utan ritförslag; underlag saknas för att bedöma hur "
+                "översvämningen påverkar markens användning."
+                if sbk
+                else f"Största vattendjup på mark {INOM_PROJEKTETS_POLYGON} i läget idag är {_m(po + '.max')} "
+                "(inget ritförslag ingår)."
+            ),
+            "belagg": [f"{po}.max"],
+            "saknat_underlag": [
+                "Markanvändning, känsliga byggnader, entréer och riskkällor ingår inte i underlaget."
+            ],
+            "ansvarig_funktion": "Beställaren (planhandläggaren)",
+        }
+        sk12: dict[str, Any] = {
+            "fraga_id": "SK-12",
+            "status": "underlag_saknas",
+            "fordjupning": "ja",
+            "mottagare": PROJEKTOMRADE_NAMN,
+            "text": (
+                "Kartorna visar det största vattendjupet i meter i läget idag, med teckenförklaring och "
+                f"förklaring av ytor utan värde. Det största djupet på mark {INOM_PROJEKTETS_POLYGON} "
+                f"är {_m(po + '.max')}."
+            ),
+            "belagg": [f"{po}.max"],
+            "saknat_underlag": [
+                "Vattenytans höjd i höjdsystemet RH 2000, sektioner genom kritiska passager och tidsserie."
+            ],
+        }
+    else:
+        sk01 = {
             "fraga_id": "SK-01",
             "status": "underlag_saknas",
             "fordjupning": "ja",
@@ -207,7 +621,50 @@ def _skyfall_pastaenden_lage_idag(
                 "Markanvändning, känsliga byggnader, entréer och riskkällor ingår inte i underlaget."
             ],
             "ansvarig_funktion": "Beställaren (planhandläggaren)",
-        },
+        }
+        sk12 = {
+            "fraga_id": "SK-12",
+            "status": "underlag_saknas",
+            "fordjupning": "ja",
+            "text": (
+                "Kartorna visar det största vattendjupet i meter i läget idag, med teckenförklaring och "
+                f"förklaring av ytor utan värde. Det största djupet i hela beräkningsområdet är {_m(mv + '.max_djup_m')}."
+            ),
+            "belagg": [f"{mv}.max_djup_m"],
+            "saknat_underlag": [
+                "Vattenytans höjd i höjdsystemet RH 2000, sektioner genom kritiska passager och tidsserie."
+            ],
+        }
+
+    if demo:
+        sk07: dict[str, Any] = {
+            "fraga_id": "SK-07",
+            "status": "underlag_saknas",
+            "fordjupning": "ja",
+            "text": (
+                f"Den stående vattenvolymen i lågpunkterna är {_m(mv + '.lagrat_m3')} i läget idag. "
+                "Underlag saknas för att bedöma skaderisk för grannar eller nedströms."
+            ),
+            "belagg": [f"{mv}.lagrat_m3"],
+            "saknat_underlag": [
+                "Flöde och varaktighet vid grannar och mottagare nedströms samt jämförelse mot ett ritförslag."
+            ],
+        }
+    elif har_projektomrade:
+        sk07 = _sk07_projektomrade_lage_idag(
+            po, sprakprofil=sprakprofil, har_extra_delmottagare=har_extra_delmottagare
+        )
+    else:
+        sk07 = {
+            "fraga_id": "SK-07",
+            "status": "underlag_saknas",
+            "fordjupning": "kan_inte_avgoras",
+            "text": "Platser som påverkas (mottagare) är inte angivna för projektet, så skadeverkan på enskilda platser bedöms inte.",
+            "saknat_underlag": ["Mottagare: platser som påverkas, som polygoner i EPSG:3011."],
+        }
+
+    ut: list[Mapping[str, Any]] = [
+        sk01,
         (
             {
                 "fraga_id": "SK-02",
@@ -263,18 +720,16 @@ def _skyfall_pastaenden_lage_idag(
                 "Terrängmodell med portar, trummor, kantstenar och trösklar vid entréer i höjdsystemet RH 2000, kontrollerad på plats."
             ],
         },
-        {
-            "fraga_id": "SK-05",
-            "status": "visat",
-            "fordjupning": "nej",
-            "text": (
-                "Beräkningen förutsätter att ledningsnätet är fullt under skyfallet. "
-                f"Avtappningen till nätet är {_m(mv + '.avtappning_mm_h')}. Regnet på taken rinner ned till "
-                "marken längs fasaderna, och andelen takvatten som leds direkt till ledningsnätet är "
-                f"{_m(mv + '.takvatten_andel_ledning')}. Beräkningen tar inte hänsyn till infiltration i marken."
-            ),
-            "belagg": [f"{mv}.avtappning_mm_h", f"{mv}.takvatten_andel_ledning"],
-        },
+        sk05_pastaende(
+            mv,
+            sprakprofil=sprakprofil,
+            losare=losare,
+            avtappning_mm_h=avtappning_mm_h,
+            har_infiltration=har_infiltration,
+            forlust_profil=forlust_profil,
+            har_infiltrationsbelagg=har_infiltrationsbelagg,
+            har_avtappning_omraden=har_avtappning_omraden,
+        ),
         {
             "fraga_id": "SK-06",
             "status": "ej_tillampligt",
@@ -282,29 +737,7 @@ def _skyfall_pastaenden_lage_idag(
             "text": "Rapporten redovisar enbart läget idag utan ritförslag; ingen förändring före och efter har beräknats.",
             "motivering": "Inget ritförslag är prövat i körningen (enbart nuläge).",
         },
-        (
-            {
-                "fraga_id": "SK-07",
-                "status": "underlag_saknas",
-                "fordjupning": "ja",
-                "text": (
-                    f"Den stående vattenvolymen i lågpunkterna är {_m(mv + '.lagrat_m3')} i läget idag. "
-                    "Underlag saknas för att bedöma skaderisk för grannar eller nedströms."
-                ),
-                "belagg": [f"{mv}.lagrat_m3"],
-                "saknat_underlag": [
-                    "Flöde och varaktighet vid grannar och mottagare nedströms samt jämförelse mot ett ritförslag."
-                ],
-            }
-            if demo
-            else {
-                "fraga_id": "SK-07",
-                "status": "underlag_saknas",
-                "fordjupning": "kan_inte_avgoras",
-                "text": "Platser som påverkas (mottagare) är inte angivna för projektet, så skadeverkan på enskilda platser bedöms inte.",
-                "saknat_underlag": ["Mottagare: platser som påverkas, som polygoner i EPSG:3011."],
-            }
-        ),
+        sk07,
         {
             "fraga_id": "SK-08",
             "status": "underlag_saknas",
@@ -344,19 +777,7 @@ def _skyfall_pastaenden_lage_idag(
             "text": "Underlaget är ingen dagvattenutredning.",
             "motivering": "Floden räknar inte vardagsregn och rening. Frågan prövas i dagvattenutredningen.",
         },
-        {
-            "fraga_id": "SK-12",
-            "status": "underlag_saknas",
-            "fordjupning": "ja",
-            "text": (
-                "Kartorna visar det största vattendjupet i meter i läget idag, med teckenförklaring och "
-                f"förklaring av ytor utan värde. Det största djupet i hela beräkningsområdet är {_m(mv + '.max_djup_m')}."
-            ),
-            "belagg": [f"{mv}.max_djup_m"],
-            "saknat_underlag": [
-                "Vattenytans höjd i höjdsystemet RH 2000, sektioner genom kritiska passager och tidsserie."
-            ],
-        },
+        sk12,
         {
             "fraga_id": "SK-13",
             "status": "ej_tillampligt",
@@ -392,17 +813,26 @@ def skyfall_pastaenden(
     har_avgransning: bool = False,
     regnkalla: str | None = None,
     regntyp: str | None = None,
+    rt: RapportTjanst | None = None,
+    har_projektomrade_belagg: bool | None = None,
+    avtappning_mm_h: float | None = None,
+    har_infiltration: bool | None = None,
+    forlust_profil: str | None = None,
+    har_infiltrationsbelagg: bool | None = None,
+    har_avtappning_omraden: bool | None = None,
 ) -> list[Mapping[str, Any]]:
     k = r.korningar[0]
-    analys = next((a["analys"] for a in k["analyser"] if str(a["losare"]).startswith("vatten.")), None)
-    if analys is None:
+    analys_post = next((a for a in k["analyser"] if str(a["losare"]).startswith("vatten.")), None)
+    if analys_post is None:
         raise ValueError("Körningen har ingen skyfallsanalys (vatten.*).")
+    analys = str(analys_post["analys"])
     if regnkalla is None:
-        hittad_kalla, hittad_typ = _regnkalla_och_typ(r, analys=analys)
+        hittad_kalla, hittad_typ = _regnkalla_och_typ(r, rt=rt, analys=analys)
         regnkalla = hittad_kalla
         if regntyp is None:
             regntyp = hittad_typ
     jf = next((j for j in k["jamforelser"] if j["analys"] == analys and j["utdata"] == "max_djup"), None)
+    extra_delmott = _har_extra_delmottagare(r)
     if jf is None:
         bas = _bas_scenario(k, analys)
         if bas is None:
@@ -410,6 +840,12 @@ def skyfall_pastaenden(
                 "Körningen har ingen skyfallsanalys med jämförelse av maxdjup före och efter (K20 [[jamforelser]]) "
                 "och saknar angivet scenario för läget idag."
             )
+        forlust = _skyfall_forlustkontext(r, analys_post, analys, bas, rt=rt)
+        projekt_aktiv = (
+            bool(har_projektomrade_belagg)
+            if har_projektomrade_belagg is not None
+            else har_projektomrade(r, rt=rt, analys=analys, scenarier=(bas,))
+        )
         alla = _skyfall_pastaenden_lage_idag(
             analys,
             bas,
@@ -418,10 +854,40 @@ def skyfall_pastaenden(
             sprakprofil=r.installningar.sprakprofil,
             regnkalla=regnkalla,
             regntyp=regntyp,
+            har_projektomrade=projekt_aktiv,
+            har_extra_delmottagare=extra_delmott,
+            losare=str(forlust["losare"]),
+            avtappning_mm_h=(
+                float(avtappning_mm_h) if avtappning_mm_h is not None else float(forlust["avtappning_mm_h"])
+            ),
+            har_infiltration=(
+                bool(har_infiltration) if har_infiltration is not None else bool(forlust["har_infiltration"])
+            ),
+            forlust_profil=forlust_profil if forlust_profil is not None else forlust["forlust_profil"],
+            har_infiltrationsbelagg=(
+                bool(har_infiltrationsbelagg)
+                if har_infiltrationsbelagg is not None
+                else bool(forlust["har_infiltrationsbelagg"])
+            ),
+            har_avtappning_omraden=(
+                bool(har_avtappning_omraden)
+                if har_avtappning_omraden is not None
+                else bool(forlust["har_avtappning_omraden"])
+            ),
         )
         return [_anpassa_pastaende(p, har_avgransning=har_avgransning) for p in alla]
 
     fore, efter, namn = str(jf["fore"]), str(jf["efter"]), str(jf["namn"])
+    forlust = _skyfall_forlustkontext(r, analys_post, analys, efter, rt=rt)
+    projekt_aktiv = (
+        bool(har_projektomrade_belagg)
+        if har_projektomrade_belagg is not None
+        else har_projektomrade(r, rt=rt, analys=analys, scenarier=(fore, efter), jamforelse=namn)
+    )
+    sbk = r.installningar.sprakprofil == "sbk"
+    po_fore = f"omrade.{PROJEKTOMRADE_NAMN}.{analys}.{fore}.max_djup"
+    po_efter = f"omrade.{PROJEKTOMRADE_NAMN}.{analys}.{efter}.max_djup"
+    po_jf = f"omrade.{PROJEKTOMRADE_NAMN}.skillnad.{namn}"
 
     def byt(t: str) -> str:
         return (
@@ -432,18 +898,52 @@ def skyfall_pastaenden(
         )
 
     ut: list[Mapping[str, Any]] = []
-    for p in pastaenden(analys, r.installningar.sprakprofil, regnkalla=regnkalla, regntyp=regntyp):
+    for p in pastaenden(
+        analys,
+        r.installningar.sprakprofil,
+        regnkalla=regnkalla,
+        regntyp=regntyp,
+        losare=str(forlust["losare"]),
+        avtappning_mm_h=(
+            float(avtappning_mm_h) if avtappning_mm_h is not None else float(forlust["avtappning_mm_h"])
+        ),
+        har_infiltration=(
+            bool(har_infiltration) if har_infiltration is not None else bool(forlust["har_infiltration"])
+        ),
+        forlust_profil=forlust_profil if forlust_profil is not None else forlust["forlust_profil"],
+        har_infiltrationsbelagg=(
+            bool(har_infiltrationsbelagg)
+            if har_infiltrationsbelagg is not None
+            else bool(forlust["har_infiltrationsbelagg"])
+        ),
+        har_avtappning_omraden=(
+            bool(har_avtappning_omraden)
+            if har_avtappning_omraden is not None
+            else bool(forlust["har_avtappning_omraden"])
+        ),
+    ):
         d = dict(p)
-        if d["fraga_id"] == "SK-07" and not demo:
-            # Mottagare (platser som påverkas) anges inte i webbflödet: säg det i stället för att gissa.
-            d = {
-                "fraga_id": "SK-07",
-                "status": "underlag_saknas",
-                "fordjupning": "kan_inte_avgoras",
-                "text": "Platser som påverkas (mottagare) är inte angivna för projektet, så skadeverkan på enskilda platser bedöms inte.",
-                "saknat_underlag": ["Mottagare: platser som påverkas, som polygoner i EPSG:3011."],
-            }
-        elif d["fraga_id"] == "SK-02" and not regn_ur_idf:
+        fid = str(d["fraga_id"])
+        if fid == "SK-07" and not demo:
+            if d.get("mottagare") == "garden":
+                continue
+            if projekt_aktiv:
+                d = _sk07_projektomrade_jamforelse(
+                    po_efter,
+                    po_jf,
+                    sprakprofil=r.installningar.sprakprofil,
+                    har_extra_delmottagare=extra_delmott,
+                )
+            else:
+                # Mottagare (platser som påverkas) anges inte i webbflödet: säg det i stället för att gissa.
+                d = {
+                    "fraga_id": "SK-07",
+                    "status": "underlag_saknas",
+                    "fordjupning": "kan_inte_avgoras",
+                    "text": "Platser som påverkas (mottagare) är inte angivna för projektet, så skadeverkan på enskilda platser bedöms inte.",
+                    "saknat_underlag": ["Mottagare: platser som påverkas, som polygoner i EPSG:3011."],
+                }
+        elif fid == "SK-02" and not regn_ur_idf:
             # Projektets körning har ett fast regndjup (`regn_mm`), inte en IDF-källa: regnet finns då inte som
             # mätvärden alls, så ingen siffra påstås.
             d = {
@@ -454,6 +954,43 @@ def skyfall_pastaenden(
                 "kan inte redovisas här. Vilket regn och vilken säkerhetsnivå som ska gälla behöver bestämmas i planarbetet.",
                 "saknat_underlag": ["Dimensionerande regn (återkomsttid, varaktighet, klimatfaktor) för projektet."],
             }
+        elif fid == "SK-01" and projekt_aktiv:
+            d["mottagare"] = PROJEKTOMRADE_NAMN
+            d["belagg"] = [f"{po_fore}.max", f"{po_efter}.max"]
+            d["text"] = (
+                f"Det största vattendjupet på mark {INOM_PROJEKTETS_POLYGON} är "
+                f"{_m(po_fore + '.max')} före och {_m(po_efter + '.max')} efter förslaget. "
+                "Underlag saknas för att bedöma hur översvämningen påverkar markens användning."
+                if sbk
+                else f"Största vattendjup på mark {INOM_PROJEKTETS_POLYGON} är "
+                f"{_m(po_fore + '.max')} före och {_m(po_efter + '.max')} efter förslaget."
+            )
+        elif fid == "SK-06" and projekt_aktiv:
+            d["mottagare"] = PROJEKTOMRADE_NAMN
+            d["belagg"] = [f"{po_jf}.yta_okning_m2", f"{po_jf}.max_okning", f"{po_jf}.yta_minskning_m2"]
+            d["text"] = (
+                f"Med förslaget blir vattnet djupare än tröskelvärdet på {_m(po_jf + '.yta_okning_m2')} "
+                f"mark {INOM_PROJEKTETS_POLYGON}. Den största ökningen i en enskild beräkningsruta är "
+                f"{_m(po_jf + '.max_okning')}. Vattendjupet minskar mer än tröskelvärdet på "
+                f"{_m(po_jf + '.yta_minskning_m2')} mark. Frågan behöver utredas vidare i planarbetet."
+                if sbk
+                else f"Med förslaget blir vattnet djupare än tröskeln på {_m(po_jf + '.yta_okning_m2')} "
+                f"mark {INOM_PROJEKTETS_POLYGON}, och den största ökningen i en cell är "
+                f"{_m(po_jf + '.max_okning')}. Ytan där djupet minskar mer än tröskeln är "
+                f"{_m(po_jf + '.yta_minskning_m2')}."
+            )
+        elif fid == "SK-12" and projekt_aktiv:
+            d["mottagare"] = PROJEKTOMRADE_NAMN
+            d["belagg"] = [f"{po_efter}.max"]
+            d["text"] = (
+                "Kartorna visar det största vattendjupet i meter, med teckenförklaring och förklaring av "
+                f"ytor utan värde. Det största djupet på mark {INOM_PROJEKTETS_POLYGON} efter förslaget "
+                f"är {_m(po_efter + '.max')}."
+                if sbk
+                else "Kartorna visar största vattendjup i meter med teckenförklaring och tomvärde; "
+                f"det största djupet på mark {INOM_PROJEKTETS_POLYGON} efter förslaget är "
+                f"{_m(po_efter + '.max')}."
+            )
         else:
             d["text"] = byt(str(d["text"]))
             if "belagg" in d:
@@ -740,6 +1277,7 @@ def pastaenden_for(rt: RapportTjanst, r: Rapport) -> list[Mapping[str, Any]]:
             har_avgransning=avgransad,
             regnkalla=regnkalla,
             regntyp=regntyp,
+            rt=rt,
         )
     elif r.amne == "dagsljus":
         alla = dagsljus_pastaenden(rt, r, har_avgransning=avgransad)

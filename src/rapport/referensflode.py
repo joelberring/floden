@@ -43,21 +43,173 @@ def _m(adress: str, opt: str = "") -> str:
     return "{{matt:" + adress + (f"|{opt}" if opt else "") + "}}"
 
 
+_FORLUST_PROFIL_TEXT: Final[dict[str, str]] = {
+    "p110_schablon": "förlustprofil enligt Svenskt Vatten P110 (schablon)",
+    "smhi_lik": "SMHI-lik jämförelseprofil",
+}
+
+
+def _losare_etikett(losare: str) -> str:
+    if losare == "vatten.2d":
+        return "Den tvådimensionella ytvattenberäkningen"
+    if losare == "vatten.dynamik":
+        return "Den händelsestyrda sänkgrafberäkningen"
+    return "Beräkningen"
+
+
+def sk05_pastaende(
+    mv_prefix: str,
+    *,
+    sprakprofil: str = "sbk",
+    losare: str = "vatten.statisk_fyllning",
+    avtappning_mm_h: float = 0.0,
+    har_infiltration: bool = False,
+    forlust_profil: str | None = None,
+    har_infiltrationsbelagg: bool = False,
+    har_avtappning_omraden: bool = False,
+) -> dict[str, Any]:
+    """Bygger ett sanningsenligt SK-05-påstående utifrån faktisk lösare och förlustparametrar.
+
+    - Konservativ körning (`avtappning_mm_h == 0`, inga områdesavdrag och ingen infiltration):
+      behåller den sakliga texten om fullt ledningsnät utan markinfiltration (och undviker att
+      kalla `vatten.2d` eller `vatten.dynamik` för statisk fyllning).
+    - Aktiv avtappning (`> 0 mm/h` eller områdesavdrag) och/eller aktiv markinfiltration:
+      redovisar körningens faktiska parametrar (och uppmätta infiltrations-/ytmagasineringsvolymer
+      när `vatten.2d`-beläggen finns) samt anger att ett konservativt antagande också ska redovisas
+      vid detaljplanering.
+    """
+    sbk = sprakprofil == "sbk"
+    aktiv_avtappning = float(avtappning_mm_h) > 0.0 or bool(har_avtappning_omraden)
+    aktiv_infiltration = bool(har_infiltration)
+    belagg: list[str] = [f"{mv_prefix}.avtappning_mm_h", f"{mv_prefix}.takvatten_andel_ledning"]
+
+    if not aktiv_avtappning and not aktiv_infiltration:
+        if sbk:
+            subjekt = (
+                "Den tvådimensionella ytvattenberäkningen"
+                if losare == "vatten.2d"
+                else "Beräkningen"
+            )
+            text = (
+                f"{subjekt} förutsätter att ledningsnätet är fullt under skyfallet. "
+                f"Avtappningen till nätet är {_m(mv_prefix + '.avtappning_mm_h')}. Regnet på taken "
+                "rinner ned till marken längs fasaderna, och andelen takvatten som leds direkt till "
+                f"ledningsnätet är {_m(mv_prefix + '.takvatten_andel_ledning')}. Beräkningen tar inte "
+                "hänsyn till infiltration i marken."
+            )
+        else:
+            if losare == "vatten.2d":
+                slut = "Den tvådimensionella beräkningen är körd utan markinfiltration."
+            elif losare == "vatten.dynamik":
+                slut = "Den händelsestyrda sänkgrafberäkningen räknar ingen infiltration."
+            else:
+                slut = "Statisk fyllning räknar ingen infiltration."
+            text = (
+                "Ledningsnätet antas fullt under skyfallet: avtappningen är "
+                f"{_m(mv_prefix + '.avtappning_mm_h')}. Regnet på taken leds till marken längs "
+                "fasaderna; andelen som går direkt till ledningsnätet är "
+                f"{_m(mv_prefix + '.takvatten_andel_ledning')}. {slut}"
+            )
+        return {
+            "fraga_id": "SK-05",
+            "status": "visat",
+            "fordjupning": "nej",
+            "text": text,
+            "belagg": belagg,
+        }
+
+    losare_namn = _losare_etikett(losare)
+    profil_txt = _FORLUST_PROFIL_TEXT.get(str(forlust_profil or "").strip().lower(), "")
+    profil_del = f" ({profil_txt})" if profil_txt else ""
+    inf_vol_del = ""
+    if aktiv_infiltration and losare == "vatten.2d" and har_infiltrationsbelagg:
+        belagg.extend([f"{mv_prefix}.infiltrerat_m3", f"{mv_prefix}.initial_forlust_m3"])
+        inf_vol_del = (
+            f" med infiltrerad volym {_m(mv_prefix + '.infiltrerat_m3')} och "
+            f"initial ytmagasinering {_m(mv_prefix + '.initial_forlust_m3')}"
+        )
+
+    tak_del = (
+        "Regnet på taken rinner ned till marken längs fasaderna, och andelen takvatten som leds "
+        f"direkt till ledningsnätet är {_m(mv_prefix + '.takvatten_andel_ledning')}."
+        if sbk
+        else "Regnet på taken leds till marken längs fasaderna; andelen som går direkt till "
+        f"ledningsnätet är {_m(mv_prefix + '.takvatten_andel_ledning')}."
+    )
+
+    if aktiv_avtappning and aktiv_infiltration:
+        text = (
+            f"{losare_namn} inkluderar angiven avtappning till ledningsnätet och markinfiltration "
+            f"enligt körningens parametrar{profil_del}. Avtappningen till nätet är "
+            f"{_m(mv_prefix + '.avtappning_mm_h')}, och markinfiltration räknas per "
+            f"markslag{inf_vol_del}. {tak_del} Vid detaljplanering ska även ett konservativt "
+            "antagande utan ledningsavdrag och markinfiltration alltid redovisas."
+        )
+    elif aktiv_infiltration:
+        text = (
+            f"{losare_namn} har avtappning till ledningsnätet {_m(mv_prefix + '.avtappning_mm_h')}, "
+            f"men inkluderar markinfiltration och initial ytmagasinering enligt körningens "
+            f"parametrar{profil_del}{inf_vol_del}. {tak_del} Vid detaljplanering ska även ett "
+            "konservativt antagande utan markinfiltration alltid redovisas."
+        )
+    else:
+        avt_beskrivning = (
+            "områdesvis angiven avtappning till ledningsnätet"
+            if (har_avtappning_omraden and float(avtappning_mm_h) <= 0.0)
+            else "angiven avtappning till ledningsnätet"
+        )
+        text = (
+            f"{losare_namn} inkluderar {avt_beskrivning} enligt körningens parametrar{profil_del}: "
+            f"grundavtappningen till nätet är {_m(mv_prefix + '.avtappning_mm_h')}. {tak_del} "
+            "Beräkningen tar inte hänsyn till infiltration i marken. Vid detaljplanering ska även "
+            "ett konservativt antagande med fullt ledningsnät alltid redovisas."
+        )
+
+    return {
+        "fraga_id": "SK-05",
+        "status": "visat",
+        "fordjupning": "ja",
+        "text": text,
+        "belagg": belagg,
+    }
+
+
 def pastaenden(
     analys: str = "skyfall",
     sprakprofil: str = "sbk",
     *,
     regnkalla: str = "Stockholmsregn 2024 (Tabell 7)",
     regntyp: str | None = "block",
+    losare: str = "vatten.statisk_fyllning",
+    avtappning_mm_h: float = 0.0,
+    har_infiltration: bool = False,
+    forlust_profil: str | None = None,
+    har_infiltrationsbelagg: bool = False,
+    har_avtappning_omraden: bool = False,
 ) -> list[Mapping[str, Any]]:
     """De fasta påståendena (argument till `RapportTjanst.lagg_till_pastaende`)."""
     if sprakprofil == "sbk":
-        return _pastaenden_sbk(analys, regnkalla=regnkalla, regntyp=regntyp)
+        return _pastaenden_sbk(
+            analys,
+            regnkalla=regnkalla,
+            regntyp=regntyp,
+            losare=losare,
+            avtappning_mm_h=avtappning_mm_h,
+            har_infiltration=har_infiltration,
+            forlust_profil=forlust_profil,
+            har_infiltrationsbelagg=har_infiltrationsbelagg,
+            har_avtappning_omraden=har_avtappning_omraden,
+        )
     if sprakprofil != "neutral":
         raise ValueError(f"Okänd språkprofil '{sprakprofil}'.")
     mv = f"matvarde.{analys}"
     jf = f"jamforelse.{JFR}"
     regntyp_sfx = f", som {regntyp}regn" if regntyp else ""
+    sk07_saknat = (
+        "Flöde och varaktighet vid grannar och nedströms mottagare (statisk fyllning ger inget förlopp)."
+        if losare == "vatten.statisk_fyllning"
+        else "Tidsserie för flöde och varaktighet vid grannar och nedströms mottagare."
+    )
     return [
         {
             "fraga_id": "SK-01",
@@ -113,17 +265,16 @@ def pastaenden(
                 "RH 2000, kontrollerade på plats."
             ],
         },
-        {
-            "fraga_id": "SK-05",
-            "status": "visat",
-            "fordjupning": "nej",
-            "text": "Ledningsnätet antas fullt under skyfallet: avtappningen är "
-            f"{_m(mv + '.efter.avtappning_mm_h')}. Regnet på taken leds till marken längs "
-            "fasaderna; andelen som går direkt till ledningsnätet är "
-            f"{_m(mv + '.efter.takvatten_andel_ledning')}. Statisk fyllning räknar ingen "
-            "infiltration.",
-            "belagg": [f"{mv}.efter.avtappning_mm_h", f"{mv}.efter.takvatten_andel_ledning"],
-        },
+        sk05_pastaende(
+            f"{mv}.efter",
+            sprakprofil="neutral",
+            losare=losare,
+            avtappning_mm_h=avtappning_mm_h,
+            har_infiltration=har_infiltration,
+            forlust_profil=forlust_profil,
+            har_infiltrationsbelagg=har_infiltrationsbelagg,
+            har_avtappning_omraden=har_avtappning_omraden,
+        ),
         {
             "fraga_id": "SK-06",
             "status": "visat",
@@ -141,10 +292,7 @@ def pastaenden(
             "text": f"Den stående vattenvolymen i sänkorna är {_m(mv + '.fore.lagrat_m3')} före "
             f"och {_m(mv + '.efter.lagrat_m3')} efter förslaget.",
             "belagg": [f"{mv}.fore.lagrat_m3", f"{mv}.efter.lagrat_m3"],
-            "saknat_underlag": [
-                "Flöde och varaktighet vid grannar och nedströms mottagare (statisk fyllning ger "
-                "inget förlopp)."
-            ],
+            "saknat_underlag": [sk07_saknat],
         },
         {
             "fraga_id": "SK-07",
@@ -244,11 +392,22 @@ def _pastaenden_sbk(
     *,
     regnkalla: str = "Stockholmsregn 2024 (Tabell 7)",
     regntyp: str | None = "block",
+    losare: str = "vatten.statisk_fyllning",
+    avtappning_mm_h: float = 0.0,
+    har_infiltration: bool = False,
+    forlust_profil: str | None = None,
+    har_infiltrationsbelagg: bool = False,
+    har_avtappning_omraden: bool = False,
 ) -> list[Mapping[str, Any]]:
     """Språkprofilen "sbk": samma frågor, status, belägg och platshållare, i utredningsprosa."""
     mv = f"matvarde.{analys}"
     jf = f"jamforelse.{JFR}"
     regntyp_del = f" som {regntyp}regn" if regntyp else ""
+    sk07_saknat = (
+        "Flöde och varaktighet vid grannar och mottagare nedströms. Beräkningen är statisk och visar inget förlopp."
+        if losare == "vatten.statisk_fyllning"
+        else "Tidsserie för flöde och varaktighet vid grannar och mottagare nedströms."
+    )
     return [
         {
             "fraga_id": "SK-01",
@@ -309,17 +468,16 @@ def _pastaenden_sbk(
                 "höjdsystemet RH 2000, kontrollerad på plats."
             ],
         },
-        {
-            "fraga_id": "SK-05",
-            "status": "visat",
-            "fordjupning": "nej",
-            "text": "Beräkningen förutsätter att ledningsnätet är fullt under skyfallet. "
-            f"Avtappningen till nätet är {_m(mv + '.efter.avtappning_mm_h')}. Regnet på taken "
-            "rinner ned till marken längs fasaderna, och andelen takvatten som leds direkt till "
-            f"ledningsnätet är {_m(mv + '.efter.takvatten_andel_ledning')}. Beräkningen tar inte "
-            "hänsyn till infiltration i marken.",
-            "belagg": [f"{mv}.efter.avtappning_mm_h", f"{mv}.efter.takvatten_andel_ledning"],
-        },
+        sk05_pastaende(
+            f"{mv}.efter",
+            sprakprofil="sbk",
+            losare=losare,
+            avtappning_mm_h=avtappning_mm_h,
+            har_infiltration=har_infiltration,
+            forlust_profil=forlust_profil,
+            har_infiltrationsbelagg=har_infiltrationsbelagg,
+            har_avtappning_omraden=har_avtappning_omraden,
+        ),
         {
             "fraga_id": "SK-06",
             "status": "visat",
@@ -341,10 +499,7 @@ def _pastaenden_sbk(
             "förslaget. Underlag saknas för att bedöma om skaderisken ökar för grannar eller "
             "nedströms.",
             "belagg": [f"{mv}.fore.lagrat_m3", f"{mv}.efter.lagrat_m3"],
-            "saknat_underlag": [
-                "Flöde och varaktighet vid grannar och mottagare nedströms. Beräkningen är "
-                "statisk och visar inget förlopp."
-            ],
+            "saknat_underlag": [sk07_saknat],
         },
         {
             "fraga_id": "SK-07",
@@ -442,4 +597,4 @@ def _pastaenden_sbk(
     ]
 
 
-__all__ = ["JFR", "gardens_mottagare", "pastaenden"]
+__all__ = ["JFR", "gardens_mottagare", "pastaenden", "sk05_pastaende"]

@@ -57,6 +57,7 @@ from rapport.export import (
     RapportExportFel,
     generera_rapport,
 )
+from rapport.figurer import rendera_skyfall_troskelkarta
 from rapport.kartor import rendera_djupkarta_png
 from rapport.kontroll import RapportKontrollFel
 from rapport.underlag import (
@@ -81,7 +82,7 @@ from rutt.vagnat import (
 )
 from sankgraf.hierarki import bygg_sankgraf
 from sankgraf.takvatten import med_takvatten_graf
-from sankgraf.typer import SankGrafFel
+from sankgraf.typer import MARKSLAG_BYGGNAD, SankGrafFel
 from webb.api_gemensamt import (
     _bygg_projektlapp_fran_payload,
     _ensemble_payload,
@@ -647,8 +648,30 @@ def generera_webb_rapport(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, An
         "format": fmt,
         "epsg": EPSG_INTERN,
     }
+    troskel_yta_m2: float | None = None
+    tak_mask: Any = None
     if skyfall_troskel_m is not None:
         manifest_par["skyfall_troskel_m"] = skyfall_troskel_m
+        djup_arr = np.asarray(dyn.max_djup_m, dtype=np.float64)
+        if omrade.markslag.shape == djup_arr.shape:
+            tak_mask = np.asarray(omrade.markslag) == MARKSLAG_BYGGNAD
+        giltig = np.isfinite(djup_arr)
+        if tak_mask is not None:
+            giltig &= ~tak_mask
+        cell_area = float(omrade.geo.pixelstorlek_x) * float(omrade.geo.pixelstorlek_y)
+        troskel_yta_m2 = round(
+            float(np.count_nonzero(giltig & (djup_arr >= skyfall_troskel_m))) * cell_area,
+            2,
+        )
+
+    manifest_matvarden: dict[str, Any] = {
+        "max_djup_m": round(stats["max_djup_m"], 4),
+        "oversvammad_area_m2": round(stats["oversvammad_area_m2"], 2),
+        "volymfel_rel": float(dyn.volymfel_rel),
+    }
+    if skyfall_troskel_m is not None and troskel_yta_m2 is not None:
+        manifest_matvarden["skyfall_troskel_m"] = skyfall_troskel_m
+        manifest_matvarden["yta_over_troskel_m2"] = troskel_yta_m2
 
     manifest = skapa_manifest(
         modul="webb_rapport",
@@ -661,11 +684,7 @@ def generera_webb_rapport(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, An
         ],
         parametrar=manifest_par,
         utdata=[],
-        matvarden={
-            "max_djup_m": round(stats["max_djup_m"], 4),
-            "oversvammad_area_m2": round(stats["oversvammad_area_m2"], 2),
-            "volymfel_rel": float(dyn.volymfel_rel),
-        },
+        matvarden=manifest_matvarden,
     )
 
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -680,6 +699,61 @@ def generera_webb_rapport(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, An
             titel=kart_titel,
             kalla=" / ".join(omrade.kallor),
         )
+        tal: dict[str, float] = {
+            "max_djup_m": round(stats["max_djup_m"], 4),
+            "medel_djup_m": round(stats["medel_djup_m"], 4),
+            "oversvammad_area_m2": round(stats["oversvammad_area_m2"], 2),
+            "in_m3": round(float(dyn.in_m3), 3),
+            "lagrat_m3": round(float(dyn.lagrat_m3), 3),
+            "ut_m3": round(float(dyn.ut_m3), 3),
+        }
+        tabell_rader: list[list[str | float | int]] = [
+            ["Maxdjup", round(stats["max_djup_m"], 4), "m"],
+            ["Översvämmad yta", round(stats["oversvammad_area_m2"], 2), "m²"],
+            ["Inkommande volym", round(float(dyn.in_m3), 3), "m³"],
+            ["Lagrad volym", round(float(dyn.lagrat_m3), 3), "m³"],
+            ["Utflöde", round(float(dyn.ut_m3), 3), "m³"],
+        ]
+        kartor: list[KartReferens] = [
+            KartReferens(
+                kart_id="max_djup",
+                titel=f"Maximalt vattendjup – {omrade.fall.namn}",
+                fil="max_djup.png",
+                kalla=" / ".join(omrade.kallor),
+            )
+        ]
+        troskel_karta_fil: Path | None = None
+        if skyfall_troskel_m is not None and troskel_yta_m2 is not None:
+            troskel_label = f"{skyfall_troskel_m:g}".replace(".", ",")
+            tal["skyfall_troskel_m"] = skyfall_troskel_m
+            tal["yta_over_troskel_m2"] = troskel_yta_m2
+            tabell_rader.insert(
+                2,
+                [f"Översvämmad yta ≥ {troskel_label} m", troskel_yta_m2, "m²"],
+            )
+            troskel_karta_fil = tmp_rot / "max_djup_troskel.png"
+            troskel_kart_titel = (
+                f"Vattendjup ≥ {troskel_label} m - {omrade.fall.namn}"
+                .replace("\u2013", "-")
+                .replace("\u2014", "-")
+            )
+            rendera_skyfall_troskelkarta(
+                dyn.max_djup_m,
+                skyfall_troskel_m,
+                titel=troskel_kart_titel,
+                geo=omrade.geo,
+                byggnad_mask=tak_mask,
+                ut_fil=troskel_karta_fil,
+                kalla=" / ".join(omrade.kallor),
+            )
+            kartor.append(
+                KartReferens(
+                    kart_id="max_djup_troskel",
+                    titel=f"Vattendjup ≥ {troskel_label} m – {omrade.fall.namn}",
+                    fil="max_djup_troskel.png",
+                    kalla=" / ".join(omrade.kallor),
+                )
+            )
         underlag = RapportUnderlag(
             rapport_typ=kanonisk_typ,
             titel=titel,
@@ -694,35 +768,15 @@ def generera_webb_rapport(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, An
                 "intensitets- och infiltrationsantaganden."
             ),
             kalla_angivelser=tuple(omrade.kallor),
-            tal={
-                "max_djup_m": round(stats["max_djup_m"], 4),
-                "medel_djup_m": round(stats["medel_djup_m"], 4),
-                "oversvammad_area_m2": round(stats["oversvammad_area_m2"], 2),
-                "in_m3": round(float(dyn.in_m3), 3),
-                "lagrat_m3": round(float(dyn.lagrat_m3), 3),
-                "ut_m3": round(float(dyn.ut_m3), 3),
-            },
+            tal=tal,
             tabeller=[
                 TabellData(
                     titel="Sammanfattning vattenbalans och djup",
                     kolumner=["Storhet", "Värde", "Enhet"],
-                    rader=[
-                        ["Maxdjup", round(stats["max_djup_m"], 4), "m"],
-                        ["Översvämmad yta", round(stats["oversvammad_area_m2"], 2), "m²"],
-                        ["Inkommande volym", round(float(dyn.in_m3), 3), "m³"],
-                        ["Lagrad volym", round(float(dyn.lagrat_m3), 3), "m³"],
-                        ["Utflöde", round(float(dyn.ut_m3), 3), "m³"],
-                    ],
+                    rader=tabell_rader,
                 )
             ],
-            kartor=[
-                KartReferens(
-                    kart_id="max_djup",
-                    titel=f"Maximalt vattendjup – {omrade.fall.namn}",
-                    fil="max_djup.png",
-                    kalla=" / ".join(omrade.kallor),
-                )
-            ],
+            kartor=kartor,
         )
         try:
             rapp_res = generera_rapport(
@@ -736,12 +790,15 @@ def generera_webb_rapport(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, An
 
         fil_sokvag = rapp_res.filer[fmt]
         data_bytes = fil_sokvag.read_bytes()
-        if fmt == "html" and karta_fil.is_file():
-            karta_b64 = base64.b64encode(karta_fil.read_bytes()).decode("ascii")
-            html_text = data_bytes.decode("utf-8").replace(
-                'src="max_djup.png"',
-                f'src="data:image/png;base64,{karta_b64}"',
-            )
+        if fmt == "html":
+            html_text = data_bytes.decode("utf-8")
+            for bild_fil in (karta_fil, troskel_karta_fil):
+                if bild_fil is not None and bild_fil.is_file():
+                    karta_b64 = base64.b64encode(bild_fil.read_bytes()).decode("ascii")
+                    html_text = html_text.replace(
+                        f'src="{bild_fil.name}"',
+                        f'src="data:image/png;base64,{karta_b64}"',
+                    )
             data_bytes = html_text.encode("utf-8")
 
     kortid_s = time.perf_counter() - t_start
