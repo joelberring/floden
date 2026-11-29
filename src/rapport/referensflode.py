@@ -182,14 +182,14 @@ def pastaenden(
             "fraga_id": "SK-10",
             "status": "underlag_saknas",
             "fordjupning": "ja",
-            "text": "Volymbalansens relativa fel är "
-            f"{_m(mv + '.fore.volymfel_rel', 'format=exp')} före och "
-            f"{_m(mv + '.efter.volymfel_rel', 'format=exp')} efter förslaget. Känslighetsfall "
-            "har inte körts.",
-            "belagg": [f"{mv}.fore.volymfel_rel", f"{mv}.efter.volymfel_rel"],
+            "text": "Känslighetsfall har inte körts. Resultatets osäkerhet styrs främst av "
+            "höjdmodellens årgång och upplösning (inklusive eventuella tillfälliga byggschakt), "
+            "antaget ledningsavdrag, markens infiltration, val av dimensionerande regn och "
+            "klimatfaktor samt öppna randvillkor. Numerisk vattenbalans redovisas i den tekniska "
+            "bilagan.",
             "saknat_underlag": [
-                "Känslighetsfall för terräng, regn och avledning, och jämförelse mot oberoende "
-                "underlag."
+                "Känslighetsfall för höjdmodell, regn, klimatfaktor, infiltration och "
+                "ledningsavdrag samt jämförelse mot oberoende underlag."
             ],
         },
         {
@@ -383,14 +383,14 @@ def _pastaenden_sbk(
             "fraga_id": "SK-10",
             "status": "underlag_saknas",
             "fordjupning": "ja",
-            "text": "Det relativa felet i beräkningens vattenbalans är "
-            f"{_m(mv + '.fore.volymfel_rel', 'format=exp')} före och "
-            f"{_m(mv + '.efter.volymfel_rel', 'format=exp')} efter förslaget. "
-            "Känslighetsberäkningar har inte gjorts.",
-            "belagg": [f"{mv}.fore.volymfel_rel", f"{mv}.efter.volymfel_rel"],
+            "text": "Känslighetsberäkningar har inte gjorts. Osäkerheten i underlaget styrs "
+            "främst av höjdmodellens årgång och upplösning (inklusive eventuella tillfälliga "
+            "byggschakt och mindre hinder), schablonmässigt ledningsavdrag, antagen infiltration "
+            "i marken samt val av dimensionerande regn och klimatfaktor. Numerisk vattenbalans "
+            "redovisas i den tekniska bilagan.",
             "saknat_underlag": [
-                "Känslighetsberäkningar för terräng, regn och avledning, och jämförelse med ett "
-                "oberoende underlag."
+                "Känslighetsberäkningar för höjdmodell, regn, klimatfaktor, infiltration och "
+                "ledningsavdrag, samt jämförelse med ett oberoende underlag."
             ],
         },
         {

@@ -123,6 +123,8 @@ SKYFALL_TROSKEL_M: Final[dict[str, float]] = {
     "yta_over_0_2m_m2": 0.20,
     "yta_over_0_3m_m2": 0.30,
 }
+SCHAKT_MARKHOJD_GRANS_M: Final[float] = -1.0
+"""Markhöjd i RH 2000 under vilken vattendjup på land flaggas som möjligt byggschakt eller höjdmodellartefakt."""
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,32 @@ class SkyfallsTroskelytor:
     yta_over_0_1m_m2: float
     yta_over_0_2m_m2: float
     yta_over_0_3m_m2: float
+    cellstorlek_m: float
+    fil: str
+    fil_sha256: str | None
+
+
+@dataclass(frozen=True)
+class SchaktArtefakt:
+    """Deterministisk flagga när vattendjup ligger på mark under −1,0 m RH 2000 (möjligt schakt/artefakt)."""
+
+    antal_celler: int
+    yta_m2: float
+    min_markhojd_rh2000_m: float
+    max_djup_m: float
+    e_m: float
+    n_m: float
+
+
+@dataclass(frozen=True)
+class TroskelMatning:
+    """Deterministiskt beläggsunderlag för vald skyfallströskel (`skyfall_troskel_m`) i ett område."""
+
+    troskel_m: float
+    yta_m2: float
+    antal_celler: int
+    antal_byggnader: int
+    byggnad_ids: tuple[str, ...]
     cellstorlek_m: float
     fil: str
     fil_sha256: str | None
@@ -183,6 +211,156 @@ def berakna_skyfallstrosklar(
         ut[nyckel] = float(np.count_nonzero(giltig & (arr >= grans_m))) * cell_m2
     ut["max_djup_m"] = float(np.max(arr[giltig])) if bool(np.any(giltig)) else 0.0
     return ut
+
+
+def berakna_troskelyta(
+    djup: NDArray[np.floating[Any]],
+    cellstorlek_m: float,
+    troskel_m: float,
+    *,
+    tak_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    projekt_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+) -> tuple[float, int]:
+    """Deterministisk markyta (m²) och cellantal med djup ≥ ``troskel_m`` (tak undantagna)."""
+    arr = np.asarray(djup, dtype=np.float64)
+    if arr.ndim != 2:
+        raise ValueError(f"djup måste vara 2D, fick {arr.ndim}D.")
+    if not (cellstorlek_m > 0.0 and math.isfinite(cellstorlek_m)):
+        raise ValueError("cellstorlek_m måste vara ett positivt ändligt tal.")
+    if not (troskel_m >= 0.0 and math.isfinite(troskel_m)):
+        raise ValueError("troskel_m måste vara ett icke-negativt ändligt tal.")
+    giltig = np.isfinite(arr)
+    if tak_mask is not None:
+        tmask = np.asarray(tak_mask, dtype=bool)
+        if tmask.shape != arr.shape:
+            raise ValueError(f"tak_mask har form {tmask.shape}, väntade {arr.shape}.")
+        giltig &= ~tmask
+    if projekt_mask is not None:
+        pmask = np.asarray(projekt_mask, dtype=bool)
+        if pmask.shape != arr.shape:
+            raise ValueError(f"projekt_mask har form {pmask.shape}, väntade {arr.shape}.")
+        giltig &= pmask
+    antal = int(np.count_nonzero(giltig & (arr >= float(troskel_m))))
+    return float(antal) * (float(cellstorlek_m) ** 2), antal
+
+
+def berakna_berorda_byggnader(
+    djup: NDArray[np.floating[Any]],
+    geo: GeoTransformInfo,
+    troskel_m: float,
+    byggnader_3011: Sequence[Mapping[str, Any]] | None,
+    *,
+    tak_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    projekt_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    projekt_polygon: Sequence[Sequence[float]] | None = None,
+    avstand_m: float = 1.0,
+) -> tuple[int, tuple[str, ...]]:
+    """Antal byggnader (inom projektområdet om angivet) med vatten `≥ troskel_m` inom ``avstand_m``."""
+    from shapely import contains_xy
+    from shapely.geometry import Polygon
+
+    if not byggnader_3011:
+        return 0, ()
+    arr = np.asarray(djup, dtype=np.float64)
+    if arr.ndim != 2 or arr.size == 0:
+        return 0, ()
+    hojd, bredd = arr.shape
+    giltig = np.isfinite(arr) & (arr >= float(troskel_m))
+    if tak_mask is not None:
+        giltig &= ~np.asarray(tak_mask, dtype=bool)
+    if projekt_mask is not None:
+        giltig &= np.asarray(projekt_mask, dtype=bool)
+    if not bool(np.any(giltig)):
+        return 0, ()
+
+    proj_poly: Polygon | None = None
+    if projekt_polygon is not None and len(projekt_polygon) >= 3:
+        cand = Polygon([(float(p[0]), float(p[1])) for p in projekt_polygon])
+        if cand.is_valid and not cand.is_empty:
+            proj_poly = cand
+
+    ox = float(geo.x_min)
+    oy = float(geo.y_max)
+    px = float(geo.pixelstorlek_x)
+    py = float(geo.pixelstorlek_y)
+    avst = max(0.0, float(avstand_m))
+    berorda_ids: list[str] = []
+    sedda: set[str] = set()
+    for idx, b in enumerate(byggnader_3011):
+        ring = b.get("ring") or ()
+        if len(ring) < 3:
+            continue
+        poly = Polygon([(float(p[0]), float(p[1])) for p in ring])
+        if not poly.is_valid or poly.is_empty:
+            continue
+        if proj_poly is not None and not poly.intersects(proj_poly):
+            continue
+        buf = poly.buffer(avst) if avst > 0.0 else poly
+        bx0, by0, bx1, by1 = buf.bounds
+        c0 = max(0, int(math.floor((bx0 - ox) / px)))
+        c1 = min(bredd, int(math.ceil((bx1 - ox) / px)))
+        r0 = max(0, int(math.floor((oy - by1) / py)))
+        r1 = min(hojd, int(math.ceil((oy - by0) / py)))
+        if c1 <= c0 or r1 <= r0:
+            continue
+        sub = giltig[r0:r1, c0:c1]
+        if not bool(np.any(sub)):
+            continue
+        rs, cs = np.nonzero(sub)
+        es = ox + (c0 + cs + 0.5) * px
+        ns = oy - (r0 + rs + 0.5) * py
+        if bool(np.any(contains_xy(buf, es, ns))):
+            bid = str(b.get("id") or f"byggnad-{idx + 1}")
+            if bid not in sedda:
+                sedda.add(bid)
+                berorda_ids.append(bid)
+    return len(berorda_ids), tuple(berorda_ids)
+
+
+def detektera_schakt_artefakt(
+    djup: NDArray[np.floating[Any]],
+    mark_z: NDArray[np.floating[Any]] | None,
+    geo: GeoTransformInfo,
+    *,
+    tak_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    projekt_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    mark_grans_m: float = SCHAKT_MARKHOJD_GRANS_M,
+    min_djup_m: float = 0.05,
+) -> SchaktArtefakt | None:
+    """Flaggar vattendjup på mark under ``mark_grans_m`` RH 2000 (t.ex. öppna byggschakt)."""
+    if mark_z is None:
+        return None
+    arr = np.asarray(djup, dtype=np.float64)
+    mz = np.asarray(mark_z, dtype=np.float64)
+    if arr.ndim != 2 or mz.shape != arr.shape or arr.size == 0:
+        return None
+    giltig = np.isfinite(arr) & np.isfinite(mz) & (mz < float(mark_grans_m)) & (arr >= float(min_djup_m))
+    if tak_mask is not None:
+        giltig &= ~np.asarray(tak_mask, dtype=bool)
+    if vatten_mask is not None:
+        giltig &= ~np.asarray(vatten_mask, dtype=bool)
+    if projekt_mask is not None:
+        giltig &= np.asarray(projekt_mask, dtype=bool)
+    if not bool(np.any(giltig)):
+        return None
+    rader, kolumner = np.nonzero(giltig)
+    djup_v = arr[rader, kolumner]
+    i_max = int(np.argmax(djup_v))
+    r_max = int(rader[i_max])
+    c_max = int(kolumner[i_max])
+    e = float(geo.x_min) + (c_max + 0.5) * float(geo.pixelstorlek_x)
+    n = float(geo.y_max) - (r_max + 0.5) * float(geo.pixelstorlek_y)
+    antal = int(rader.size)
+    yta_m2 = float(antal) * float(geo.pixelstorlek_x) * float(geo.pixelstorlek_y)
+    return SchaktArtefakt(
+        antal_celler=antal,
+        yta_m2=yta_m2,
+        min_markhojd_rh2000_m=float(np.min(mz[rader, kolumner])),
+        max_djup_m=float(djup_v[i_max]),
+        e_m=e,
+        n_m=n,
+    )
 
 
 def detektera_lagpunkter(
@@ -510,6 +688,12 @@ _YTA_OVER_RE: Final[re.Pattern[str]] = re.compile(
 )
 """Jämförelsemått `yta_minskning_over_<X>h_m2`: yta på mark som förlorat (eller fått) mer än X
 timmar; X som heltal eller med `_` som decimaltecken (`0_5`)."""
+_OMRADE_TROSKEL_YTA_RE: Final[re.Pattern[str]] = re.compile(
+    r"^yta_over_(\d+(?:_\d+)?)m_m2$"
+)
+_OMRADE_TROSKEL_BYGG_RE: Final[re.Pattern[str]] = re.compile(
+    r"^antal_byggnader_over_(\d+(?:_\d+)?)m$"
+)
 OMRADESSTATISTIK: Final[tuple[str, ...]] = (
     "min",
     "medel",
@@ -519,10 +703,19 @@ OMRADESSTATISTIK: Final[tuple[str, ...]] = (
     "yta_minskning_m2",
     "yta_m2",
 )
+OMRADE_EXTRA_STATISTIK: Final[tuple[str, ...]] = (
+    "max_okning",
+    "yta_over_troskel_m2",
+    "antal_byggnader_over_troskel",
+)
 HELA_OMRADET_NAMN = "hela_omradet"
 """Reserverad mottagare: lagrets hela utbredning (mark, tak undantagna)."""
+PROJEKTOMRADE_NAMN = "projektomrade"
+"""Deterministisk mottagare ur `projekt.json` (`avgransning_polygon_3011` / `avgransning_3011`)."""
+STANDARD_SKYFALL_TROSKEL_M: Final[float] = 0.20
 _IGNORERA_PARAM: Final[frozenset[str]] = frozenset({"nyckel"})
 HELA_OMRADET_MARK = "mark i hela beräkningsområdet; byggnadernas tak undantagna"
+PROJEKTOMRADE_MARK = "markceller inom projektområdet; byggnadernas tak undantagna"
 HELA_OMRADET = "hela beräkningsområdet (en siffra per körning)"
 INOM_AVGRANSNINGEN = "inom projektets avgränsning (polygon)"
 """Ersätter "hela beräkningsområdet" när projektet har `avgransning_polygon_3011` (K48): talen räknas då på celler
@@ -545,6 +738,71 @@ class _HelaOmradet:
     polygon: Sequence[Sequence[float]]
     namn: str = HELA_OMRADET_NAMN
     beskrivning: str = "hela beräkningsområdet"
+
+
+@dataclass(frozen=True)
+class _Projektomrade:
+    polygon: Sequence[Sequence[float]]
+    namn: str = PROJEKTOMRADE_NAMN
+    beskrivning: str = "projektområdet"
+
+
+def _rensa_ring(punkter: Sequence[Sequence[float]]) -> tuple[tuple[float, float], ...] | None:
+    ring: list[tuple[float, float]] = []
+    for p in punkter:
+        if not isinstance(p, Sequence) or isinstance(p, str | bytes) or len(p) < 2:
+            return None
+        try:
+            e, n = float(p[0]), float(p[1])
+        except (TypeError, ValueError):
+            return None
+        if not (math.isfinite(e) and math.isfinite(n)):
+            return None
+        ring.append((e, n))
+    if len(ring) >= 4 and ring[0] == ring[-1]:
+        ring = ring[:-1]
+    if len(ring) < 3:
+        return None
+    return tuple(ring)
+
+
+def _polygon_ur_geojson(gj: Any) -> tuple[tuple[float, float], ...] | None:
+    if isinstance(gj, Mapping):
+        gtyp = gj.get("type")
+        coords = gj.get("coordinates")
+        if gtyp == "Polygon" and isinstance(coords, Sequence) and coords:
+            return _rensa_ring(coords[0])
+        if gtyp == "MultiPolygon" and isinstance(coords, Sequence) and coords:
+            basta: tuple[tuple[float, float], ...] | None = None
+            basta_area = -1.0
+            from shapely.geometry import Polygon
+
+            for del_poly in coords:
+                if not isinstance(del_poly, Sequence) or not del_poly:
+                    continue
+                r = _rensa_ring(del_poly[0])
+                if r is None:
+                    continue
+                a = float(Polygon(r).area)
+                if a > basta_area:
+                    basta_area = a
+                    basta = r
+            return basta
+    elif isinstance(gj, Sequence) and not isinstance(gj, str | bytes):
+        return _rensa_ring(gj)
+    return None
+
+
+def _polygon_ur_bbox(raw: Any) -> tuple[tuple[float, float], ...] | None:
+    if not isinstance(raw, Sequence) or isinstance(raw, str | bytes) or len(raw) != 4:
+        return None
+    try:
+        x0, y0, x1, y1 = (float(v) for v in raw)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (x0, y0, x1, y1)) or x1 <= x0 or y1 <= y0:
+        return None
+    return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
 
 
 class BelaggKalla(Protocol):
@@ -589,6 +847,125 @@ class FlodenBelaggKalla:
             return bool(self.tjanst.fragor.projekt_avgransning(korning_id) is not None)
         except Exception:  # noqa: BLE001 - utan uppgift gäller texten som förut
             return False
+
+    def projektomrade_polygon(
+        self, korning_id: str, *, projekt: str | None = None
+    ) -> tuple[tuple[float, float], ...] | None:
+        """Deterministisk projektpolygon i EPSG:3011 ur `projekt.json` (`avgransning_polygon_3011` / `avgransning_3011`)."""
+        fragor = getattr(self.tjanst, "fragor", None)
+        if fragor is not None and hasattr(fragor, "projekt_avgransning"):
+            try:
+                avgr = fragor.projekt_avgransning(korning_id)
+            except Exception:  # noqa: BLE001
+                avgr = None
+            if isinstance(avgr, Mapping):
+                poly = _polygon_ur_geojson(avgr.get("polygon_3011"))
+                if poly is not None:
+                    return poly
+
+        projekt_id: str | None = projekt
+        if not projekt_id and fragor is not None and hasattr(fragor, "korning_eller_none"):
+            try:
+                k_obj = fragor.korning_eller_none(korning_id)
+                if k_obj is not None and getattr(k_obj, "projekt_id", None):
+                    projekt_id = str(k_obj.projekt_id)
+            except Exception:  # noqa: BLE001
+                projekt_id = None
+        if not projekt_id:
+            app = getattr(self.tjanst, "app", None)
+            if app is not None and hasattr(app, "projekt_for_korning"):
+                try:
+                    projekt_id = app.projekt_for_korning(korning_id)
+                except Exception:  # noqa: BLE001
+                    projekt_id = None
+
+        app = getattr(self.tjanst, "app", None)
+        rotter: list[Path] = []
+        for kand in (
+            getattr(fragor, "projektrot", None) if fragor is not None else None,
+            getattr(app, "projektmapp", None) if app is not None else None,
+        ):
+            if kand is not None:
+                p = Path(kand)
+                if p.is_dir() and p not in rotter:
+                    rotter.append(p)
+        if projekt_id and projekt_id != "demokvarteret":
+            for rot in rotter:
+                for fil in sorted(rot.glob("*/projekt.json")):
+                    try:
+                        d = json.loads(fil.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if not isinstance(d, dict):
+                        continue
+                    pid = d.get("register_id") or d.get("projekt_id")
+                    if pid != projekt_id and d.get("projekt_id") != projekt_id and fil.parent.name != projekt_id:
+                        continue
+                    poly = _polygon_ur_geojson(d.get("avgransning_polygon_3011"))
+                    if poly is not None:
+                        return poly
+                    bbox_poly = _polygon_ur_bbox(d.get("avgransning_3011"))
+                    if bbox_poly is not None:
+                        return bbox_poly
+
+        bbox_fn = getattr(self.tjanst, "_projekt_avgransning_bbox", None)
+        if callable(bbox_fn):
+            try:
+                bbox = bbox_fn(korning_id)
+            except Exception:  # noqa: BLE001
+                bbox = None
+            bbox_poly = _polygon_ur_bbox(bbox)
+            if bbox_poly is not None:
+                return bbox_poly
+        return None
+
+    @staticmethod
+    def _rasterisera_polygon_mask(
+        polygon: Sequence[Sequence[float]],
+        la: Mapping[str, Any],
+        h: int,
+        b: int,
+    ) -> NDArray[np.bool_] | None:
+        from shapely import contains_xy
+        from shapely.geometry import Polygon
+
+        if len(polygon) < 3:
+            return None
+        poly = Polygon([(float(p[0]), float(p[1])) for p in polygon])
+        if not poly.is_valid or poly.is_empty:
+            return None
+        u = la["utbredning"]
+        px = float(la["pixelstorlek_m"])
+        xs = float(u["x_min"]) + (np.arange(b, dtype=np.float64) + 0.5) * px
+        ys = float(u["y_max"]) - (np.arange(h, dtype=np.float64) + 0.5) * px
+        gx, gy = np.meshgrid(xs, ys)
+        return np.asarray(contains_xy(poly, gx, gy), dtype=bool)
+
+    def projektomrade_mask(
+        self,
+        korning_id: str,
+        la: Mapping[str, Any],
+        h: int,
+        b: int,
+        *,
+        polygon: Sequence[Sequence[float]] | None = None,
+    ) -> NDArray[np.bool_] | None:
+        """Cellmask för projektområdet (`avgransning_polygon_3011` eller `avgransning_3011`), eller `None`."""
+        if polygon is not None:
+            return self._rasterisera_polygon_mask(polygon, la, h, b)
+        fragor = getattr(self.tjanst, "fragor", None)
+        if fragor is not None and hasattr(fragor, "_hamta") and hasattr(fragor, "_inne_i_projektet"):
+            try:
+                k_obj = fragor._hamta(korning_id)  # noqa: SLF001
+                inne = fragor._inne_i_projektet(k_obj, la, h, b)  # noqa: SLF001
+                if inne is not None:
+                    return np.asarray(inne, dtype=bool)
+            except Exception:  # noqa: BLE001
+                pass
+        poly = self.projektomrade_polygon(korning_id)
+        if poly is None:
+            return None
+        return self._rasterisera_polygon_mask(poly, la, h, b)
 
     def _manifest(self, korning_id: str, rel: str) -> tuple[dict[str, Any], str]:
         fil = self.utmapp(korning_id) / rel
@@ -664,7 +1041,14 @@ class FlodenBelaggKalla:
 
     # ------------------------------------------------------------------ hämta
 
-    def hamta(self, adress: str, korning_id: str, mottagare: Mapping[str, Mottagare]) -> Belagg:
+    def hamta(
+        self,
+        adress: str,
+        korning_id: str,
+        mottagare: Mapping[str, Mottagare],
+        *,
+        skyfall_troskel_m: float | None = None,
+    ) -> Belagg:
         delar = adress.strip().split(".")
         if len(delar) < 3:
             raise BelaggFel(
@@ -687,7 +1071,13 @@ class FlodenBelaggKalla:
                     f"Adressen '{adress}' ska vara omrade.<mottagare>.<lager_id>.<statistik>."
                 )
             return self._omrade(
-                adress, korning_id, delar[1], ".".join(delar[2:-1]), delar[-1], mottagare
+                adress,
+                korning_id,
+                delar[1],
+                ".".join(delar[2:-1]),
+                delar[-1],
+                mottagare,
+                skyfall_troskel_m=skyfall_troskel_m,
             )
         if typ in ("fasad", "fasadjamforelse"):
             from rapport.fasadbelagg import fasad_belagg
@@ -883,7 +1273,12 @@ class FlodenBelaggKalla:
         )
 
     def _max_djup_data(
-        self, korning_id: str, analys: str, scenario: str
+        self,
+        korning_id: str,
+        analys: str,
+        scenario: str,
+        *,
+        polygon: Sequence[Sequence[float]] | None = None,
     ) -> tuple[
         NDArray[np.float64],
         NDArray[np.bool_] | None,
@@ -925,15 +1320,7 @@ class FlodenBelaggKalla:
             epsg=3011,
             dtype="float32",
         )
-        projekt_mask: NDArray[np.bool_] | None = None
-        if hasattr(fragor, "_hamta") and hasattr(fragor, "_inne_i_projektet"):
-            try:
-                k_obj = fragor._hamta(korning_id)  # noqa: SLF001
-                inne = fragor._inne_i_projektet(k_obj, la, h, b)  # noqa: SLF001
-                if inne is not None:
-                    projekt_mask = np.asarray(inne, dtype=bool)
-            except Exception:  # noqa: BLE001
-                projekt_mask = None
+        projekt_mask = self.projektomrade_mask(korning_id, la, h, b, polygon=polygon)
         utmapp = self.utmapp(korning_id)
         enkel_tif = utmapp / analys / scenario / "max_djup.tif"
         if enkel_tif.is_file():
@@ -953,11 +1340,78 @@ class FlodenBelaggKalla:
         """Sant om körningen har ett läsbart max_djup-raster för analys/scenario."""
         return self._max_djup_data(korning_id, analys, scenario) is not None
 
+    def skyfall_troskel_matning(
+        self,
+        korning_id: str,
+        analys: str,
+        scenario: str,
+        troskel_m: float,
+        *,
+        polygon: Sequence[Sequence[float]] | None = None,
+        anvand_projektmask: bool = True,
+        avstand_m: float = 1.0,
+    ) -> TroskelMatning | None:
+        """Deterministisk översvämmad markyta (m²) och antal berörda byggnader (inom 1 m) vid ``troskel_m``."""
+        pack = self._max_djup_data(korning_id, analys, scenario, polygon=polygon)
+        if pack is None:
+            return None
+        raster, tak, projekt_mask, geo, la, fil_rel, fil_sha = pack
+        mask: NDArray[np.bool_] | None
+        proj_poly: Sequence[Sequence[float]] | None
+        if polygon is not None:
+            mask = projekt_mask
+            proj_poly = polygon
+        elif anvand_projektmask:
+            mask = projekt_mask
+            proj_poly = self.projektomrade_polygon(korning_id)
+        else:
+            mask = None
+            proj_poly = None
+        yta_m2, antal_celler = berakna_troskelyta(
+            raster,
+            geo.pixelstorlek_x,
+            float(troskel_m),
+            tak_mask=tak,
+            projekt_mask=mask,
+        )
+        byggnader: Sequence[Mapping[str, Any]] | None = None
+        try:
+            res = self._resultat(korning_id)
+            if res.get("byggnader"):
+                byggnader = res["byggnader"]["scenarier"].get(scenario)
+        except Exception:  # noqa: BLE001
+            byggnader = None
+        antal_bygg, bygg_ids = berakna_berorda_byggnader(
+            raster,
+            geo,
+            float(troskel_m),
+            byggnader,
+            tak_mask=tak,
+            projekt_mask=mask,
+            projekt_polygon=proj_poly,
+            avstand_m=avstand_m,
+        )
+        return TroskelMatning(
+            troskel_m=float(troskel_m),
+            yta_m2=yta_m2,
+            antal_celler=antal_celler,
+            antal_byggnader=antal_bygg,
+            byggnad_ids=bygg_ids,
+            cellstorlek_m=geo.pixelstorlek_x,
+            fil=fil_rel,
+            fil_sha256=fil_sha,
+        )
+
     def skyfall_trosklar(
-        self, korning_id: str, analys: str, scenario: str
+        self,
+        korning_id: str,
+        analys: str,
+        scenario: str,
+        *,
+        polygon: Sequence[Sequence[float]] | None = None,
     ) -> SkyfallsTroskelytor | None:
         """Deterministiska tröskelytor (≥ 10, 20, 30 cm) ur takmaskat max_djup.tif."""
-        pack = self._max_djup_data(korning_id, analys, scenario)
+        pack = self._max_djup_data(korning_id, analys, scenario, polygon=polygon)
         if pack is None:
             return None
         raster, tak, projekt_mask, geo, _la, fil_rel, fil_sha = pack
@@ -985,12 +1439,13 @@ class FlodenBelaggKalla:
         scenario: str,
         *,
         mark_z: NDArray[np.floating[Any]] | None = None,
+        polygon: Sequence[Sequence[float]] | None = None,
         max_antal: int = 3,
         min_djup_m: float = 0.15,
         min_avstand_m: float = 30.0,
     ) -> list[Lagpunkt]:
         """Deterministiskt detekterade lågpunkter (P1–P3) ur takmaskat max_djup.tif."""
-        pack = self._max_djup_data(korning_id, analys, scenario)
+        pack = self._max_djup_data(korning_id, analys, scenario, polygon=polygon)
         if pack is None:
             return []
         raster, tak, projekt_mask, geo, la, _fil_rel, _fil_sha = pack
@@ -1023,13 +1478,25 @@ class FlodenBelaggKalla:
         lager_id: str,
         stat: str,
         mottagare: Mapping[str, Mottagare],
+        *,
+        skyfall_troskel_m: float | None = None,
     ) -> Belagg:
-        if stat not in OMRADESSTATISTIK:
+        m_tr_yta = _OMRADE_TROSKEL_YTA_RE.match(stat)
+        m_tr_bygg = _OMRADE_TROSKEL_BYGG_RE.match(stat)
+        if (
+            stat not in OMRADESSTATISTIK
+            and stat not in OMRADE_EXTRA_STATISTIK
+            and m_tr_yta is None
+            and m_tr_bygg is None
+        ):
             raise BelaggFel(
-                f"Okänd statistik '{stat}' i '{adress}'. Tillåtna: {', '.join(OMRADESSTATISTIK)}."
+                f"Okänd statistik '{stat}' i '{adress}'. Tillåtna: "
+                f"{', '.join((*OMRADESSTATISTIK, *OMRADE_EXTRA_STATISTIK))}, "
+                "yta_over_<X>m_m2 och antal_byggnader_over_<X>m."
             )
         m = mottagare.get(mottagarnamn)
         hela = m is None and mottagarnamn == HELA_OMRADET_NAMN
+        ar_projektomrade = mottagarnamn == PROJEKTOMRADE_NAMN
         if hela:
             res0 = self._resultat(korning_id)
             la0 = next((x for x in res0["lager"] if x["id"] == lager_id), None)
@@ -1038,6 +1505,14 @@ class FlodenBelaggKalla:
             u = la0["utbredning"]
             x0, x1, y0, y1 = (float(u[k]) for k in ("x_min", "x_max", "y_min", "y_max"))
             m = _HelaOmradet(((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+        elif m is None and ar_projektomrade:
+            poly = self.projektomrade_polygon(korning_id)
+            if poly is None:
+                raise BelaggFel(
+                    "Projektet saknar avgränsningspolygon (avgransning_polygon_3011 / avgransning_3011) "
+                    "för 'omrade.projektomrade'. Använd 'hela_omradet' eller ange en mottagare."
+                )
+            m = _Projektomrade(poly)
         if m is None:
             raise BelaggFel(
                 f"Mottagaren '{mottagarnamn}' finns inte i rapporten. Lägg till den (namn och "
@@ -1052,6 +1527,99 @@ class FlodenBelaggKalla:
                 + ", ".join(x["id"] for x in res["lager"])
                 + "."
             )
+        losare = self._losare(korning_id, la["analys"])
+        grund = self._matt(losare, la["roll"], adress)
+        scen = (la["fore"], la["efter"]) if la["typ"] == "skillnad" else (la["scenario"],)
+        _m, msha = self._manifest(korning_id, "run.json")
+
+        if ar_projektomrade:
+            mottagare_txt = "projektområdet"
+            namnare_txt = PROJEKTOMRADE_MARK
+        elif hela:
+            mottagare_txt = hela_omradet_text("hela beräkningsområdet", avgransad)
+            namnare_txt = hela_omradet_text(HELA_OMRADET_MARK, avgransad)
+        else:
+            mottagare_txt = f"mottagare {mottagarnamn}"
+            namnare_txt = f"markceller i mottagaren {mottagarnamn} ({m.beskrivning}); tak undantagna"
+
+        # Deterministiska tröskelmått för skyfall (översvämmad yta & berörda byggnader inom 1 m)
+        if stat in ("yta_over_troskel_m2", "antal_byggnader_over_troskel") or m_tr_yta or m_tr_bygg:
+            if la["typ"] == "skillnad" or la["roll"] != "max_djup":
+                raise BelaggFel(
+                    f"Måttet '{stat}' kräver ett max_djup-lager (inte '{lager_id}')."
+                )
+            if m_tr_yta is not None:
+                troskel_v = float(m_tr_yta.group(1).replace("_", "."))
+                ar_bygg = False
+            elif m_tr_bygg is not None:
+                troskel_v = float(m_tr_bygg.group(1).replace("_", "."))
+                ar_bygg = True
+            else:
+                troskel_v = (
+                    float(skyfall_troskel_m)
+                    if skyfall_troskel_m is not None
+                    else STANDARD_SKYFALL_TROSKEL_M
+                )
+                ar_bygg = stat == "antal_byggnader_over_troskel"
+            if not (0.02 <= troskel_v <= 5.0 and math.isfinite(troskel_v)):
+                raise BelaggFel(f"Ogiltig skyfallströskel {troskel_v} m i '{adress}' (kräver 0,02–5,0 m).")
+            mat = self.skyfall_troskel_matning(
+                korning_id,
+                str(la["analys"]),
+                str(la["scenario"]),
+                troskel_v,
+                polygon=None if hela else m.polygon,
+                anvand_projektmask=not hela,
+            )
+            if mat is None:
+                raise BelaggFel(f"Körningen '{korning_id}' saknar läsbart max_djup-raster för '{lager_id}'.")
+            tr_txt = _sv(troskel_v)
+            if ar_bygg:
+                return Belagg(
+                    adress=adress,
+                    korning_id=korning_id,
+                    fil=mat.fil,
+                    fil_sha256=mat.fil_sha256,
+                    manifest="run.json",
+                    manifest_sha256=msha,
+                    analys=str(la["analys"]),
+                    losare=losare,
+                    scenarier=tuple(str(s) for s in scen),
+                    mottagare=mottagare_txt,
+                    namnare=namnare_txt,
+                    matt=f"{la['roll']}:{stat}",
+                    storhet=f"antal berörda byggnader inom 1 m från vattendjup ≥ {tr_txt} m",
+                    enhet="st",
+                    tidsdefinition=grund.tidsdefinition,
+                    statistik=f"antal byggnader med vattendjup ≥ {tr_txt} m inom 1 m",
+                    varde=float(mat.antal_byggnader),
+                    upplosning=1.0,
+                    jamforbarhet=self._jamforbarhet(korning_id, str(la["analys"]), scen),
+                    regn=self.regn_text(korning_id, str(la["analys"]), scen[-1]),
+                )
+            return Belagg(
+                adress=adress,
+                korning_id=korning_id,
+                fil=mat.fil,
+                fil_sha256=mat.fil_sha256,
+                manifest="run.json",
+                manifest_sha256=msha,
+                analys=str(la["analys"]),
+                losare=losare,
+                scenarier=tuple(str(s) for s in scen),
+                mottagare=mottagare_txt,
+                namnare=namnare_txt,
+                matt=f"{la['roll']}:{stat}",
+                storhet=f"översvämmad markyta med vattendjup ≥ {tr_txt} m",
+                enhet="m²",
+                tidsdefinition=grund.tidsdefinition,
+                statistik=f"summa över {mat.antal_celler} markceller med vattendjup ≥ {tr_txt} m",
+                varde=float(mat.yta_m2),
+                upplosning=mat.cellstorlek_m ** 2,
+                jamforbarhet=self._jamforbarhet(korning_id, str(la["analys"]), scen),
+                regn=self.regn_text(korning_id, str(la["analys"]), scen[-1]),
+            )
+
         try:
             svar = self.tjanst.resultat_varde(
                 korning_id,
@@ -1070,21 +1638,27 @@ class FlodenBelaggKalla:
                 if n > 0
                 else None
             )
+        elif stat == "max_okning":
+            if la["typ"] != "skillnad":
+                raise BelaggFel(f"Måttet 'max_okning' gäller bara skillnadslager (inte '{lager_id}').")
+            raw_max = st.get("max")
+            v = (
+                {**raw_max, "varde": max(0.0, float(raw_max["varde"]))}
+                if raw_max is not None
+                else None
+            )
         else:
             v = st.get(stat)
         if v is None:
             raise BelaggFel(f"Mottagaren '{mottagarnamn}' har inga markceller med värde i lagret.")
-        losare = self._losare(korning_id, la["analys"])
-        grund = self._matt(losare, la["roll"], adress)
         px = float(st["cellstorlek_m"])
-        scen = (la["fore"], la["efter"]) if la["typ"] == "skillnad" else (la["scenario"],)
         fil = str(v["belagg"]["fil"])
-        _m, msha = self._manifest(korning_id, "run.json")
         stat_text = {
             "min": "minsta värde",
             "medel": "medelvärde",
             "median": "median",
             "max": "största värde",
+            "max_okning": "största ökning i en cell på mark",
             "yta_okning_m2": "yta där värdet ökat mer än tröskeln",
             "yta_minskning_m2": "yta där värdet minskat mer än tröskeln",
             "yta_m2": "markyta med värde",
@@ -1099,12 +1673,8 @@ class FlodenBelaggKalla:
             analys=str(la["analys"]),
             losare=losare,
             scenarier=tuple(str(s) for s in scen),
-            mottagare=hela_omradet_text("hela beräkningsområdet", avgransad)
-            if hela
-            else f"mottagare {mottagarnamn}",
-            namnare=hela_omradet_text(HELA_OMRADET_MARK, avgransad)
-            if hela
-            else f"markceller i mottagaren {mottagarnamn} ({m.beskrivning}); tak undantagna",
+            mottagare=mottagare_txt,
+            namnare=namnare_txt,
             matt=f"{la['roll']}:{stat}",
             storhet=("skillnad i " if la["typ"] == "skillnad" else "") + grund.storhet,
             enhet=v["enhet"],
@@ -1126,6 +1696,10 @@ __all__ = [
     "hela_omradet_text",
     "HELA_OMRADET_NAMN",
     "HELA_OMRADET_MARK",
+    "PROJEKTOMRADE_NAMN",
+    "PROJEKTOMRADE_MARK",
+    "SCHAKT_MARKHOJD_GRANS_M",
+    "STANDARD_SKYFALL_TROSKEL_M",
     "JAMFORELSEMATT",
     "MATTKATALOG",
     "REGN_PARAMETRAR",
@@ -1139,7 +1713,12 @@ __all__ = [
     "Lagpunkt",
     "Matt",
     "Mottagare",
+    "SchaktArtefakt",
     "SkyfallsTroskelytor",
+    "TroskelMatning",
+    "berakna_berorda_byggnader",
     "berakna_skyfallstrosklar",
+    "berakna_troskelyta",
     "detektera_lagpunkter",
+    "detektera_schakt_artefakt",
 ]

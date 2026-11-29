@@ -48,11 +48,17 @@ from rapport.amnestext import (
 )
 from rapport.amnestext import kartrubrik as kartrubrik_text
 from rapport.belaggskalla import (
+    HELA_OMRADET_NAMN,
+    PROJEKTOMRADE_NAMN,
+    SCHAKT_MARKHOJD_GRANS_M,
     SKYFALL_TROSKEL_M,
     BelaggFel,
     FlodenBelaggKalla,
     Lagpunkt,
+    SchaktArtefakt,
     SkyfallsTroskelytor,
+    TroskelMatning,
+    detektera_schakt_artefakt,
 )
 from rapport.bestallning import (
     Bestallning,
@@ -316,6 +322,17 @@ class PlanerarFigurer:
     trosklar_fore: SkyfallsTroskelytor | None = None
     trosklar_efter: SkyfallsTroskelytor | None = None
     troskel_analys: str = ""
+    projekt_har_avgransning: bool = False
+    projekt_yta_okning_m2: float | None = None
+    projekt_max_okning_m: float | None = None
+    projekt_yta_minskning_m2: float | None = None
+    projekt_cellstorlek_m: float = 1.0
+    vald_troskel_m: float | None = None
+    vald_troskel_fore: TroskelMatning | None = None
+    vald_troskel_efter: TroskelMatning | None = None
+    schakt_artefakt: SchaktArtefakt | None = None
+    schakt_inom_projekt: bool = False
+    projekt_max_djup_utan_schakt_m: float | None = None
 
 
 def metodnotis_text(
@@ -854,10 +871,22 @@ class RapportTjanst:
                 if j["fore"] == scenario["fore"] and j["efter"] in scenario["efter"]
             ]
             if not jamforelser:
+                tillgangliga_scen = ", ".join(s["id"] for s in res.get("scenarier", [])) or "inga"
+                if not res.get("jamforelser"):
+                    raise RapportFel(
+                        f"Körningen '{korning_id}' visar enbart nuläget (scenarier: {tillgangliga_scen}) "
+                        f"och saknar jämförelse av {', '.join(scenario['efter'])} mot {scenario['fore']} "
+                        "som beställningen begär. För att jämföra ett förslag: skapa ett efter-scenario "
+                        "med scenario_skapa, kör frågan med [[jamforelser]] (K20) för före och efter, "
+                        "och ange den körningen. För en ren nulägesrapport över läget idag: utelämna "
+                        "'scenario' i beställningen."
+                    )
+                fanns = ", ".join(f"{j['efter']} mot {j['fore']}" for j in res["jamforelser"])
                 raise RapportFel(
                     f"Körningen '{korning_id}' har ingen jämförelse av "
                     f"{', '.join(scenario['efter'])} mot {scenario['fore']} (beställningens "
-                    "scenario). Jämförelser anges i frågan ([[jamforelser]], K20)."
+                    f"scenario). Körningen innehåller jämförelserna: {fanns}. Kontrollera "
+                    "scenariots namn eller kör en fråga med rätt [[jamforelser]] (K20)."
                 )
         koord = self._geografi_koordinater(korning_id, projekt=projekt)
         antaganden = _antaganden(res, [t["analys"] for t in analyser], koordinater=koord)
@@ -972,8 +1001,310 @@ class RapportTjanst:
                 }
         return list(losare.values())
 
+    def rendera_troskelkarta_bytes(
+        self,
+        korning_id: str,
+        analys: str,
+        scenario: str,
+        troskel_m: float,
+        *,
+        utsnitt: Sequence[float] | None = None,
+        rubrik: str | None = None,
+        max_px: int = KART_PX,
+    ) -> tuple[bytes, dict[str, Any]]:
+        """Renderar deterministisk riskkarta för översvämmade ytor ≥ ``troskel_m`` (transparent under tröskeln)."""
+        from rapport.figurer import (
+            berakna_skalstock_m,
+            bygg_skyfall_troskel_stil,
+            formatera_troskel_text,
+            rendera_skyfall_troskelkarta,
+        )
+
+        fragor = getattr(self.tjanst, "fragor", None)
+        if fragor is None or not hasattr(fragor, "lager_raster"):
+            raise RapportFel("Tröskelkarta kräver läsbart max_djup-raster ur körningen.")
+        try:
+            res = self.kalla._resultat(korning_id)  # noqa: SLF001
+        except BelaggFel as exc:
+            raise RapportFel(f"Kartan kunde inte ritas: {exc}") from exc
+        lager_id = f"{analys}.{scenario}.max_djup"
+        try:
+            data = fragor.lager_raster(korning_id, lager_id)
+        except Exception as exc:  # noqa: BLE001
+            raise RapportFel(f"Tröskelkartan kunde inte ritas för lagret '{lager_id}': {exc}") from exc
+        la = data["lager"]
+        raster = np.asarray(data["raster"], dtype=np.float64)
+        tak = None if data.get("tak") is None else np.asarray(data["tak"], dtype=bool)
+        h, b = raster.shape
+        vatten_mask: NDArray[np.bool_] | None = None
+        if hasattr(self.tjanst, "_vatten_mask_for_lager"):
+            with contextlib.suppress(Exception):
+                vm = self.tjanst._vatten_mask_for_lager(korning_id, la, (h, b))  # noqa: SLF001
+                if vm is not None:
+                    vatten_mask = np.asarray(vm, dtype=bool)
+        r_sub, t_sub, v_sub, _m_sub, geo_sub = _beskar_lager(
+            raster, tak, vatten_mask, None, la, utsnitt
+        )
+        byggnader = None
+        if res.get("byggnader"):
+            byggnader = res["byggnader"]["scenarier"].get(scenario)
+        proj_poly = _projektpolygon_ring(fragor, korning_id)
+        if proj_poly is None:
+            p_tup = self.kalla.projektomrade_polygon(korning_id)
+            if p_tup is not None:
+                proj_poly = list(p_tup)
+        losare = ""
+        for tab in res.get("tabeller", []):
+            if tab.get("analys") == analys:
+                losare = str(tab.get("losare") or "")
+                break
+        metodstatus = str(self.tjanst.metodstatus(losare)["status"]) if losare else "skiss"
+        skiss = metodstatus != "rapport"
+        tr_f = float(troskel_m)
+        stil = bygg_skyfall_troskel_stil(tr_f)
+        vis_titel = rubrik or f"Översvämmade ytor ≥ {formatera_troskel_text(tr_f)}"
+        anm = (
+            "SKISS: metoden är inte klassad för formell kravprövning. Deterministisk fysikberäkning."
+            if skiss
+            else "Deterministisk fysikberäkning."
+        )
+        duk = rendera_skyfall_troskelkarta(
+            r_sub,
+            tr_f,
+            titel=vis_titel,
+            undertitel="SWEREF 99 18 00 · RH 2000",
+            metodstatus="Skissunderlag" if skiss else "Rapportmetod",
+            geo=geo_sub,
+            byggnad_mask=t_sub,
+            vatten_mask=v_sub if (v_sub is not None and bool(np.any(v_sub))) else None,
+            byggnader_3011=byggnader,
+            projektpolygon_3011=proj_poly,
+            anmarkning=anm,
+            kalla="Floden",
+            karta_max_px=max_px,
+            legend_placering="sida",
+        )
+        buf = io.BytesIO()
+        duk.save(buf, format="PNG", optimize=True)
+        png = buf.getvalue()
+        vis_w = max(1, min(max_px, int(round(max_px * (geo_sub.bredd / max(geo_sub.bredd, geo_sub.hojd, 1))))))
+        skalstock_m, _ = berakna_skalstock_m(geo_sub, vis_w)
+        meta: dict[str, Any] = {
+            "lager_id": lager_id,
+            "scenario": scenario,
+            "png_sha256": sha256_bytes(png),
+            "norr": "uppat",
+            "skalstock_m": int(skalstock_m),
+            "enhet": "m",
+            "skala": [
+                {
+                    "min": k.min_varde,
+                    "max": k.max_varde,
+                    "etikett": k.etikett,
+                    "farg": list(k.farg),
+                }
+                for k in stil.klasser
+            ],
+            "cellstorlek_m": float(la["pixelstorlek_m"]),
+            "kartutsnitt": [
+                float(geo_sub.x_min),
+                float(geo_sub.y_min),
+                float(geo_sub.x_max),
+                float(geo_sub.y_max),
+            ],
+            "metodstatus": metodstatus,
+            "roll": "max_djup",
+            "troskel_m": tr_f,
+            "kartmotor": "floden_figurer",
+            "figurstil": stil.namn,
+            "utsnitt": None if utsnitt is None else [float(v) for v in utsnitt],
+            "rubrik": vis_titel,
+        }
+        return png, meta
+
+    def _troskelkartor(
+        self,
+        rapport_id: str,
+        korningar: Sequence[Mapping[str, Any]],
+        troskel_m: float,
+        *,
+        sedda_id: set[str] | None = None,
+    ) -> list[Karta]:
+        """Skapar deterministiska tröskelkartor (typ='troskel') för skyfall vid ``troskel_m``."""
+        mapp = self.arkiv.rapportmapp(rapport_id) / "kartor"
+        mapp.mkdir(parents=True, exist_ok=True)
+        ut: list[Karta] = []
+        sedda: set[str] = set() if sedda_id is None else sedda_id
+        for k in korningar:
+            res = self.kalla._resultat(str(k["korning_id"]))  # noqa: SLF001
+            losare_per_analys = {str(a["analys"]): str(a["losare"]) for a in k["analyser"]}
+            if k["jamforelser"]:
+                for j in k["jamforelser"]:
+                    if j.get("utdata") != "max_djup":
+                        continue
+                    utsnitt = kartutsnitt(res, j)
+                    scen = str(j["efter"])
+                    rubrik = kartrubrik_text(
+                        "skyfall",
+                        "troskel",
+                        scen,
+                        str(j["fore"]),
+                        scen,
+                        roll="max_djup",
+                        troskel_m=troskel_m,
+                    )
+                    png, meta = self.rendera_troskelkarta_bytes(
+                        str(k["korning_id"]),
+                        str(j["analys"]),
+                        scen,
+                        troskel_m,
+                        utsnitt=utsnitt,
+                        rubrik=rubrik,
+                        max_px=KART_PX,
+                    )
+                    kart_id = f"{j['namn']}.troskel"
+                    if kart_id in sedda:
+                        kart_id = f"{j['namn']}_{k['korning_id']}.troskel"
+                    sedda.add(kart_id)
+                    fil = f"kartor/{kart_id}.png"
+                    (mapp / f"{kart_id}.png").write_bytes(png)
+                    ut.append(
+                        Karta(
+                            kart_id=kart_id,
+                            korning_id=str(k["korning_id"]),
+                            jamforelse=str(j["namn"]),
+                            analys=str(j["analys"]),
+                            lager_id=str(meta["lager_id"]),
+                            typ="troskel",
+                            scenario=str(meta["scenario"]),
+                            fil=fil,
+                            png_sha256=str(meta["png_sha256"]),
+                            bildtext=bildtext_lagrad(
+                                "skyfall",
+                                "troskel",
+                                j,
+                                meta,
+                                losare_per_analys.get(str(j["analys"]), ""),
+                                str(k["korning_id"]),
+                                roll="max_djup",
+                                troskel_m=troskel_m,
+                            ),
+                            meta={
+                                key: meta[key]
+                                for key in (
+                                    "norr",
+                                    "skalstock_m",
+                                    "enhet",
+                                    "skala",
+                                    "cellstorlek_m",
+                                    "kartutsnitt",
+                                    "metodstatus",
+                                    "roll",
+                                    "troskel_m",
+                                    "kartmotor",
+                                    "figurstil",
+                                    "utsnitt",
+                                    "rubrik",
+                                )
+                            },
+                        )
+                    )
+                continue
+
+            kandidatlager = [
+                la
+                for la in res.get("lager", [])
+                if la.get("analys") in losare_per_analys
+                and la.get("typ") != "skillnad"
+                and la.get("roll") == "max_djup"
+            ]
+            baslager = [la for la in kandidatlager if la.get("typ") == "bas"]
+            valda_lager = baslager or kandidatlager
+            for la in valda_lager:
+                analys = str(la["analys"])
+                scen = str(la["scenario"])
+                j_bas = {
+                    "namn": f"{analys}_max_djup_{scen}",
+                    "analys": analys,
+                    "utdata": "max_djup",
+                    "fore": scen,
+                    "efter": scen,
+                }
+                utsnitt = kartutsnitt(res, j_bas)
+                rubrik = kartrubrik_text(
+                    "skyfall",
+                    "troskel",
+                    scen,
+                    scen,
+                    scen,
+                    roll="max_djup",
+                    troskel_m=troskel_m,
+                )
+                png, meta = self.rendera_troskelkarta_bytes(
+                    str(k["korning_id"]),
+                    analys,
+                    scen,
+                    troskel_m,
+                    utsnitt=utsnitt,
+                    rubrik=rubrik,
+                    max_px=KART_PX,
+                )
+                kart_id = f"{j_bas['namn']}.troskel"
+                if kart_id in sedda:
+                    kart_id = f"{j_bas['namn']}_{k['korning_id']}.troskel"
+                sedda.add(kart_id)
+                fil = f"kartor/{kart_id}.png"
+                (mapp / f"{kart_id}.png").write_bytes(png)
+                ut.append(
+                    Karta(
+                        kart_id=kart_id,
+                        korning_id=str(k["korning_id"]),
+                        jamforelse="",
+                        analys=analys,
+                        lager_id=str(meta["lager_id"]),
+                        typ="troskel",
+                        scenario=str(meta["scenario"]),
+                        fil=fil,
+                        png_sha256=str(meta["png_sha256"]),
+                        bildtext=bildtext_lagrad(
+                            "skyfall",
+                            "troskel",
+                            j_bas,
+                            meta,
+                            losare_per_analys.get(analys, ""),
+                            str(k["korning_id"]),
+                            roll="max_djup",
+                            troskel_m=troskel_m,
+                        ),
+                        meta={
+                            key: meta[key]
+                            for key in (
+                                "norr",
+                                "skalstock_m",
+                                "enhet",
+                                "skala",
+                                "cellstorlek_m",
+                                "kartutsnitt",
+                                "metodstatus",
+                                "roll",
+                                "troskel_m",
+                                "kartmotor",
+                                "figurstil",
+                                "utsnitt",
+                                "rubrik",
+                            )
+                        },
+                    )
+                )
+        return ut
+
     def _kartor(
-        self, rapport_id: str, amne: str, korningar: Sequence[Mapping[str, Any]]
+        self,
+        rapport_id: str,
+        amne: str,
+        korningar: Sequence[Mapping[str, Any]],
+        *,
+        skyfall_troskel_m: float | None = None,
     ) -> list[Karta]:
         mapp = self.arkiv.rapportmapp(rapport_id) / "kartor"
         mapp.mkdir(parents=True, exist_ok=True)
@@ -1088,6 +1419,14 @@ class RapportTjanst:
                 and la.get("primar")
                 and la.get("roll") in tillatna_roller
             ]
+            if not kandidatlager:
+                kandidatlager = [
+                    la
+                    for la in res.get("lager", [])
+                    if la.get("analys") in losare_per_analys
+                    and la.get("typ") != "skillnad"
+                    and la.get("roll") in tillatna_roller
+                ]
             baslager = [la for la in kandidatlager if la.get("typ") == "bas"]
             valda_lager = baslager or kandidatlager
             for la in valda_lager:
@@ -1167,6 +1506,10 @@ class RapportTjanst:
                         },
                     )
                 )
+        if amne == "skyfall" and skyfall_troskel_m is not None:
+            ut.extend(
+                self._troskelkartor(rapport_id, korningar, float(skyfall_troskel_m), sedda_id=sedda_id)
+            )
         return ut
 
     def skapa(
@@ -1268,9 +1611,24 @@ class RapportTjanst:
             # Vilket slags underlag körningen är (förslag, egen, demo): står i handlingsrutan (U2, K33 additivt).
             if underlag_fn is not None:
                 post["underlag"] = underlag_fn(post["korning_id"])
-        mott = tuple(Mottagare.fran_dict(m) for m in mottagare)
-        if len({m.namn for m in mott}) != len(mott):
+        mott_lista = [Mottagare.fran_dict(m) for m in mottagare]
+        if len({m.namn for m in mott_lista}) != len(mott_lista):
             raise RapportFel("Två mottagare har samma namn.")
+        if (
+            amne != "luft"
+            and posts
+            and PROJEKTOMRADE_NAMN not in {m.namn for m in mott_lista}
+        ):
+            kid0 = str(posts[0]["korning_id"])
+            proj_poly = self.kalla.projektomrade_polygon(kid0, projekt=projekt)
+            if proj_poly is not None:
+                try:
+                    res0 = self.kalla._resultat(kid0)  # noqa: SLF001
+                except BelaggFel:
+                    res0 = {}
+                if _overlappar_lager(proj_poly, res0):
+                    mott_lista.append(Mottagare(PROJEKTOMRADE_NAMN, proj_poly, "projektområdet"))
+        mott = tuple(mott_lista)
         skapad = _nu()
         rid = (
             "r-"
@@ -1300,7 +1658,9 @@ class RapportTjanst:
             korningar=tuple(posts),
             mottagare=mott,
             pastaenden=(),
-            kartor=tuple(self._kartor(rid, amne, posts)),
+            kartor=tuple(
+                self._kartor(rid, amne, posts, skyfall_troskel_m=inst.skyfall_troskel_m)
+            ),
             metoder=tuple(self._metoder(posts, amne=amne)),
             metodnotis={
                 "ai_stod": bool(ai_stod),
@@ -1385,9 +1745,24 @@ class RapportTjanst:
         if ny == r.installningar:
             return ny
         andrade = [k for k, v in ny.till_dict().items() if r.installningar.till_dict()[k] != v]
+        nya_kartor = r.kartor
+        if r.amne == "skyfall" and ny.skyfall_troskel_m != r.installningar.skyfall_troskel_m:
+            bas_kartor = [k for k in r.kartor if k.typ != "troskel"]
+            if ny.skyfall_troskel_m is not None:
+                sedda = {k.kart_id for k in bas_kartor}
+                bas_kartor.extend(
+                    self._troskelkartor(
+                        rapport_id,
+                        r.korningar,
+                        float(ny.skyfall_troskel_m),
+                        sedda_id=sedda,
+                    )
+                )
+            nya_kartor = tuple(bas_kartor)
         self.arkiv.spara(
             r.med(
                 installningar=ny,
+                kartor=nya_kartor,
                 kontroll=None,
                 handelser=(
                     *r.handelser,
@@ -1462,7 +1837,14 @@ class RapportTjanst:
                     f"Belägget '{adress}' hör till ämnet dagsljus, inte '{r.amne}'."
                 )
             try:
-                hamtade.append(self.kalla.hamta(adress, str(kid), r.mottagare_per_namn))
+                hamtade.append(
+                    self.kalla.hamta(
+                        adress,
+                        str(kid),
+                        r.mottagare_per_namn,
+                        skyfall_troskel_m=r.installningar.skyfall_troskel_m,
+                    )
+                )
             except BelaggFel as exc:
                 raise PastaendeFel(f"Belägget vägras: {exc}") from exc
         if len({b.adress for b in hamtade}) != len(hamtade):
@@ -1710,7 +2092,10 @@ class RapportTjanst:
         if r.amne == "luft":
             return self._adresser_luft(r)
         ut: list[str] = []
+        inst = getattr(r, "installningar", None)
+        tr_aktiv = inst is not None and getattr(inst, "skyfall_troskel_m", None) is not None
         for k in r.korningar:
+            kid = str(k["korning_id"])
             for j in k["jamforelser"]:
                 ut += [f"jamforelse.{j['namn']}.{m}" for m in JAMFORELSEMATT]
             for a in k["analyser"]:
@@ -1722,10 +2107,30 @@ class RapportTjanst:
                 ]
                 kandidater = katalog_nycklar or list(VATTEN_MATVARDEN)
                 for s in a["scenarier"]:
-                    giltiga = self._tillgangliga_matvarden(
-                        str(k["korning_id"]), str(a["analys"]), str(s), kandidater
-                    )
-                    ut += [f"matvarde.{a['analys']}.{s}.{n}" for n in giltiga]
+                    s_str = str(s)
+                    a_str = str(a["analys"])
+                    giltiga = self._tillgangliga_matvarden(kid, a_str, s_str, kandidater)
+                    ut += [f"matvarde.{a_str}.{s_str}.{n}" for n in giltiga]
+                    if losare.startswith("vatten.") and self.kalla.har_max_djup_raster(kid, a_str, s_str):
+                        for m in r.mottagare:
+                            ut += [
+                                f"omrade.{m.namn}.{a_str}.{s_str}.max_djup.{st}"
+                                for st in (
+                                    "max",
+                                    "medel",
+                                    "yta_over_troskel_m2",
+                                    "antal_byggnader_over_troskel",
+                                )
+                            ]
+                        if tr_aktiv:
+                            ut += [
+                                f"omrade.{HELA_OMRADET_NAMN}.{a_str}.{s_str}.max_djup.{st}"
+                                for st in (
+                                    "max",
+                                    "yta_over_troskel_m2",
+                                    "antal_byggnader_over_troskel",
+                                )
+                            ]
             for m in r.mottagare:
                 for j in k["jamforelser"]:
                     for s in (j["fore"], j["efter"]):
@@ -1733,7 +2138,17 @@ class RapportTjanst:
                             f"omrade.{m.namn}.{j['analys']}.{s}.{j['utdata']}.{st}"
                             for st in ("max", "medel")
                         ]
-                    ut += [f"omrade.{m.namn}.skillnad.{j['namn']}.{st}" for st in OMRADESSTATISTIK]
+                        if j["utdata"] == "max_djup" and self.kalla.har_max_djup_raster(
+                            kid, str(j["analys"]), str(s)
+                        ):
+                            ut += [
+                                f"omrade.{m.namn}.{j['analys']}.{s}.max_djup.{st}"
+                                for st in ("yta_over_troskel_m2", "antal_byggnader_over_troskel")
+                            ]
+                    ut += [
+                        f"omrade.{m.namn}.skillnad.{j['namn']}.{st}"
+                        for st in (*OMRADESSTATISTIK, "max_okning")
+                    ]
         return list(dict.fromkeys(ut))
 
     def _adresser_luft(self, r: Rapport) -> list[str]:
@@ -1833,6 +2248,7 @@ class RapportTjanst:
         from rapport.figurer import (
             figurstil_for_lager,
             rendera_kartfigur,
+            rendera_skyfall_troskelkarta,
             rita_sektionsfigur,
         )
         from rapport.sprak import scenarionamn
@@ -1878,12 +2294,24 @@ class RapportTjanst:
                     par_kart_ids.add(bas_k.kart_id)
                     par_kart_ids.add(efter_k.kart_id)
 
-        # För skyfall: deterministiska tröskelytor + lågpunkter P1–P3 + markhöjd
+        # För skyfall: deterministiska tröskelytor + lågpunkter P1–P3 + markhöjd + schaktflagga
         trosklar_fore: SkyfallsTroskelytor | None = None
         trosklar_efter: SkyfallsTroskelytor | None = None
         troskel_analys = ""
         lagpunkter: list[Lagpunkt] = []
+        projekt_har_avgransning = False
+        projekt_yta_okning_m2: float | None = None
+        projekt_max_okning_m: float | None = None
+        projekt_yta_minskning_m2: float | None = None
+        projekt_cellstorlek_m = 1.0
+        vald_troskel_m: float | None = r.installningar.skyfall_troskel_m if r.amne == "skyfall" else None
+        vald_troskel_fore: TroskelMatning | None = None
+        vald_troskel_efter: TroskelMatning | None = None
+        schakt_artefakt: SchaktArtefakt | None = None
+        schakt_inom_projekt = False
+        projekt_max_djup_utan_schakt_m: float | None = None
         kontext_cache: dict[tuple[str, str], dict[str, Any]] = {}
+        proj_m_glob = r.mottagare_per_namn.get(PROJEKTOMRADE_NAMN)
 
         def _kontext(kid: str, scen: str, la: Mapping[str, Any], h: int, b: int) -> dict[str, Any]:
             nyckel = (kid, scen)
@@ -1894,6 +2322,8 @@ class RapportTjanst:
             baskarta = _las_baskarta_linjer(rutor)
             floden = _las_flodesvagar(fragor, kid, scen) if r.amne == "skyfall" else []
             poly = _projektpolygon_ring(fragor, kid)
+            if poly is None and proj_m_glob is not None:
+                poly = list(proj_m_glob.polygon)
             ut_k = {
                 "terrang": terrang,
                 "baskarta": baskarta,
@@ -1903,10 +2333,16 @@ class RapportTjanst:
             kontext_cache[nyckel] = ut_k
             return ut_k
 
-        # Beräkna skyfalls-trösklar & lågpunkter ur första skyfallskörningen
+        # Beräkna skyfalls-trösklar, projektpåverkan, schaktflagga & lågpunkter ur första skyfallskörningen
         if r.amne == "skyfall":
             kp0 = r.korningar[0]
             kid0 = str(kp0["korning_id"])
+            proj_poly = (
+                proj_m_glob.polygon
+                if proj_m_glob is not None
+                else self.kalla.projektomrade_polygon(kid0, projekt=r.projekt)
+            )
+            projekt_har_avgransning = proj_poly is not None or self.kalla.har_avgransning(kid0)
             an0 = next(
                 (a for a in kp0.get("analyser", []) if str(a.get("losare", "")).startswith("vatten.")),
                 None,
@@ -1926,18 +2362,130 @@ class RapportTjanst:
                 )
                 efter_s = str(jf0["efter"]) if jf0 is not None else None
                 if fore_s:
-                    trosklar_fore = self.kalla.skyfall_trosklar(kid0, troskel_analys, fore_s)
+                    trosklar_fore = self.kalla.skyfall_trosklar(
+                        kid0, troskel_analys, fore_s, polygon=proj_poly
+                    )
+                    if vald_troskel_m is not None:
+                        vald_troskel_fore = self.kalla.skyfall_troskel_matning(
+                            kid0,
+                            troskel_analys,
+                            fore_s,
+                            vald_troskel_m,
+                            polygon=proj_poly,
+                            anvand_projektmask=True,
+                        )
                 if efter_s:
-                    trosklar_efter = self.kalla.skyfall_trosklar(kid0, troskel_analys, efter_s)
+                    trosklar_efter = self.kalla.skyfall_trosklar(
+                        kid0, troskel_analys, efter_s, polygon=proj_poly
+                    )
+                    if vald_troskel_m is not None:
+                        vald_troskel_efter = self.kalla.skyfall_troskel_matning(
+                            kid0,
+                            troskel_analys,
+                            efter_s,
+                            vald_troskel_m,
+                            polygon=proj_poly,
+                            anvand_projektmask=True,
+                        )
+                if jf0 is not None and proj_poly is not None:
+                    mott_eff: dict[str, Mottagare] = {
+                        **r.mottagare_per_namn,
+                        PROJEKTOMRADE_NAMN: Mottagare(
+                            PROJEKTOMRADE_NAMN,
+                            tuple((float(p[0]), float(p[1])) for p in proj_poly),
+                            "projektområdet",
+                        ),
+                    }
+                    with contextlib.suppress(BelaggFel):
+                        b_ok = self.kalla.hamta(
+                            f"omrade.{PROJEKTOMRADE_NAMN}.skillnad.{jf0['namn']}.yta_okning_m2",
+                            kid0,
+                            mott_eff,
+                        )
+                        projekt_yta_okning_m2 = float(b_ok.varde)
+                        if b_ok.upplosning > 0.0:
+                            projekt_cellstorlek_m = math.sqrt(float(b_ok.upplosning))
+                    with contextlib.suppress(BelaggFel):
+                        b_max = self.kalla.hamta(
+                            f"omrade.{PROJEKTOMRADE_NAMN}.skillnad.{jf0['namn']}.max_okning",
+                            kid0,
+                            mott_eff,
+                        )
+                        projekt_max_okning_m = float(b_max.varde)
+                    with contextlib.suppress(BelaggFel):
+                        b_min = self.kalla.hamta(
+                            f"omrade.{PROJEKTOMRADE_NAMN}.skillnad.{jf0['namn']}.yta_minskning_m2",
+                            kid0,
+                            mott_eff,
+                        )
+                        projekt_yta_minskning_m2 = float(b_min.varde)
                 prim_s = efter_s or fore_s
                 if prim_s:
-                    pack = self.kalla._max_djup_data(kid0, troskel_analys, prim_s)  # noqa: SLF001
+                    pack = self.kalla._max_djup_data(  # noqa: SLF001
+                        kid0, troskel_analys, prim_s, polygon=proj_poly
+                    )
                     if pack is not None:
-                        ras_p, _tak_p, _pm_p, _geo_p, la_p, _, _ = pack
+                        ras_p, tak_p, pm_p, geo_p, la_p, _, _ = pack
                         ktx_p = _kontext(kid0, prim_s, la_p, ras_p.shape[0], ras_p.shape[1])
                         lagpunkter = self.kalla.skyfall_lagpunkter(
-                            kid0, troskel_analys, prim_s, mark_z=ktx_p["terrang"]
+                            kid0,
+                            troskel_analys,
+                            prim_s,
+                            mark_z=ktx_p["terrang"],
+                            polygon=proj_poly,
                         )
+                        terrang_p = ktx_p["terrang"]
+                        if terrang_p is not None:
+                            vatten_mask_p: NDArray[np.bool_] | None = None
+                            if hasattr(self.tjanst, "_vatten_mask_for_lager"):
+                                with contextlib.suppress(Exception):
+                                    vm_p = self.tjanst._vatten_mask_for_lager(  # noqa: SLF001
+                                        kid0, la_p, (ras_p.shape[0], ras_p.shape[1])
+                                    )
+                                    if vm_p is not None:
+                                        vatten_mask_p = np.asarray(vm_p, dtype=bool)
+                            schakt_hela = detektera_schakt_artefakt(
+                                ras_p,
+                                terrang_p,
+                                geo_p,
+                                tak_mask=tak_p,
+                                vatten_mask=vatten_mask_p,
+                                projekt_mask=None,
+                            )
+                            schakt_inom_p = (
+                                detektera_schakt_artefakt(
+                                    ras_p,
+                                    terrang_p,
+                                    geo_p,
+                                    tak_mask=tak_p,
+                                    vatten_mask=vatten_mask_p,
+                                    projekt_mask=pm_p,
+                                )
+                                if pm_p is not None
+                                else schakt_hela
+                            )
+                            if schakt_inom_p is not None:
+                                schakt_artefakt = schakt_inom_p
+                                schakt_inom_projekt = True
+                                giltig_ej = (
+                                    np.isfinite(ras_p)
+                                    & np.isfinite(terrang_p)
+                                    & (terrang_p >= SCHAKT_MARKHOJD_GRANS_M)
+                                )
+                                if tak_p is not None:
+                                    giltig_ej &= ~tak_p
+                                if vatten_mask_p is not None:
+                                    giltig_ej &= ~vatten_mask_p
+                                if pm_p is not None:
+                                    giltig_ej &= pm_p
+                                projekt_max_djup_utan_schakt_m = (
+                                    float(np.max(ras_p[giltig_ej]))
+                                    if bool(np.any(giltig_ej))
+                                    else 0.0
+                                )
+                            elif schakt_hela is not None:
+                                schakt_artefakt = schakt_hela
+                                schakt_inom_projekt = False
 
         markorer_dict = [
             {"id": lp.id, "e_m": lp.e_m, "n_m": lp.n_m, "djup_m": lp.djup_m} for lp in lagpunkter
@@ -1969,36 +2517,66 @@ class RapportTjanst:
             run_hash: str,
             karta_max_px: int,
             legend_placering: str,
+            troskel_m: float | None = None,
         ) -> tuple[str, str]:
-            stil = figurstil_for_lager(la)
             anm = (
                 "SKISS: metoden är inte klassad för formell kravprövning. Deterministisk fysikberäkning."
                 if skiss
                 else "Deterministisk fysikberäkning."
             )
-            duk = rendera_kartfigur(
-                raster_sub,
-                stil,
-                titel=titel,
-                undertitel=undertitel,
-                metodstatus="Skissunderlag" if skiss else "Rapportmetod",
-                geo=geo,
-                byggnad_mask=tak_sub,
-                vatten_mask=(
-                    vatten_sub if (vatten_sub is not None and bool(np.any(vatten_sub))) else None
-                ),
-                byggnader_3011=byggnader,
-                projektpolygon_3011=projektpolygon,
-                baskarta_linjer_3011=baskarta or None,
-                markhojd_m=mark_sub,
-                flodesvagar_3011=flodesvagar or None,
-                markorer_3011=markorer or None,
-                run_hash=run_hash,
-                anmarkning=anm,
-                kalla="Floden",
-                karta_max_px=karta_max_px,
-                legend_placering="botten" if legend_placering == "botten" else "sida",
-            )
+            if troskel_m is not None:
+                duk = rendera_skyfall_troskelkarta(
+                    raster_sub,
+                    float(troskel_m),
+                    titel=titel,
+                    undertitel=undertitel,
+                    metodstatus="Skissunderlag" if skiss else "Rapportmetod",
+                    geo=geo,
+                    byggnad_mask=tak_sub,
+                    vatten_mask=(
+                        vatten_sub
+                        if (vatten_sub is not None and bool(np.any(vatten_sub)))
+                        else None
+                    ),
+                    byggnader_3011=byggnader,
+                    projektpolygon_3011=projektpolygon,
+                    baskarta_linjer_3011=baskarta or None,
+                    markhojd_m=mark_sub,
+                    flodesvagar_3011=flodesvagar or None,
+                    markorer_3011=markorer or None,
+                    run_hash=run_hash,
+                    anmarkning=anm,
+                    kalla="Floden",
+                    karta_max_px=karta_max_px,
+                    legend_placering="botten" if legend_placering == "botten" else "sida",
+                )
+            else:
+                stil = figurstil_for_lager(la)
+                duk = rendera_kartfigur(
+                    raster_sub,
+                    stil,
+                    titel=titel,
+                    undertitel=undertitel,
+                    metodstatus="Skissunderlag" if skiss else "Rapportmetod",
+                    geo=geo,
+                    byggnad_mask=tak_sub,
+                    vatten_mask=(
+                        vatten_sub
+                        if (vatten_sub is not None and bool(np.any(vatten_sub)))
+                        else None
+                    ),
+                    byggnader_3011=byggnader,
+                    projektpolygon_3011=projektpolygon,
+                    baskarta_linjer_3011=baskarta or None,
+                    markhojd_m=mark_sub,
+                    flodesvagar_3011=flodesvagar or None,
+                    markorer_3011=markorer or None,
+                    run_hash=run_hash,
+                    anmarkning=anm,
+                    kalla="Floden",
+                    karta_max_px=karta_max_px,
+                    legend_placering="botten" if legend_placering == "botten" else "sida",
+                )
             buf = io.BytesIO()
             duk.save(buf, format="PNG", optimize=True)
             png_bytes = buf.getvalue()
@@ -2048,6 +2626,7 @@ class RapportTjanst:
             else:
                 undertitel = f"Körning {k.korning_id} · EPSG:3011"
 
+            troskel_k = float(k.meta["troskel_m"]) if k.typ == "troskel" and k.meta.get("troskel_m") is not None else None
             rel_fil, _sha = _rendera_och_spara(
                 filnamn=f"{k.kart_id}_plan.png",
                 raster_sub=r_sub,
@@ -2067,6 +2646,7 @@ class RapportTjanst:
                 run_hash=run_hash,
                 karta_max_px=520 if ar_par else 680,
                 legend_placering="botten" if ar_par else "sida",
+                troskel_m=troskel_k,
             )
             kart_filer[k.kart_id] = rel_fil
 
@@ -2218,7 +2798,41 @@ class RapportTjanst:
             trosklar_fore=trosklar_fore,
             trosklar_efter=trosklar_efter,
             troskel_analys=troskel_analys,
+            projekt_har_avgransning=projekt_har_avgransning,
+            projekt_yta_okning_m2=projekt_yta_okning_m2,
+            projekt_max_okning_m=projekt_max_okning_m,
+            projekt_yta_minskning_m2=projekt_yta_minskning_m2,
+            projekt_cellstorlek_m=projekt_cellstorlek_m,
+            vald_troskel_m=vald_troskel_m,
+            vald_troskel_fore=vald_troskel_fore,
+            vald_troskel_efter=vald_troskel_efter,
+            schakt_artefakt=schakt_artefakt,
+            schakt_inom_projekt=schakt_inom_projekt,
+            projekt_max_djup_utan_schakt_m=projekt_max_djup_utan_schakt_m,
         )
+
+
+def _overlappar_lager(poly: Sequence[tuple[float, float]], res: Mapping[str, Any]) -> bool:
+    """Sant om polygonens utsträckning överlappar minst ett rasterlager i körningen."""
+    lager = res.get("lager") or []
+    if not lager or len(poly) < 3:
+        return False
+    px0 = min(p[0] for p in poly)
+    px1 = max(p[0] for p in poly)
+    py0 = min(p[1] for p in poly)
+    py1 = max(p[1] for p in poly)
+    for la in lager:
+        u = la.get("utbredning")
+        if not isinstance(u, Mapping):
+            continue
+        if (
+            px1 > float(u["x_min"])
+            and px0 < float(u["x_max"])
+            and py1 > float(u["y_min"])
+            and py0 < float(u["y_max"])
+        ):
+            return True
+    return False
 
 
 def _nulagesrubrik(amne: str) -> str:

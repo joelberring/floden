@@ -13,6 +13,7 @@ Stadens logotyp och typsnittet Stockholm Type är skyddade och checkas aldrig in
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import tempfile
@@ -24,6 +25,8 @@ from typing import Any, Final
 from gemensamt.hash import sha256_fil
 
 MAX_RESURS_BYTES: Final[int] = 10 * 1024 * 1024
+SKYFALL_TROSKEL_MIN_M: Final[float] = 0.02
+SKYFALL_TROSKEL_MAX_M: Final[float] = 5.0
 
 SPRAKPROFILER: Final[tuple[str, ...]] = ("sbk", "neutral")
 DISPOSITIONER: Final[tuple[str, ...]] = ("utredning", "protokoll")
@@ -42,6 +45,7 @@ NYCKLAR: Final[tuple[str, ...]] = (
     *_BOOLFALT,
     *_TEXTFALT,
     "accentfarg",
+    "skyfall_troskel_m",
     *FILROLLER,
 )
 _BILD: Final[tuple[str, ...]] = (".png", ".jpg", ".jpeg")
@@ -96,6 +100,8 @@ class RapportInstallningar:
     diarienummer: str = ""
     handlaggare: str = ""
     accentfarg: str = STANDARD_ACCENT
+    skyfall_troskel_m: float | None = None
+    """Valfritt tröskeldjup i meter (0,02–5,0 m, t.ex. 0,20) för extra skyfallsriskkarta."""
     logotyp: Resurs | None = None
     typsnitt_brodtext: Resurs | None = None
     typsnitt_rubriker: Resurs | None = None
@@ -115,6 +121,10 @@ class RapportInstallningar:
             raise InstallningsFel(
                 f"accentfarg '{self.accentfarg}' ska vara en hexfärg med sex tecken, t.ex. "
                 f"'#{STANDARD_ACCENT}'."
+            )
+        if self.skyfall_troskel_m is not None:
+            object.__setattr__(
+                self, "skyfall_troskel_m", _validera_skyfall_troskel(self.skyfall_troskel_m)
             )
         for namn in _TEXTFALT:
             v = getattr(self, namn)
@@ -146,6 +156,7 @@ class RapportInstallningar:
             "diarienummer": self.diarienummer,
             "handlaggare": self.handlaggare,
             "accentfarg": self.accentfarg,
+            "skyfall_troskel_m": self.skyfall_troskel_m,
         }
         for roll in FILROLLER:
             r: Resurs | None = getattr(self, roll)
@@ -172,6 +183,8 @@ class RapportInstallningar:
                 kw[namn] = str(d[namn]).strip()
         if d.get("accentfarg"):
             kw["accentfarg"] = _hexfarg(str(d["accentfarg"]))
+        if "skyfall_troskel_m" in d and d["skyfall_troskel_m"] not in (None, ""):
+            kw["skyfall_troskel_m"] = _validera_skyfall_troskel(d["skyfall_troskel_m"])
         for roll in FILROLLER:
             if d.get(roll):
                 kw[roll] = Resurs.fran_dict(d[roll])
@@ -208,6 +221,25 @@ def _hexfarg(s: str) -> str:
             f"accentfarg '{s}' ska vara en hexfärg med sex tecken, t.ex. '#{STANDARD_ACCENT}'."
         )
     return h
+
+
+def _validera_skyfall_troskel(v: Any) -> float:
+    if isinstance(v, bool):
+        raise InstallningsFel(
+            "skyfall_troskel_m ska vara ett tal i meter mellan 0,02 och 5,0 (t.ex. 0,20)."
+        )
+    try:
+        tal = float(str(v).strip().replace(",", ".")) if isinstance(v, str) else float(v)
+    except (TypeError, ValueError) as exc:
+        raise InstallningsFel(
+            "skyfall_troskel_m ska vara ett tal i meter mellan 0,02 och 5,0 (t.ex. 0,20)."
+        ) from exc
+    if not math.isfinite(tal) or tal < SKYFALL_TROSKEL_MIN_M or tal > SKYFALL_TROSKEL_MAX_M:
+        raise InstallningsFel(
+            f"skyfall_troskel_m ska ligga mellan {SKYFALL_TROSKEL_MIN_M:.2f} m och "
+            f"{SKYFALL_TROSKEL_MAX_M:.1f} m (fick {v!r})."
+        )
+    return round(tal, 4)
 
 
 def typsnittsfamilj(fil: Path) -> str:
@@ -340,6 +372,8 @@ def tillampa(
             kw[k] = _bool(v, k)
         elif k == "accentfarg":
             kw[k] = STANDARD_ACCENT if v in (None, "") else _hexfarg(str(v))
+        elif k == "skyfall_troskel_m":
+            kw[k] = None if v in (None, "") else _validera_skyfall_troskel(v)
         elif k == "sprakprofil":
             kw[k] = str(v).strip().lower()
         else:
@@ -392,6 +426,8 @@ def hitta_resurs(resurs: Resurs, resursmapp: Path, forval: Mapping[str, Any]) ->
 __all__ = [
     "FILROLLER",
     "NYCKLAR",
+    "SKYFALL_TROSKEL_MAX_M",
+    "SKYFALL_TROSKEL_MIN_M",
     "SPRAKPROFILER",
     "STANDARD_ACCENT",
     "STANDARD_AVSANDARE",

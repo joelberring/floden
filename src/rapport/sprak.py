@@ -94,6 +94,8 @@ SBK_FORBJUDET: Final[tuple[str, ...]] = (
     "bedömningen är att",
     "scenario fore",
     "scenario efter",
+    "mycket hög precision",
+    "hög numerisk precision",
 )
 """Får inte stå i sbk-löptext: förvaltningen tar inte ställning, och inga variabelnamn."""
 
