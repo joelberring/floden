@@ -35,8 +35,10 @@ from tvad.lokal_troghet import (
     bygg_manning_raster,
     integrera_regn_m,
     takvatten_regnyta,
+    tillampa_inflode_pa_rand_konfig,
     validera_regnserie,
 )
+from tvad.uppstroms_inflode import RandInflode, forbered_rand_inflode
 
 _REPO_BINAR = (
     Path(__file__).resolve().parents[2]
@@ -91,6 +93,7 @@ def kor_2d_lokal_troghet_rust(
     tradar: int | None = None,
     binar: str | Path | None = None,
     takvatten: TakvattenFordelning | None = None,
+    rand_inflode: RandInflode | None = None,
 ) -> TvadResultat:
     """Som `tvad.lokal_troghet.kor_2d_lokal_troghet`, men tidsslingan körs i Rust.
 
@@ -145,7 +148,18 @@ def kor_2d_lokal_troghet_rust(
     regn_area = aktiv_area + tak_extra if har_tak else aktiv_area
     total_regn_area = float(np.sum(regn_area)) + tak_ut_m2 if har_tak else total_aktiv_area
     regn_summa_m = integrera_regn_m(t_start, t_slut, tider, intens_m_s)
+    try:
+        forberett_inflode = forbered_rand_inflode(
+            rand_inflode,
+            hojd_fin=hojd,
+            bredd_fin=bredd,
+            aktiv_losare=aktiv,
+            subgrid_faktor=1,
+        )
+    except ValueError as exc:
+        raise TvadFel(str(exc)) from exc
     rand = berakna_rand_utflode_konfig(z_bed, aktiv, dx, dy, oppna_rander=oppna_rander)
+    rand = tillampa_inflode_pa_rand_konfig(rand, forberett_inflode)
 
     with tempfile.TemporaryDirectory(prefix="floden-tvad-") as tmp:
         ind = Path(tmp) / "in"
@@ -167,6 +181,15 @@ def kor_2d_lokal_troghet_rust(
         if har_tak:
             spara("regn_area.npy", np.asarray(regn_area, dtype=np.float64))
             spara("tak_ut.npy", np.array([tak_ut_m2], dtype=np.float64))
+        if forberett_inflode is not None and not forberett_inflode.tom:
+            spara("rand_inflode_celler.npy", np.asarray(forberett_inflode.celler, dtype=np.int64))
+            spara("rand_inflode_offset.npy", np.asarray(forberett_inflode.offset, dtype=np.int64))
+            spara("rand_inflode_tider.npy", np.asarray(forberett_inflode.tider, dtype=np.float64))
+            spara("rand_inflode_q.npy", np.asarray(forberett_inflode.q_m3_s, dtype=np.float64))
+            spara(
+                "rand_inflode_brytpunkter.npy",
+                np.asarray(forberett_inflode.brytpunkter, dtype=np.float64),
+            )
         spara("regn_tider.npy", np.asarray(tider, dtype=np.float64))
         spara("regn_intens_m_s.npy", np.asarray(intens_m_s, dtype=np.float64))
         spara(
@@ -203,6 +226,8 @@ def kor_2d_lokal_troghet_rust(
     lagrat_m3 = float(np.sum(volym))
     volymfel_rel = abs(in_m3 - ut_m3 - lagrat_m3) / in_m3 if in_m3 > 0.0 else 0.0
     aktiv_cell_andel = float(matv[3]) / float(antal_steg) if antal_steg > 0 else 0.0
+    rand_in_m3 = float(matv[6]) if len(matv) > 6 else 0.0
+    kor_varningar = rand_inflode.varningar if rand_inflode is not None else ()
     return TvadResultat(
         max_djup_m=max_djup,
         max_hastighet_m_s=max_hast,
@@ -223,4 +248,6 @@ def kor_2d_lokal_troghet_rust(
         takvatten=takvatten is not None,
         takvatten_ut_rand_m3=tak_ut_m2 * regn_summa_m,
         takvatten_till_ledning_m3=tak_ledning_m2 * regn_summa_m,
+        rand_in_m3=rand_in_m3,
+        varningar=tuple(kor_varningar),
     )

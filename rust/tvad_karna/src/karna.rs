@@ -9,6 +9,19 @@
 
 pub const G: f64 = 9.81;
 pub const FROUDE_MAX: f64 = 2.0;
+pub const H_VEL_MIN_M: f64 = 2e-3;
+
+/// Kantkonsistent kanthastighet (m/s): `q / h_flow` för våta kanter med `h_flow >= h_vel_min`,
+/// annars 0. Per konstruktion gäller `|u_kant| <= FROUDE_MAX * sqrt(g * h_flow)`.
+#[inline]
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn kant_hastighet(q: f64, h_flow: f64, h_vel_min: f64) -> f64 {
+    if h_flow >= h_vel_min {
+        q / h_flow
+    } else {
+        0.0
+    }
+}
 
 /// NumPys `np.maximum(a, b)`: `a` om `a >= b` eller `a` är NaN, annars `b`.
 #[inline]

@@ -10,6 +10,7 @@ from tvad.felindikator import (
 from tvad.hybrid import HybridJamforelse, jamfor_hybrid_mot_full2d, kor_hybrid_2d_graf
 from tvad.lokal_troghet import (
     GRAVITATION_M_S2,
+    H_VEL_MIN_M,
     KONTRAKT_K6,
     TvadFel,
     TvadResultat,
@@ -40,16 +41,26 @@ from tvad.subgrid import (
     vattenniva_fran_volym,
     volym_fran_vattenniva,
 )
+from tvad.uppstroms_inflode import (
+    UPPSTROMS_RAND_OPPEN_VARNING,
+    RandInflode,
+    RandInflodesPunkt,
+    extrahera_uppstroms_inflode,
+)
 
 __all__ = [
     "GRAVITATION_M_S2",
+    "H_VEL_MIN_M",
     "KONTRAKT_K6",
     "SFINCS_MASK_AKTIV",
     "SFINCS_MASK_INAKTIV",
     "SFINCS_MASK_OPPEN_RAND",
+    "UPPSTROMS_RAND_OPPEN_VARNING",
     "FelindikatorResultat",
     "HybridJamforelse",
     "NodFelindikator",
+    "RandInflode",
+    "RandInflodesPunkt",
     "SfincsKonfig",
     "SfincsSaknasFel",
     "SubgridFel",
@@ -59,6 +70,7 @@ __all__ = [
     "area_fran_vattenniva",
     "berakna_2d_felindikator",
     "bygg_subgrid_tabell",
+    "extrahera_uppstroms_inflode",
     "jamfor_hybrid_mot_full2d",
     "kant_flodesdjup_u",
     "kant_flodesdjup_v",

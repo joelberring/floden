@@ -21,6 +21,7 @@ med ett scenario som har förälder.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ from vatten.blaytor import (
     las_k1,
     skriv_blaytor,
 )
+from vatten.rimlighet import RimlighetsRapport, kontrollera_skyfall_rimlighet
 from vatten.scenario_lapp import tillampa_scenario
 
 MODUL = "vatten"
@@ -98,11 +100,35 @@ def _kor_sankgraf(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) ->
     }
 
 
+def _komplettera_run_json_med_rimlighet(ut: Path, rim: RimlighetsRapport) -> None:
+    """Lägger additiva rimlighets- och artefaktfält i `run.json` utan att ändra K6-kontraktet."""
+    run_fil = ut / "run.json"
+    if not run_fil.is_file():
+        return
+    data = json.loads(run_fil.read_text(encoding="utf-8"))
+    matv = data.get("matvarden")
+    if isinstance(matv, dict):
+        matv.update(rim.till_matvarden())
+    if rim.varningar:
+        bef = list(data.get("varningar") or ())
+        data["varningar"] = list(dict.fromkeys([*bef, *rim.varningar]))
+    run_fil.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def _kor_blaytor(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[str, Any]:
     graf = _las_graf(indata["sankgraf"])
     r = blaytor_vid_mm(graf, float(p["regn_mm"]), initialforlust_mm=_forlust(p), **_tak(p))
+    rim = kontrollera_skyfall_rimlighet(
+        r.djup_m, graf.mark_z, graf.markslag, graf.geo, max_hastighet_m_s=None, kasta_vid_fel=True
+    )
     skriv_blaytor(r, graf.geo, ut, parametrar={"regn_mm": float(p["regn_mm"]), **_tak(p)})
-    return r.matvarden()
+    _komplettera_run_json_med_rimlighet(ut, rim)
+    m = r.matvarden()
+    m.update(rim.till_matvarden())
+    if rim.varningar:
+        bef = list(m.get("varningar") or ())
+        m["varningar"] = list(dict.fromkeys([*bef, *rim.varningar]))
+    return m
 
 
 def _kor_blaytor_scenario(
@@ -121,8 +147,21 @@ def _kor_blaytor_scenario(
         ignorera_typer=tuple(p.get("ignorera_typer", ())),
     )
     r = blaytor_vid_mm(tl.graf, float(p["regn_mm"]), initialforlust_mm=_forlust(p), **_tak(p))
+    rim = kontrollera_skyfall_rimlighet(
+        r.djup_m,
+        tl.graf.mark_z,
+        tl.graf.markslag,
+        tl.graf.geo,
+        max_hastighet_m_s=None,
+        kasta_vid_fel=True,
+    )
     skriv_blaytor(r, tl.graf.geo, ut, parametrar={"regn_mm": float(p["regn_mm"]), **_tak(p)})
+    _komplettera_run_json_med_rimlighet(ut, rim)
     m = r.matvarden()
+    m.update(rim.till_matvarden())
+    if rim.varningar:
+        bef = list(m.get("varningar") or ())
+        m["varningar"] = list(dict.fromkeys([*bef, *rim.varningar]))
     m["andrade_celler"] = int(np.count_nonzero(tl.tillampning.andrad_mask))
     m["ignorerade_andringar"] = list(tl.ignorerade)
     if tl.omrakning is not None:
