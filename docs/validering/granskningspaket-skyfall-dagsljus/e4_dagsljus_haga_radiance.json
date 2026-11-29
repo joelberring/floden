@@ -1,0 +1,220 @@
+{
+  "format": "floden-benchmark/v1",
+  "kalla": "server",
+  "skapad_utc": "2026-11-29T11:28:13Z",
+  "kodversion": "3e668e2a7bc0-smutsig",
+  "maskin": {
+    "cpu": "arm",
+    "karnor": 10,
+    "karnor_tillgangliga": null,
+    "minne_totalt_mb": null,
+    "os": "macOS-27.2.1-arm64-arm-64bit",
+    "python": "3.12.16",
+    "numpy": "2.1.3",
+    "rust_karna": {
+      "tillganglig": true,
+      "sokvag": "/private/tmp/floden-wt-e4-validering/rust/tvad_karna/target/release/tvad_karna",
+      "anvands_i_svit": false
+    },
+    "gpu": null,
+    "webblasare": null
+  },
+  "installning": {
+    "verktyg": "validera_radiance",
+    "omrade": "haga",
+    "datum": [
+      "2026-03-20",
+      "2026-06-21"
+    ],
+    "mark_steg_m": 4.0,
+    "cellstorlek_m": 1.0,
+    "fasad_steg_m": 6.0,
+    "steg_min": 10.0,
+    "azimutriktningar": 180,
+    "jamford_mot_radiance": false
+  },
+  "anmarkning": "Etapp 4 (A5) dagsljusvalidering mot öppen Radiance (oconv/rtrace) enligt Joels låsta A13-gränser (2026-11-29). Metodstatus förblir skiss tills extern granskning.",
+  "delar": {
+    "dagsljus": {
+      "status": "kord",
+      "fall": [
+        {
+          "id": "e4-radiance-haga",
+          "status": "ok",
+          "tid_s": {
+            "median": 63.8969
+          },
+          "minne": {
+            "rss_topp_mb": null,
+            "tracemalloc_topp_mb": 199.955
+          },
+          "avvikelse": null,
+          "detaljer": {
+            "omrade": "haga",
+            "metodstatus": "skiss",
+            "jamford_mot_radiance": false,
+            "radiance_kalla": "ej_kord",
+            "radiance_detektering": {
+              "tillganglig": false,
+              "lage": "saknas",
+              "oconv": null,
+              "rtrace": null,
+              "gensky": null,
+              "docker_image": "ladybugtools/radiance:latest",
+              "skal": "varken lokal oconv/rtrace på PATH eller körande Docker-daemon."
+            },
+            "rutor": {
+              "egen_ruta": "mm_-210000_6413500",
+              "grannar": [
+                "mm_-210000_6414000",
+                "mm_-210500_6413500",
+                "mm_-210500_6414000"
+              ]
+            },
+            "rad_export": {
+              "scen_rad": "scen.rad",
+              "scen_rad_sha256": "9a09ee980c45a996fd1f6bba1ac013ba9bbd05ee95de13b829929b6d7132221c",
+              "origin_3011_m": {
+                "e_m": -210500.0,
+                "n_m": 6413500.0,
+                "z_m": 0.0
+              },
+              "mark_steg_m": 4.0,
+              "reflektans": 0.0,
+              "antal_byggnader": 564,
+              "antal_byggnader_med_hal": 0,
+              "antal_markpolygoner": 125000,
+              "antal_vaggpolygoner": 7037,
+              "antal_takpolygoner": 564,
+              "rad_validering": {
+                "giltig": true,
+                "antal_material": 2,
+                "antal_polygoner": 132601,
+                "antal_ovriga": 0,
+                "float32_saker_forskjutning": true,
+                "lokal_bbox_m": {
+                  "x_min": -165.6614,
+                  "x_max": 1084.3935,
+                  "y_min": -22.1611,
+                  "y_max": 1026.4583,
+                  "z_min": -6.9098,
+                  "z_max": 107.3962
+                }
+              }
+            },
+            "vsc_floden": {
+              "antal_kandidater": 600,
+              "antal_inuti_hinder": 39,
+              "antal_utanfor_data": 0,
+              "antal_giltiga_valda": 300,
+              "floden_vsc_min_procent": 0.2564,
+              "floden_vsc_median_procent": 29.962249999999997,
+              "floden_vsc_medel_procent": 27.127930333333335,
+              "floden_vsc_max_procent": 39.6309,
+              "pts_fil": "sensorer_vsc.pts",
+              "vsc_csv": "vsc_jamforelse.csv"
+            },
+            "soltimmar_floden": {
+              "lat_grader": 57.698512,
+              "lon_grader": 11.962062,
+              "steg_min": 10.0,
+              "azimutriktningar": 180,
+              "antal_markpunkter": 250,
+              "per_datum": {
+                "2026-03-20": {
+                  "datum": "2026-03-20",
+                  "n_punkter": 250,
+                  "n_steg_upp": 72,
+                  "steg_h": 0.16666666666666666,
+                  "floden_min_h": 0.0,
+                  "floden_median_h": 6.416666666666666,
+                  "floden_medel_h": 6.351333333333332,
+                  "floden_max_h": 11.666666666666666,
+                  "pts_fil": "sensorer_sol_2026-03-20.pts"
+                },
+                "2026-06-21": {
+                  "datum": "2026-06-21",
+                  "n_punkter": 250,
+                  "n_steg_upp": 107,
+                  "steg_h": 0.16666666666666666,
+                  "floden_min_h": 0.3333333333333333,
+                  "floden_median_h": 13.0,
+                  "floden_medel_h": 11.934,
+                  "floden_max_h": 17.166666666666664,
+                  "pts_fil": "sensorer_sol_2026-06-21.pts"
+                }
+              }
+            },
+            "a13_utvardering": {
+              "godkand_av": "Joel (2026-11-29, docs/VALIDERING.md A13)",
+              "granser": {
+                "vsc_min_punkter": 200,
+                "vsc_max_mae_procentenheter": 1.5,
+                "vsc_max_p95_procentenheter": 3.5,
+                "vsc_max_abs_bias_procentenheter": 1.0,
+                "sol_datum": [
+                  "2026-03-20",
+                  "2026-06-21"
+                ],
+                "sol_max_mae_h": 0.25,
+                "sol_max_p95_h": 0.5
+              },
+              "vsc_matt": null,
+              "sol_matt_per_datum": {},
+              "sol_samlat_matt": null,
+              "krav": {
+                "vsc_antal_punkter": {
+                  "grans": ">= 200 fasadpunkter",
+                  "uppmatt": null,
+                  "uppfylld": null,
+                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                },
+                "vsc_mae_procentenheter": {
+                  "grans": "<= 1.5 procentenheter",
+                  "uppmatt": null,
+                  "uppfylld": null,
+                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                },
+                "vsc_p95_procentenheter": {
+                  "grans": "<= 3.5 procentenheter",
+                  "uppmatt": null,
+                  "uppfylld": null,
+                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                },
+                "vsc_abs_bias_procentenheter": {
+                  "grans": "<= 1.0 procentenhet",
+                  "uppmatt": null,
+                  "uppfylld": null,
+                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                },
+                "sol_samlat_mae_h": {
+                  "grans": "<= 0.25 h",
+                  "uppmatt": null,
+                  "uppfylld": null,
+                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                },
+                "sol_samlat_p95_h": {
+                  "grans": "<= 0.50 h",
+                  "uppmatt": null,
+                  "uppfylld": null,
+                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                }
+              },
+              "komplett_a13_uppfylld": null
+            },
+            "reproducerbara_radiance_kommandon": {
+              "oconv_vsc": "oconv sky_vsc.rad scen.rad > scen_vsc.oct",
+              "rtrace_vsc": "rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 scen_vsc.oct < sensorer_vsc.pts > rtrace_vsc.txt",
+              "oconv_geom": "oconv scen.rad > scen_geom.oct",
+              "rtrace_sol": {
+                "2026-03-20": "rtrace -h -w -oL scen_geom.oct < sensorer_sol_2026-03-20.pts > rtrace_sol_2026-03-20.txt",
+                "2026-06-21": "rtrace -h -w -oL scen_geom.oct < sensorer_sol_2026-06-21.pts > rtrace_sol_2026-06-21.txt"
+              },
+              "docker_exempel": "docker run --rm -v \"$PWD:/work\" -w /work ladybugtools/radiance:latest sh -c 'oconv sky_vsc.rad scen.rad > scen_vsc.oct && rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 scen_vsc.oct < sensorer_vsc.pts > rtrace_vsc.txt'"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
