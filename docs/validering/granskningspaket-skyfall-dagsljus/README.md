@@ -1,6 +1,6 @@
 # Externt tekniskt granskningspaket: Skyfall och dagsljus i Floden (Etapp 4)
 
-- **Författare:** AI-agent (`e4-validering`), kodversion `3e668e2` (2026-11-29)
+- **Författare:** AI-agent (`e4-validering`, kodversion `3e668e2`, 2026-11-29); skyfallskörningarna i avsnitt 4 och fynd 6.1 uppdaterade av `fix-k1-k2-k4-fysik` (Våg 4 PR A, 2026-11-29: åtgärdad K4 subgrid-sänktermer i `src/tvad/kalltermer.py` + 1-rings `uppstroms_inflode` i `tools/jamfor_smhi_skyfall.py`)
 - **Granskare:** Ej granskat ännu — ska granskas av oberoende modell av annan leverantör (utan tillgång till författarens körlogg/arbetsmapp) samt extern hydrolog / dagsljusexpert ("person X")
 - **Stickprov (människa):** Ej utfört ännu (Joel)
 
@@ -69,21 +69,23 @@ Joels förhandsbestämda godkännandegränser (`A13`, fastställda 2026-11-29 f�
 - Mot **Kretslopp & vatten MIKE 21-kontrollpunkter**: medianavvikelse `≤ 0,05 m` och `≥ 80 %` inom angivet intervall `± 0,05 m`
 - Mot **SMHI 2026 10 m LISFLOOD-FP** (`smhi_lik`): `IoU ≥ 0,55` och `recall ≥ 0,80` vid `≥ 0,20 m`
 
-### 4.1 Samtliga skarpa 2D-körningar (`1000×1000 m`, `subgrid_faktor = 10`, K37 JSON)
+### 4.1 Samtliga skarpa 2D-körningar (`1000×1000 m`, `subgrid_faktor = 10`, K4-rättade sänktermer + 1-rings `uppstroms_inflode`, K37 JSON)
 
-| Område | Profil | Regn | Max djup (m) | Max v (m/s) | Spikar `>15` | Max fara (m²/s) | In (m³) | Avtappat (m³) | Initial (m³)\* | Infiltrerat (m³)\*\* | Rel. volymfel | Artefaktflaggor | K37 JSON |
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| Haga | `konservativ` | 60 m, kf 1,25 (`68,19 mm`) | 10,561 | 3,022 | 0 | 0,484 | 68 190,9 | 0,0 | 0,0 | 0,0 | `4,21e-15` | 26 | `e4_skyfall_haga_konservativ.json` |
-| Haga | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 10,540 | 3,027 | 0 | 0,452 | 68 190,9 | 3 324,2 | 9,2 | 0,0 | `3,52e-15` | 26 | `e4_skyfall_haga_mike21_matchad.json` |
-| Haga | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 15,693 | 3,009 | 0 | 0,634 | 101 441,3 | 0,0 | 163,1 | 0,0 | `6,81e-15` | 30 | `e4_skyfall_haga_smhi_lik.json` |
-| Lindholmen | `konservativ` | 60 m, kf 1,25 (`68,19 mm`) | 3,359 | 2,304 | 0 | 0,117 | 68 190,9 | 0,0 | 0,0 | 0,0 | `8,62e-15` | 3 | `e4_skyfall_lindholmen_konservativ.json` |
-| Lindholmen | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 3,356 | 2,263 | 0 | 0,114 | 68 190,9 | 2 397,0 | 10,9 | 0,0 | `2,27e-16` | 3 | `e4_skyfall_lindholmen_mike21_matchad.json` |
-| Lindholmen | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 3,370 | 2,357 | 0 | 0,116 | 101 441,3 | 0,0 | 190,9 | 0,0 | `6,74e-16` | 4 | `e4_skyfall_lindholmen_smhi_lik.json` |
-| Guldheden | `konservativ` | 60 m, kf 1,25 (`68,19 mm`) | 12,455 | 3,902 | 0 | 0,824 | 68 190,9 | 0,0 | 0,0 | 0,0 | `5,33e-17` | 10 | `e4_skyfall_guldheden_konservativ.json` |
-| Guldheden | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 12,434 | 3,893 | 0 | 0,821 | 68 190,9 | 1 559,5 | 9,8 | 0,0 | `2,61e-15` | 9 | `e4_skyfall_guldheden_mike21_matchad.json` |
-| Guldheden | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 18,510 | 3,898 | 0 | 0,813 | 101 441,3 | 0,0 | 175,3 | 0,0 | `1,26e-14` | 10 | `e4_skyfall_guldheden_smhi_lik.json` |
+Samtliga 9 körningar nedan är omkörda efter Våg 4 PR A med rättade subgrid-sänktermer (`K4`, aktiv grovcellsarea i `src/tvad/kalltermer.py`) och 1-rings uppströms randinflöde `Q(t)` (`--uppstroms-inflode`, metod `tid_area_manning`, från de `12` omgivande K1-rutorna). Alla `9/9` körningar passerar rimlighetskontrollen (`0` hastighetsspikar `> 15 m/s`, `volymfel_rel ≤ 1,32e-14`). I samtliga tre områden når tillrinningsområdet kanten av den tillgängliga `4×4`-mosaiken (`nar_yttre_kant = true`), vilket flaggas i K37-dokumenten.
 
-> **\* & \*\* Viktiga mätfynd (se avsnitt 6):** (1) `Infiltrerat = 0,0 m³` i alla körningar beror på att Göteborgs befintliga K1 `markslag.tif` endast innehåller klasserna `{1=hårdgjort, 8=vatten, 9=byggnad}` (inga NMD-grönytor `4/5/7` inbrända ännu). (2) De låga `Initial`- och `Avtappat`-volymerna (`9–191 m³` resp. `1 560–3 324 m³`) avslöjade en verklig subgrid-begränsning i `src/tvad/kalltermer.py` (verifierad separat i avsnitt 6.1).
+| Område | Profil | Regn | Max djup (m) | Max v (m/s) | Spikar `>15` | Max fara (m²/s) | In (m³) | Varav rand-in (m³) | Avtappat (m³) | Initial (m³) | Infiltrerat (m³)\* | Rel. volymfel | Artefaktflaggor | K37 JSON |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Haga | `konservativ` | 60 m, kf 1,25 (`68,19 mm`) | 10,561 | 4,095 | 0 | 0,860 | 125 839,0 | 57 648,2 | 0,0 | 0,0 | 0,0 | `3,06e-15` | 27 | `e4_skyfall_haga_konservativ.json` |
+| Haga | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 10,540 | 4,100 | 0 | 0,679 | 111 603,3 | 43 412,4 | 14 972,8 | 781,6 | 0,0 | `4,07e-15` | 31 | `e4_skyfall_haga_mike21_matchad.json` |
+| Haga | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 15,693 | 3,994 | 0 | 0,769 | 180 660,4 | 79 219,0 | 0,0 | 14 069,0 | 0,0 | `1,21e-14` | 30 | `e4_skyfall_haga_smhi_lik.json` |
+| Lindholmen | `konservativ` | 60 m, kf 1,25 (`68,19 mm`) | 3,359 | 2,302 | 0 | 0,121 | 87 190,2 | 18 999,4 | 0,0 | 0,0 | 0,0 | `1,32e-14` | 3 | `e4_skyfall_lindholmen_konservativ.json` |
+| Lindholmen | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 3,344 | 2,183 | 0 | 0,107 | 82 238,8 | 14 047,9 | 8 445,3 | 440,6 | 0,0 | `2,52e-15` | 3 | `e4_skyfall_lindholmen_mike21_matchad.json` |
+| Lindholmen | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 3,357 | 2,276 | 0 | 0,298 | 199 008,4 | 97 567,1 | 0,0 | 7 931,1 | 0,0 | `1,65e-15` | 4 | `e4_skyfall_lindholmen_smhi_lik.json` |
+| Guldheden | `konservativ` | 60 m, kf 1,25 (`68,19 mm`) | 12,455 | 3,924 | 0 | 0,840 | 93 760,8 | 25 570,0 | 0,0 | 0,0 | 0,0 | `1,55e-16` | 10 | `e4_skyfall_guldheden_konservativ.json` |
+| Guldheden | `mike21_matchad` | 60 m, kf 1,25 (`68,19 mm`) | 12,434 | 3,787 | 0 | 0,742 | 87 133,9 | 18 943,1 | 16 455,6 | 860,0 | 0,0 | `3,13e-15` | 9 | `e4_skyfall_guldheden_mike21_matchad.json` |
+| Guldheden | `smhi_lik` | 360 m, kf 1,2 (`101,44 mm`) | 18,510 | 3,905 | 0 | 0,808 | 156 165,4 | 54 724,1 | 0,0 | 15 479,2 | 0,0 | `7,65e-15` | 10 | `e4_skyfall_guldheden_smhi_lik.json` |
+
+> **\* Viktigt kvarstående mätfynd (se avsnitt 6.2):** `Infiltrerat = 0,0 m³` i alla körningar beror på att Göteborgs befintliga K1 `markslag.tif` endast innehåller klasserna `{1=hårdgjort, 8=vatten, 9=byggnad}` (inga NMD-grönytor `4/5/7` inbrända ännu). Efter K4-fixen verkar `Initial`- och `Avtappat`-förlusterna däremot korrekt över aktiv grovcellsarea vid `subgrid_faktor = 10` (t.ex. `Initial` i `smhi_lik`: `163 → 14 069 m³` i Haga, `191 → 7 931 m³` på Lindholmen och `175 → 15 479 m³` i Guldheden; `Avtappat` i `mike21_matchad`: `3 324 → 14 973 m³` i Haga, `2 397 → 8 445 m³` på Lindholmen och `1 560 → 16 456 m³` i Guldheden).
 
 ### 4.2 Tredelad redovisning mot externa referenser
 
@@ -93,24 +95,24 @@ Joels förhandsbestämda godkännandegränser (`A13`, fastställda 2026-11-29 f�
 
 | Kontrollpunkt | Område | K1 `markslag` i punkt | Ref MIKE 21 / Scalgo (m) | Floden cell (m) | `±15 m` max (m) | `±30 m` max (m) | Inom `±0,05 m` (cell) | Dokumenterad orsak |
 |---|---|---:|---|---:|---:|---:|---|---|
-| `lindholmen_utvecklingsgatan` | Lindholmen | `8` (vatten) | `0,20–0,30` | `0,000` | `0,147` | `0,212` | nej | Låglänt varvsmark överklassad till `markslag=8` i `goteborg-lindholmen@v1`; `±30 m` når `0,212 m` (inom ref). |
-| `lindholmen_planomrade_max` | Lindholmen | `1` (mark) | `0,30–0,40` | `0,040` | `0,136` | `0,333` | nej | Utredningen anger *planområdets maximum*, ej enskild 1 m-pixel; `±30 m` når `0,333 m` (mitt i `0,30–0,40 m`). |
+| `lindholmen_utvecklingsgatan` | Lindholmen | `8` (vatten) | `0,20–0,30` | `0,000` | `0,132` | `0,193` | nej | Låglänt varvsmark överklassad till `markslag=8` i `goteborg-lindholmen@v1`; `±30 m` når `0,193 m`. |
+| `lindholmen_planomrade_max` | Lindholmen | `1` (mark) | `0,30–0,40` | `0,038` | `0,133` | `0,329` | nej | Utredningen anger *planområdets maximum*, ej enskild 1 m-pixel; `±30 m` når `0,329 m` (mitt i `0,30–0,40 m`). |
 | `lindholmen_amfiteater_lagpunkt` | Lindholmen | `8` (vatten) | `0,10–0,15` (`0,12`) | `0,000` | `0,000` | `0,000` | nej | Hela amfiteaterområdet utplanat till `markslag=8` i `goteborg-lindholmen@v1`. |
-| `guldheden_dr_allards_gata` | Guldheden | `1` (mark) | `0,10–0,20` | `0,000` | `0,053` | `0,053` | nej | Nominell punkt ligger på lutande vägsektion; lokala sänkor ligger längre nedströms. |
-| `guldheden_guldhedsgatan` | Guldheden | `1` (mark) | `0,00–0,05` (`0,00`) | `0,000` | `0,578` | `1,256` | **ja (exakt)** | Kraftig marklutning ger `0,000 m` i gatupunkten. |
-| `guldheden_guldhedsgatan_innergard` | Guldheden | `9` (byggnad) | `> 0,20` | `0,000` | `0,578` | `0,824` | nej | Nominell koordinat hamnar på takcell (`markslag=9`); innergården inom `±15 m` visar `0,578 m` (`> 0,20 m`). |
+| `guldheden_dr_allards_gata` | Guldheden | `1` (mark) | `0,10–0,20` | `0,000` | `0,051` | `0,051` | nej | Nominell punkt ligger på lutande vägsektion; lokala sänkor ligger längre nedströms. |
+| `guldheden_guldhedsgatan` | Guldheden | `1` (mark) | `0,00–0,05` (`0,00`) | `0,000` | `0,576` | `1,253` | **ja (exakt)** | Kraftig marklutning ger `0,000 m` i gatupunkten. |
+| `guldheden_guldhedsgatan_innergard` | Guldheden | `9` (byggnad) | `> 0,20` | `0,000` | `0,576` | `0,823` | nej | Nominell koordinat hamnar på takcell (`markslag=9`); innergården inom `±15 m` visar `0,576 m` (`> 0,20 m`). |
 
-*Terrängnoteringar i Haga (`mike21_matchad`):* `haga_vastlanken_schakt` (`markslag=1`, `-7,06 m RH 2000`) fångar `5,176 m` vatten och flaggas korrekt av `rimlighet.py` som schaktartefakt; `haga_rosenlundskanalen` har `0,000 m` på strandkanten.
+*Terrängnoteringar i Haga (`mike21_matchad`):* `haga_vastlanken_schakt` (`markslag=1`, `-7,06 m RH 2000`) fångar `5,246 m` vatten och flaggas korrekt av `rimlighet.py` som schaktartefakt; `haga_rosenlundskanalen` har `0,000 m` på strandkanten (`0,872 m` inom `±15 m`).
 
 #### (b) SMHI 2026 10 m LISFLOOD-FP
 
-**Utfall mot A13:** **EJ PRÖVAT (`tillganglig = false`)**. Inget lokalt nedladdat SMHI 2026 10 m GeoTIFF-raster finns i repot eller i lokal datamapp. När ett SMHI-raster laddas ned lokalt körs lika-mot-lika-jämförelsen (helst vid `subgrid_faktor = 1` efter åtgärd av fynd 6.1) med:
+**Utfall mot A13:** **EJ PRÖVAT (`tillganglig = false`)**. Inget lokalt nedladdat SMHI 2026 10 m GeoTIFF-raster finns i repot eller i lokal datamapp. När ett SMHI-raster laddas ned lokalt körs lika-mot-lika-jämförelsen med (både `subgrid_faktor = 1` och `subgrid_faktor = 10` är nu sänktermskonsistenta efter K4):
 
 ```bash
 PYTHONPATH=src:. python tools/jamfor_smhi_skyfall.py \
   --geografi-rot data/lokal/geo --geografi goteborg-guldheden --geografi-version v2 \
   --rutor mm_-210000_6412000 mm_-209500_6412000 mm_-210000_6412500 mm_-209500_6412500 \
-  --profil smhi_lik --omrade guldheden --subgrid-faktor 1 \
+  --profil smhi_lik --omrade guldheden --subgrid-faktor 10 --uppstroms-inflode \
   --ref-raster /sökväg/smhi_2026_10m_guldheden.tif --ref-kalla smhi_2026 --skala-m 10.0 \
   --ref-punkter data/referens/goteborg_checkpoints.json \
   --ut-json utdata/smhi_lika_mot_lika_guldheden.json
@@ -154,11 +156,12 @@ Verktyget kör automatiskt `oconv` + `rtrace` (lokalt eller via `ladybugtools/ra
 
 ## 6. Kända begränsningar och uppmätta fynd som måste lösas före statusbyte (`skiss → rapport`)
 
-1. **Subgrid-sänktermer i `src/tvad/kalltermer.py` (uppmätt numeriskt fynd i Etapp 4):**
+1. **Subgrid-sänktermer i `src/tvad/kalltermer.py` — ÅTGÄRDAD i Våg 4 PR A (K4):**
    På ett kontrollerat `40×40 m` sluttande plan (`dx = 1 m`, `68,19 mm` regn, `markslag = 1`) mättes:
-   - `18 mm` initialförlust: `subgrid_faktor = 1` gav **`28,80 m³`** (exakt `0,018 × 1 600`), medan `subgrid_faktor = 10` gav **`0,29 m³`** (`1 %` av förväntat).
-   - `20 mm/h` avtappning: `subgrid_faktor = 1` gav **`32,00 m³`** (exakt `0,020 × 1 600`), medan `subgrid_faktor = 10` gav **`0,68 m³`** (`2,1 %` av förväntat).
-   Orsak: `SanktermTillstand.tillampa` skalar sänkvolymen med momentan våt delarea `vat_area` per grov cell och låser `initial_fylld_m` som djup per grov cell i stället för volym. Förlustmatchade jämförelser mot SMHI/MIKE 21 bör därför inte förlita sig på `subgrid_faktor > 1` förrän `kalltermer.py` rättats (varning tillagd i `tools/jamfor_smhi_skyfall.py`).
+   - `18 mm` initialförlust: före K4 gav `subgrid_faktor = 10` endast `0,29 m³` (`1 %` av `28,80 m³`); efter K4 ger **`subgrid_faktor = 1`, `4` och `10` alla exakt `28,8000 m³`** (`volymfel_rel ≤ 2,8e-15`).
+   - `20 mm/h` avtappning: före K4 gav `subgrid_faktor = 10` endast `0,68 m³` (`2,1 %` av `32,00 m³`); efter K4 ger **`subgrid_faktor = 1`, `4` och `10` alla exakt `32,0000 m³`** (`volymfel_rel ≤ 1,2e-15`).
+   - Green–Ampt (`gräs` + `morän` + `2 mm` initial): **`subgrid_faktor = 1`, `4` och `10` ger alla identisk `initial = 3,2000 m³` och `infiltrerat = 37,9591 m³`** (`volymfel_rel ≤ 2,7e-15`).
+   Orsak & åtgärd: `SanktermTillstand.tillampa` skalar inte längre initialförlust, Green–Ampt eller ledningsavtappning mot momentan våt delarea `vat_area`, utan räknar konsekvent över grovcellens aktiva markyta (`aktiv_area`) begränsat av tillgänglig vattenvolym i cellen. Samtliga 9 Göteborgskörningar i avsnitt 4.1 är omkörda efter fixen.
 2. **Saknade grönyteklasser i Göteborgs K1 `markslag.tif`:**
    Samtliga lokala Göteborgs-K1-rutor innehåller enbart koderna `{1, 8, 9}`. NMD-grönytor (`4=gräs`, `5=skog`, `7=grus`) är ännu inte inbrända i `markslag.tif`, vilket ger `0,0 m³` Green–Ampt-infiltration även i gröna stadsdelar som Guldheden.
 3. **Vattenmaskning (`vattenytor.py`) och kontrollpunktsgeometri i Göteborg:**
@@ -166,7 +169,7 @@ Verktyget kör automatiskt `oconv` + `rtrace` (lokalt eller via `ladybugtools/ra
 4. **Rådataartefakter i 2022 års höjdmodell:**
    Västlänkens byggschakt (`-7,06 m RH 2000`) i Haga samt enstaka djupa hål/brunnar (upp till `10,56–15,69 m` djup i Haga och `12,45–18,51 m` i Guldheden) flaggas deterministiskt av `rimlighet.py`, men kvarstår i rå DTM.
 5. **Modellbegränsningar:**
-   - **Skyfall:** Inget kopplat 1D-ledningsnät (endast schablonavtappning `mm/h`); 2×2-körningarna ovan är körda med öppna ränder utan yttre tillrinning `Q(t)` in över 2×2-gränsen.
+   - **Skyfall:** Inget kopplat 1D-ledningsnät (endast schablonavtappning `mm/h`); 2×2-körningarna i avsnitt 4.1 inkluderar nu 1-rings uppströms randinflöde `Q(t)` (`tid_area_manning`, 12 yttre K1-rutor), men tillrinningsområdet sträcker sig i alla tre områden förbi `4×4`-mosaikens ytterkant (`nar_yttre_kant = true`).
    - **Dagsljus:** 2,5D-prismor (platta tak, inga taksprång/balkonger/lutande tak), enbart direkt himmelsljus och direkt sol (inga mark-/fasadreflektioner, ingen invändig DF).
 6. **Ej slutförda externa jämförelser:**
    Skarp `rtrace`-körning på Haga och skarp rasterjämförelse mot nedladdat SMHI 2026 10 m LISFLOOD-FP-raster återstår innan `A13` kan bedömas fullständigt.
@@ -175,7 +178,7 @@ Verktyget kör automatiskt `oconv` + `rtrace` (lokalt eller via `ladybugtools/ra
 
 ## 7. Konkreta frågor till extern granskare ("person X")
 
-1. **Hydrologi / Skyfall:** Är `vatten.2d`:s fysik (lokal tröghet, kantkonsistent hastighet, `H_VEL_MIN_M = 2 mm`, takavrinning och rimlighetstak `15 m/s`) tillräcklig för tidiga skedens skyfallsbedömning när (a) subgrid-sänktermer i `kalltermer.py`, (b) NMD-inbränning i `markslag.tif` och (c) Lindholmens vattenmask är åtgärdade — eller saknas ytterligare fysikkrav för `rapport`-status?
+1. **Hydrologi / Skyfall:** Är `vatten.2d`:s fysik (lokal tröghet, kantkonsistent hastighet, `H_VEL_MIN_M = 2 mm`, takavrinning, K4-rättade subgrid-sänktermer, `uppstroms_inflode` och rimlighetstak `15 m/s`) tillräcklig för tidiga skedens skyfallsbedömning när (a) NMD-inbränning i `markslag.tif` och (b) Lindholmens vattenmask är åtgärdade — eller saknas ytterligare fysikkrav för `rapport`-status?
 2. **Referensmetodik:** Är Joels förhandsbestämda A13-gränser (`≤ 0,05 m` median / `≥ 80 %` inom `± 0,05 m` mot MIKE 21, `IoU ≥ 0,55` / `recall ≥ 0,80` vid `≥ 0,20 m` mot SMHI 10 m) fackmässigt rimliga, och hur bör områdesmax i detaljplaneutredningar (t.ex. *"inom planområdet"*) matchas mot 1 m-raster utan godtycke?
 3. **Dagsljus:** Är A13-gränserna mot Radiance `rtrace` (`VSC MAE ≤ 1,5`, `p95 ≤ 3,5`, `|bias| ≤ 1,0` procentenheter; `soltimmar MAE ≤ 0,25 h`, `p95 ≤ 0,50 h`) rimliga givet skillnaden mellan 2,5D raster-DSM (1 m) och kontinuerlig 3D-vektorgeometri i `.rad`?
 

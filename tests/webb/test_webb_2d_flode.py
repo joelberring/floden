@@ -252,14 +252,14 @@ def test_skyfall_metod_2d_kor_vatten_2d_fara_sektion_och_status(kv: _Kv) -> None
     assert roller["ankomsttid"]["enhet"] == "s"
     assert roller["fara"]["enhet"] == "m²/s"
     assert roller["fara"]["etikett"] == "Fara (djup × hastighet)"
-    assert roller["fara"]["harledd"] is True
+    assert roller["fara"]["harledd"] is False
 
     # PNG för fara-lagret går att hämta (HTTP 200, giltig PNG-signatur)
     st_png, _, png_bytes = kv.binart(roller["fara"]["png"])
     assert st_png == 200
     assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
 
-    # 4. Numerisk kontroll: fara == max_djup * hastighet inom 1e-5 + exakt NaN-bevarande
+    # 4. Numerisk kontroll: sann tidssammanfallande `fara.tif` (`max_t(h·v)`) matchar webb-cachen
     k_post = kv.app.fragor._hamta(kid)  # noqa: SLF001
     samm = kv.app.fragor._sammanstallning(k_post)  # noqa: SLF001
     j0 = next(j for j in samm["jobb"] if j["losare"] == "vatten.2d")
@@ -267,25 +267,28 @@ def test_skyfall_metod_2d_kor_vatten_2d_fara_sektion_och_status(kv: _Kv) -> None
     with (
         rasterio.open(jmapp / "max_djup.tif") as ds_h,
         rasterio.open(jmapp / "hastighet.tif") as ds_v,
+        rasterio.open(jmapp / "fara.tif") as ds_f,
     ):
         h_arr = ds_h.read(1).astype(np.float64)
         v_arr = ds_v.read(1).astype(np.float64)
+        f_tif = ds_f.read(1).astype(np.float64)
         if ds_h.nodata is not None:
             h_arr[h_arr == ds_h.nodata] = np.nan
         if ds_v.nodata is not None:
             v_arr[v_arr == ds_v.nodata] = np.nan
+        if ds_f.nodata is not None:
+            f_tif[f_tif == ds_f.nodata] = np.nan
         tr = ds_h.transform
 
     # Läs serverns byggda fara-mosaik ur webb-cachen (`<korning>/webb/<lager_id>.npy`)
     fara_arr = np.load(k_post.mapp / "webb" / f"{roller['fara']['id']}.npy").astype(np.float64)
-    forvantad = np.where(np.isfinite(h_arr) & np.isfinite(v_arr), h_arr * v_arr, np.nan)
-    assert fara_arr.shape == forvantad.shape
-    np.testing.assert_allclose(fara_arr, forvantad, rtol=0.0, atol=1e-5, equal_nan=True)
+    assert fara_arr.shape == f_tif.shape
+    np.testing.assert_allclose(fara_arr, f_tif, rtol=0.0, atol=1e-5, equal_nan=True)
     # Kontrollera också att det faktiskt finns våta celler med positiv fara > 0
-    giltiga = np.isfinite(fara_arr) & (h_arr > 0.01) & (v_arr > 0.0)
+    giltiga = np.isfinite(fara_arr) & (fara_arr > 0.0) & (h_arr > 0.01)
     assert int(np.sum(giltiga)) > 0, "2D-körningen ska ge våta celler med positiv fara"
 
-    # Punktavläsning på en våt cell stämmer mot h * v
+    # Punktavläsning på en våt cell stämmer mot `fara.tif`
     idx_r, idx_c = np.argwhere(giltiga)[0]
     e_pt, n_pt = rasterio.transform.xy(tr, int(idx_r), int(idx_c))
     st_avl, avl = kv.json(
@@ -295,8 +298,7 @@ def test_skyfall_metod_2d_kor_vatten_2d_fara_sektion_och_status(kv: _Kv) -> None
     assert st_avl == 200, avl
     v_fara = next(x for x in avl["varden"] if x["lager_id"] == roller["fara"]["id"])
     assert v_fara["inom"] is True
-    forvantat_pt = float(h_arr[idx_r, idx_c] * v_arr[idx_r, idx_c])
-    assert v_fara["varde"] == pytest.approx(forvantat_pt, abs=1e-4)
+    assert v_fara["varde"] == pytest.approx(float(f_tif[idx_r, idx_c]), abs=1e-4)
 
     # 5. B11-invariant: sektion tillåter BARA max_djup och nekar fara/hastighet/ankomsttid med 400
     linje = _linje_over_demokvarter()

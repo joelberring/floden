@@ -558,14 +558,27 @@ def skapa_k1_rutkorare(
             dsm_z, dsm_geo, k1_ver = _las_dagsljus_dsm(
                 k1_mapp, ruta.namn, k1_v1=k1, vegetation=vegetation
             )
-            svf, svf_matvarden, svf_varningar = _berakna_svf_med_nan_hantering(
+            svf_forb = _forsok_svf_fran_forberaknad_horisont(
+                k1_mapp / "horisont",
                 dsm_z,
                 dsm_geo,
-                ruta.namn,
                 azimutriktningar=azimutriktningar,
                 radie_m=dagsljus_radie_m,
-                enhet=konfig.enhet,
+                vegetation=vegetation,
             )
+            if svf_forb is not None:
+                svf, svf_matvarden, svf_varningar = svf_forb
+                horisont_ateranvand = True
+            else:
+                svf, svf_matvarden, svf_varningar = _berakna_svf_med_nan_hantering(
+                    dsm_z,
+                    dsm_geo,
+                    ruta.namn,
+                    azimutriktningar=azimutriktningar,
+                    radie_m=dagsljus_radie_m,
+                    enhet=konfig.enhet,
+                )
+                horisont_ateranvand = False
             svf_fil = skriv_komprimerad_cog(
                 d_mapp / "svf.tif",
                 svf,
@@ -586,6 +599,7 @@ def skapa_k1_rutkorare(
             matvarden["dagsljus_dsm_kalla"] = (
                 "k1_v2_ytmodell" if k1_ver == 2 else "k1_v1_mark"
             )
+            matvarden["dagsljus_horisont_ateranvand"] = horisont_ateranvand
             varningar.extend(svf_varningar)
 
         return RutUtdata(
@@ -610,11 +624,255 @@ _S3_K1_TILLATNA_FILER: frozenset[str] = frozenset(
         "vegetation.tif",
     }
 )
+_S3_SANKGRAF_K2_TILLATNA_FILER: frozenset[str] = frozenset(
+    {
+        "sankgraf.json",
+        "sankgraf_topologi.json",
+        "sankgraf.parquet",
+        "cell_till_nod.tif",
+        "mark_bearbetad.tif",
+        "markslag.tif",
+        "flodesvagar.gpkg",
+    }
+)
+_S3_HORISONT_TILLATNA_FILER: frozenset[str] = frozenset({"horisont.npz", "horisont.json"})
+_S3_SANKGRAF_K2_MANIFEST_FIL = "sankgraf_k2_manifest.json"
+_S3_SANKGRAF_K2_KONTRAKT = "floden-sankgraf-k2-s3/v1"
+_S3_HORISONT_MANIFEST_FIL = "horisont_manifest.json"
+_S3_HORISONT_KONTRAKT = "floden-horisont-s3/v1"
 _S3_K1_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
 _S3_K1_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _S3_K1_FORBJUDNA_SEGMENT: frozenset[str] = frozenset(
     {"intern", "skyddad", "dataklass=intern", "dataklass=skyddad"}
 )
+
+
+def _forsok_svf_fran_forberaknad_horisont(
+    horisont_mapp: Path,
+    dsm_z: NDArray[np.float64],
+    geo: GeoTransformInfo,
+    *,
+    azimutriktningar: int,
+    radie_m: float,
+    vegetation: bool,
+) -> tuple[NDArray[np.float32], dict[str, Any], tuple[str, ...]] | None:
+    """Beräknar SVF direkt ur nedladdad `horisont.npz` + `horisont.json` vid exakt DSM-match."""
+    npz_fil = horisont_mapp / "horisont.npz"
+    meta_fil = horisont_mapp / "horisont.json"
+    if not (npz_fil.is_file() and meta_fil.is_file()):
+        return None
+    if not bool(np.all(np.isfinite(dsm_z))):
+        return None
+    try:
+        meta = json.loads(meta_fil.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(meta, Mapping):
+        return None
+    try:
+        if (
+            int(meta.get("azimutriktningar", -1)) != int(azimutriktningar)
+            or abs(float(meta.get("max_avstand_m", -1.0)) - float(radie_m)) > 1e-6
+            or abs(float(meta.get("cellstorlek_m", -1.0)) - float(geo.pixelstorlek_x)) > 1e-9
+            or bool(meta.get("vegetation", False)) != bool(vegetation)
+        ):
+            return None
+    except (TypeError, ValueError):
+        return None
+
+    import hashlib
+
+    dsm_sha = hashlib.sha256(np.ascontiguousarray(dsm_z, dtype=np.float64).tobytes()).hexdigest()
+    if meta.get("dsm_sha256") != dsm_sha:
+        return None
+
+    from dagsljus.horisont import HorisontFel, las_horisont_profil
+
+    try:
+        h_rad, _ = las_horisont_profil(npz_fil)
+    except (OSError, HorisontFel):
+        return None
+    if h_rad.shape != (int(azimutriktningar), dsm_z.shape[0], dsm_z.shape[1]):
+        return None
+    summa = np.sum(np.sin(h_rad.astype(np.float64)) ** 2, axis=0)
+    svf = np.clip(1.0 - summa / float(azimutriktningar), 0.0, 1.0).astype(np.float32)
+    matvarden: dict[str, Any] = {
+        "dagsljus_svf_medel": float(np.mean(svf)),
+        "dagsljus_svf_min": float(np.min(svf)),
+        "dagsljus_nan_celler": 0,
+        "dagsljus_nan_andel": 0.0,
+    }
+    return svf, matvarden, ()
+
+
+def _validera_s3_segment(varde: str, namn: str) -> str:
+    ren = varde.strip()
+    if (
+        not ren
+        or "/" in ren
+        or "\\" in ren
+        or ".." in ren
+        or not _S3_K1_SEGMENT_RE.match(ren)
+        or ren.lower() in _S3_K1_FORBJUDNA_SEGMENT
+    ):
+        raise BatchFel(f"Ogiltig {namn} för S3-hämtning: {varde!r}.")
+    return ren
+
+
+def _hamta_s3_rut_del(
+    objektlagring: ObjektLagring,
+    ren_kommun: str,
+    ren_ruta: str,
+    *,
+    delnamn: str,
+    manifest_filnamn: str,
+    forvantat_kontrakt: str,
+    tillatna_filer: frozenset[str],
+    mal_mapp: Path,
+    forvantad_k1_lager_sha256: str | None = None,
+) -> dict[str, Any] | None:
+    """Hämtar och verifierar förberäknad rutdel (`sankgraf_k2`/`horisont`) från S3."""
+    manifest_nyckel = geografi_nyckel(ren_kommun, ren_ruta, f"{delnamn}/{manifest_filnamn}")
+    if not objektlagring.finns(manifest_nyckel):
+        return None
+
+    mal_mapp.mkdir(parents=True, exist_ok=True)
+    manifest_fil = mal_mapp / manifest_filnamn
+    try:
+        objektlagring.ladda_ner_fil(manifest_nyckel, manifest_fil)
+        manifest_data = json.loads(manifest_fil.read_text(encoding="utf-8"))
+    except (ObjektLagringFel, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BatchFel(
+            f"Kunde inte läsa {delnamn}-manifest {manifest_nyckel}: {exc}"
+        ) from exc
+
+    if not isinstance(manifest_data, Mapping):
+        raise BatchFel(f"Ogiltigt {delnamn}-manifest (ej JSON-objekt): {manifest_nyckel}")
+
+    dataklass = manifest_data.get("dataklass")
+    if str(dataklass).strip().lower() != "oppen":
+        raise BatchFel(
+            f"Dataskyddsspärr: {delnamn}-manifest för {ren_kommun}/{ren_ruta} har "
+            f"dataklass={dataklass!r}; endast 'oppen' tillåts."
+        )
+
+    kontrakt = manifest_data.get("kontrakt")
+    if kontrakt != forvantat_kontrakt:
+        raise BatchFel(
+            f"Ogiltigt kontrakt i {delnamn}-manifest {manifest_nyckel}: "
+            f"förväntade {forvantat_kontrakt!r}, fick {kontrakt!r}."
+        )
+
+    man_kommun = manifest_data.get("kommun")
+    if man_kommun is not None and str(man_kommun).strip() != ren_kommun:
+        raise BatchFel(
+            f"{delnamn}-manifestets kommun ({man_kommun!r}) stämmer inte med förväntad "
+            f"kommun ({ren_kommun!r})."
+        )
+    man_ruta = manifest_data.get("rut_id")
+    if man_ruta is not None and str(man_ruta).strip() != ren_ruta:
+        raise BatchFel(
+            f"{delnamn}-manifestets rut_id ({man_ruta!r}) stämmer inte med förväntad "
+            f"ruta ({ren_ruta!r})."
+        )
+
+    # Om S3-lagret tillhör en äldre K1-version, hoppa över det (undvik inaktuell cache).
+    man_k1_sha = manifest_data.get("k1_lager_sha256")
+    if (
+        forvantad_k1_lager_sha256
+        and isinstance(man_k1_sha, str)
+        and man_k1_sha.strip()
+        and man_k1_sha.strip().lower() != forvantad_k1_lager_sha256.strip().lower()
+    ):
+        shutil.rmtree(mal_mapp, ignore_errors=True)
+        return None
+
+    filer_raw = manifest_data.get("filer")
+    if not isinstance(filer_raw, list) or not filer_raw:
+        raise BatchFel(f"{delnamn}-manifestet saknar fillista: {manifest_nyckel}")
+
+    mal_mapp_abs = mal_mapp.resolve()
+    nedladdade: list[str] = []
+    for post in filer_raw:
+        if not isinstance(post, Mapping):
+            raise BatchFel(f"Ogiltig filpost i {delnamn}-manifest {manifest_nyckel}.")
+        filnamn = post.get("fil")
+        forvantad_sha = post.get("sha256")
+        if not isinstance(filnamn, str) or filnamn not in tillatna_filer:
+            raise BatchFel(
+                f"Otillåtet filnamn i {delnamn}-manifest {manifest_nyckel}: {filnamn!r}"
+            )
+        if not isinstance(forvantad_sha, str) or not _S3_K1_SHA256_RE.match(forvantad_sha.strip()):
+            raise BatchFel(
+                f"Ogiltig SHA-256 i {delnamn}-manifest {manifest_nyckel} för {filnamn!r}."
+            )
+        mal_fil = (mal_mapp / filnamn).resolve()
+        if not mal_fil.is_relative_to(mal_mapp_abs):
+            raise BatchFel(f"Säkerhetsfel: ogiltig målsökväg för {delnamn}/{filnamn!r}.")
+        fil_nyckel = geografi_nyckel(ren_kommun, ren_ruta, f"{delnamn}/{filnamn}")
+        try:
+            objektlagring.ladda_ner_fil(fil_nyckel, mal_fil)
+        except ObjektLagringFel as exc:
+            raise BatchFel(
+                f"Kunde inte hämta {delnamn}-fil {fil_nyckel} från objektlagring: {exc}"
+            ) from exc
+        faktisk_sha = sha256_fil(mal_fil).lower()
+        if faktisk_sha != forvantad_sha.strip().lower():
+            raise BatchFel(
+                f"SHA-256-avvikelse för {delnamn}-fil {fil_nyckel}: "
+                f"förväntade {forvantad_sha[:12]}…, fick {faktisk_sha[:12]}…."
+            )
+        nedladdade.append(filnamn)
+
+    return {
+        "mapp": mal_mapp,
+        "filer": sorted(nedladdade),
+        "manifest_sha256": sha256_fil(manifest_fil),
+        "manifest": dict(manifest_data),
+    }
+
+
+def hamta_s3_forberaknade_lager(
+    objektlagring: ObjektLagring,
+    kommun: str,
+    rut_id: str,
+    mal_rot: str | Path,
+    *,
+    forvantad_k1_lager_sha256: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Hämtar och verifierar `sankgraf_k2/` och `horisont/` från S3 när de finns uppladdade."""
+    ren_kommun = _validera_s3_segment(kommun, "kommun")
+    ren_ruta = _validera_s3_segment(rut_id, "rut_id")
+    rot = Path(mal_rot)
+    ut: dict[str, dict[str, Any]] = {}
+    for delnamn, man_fil, kontrakt, tillatna in (
+        (
+            "sankgraf_k2",
+            _S3_SANKGRAF_K2_MANIFEST_FIL,
+            _S3_SANKGRAF_K2_KONTRAKT,
+            _S3_SANKGRAF_K2_TILLATNA_FILER,
+        ),
+        (
+            "horisont",
+            _S3_HORISONT_MANIFEST_FIL,
+            _S3_HORISONT_KONTRAKT,
+            _S3_HORISONT_TILLATNA_FILER,
+        ),
+    ):
+        post = _hamta_s3_rut_del(
+            objektlagring,
+            ren_kommun,
+            ren_ruta,
+            delnamn=delnamn,
+            manifest_filnamn=man_fil,
+            forvantat_kontrakt=kontrakt,
+            tillatna_filer=tillatna,
+            mal_mapp=rot / delnamn,
+            forvantad_k1_lager_sha256=forvantad_k1_lager_sha256,
+        )
+        if post is not None:
+            ut[delnamn] = post
+    return ut
 
 
 def skapa_s3_k1_rutkorare(
@@ -628,6 +886,7 @@ def skapa_s3_k1_rutkorare(
     dagsljus_radie_m: float = 100.0,
     vegetation: bool = False,
     tmp_rot: str | Path | None = None,
+    hamta_forberakningar: bool = True,
 ) -> RutKorare:
     """Skapar en rutkörare som hämtar öppna K1-rutor från objektlagring och kör vatten2d/dagsljus.
 
@@ -635,20 +894,13 @@ def skapa_s3_k1_rutkorare(
     1. Laddar ner `geografi/<kommun>/<rut_id>/k1/k1_manifest.json` till en isolerad temporär mapp.
     2. Verifierar `dataklass == "oppen"`, matchande `kommun`/`rut_id`, vitlistade filnamn samt
        SHA-256 på samtliga K1-filer före beräkning (fail-closed mot icke-öppen eller korrupt data).
-    3. Kör `skapa_k1_rutkorare` på den temporära K1-mappen så att `vatten2d/max_djup.tif`,
+    3. Om `hamta_forberakningar=True` hämtas och verifieras även `sankgraf_k2/` och `horisont/`
+       när motsvarande manifest finns uppladdade av `s3_sync.py`.
+    4. Kör `skapa_k1_rutkorare` på den temporära K1-mappen så att `vatten2d/max_djup.tif`,
        `dagsljus/svf.tif` m.fl. skrivs till `arbetsmapp` (laddas upp till S3 av `kor_batch_rutor`).
-    4. Raderar alltid den temporära K1-katalogen i `finally` (även vid fel).
+    5. Raderar alltid den temporära K1-katalogen i `finally` (även vid fel).
     """
-    ren_kommun = kommun.strip()
-    if (
-        not ren_kommun
-        or "/" in ren_kommun
-        or "\\" in ren_kommun
-        or ".." in ren_kommun
-        or not _S3_K1_SEGMENT_RE.match(ren_kommun)
-        or ren_kommun.lower() in _S3_K1_FORBJUDNA_SEGMENT
-    ):
-        raise BatchFel(f"Ogiltig kommun för S3 K1-rutkörare: {kommun!r}.")
+    ren_kommun = _validera_s3_segment(kommun, "kommun")
 
     def _kor(ruta: Ruta, arbetsmapp: Path, konfig: BatchKonfig, plats: str) -> RutUtdata:
         kontrollera_dataskydd(konfig.dataklass)
@@ -752,6 +1004,24 @@ def skapa_s3_k1_rutkorare(
                     f"K1-manifestet för {ren_kommun}/{ren_ruta} saknar obligatorisk 'mark.tif'."
                 )
 
+            k1_lager_sha_raw = manifest_data.get("k1_lager_sha256")
+            k1_lager_sha = (
+                str(k1_lager_sha_raw).strip()
+                if isinstance(k1_lager_sha_raw, str) and k1_lager_sha_raw.strip()
+                else None
+            )
+            forb_lager: dict[str, dict[str, Any]] = (
+                hamta_s3_forberaknade_lager(
+                    objektlagring,
+                    ren_kommun,
+                    ren_ruta,
+                    k1_mapp,
+                    forvantad_k1_lager_sha256=k1_lager_sha,
+                )
+                if hamta_forberakningar
+                else {}
+            )
+
             lokal_korare = skapa_k1_rutkorare(
                 k1_tmp_rot,
                 regn_tid_s=regn_tid_s,
@@ -765,6 +1035,18 @@ def skapa_s3_k1_rutkorare(
             matvarden = dict(ut.matvarden)
             matvarden["k1_kalla"] = "s3"
             matvarden["k1_s3_manifest_sha256"] = sha256_fil(manifest_fil)
+            matvarden["s3_sankgraf_k2_hamtad"] = "sankgraf_k2" in forb_lager
+            matvarden["s3_horisont_hamtad"] = "horisont" in forb_lager
+            if "sankgraf_k2" in forb_lager:
+                matvarden["s3_sankgraf_k2_filer"] = list(forb_lager["sankgraf_k2"]["filer"])
+                matvarden["s3_sankgraf_k2_manifest_sha256"] = str(
+                    forb_lager["sankgraf_k2"]["manifest_sha256"]
+                )
+            if "horisont" in forb_lager:
+                matvarden["s3_horisont_filer"] = list(forb_lager["horisont"]["filer"])
+                matvarden["s3_horisont_manifest_sha256"] = str(
+                    forb_lager["horisont"]["manifest_sha256"]
+                )
             return RutUtdata(
                 utdata_filer=ut.utdata_filer,
                 matvarden=matvarden,

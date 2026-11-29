@@ -1086,12 +1086,13 @@ class _SankgrafCachePost:
 
 @dataclass(frozen=True)
 class _SankgrafByggInfo:
-    """Telemetri om hur sänkgrafen byggdes (inkrementellt mot fryst bas eller full omräkning)."""
+    """Telemetri om hur sänkgrafen byggdes (förberäknad, inkrementell eller full omräkning)."""
 
     inkrementell: bool
     orsak: str
     ateranvanda_noder: int
     omraknade_celler: int
+    forberaknad_ateranvand: bool = False
 
 
 _SANKGRAF_LOCK = threading.Lock()
@@ -1128,6 +1129,7 @@ def _sankgraf_info_matvarden(info: _SankgrafByggInfo) -> dict[str, Any]:
         "inkrementell_orsak": info.orsak,
         "ateranvanda_noder": info.ateranvanda_noder,
         "omraknade_celler": info.omraknade_celler,
+        "forberaknad_ateranvand": info.forberaknad_ateranvand,
     }
 
 
@@ -1244,10 +1246,81 @@ def _bygg_sankgraf_for_rutor(
 
     if len(rutor) == 1:
         ruta = rutor[0]
+        egna_nycklar, bas_nycklar = _las_ruta_nycklar(ruta)
+
+        # 1. Utan K9/K3-ändringar: återanvänd förberäknat `lager.sankgraf_k2` vid exakt
+        #    K1-SHA256-match (0 omräkning, bitidentiskt resultat mot `bygg_sankgraf`).
+        if not bas_nycklar:
+            from sankgraf.k2_las import las_sankgraf_k2
+            from sankgraf.typer import las_brytlinjer_fran_gpkg, las_oppningar_fran_gpkg
+            from vatten.blaytor import BlaytorFel, k1_filer
+            from vatten.losare import _hitta_forberaknad_sankgraf_k2
+
+            try:
+                k1_map = k1_filer(ruta.mapp)
+            except BlaytorFel:
+                k1_map = {}
+            traff = (
+                _hitta_forberaknad_sankgraf_k2(k1_map, persistens_faktor)
+                if k1_map
+                else None
+            )
+            if traff is not None:
+                k2_dir, _, meta_pf = traff
+                try:
+                    graf_forb = las_sankgraf_k2(k2_dir)
+                except (SankGrafFel, OSError, ValueError):
+                    graf_forb = None
+                if graf_forb is not None:
+                    n_celler_forb = int(graf_forb.mark_z.size)
+                    kontrollera_sankgraf_celler(n_celler_forb, 1, max_celler)
+                    if meta_pf is None:
+                        bryt_fil = Path(ruta.mapp) / "brytlinjer.gpkg"
+                        opp_fil = Path(ruta.mapp) / "oppningar.gpkg"
+                        bryt_forb = (
+                            tuple(las_brytlinjer_fran_gpkg(bryt_fil))
+                            if bryt_fil.is_file()
+                            else ()
+                        )
+                        opp_forb = (
+                            tuple(las_oppningar_fran_gpkg(opp_fil))
+                            if opp_fil.is_file()
+                            else ()
+                        )
+                        _spara_sankgraf_i_cache(
+                            egna_nycklar,
+                            _SankgrafCachePost(
+                                graf=graf_forb,
+                                brytlinjer=bryt_forb,
+                                oppningar=opp_forb,
+                                celler=n_celler_forb,
+                            ),
+                        )
+                    try:
+                        graf = graf_forb
+                        if meta_pf is None and persistens_faktor is not None:
+                            graf = filtrera_persistens(graf, faktor=persistens_faktor)
+                        if takvatten:
+                            graf = med_takvatten_graf(
+                                graf, ruta.mapp, andel_ledning=takvatten_andel_ledning
+                            )
+                    except SankGrafFel as exc:
+                        raise LosarFel(f"{namn}: {exc}") from exc
+                    return (
+                        graf,
+                        graf.geo,
+                        _SankgrafByggInfo(
+                            inkrementell=True,
+                            orsak="forberaknad_geografi",
+                            ateranvanda_noder=len(graf_forb.noder),
+                            omraknade_celler=0,
+                            forberaknad_ateranvand=True,
+                        ),
+                    )
+
         geo, mark_z, osak_z, markslag, brytlinjer, oppningar = _las_sammanfogade_rutor(
             namn, rutor
         )
-        egna_nycklar, bas_nycklar = _las_ruta_nycklar(ruta)
         bas_post = _hamta_bas_sankgraf(bas_nycklar)
         bryt_tup = tuple(brytlinjer)
         opp_tup = tuple(oppningar)
@@ -1416,11 +1489,390 @@ _TVAD_PARAMETRAR = (
         "rannsten_1d",
         "rannstenar",
         "rannsten_korbana_sida",
+        "uppstroms_inflode",
+        "max_fysikalisk_hastighet_m_s",
         "idf",
     }
     | _IDF_PARAMETRAR
     | _VATTEN_ANTAGANDEN
 )
+
+_UPPSTROMS_KONFIG_NYCKLAR: frozenset[str] = frozenset(
+    {
+        "aktiv",
+        "metod",
+        "min_tillrinning_m2",
+        "dt_hydrograf_s",
+        "grov_subgrid_faktor",
+        "buffert_rutor",
+        "yttre_k1_mapp",
+        "yttre_rutor",
+    }
+)
+
+
+def _validera_uppstroms_inflode_param(namn: str, raw: Any) -> dict[str, Any]:
+    """Validerar och normaliserar `uppstroms_inflode` till kanoniskt JSON-objekt."""
+    from sankgraf.avrinningsnat import STANDARD_MIN_YTA_M2
+    from tvad.uppstroms_inflode import RandInflode
+
+    if isinstance(raw, RandInflode):
+        return raw.till_dict()
+    if isinstance(raw, bool):
+        if not raw:
+            return {"aktiv": False}
+        return {
+            "aktiv": True,
+            "metod": "tid_area_manning",
+            "min_tillrinning_m2": float(STANDARD_MIN_YTA_M2),
+            "dt_hydrograf_s": 10.0,
+            "grov_subgrid_faktor": 4,
+            "buffert_rutor": 1,
+        }
+    if not isinstance(raw, Mapping):
+        raise LosarFel(
+            f"{namn}: 'uppstroms_inflode' måste vara bool, konfig-objekt eller RandInflode, "
+            f"fick {type(raw).__name__}."
+        )
+    if "punkter" in raw or raw.get("metod") == "manuell":
+        try:
+            return RandInflode.fran_dict(raw).till_dict()
+        except (KeyError, TypeError, ValueError) as exc:
+            raise LosarFel(f"{namn}: ogiltig 'uppstroms_inflode': {exc}") from exc
+
+    okanda = sorted(set(raw) - _UPPSTROMS_KONFIG_NYCKLAR)
+    if okanda:
+        raise LosarFel(f"{namn}: okända fält i 'uppstroms_inflode': {okanda}.")
+    aktiv = raw.get("aktiv", True)
+    if not isinstance(aktiv, bool):
+        raise LosarFel(f"{namn}: 'uppstroms_inflode.aktiv' måste vara true eller false.")
+    if not aktiv:
+        return {"aktiv": False}
+    metod = raw.get("metod", "tid_area_manning")
+    if metod not in ("tid_area_manning", "grov_2d"):
+        raise LosarFel(
+            f"{namn}: 'uppstroms_inflode.metod' måste vara 'tid_area_manning' eller "
+            f"'grov_2d', fick {metod!r}."
+        )
+    min_yta = (
+        _tal(raw, "min_tillrinning_m2", minst=0.0)
+        if "min_tillrinning_m2" in raw and raw["min_tillrinning_m2"] is not None
+        else float(STANDARD_MIN_YTA_M2)
+    )
+    dt_hyd = (
+        _tal(raw, "dt_hydrograf_s", minst=0.0)
+        if "dt_hydrograf_s" in raw and raw["dt_hydrograf_s"] is not None
+        else 10.0
+    )
+    if dt_hyd <= 0.0:
+        raise LosarFel(
+            f"{namn}: 'uppstroms_inflode.dt_hydrograf_s' måste vara > 0, fick {dt_hyd}."
+        )
+    grov_f = raw.get("grov_subgrid_faktor", 4)
+    if isinstance(grov_f, bool) or not isinstance(grov_f, int) or grov_f < 1:
+        raise LosarFel(
+            f"{namn}: 'uppstroms_inflode.grov_subgrid_faktor' måste vara heltal >= 1, "
+            f"fick {grov_f!r}."
+        )
+    buffert = raw.get("buffert_rutor", 1)
+    if isinstance(buffert, bool) or not isinstance(buffert, int) or buffert < 1:
+        raise LosarFel(
+            f"{namn}: 'uppstroms_inflode.buffert_rutor' måste vara heltal >= 1, fick {buffert!r}."
+        )
+    ut: dict[str, Any] = {
+        "aktiv": True,
+        "metod": metod,
+        "min_tillrinning_m2": min_yta,
+        "dt_hydrograf_s": dt_hyd,
+        "grov_subgrid_faktor": grov_f,
+        "buffert_rutor": buffert,
+    }
+    if raw.get("yttre_k1_mapp") is not None:
+        ut["yttre_k1_mapp"] = str(raw["yttre_k1_mapp"])
+    if raw.get("yttre_rutor") is not None:
+        yr = raw["yttre_rutor"]
+        if not isinstance(yr, list | tuple):
+            raise LosarFel(f"{namn}: 'uppstroms_inflode.yttre_rutor' måste vara en lista.")
+        ut["yttre_rutor"] = [str(x) for x in yr]
+    return ut
+
+
+def _hitta_yttre_k1_rutor(
+    namn: str,
+    scenario_rutor: Sequence[Any],
+    mal_geo: Any,
+    spec: Mapping[str, Any],
+) -> list[Path]:
+    """Hittar angränsande yttre K1-rutor runt scenariot för `extrahera_uppstroms_inflode`."""
+    import rasterio
+
+    scenario_abs = {Path(r.mapp).resolve() for r in scenario_rutor}
+    scenario_ider = {str(r.ruta_id) for r in scenario_rutor}
+    yttre_rot_raw = spec.get("yttre_k1_mapp")
+    yttre_rot = Path(str(yttre_rot_raw)) if yttre_rot_raw is not None else None
+    if yttre_rot is not None and not yttre_rot.is_dir():
+        raise LosarFel(f"{namn}: 'uppstroms_inflode.yttre_k1_mapp' finns inte: {yttre_rot}.")
+
+    if "yttre_rutor" in spec:
+        valda: list[Path] = []
+        for post in spec["yttre_rutor"]:
+            p = Path(str(post))
+            if not p.is_dir() and yttre_rot is not None:
+                p = yttre_rot / str(post)
+            if not (p.is_dir() and (p / "mark.tif").is_file()):
+                raise LosarFel(f"{namn}: yttre K1-ruta saknar mark.tif: {p}.")
+            p_abs = p.resolve()
+            if p_abs not in scenario_abs and p.name not in scenario_ider:
+                valda.append(p)
+        return sorted(dict.fromkeys(valda), key=lambda x: x.name)
+
+    kandidat_rotter: list[Path] = []
+    if yttre_rot is not None:
+        kandidat_rotter.append(yttre_rot)
+    else:
+        for r in scenario_rutor:
+            par = Path(r.mapp).parent
+            if par.is_dir() and not (par / ".klar").is_file() and par not in kandidat_rotter:
+                kandidat_rotter.append(par)
+
+    if not kandidat_rotter:
+        return []
+
+    ov_m = 0.0
+    if len(scenario_rutor) > 1:
+        ov_m = _bestam_overlapp_m(scenario_rutor, [mal_geo])
+    else:
+        rec = Path(scenario_rutor[0].mapp) / "recept.json"
+        if rec.is_file():
+            try:
+                rd = json.loads(rec.read_text(encoding="utf-8"))
+                if isinstance(rd, dict) and isinstance(rd.get("overlapp_m"), int | float):
+                    ov_m = max(0.0, float(rd["overlapp_m"]))
+            except (OSError, ValueError):
+                pass
+
+    bredder = [max(1.0, (float(r.x_max) - float(r.x_min)) - 2.0 * ov_m) for r in scenario_rutor]
+    hojder = [max(1.0, (float(r.y_max) - float(r.y_min)) - 2.0 * ov_m) for r in scenario_rutor]
+    steg_x = max(bredder) if bredder else float(mal_geo.x_max - mal_geo.x_min)
+    steg_y = max(hojder) if hojder else float(mal_geo.y_max - mal_geo.y_min)
+    buffert = int(spec.get("buffert_rutor", 1))
+    max_gap_x = (buffert - 0.5) * steg_x + 1e-3
+    max_gap_y = (buffert - 0.5) * steg_y + 1e-3
+
+    funna: list[Path] = []
+    sedda: set[Path] = set()
+    for rot in kandidat_rotter:
+        for cand in sorted(rot.iterdir()):
+            if not (cand.is_dir() and (cand / "mark.tif").is_file()):
+                continue
+            cand_abs = cand.resolve()
+            if cand_abs in scenario_abs or cand_abs in sedda or cand.name in scenario_ider:
+                continue
+            try:
+                with rasterio.open(cand / "mark.tif") as ds:
+                    if ds.crs is not None and ds.crs.to_epsg() != int(mal_geo.epsg):
+                        continue
+                    px = abs(float(ds.transform.a))
+                    py = abs(float(ds.transform.e))
+                    if (
+                        abs(px - float(mal_geo.pixelstorlek_x)) > 1e-6
+                        or abs(py - float(mal_geo.pixelstorlek_y)) > 1e-6
+                    ):
+                        continue
+                    b = ds.bounds
+                    gap_x = max(
+                        0.0,
+                        float(b.left) - float(mal_geo.x_max),
+                        float(mal_geo.x_min) - float(b.right),
+                    )
+                    gap_y = max(
+                        0.0,
+                        float(b.bottom) - float(mal_geo.y_max),
+                        float(mal_geo.y_min) - float(b.top),
+                    )
+            except (OSError, rasterio.errors.RasterioError):
+                continue
+            if gap_x <= max_gap_x and gap_y <= max_gap_y:
+                sedda.add(cand_abs)
+                funna.append(cand)
+    return funna
+
+
+def _extrahera_uppstroms_for_k21(
+    namn: str,
+    *,
+    scenario_rutor: Sequence[Any],
+    mal_mark_z: NDArray[np.float32],
+    mal_markslag: NDArray[np.uint8],
+    mal_geo: Any,
+    mal_brytlinjer: Sequence[Any],
+    tider: Sequence[float],
+    mm_h: Sequence[float],
+    slut_tid_s: float | None,
+    spec: Mapping[str, Any],
+    avtappning_mm_h: float,
+    infiltration_spec: Mapping[str, Any] | None,
+    takvatten_aktiv: bool,
+    takvatten_andel_ledning: float,
+) -> Any:
+    """Bygger yttre K1-mosaik och anropar `tvad.uppstroms_inflode.extrahera_uppstroms_inflode`."""
+    from mark_forluster.parametrar import effektiv_markparametrar
+    from sankgraf.hierarki import _applicera_oppningar
+    from sankgraf.takvatten import bygg_takvatten, las_takpolygoner
+    from sankgraf.typer import las_brytlinjer_fran_gpkg, las_oppningar_fran_gpkg
+    from testsvit.k1_io import GeoTransformInfo, las_geotiff
+    from tvad.uppstroms_inflode import (
+        UPPSTROMS_RAND_OPPEN_VARNING,
+        RandInflode,
+        extrahera_uppstroms_inflode,
+    )
+
+    metod = spec["metod"]
+    min_yta = float(spec["min_tillrinning_m2"])
+    yttre_mappar = _hitta_yttre_k1_rutor(namn, scenario_rutor, mal_geo, spec)
+    if not yttre_mappar:
+        return RandInflode(
+            punkter=(),
+            nar_yttre_kant=True,
+            metod=metod,
+            min_tillrinning_m2=min_yta,
+            varningar=(UPPSTROMS_RAND_OPPEN_VARNING,),
+        )
+
+    dx = float(mal_geo.pixelstorlek_x)
+    dy = float(mal_geo.pixelstorlek_y)
+    epsg = int(mal_geo.epsg)
+    yttre_delar: list[tuple[GeoTransformInfo, NDArray[np.float32], NDArray[np.uint8]]] = []
+    alla_bryt: list[Any] = list(mal_brytlinjer)
+    sedda_bryt = {
+        (b.typ, b.hojd_m, tuple(b.koordinater), b.z_kron_rh2000) for b in mal_brytlinjer
+    }
+    tak_karta: dict[str, Any] = {}
+    if takvatten_aktiv:
+        for tp in _las_takpolygoner_for_rutor(scenario_rutor):
+            tak_karta.setdefault(tp.byggnad_id, tp)
+
+    for mapp in yttre_mappar:
+        z_r, g_r = las_geotiff(mapp / "mark.tif")
+        ms_r, _ = las_geotiff(mapp / "markslag.tif")
+        z_arr = np.asarray(z_r, dtype=np.float32)
+        ms_arr = np.asarray(ms_r, dtype=np.uint8)
+        if (
+            g_r.epsg != epsg
+            or abs(g_r.pixelstorlek_x - dx) > 1e-6
+            or abs(g_r.pixelstorlek_y - dy) > 1e-6
+        ):
+            continue
+        off_c = (float(g_r.x_min) - float(mal_geo.x_min)) / dx
+        off_r = (float(mal_geo.y_max) - float(g_r.y_max)) / dy
+        if abs(off_c - round(off_c)) > 1e-3 or abs(off_r - round(off_r)) > 1e-3:
+            continue
+        opp_fil = mapp / "oppningar.gpkg"
+        if opp_fil.is_file():
+            opp_r = las_oppningar_fran_gpkg(opp_fil)
+            if opp_r:
+                z_arr, ms_arr = _applicera_oppningar(z_arr, ms_arr, g_r, opp_r)
+        yttre_delar.append((g_r, z_arr, ms_arr))
+        bryt_fil = mapp / "brytlinjer.gpkg"
+        if bryt_fil.is_file():
+            for b in las_brytlinjer_fran_gpkg(bryt_fil):
+                nyckel = (b.typ, b.hojd_m, tuple(b.koordinater), b.z_kron_rh2000)
+                if nyckel not in sedda_bryt:
+                    sedda_bryt.add(nyckel)
+                    alla_bryt.append(b)
+        if takvatten_aktiv:
+            bygg_fil = mapp / "byggnader.gpkg"
+            if bygg_fil.is_file():
+                for tp in las_takpolygoner(bygg_fil):
+                    tak_karta.setdefault(tp.byggnad_id, tp)
+
+    if not yttre_delar:
+        return RandInflode(
+            punkter=(),
+            nar_yttre_kant=True,
+            metod=metod,
+            min_tillrinning_m2=min_yta,
+            varningar=(UPPSTROMS_RAND_OPPEN_VARNING,),
+        )
+
+    ux_min = min(float(mal_geo.x_min), min(float(g.x_min) for g, _, _ in yttre_delar))
+    ux_max = max(float(mal_geo.x_max), max(float(g.x_max) for g, _, _ in yttre_delar))
+    uy_min = min(float(mal_geo.y_min), min(float(g.y_min) for g, _, _ in yttre_delar))
+    uy_max = max(float(mal_geo.y_max), max(float(g.y_max) for g, _, _ in yttre_delar))
+
+    ub = int(round((ux_max - ux_min) / dx))
+    uh = int(round((uy_max - uy_min) / dy))
+    z_yttre = np.full((uh, ub), np.nan, dtype=np.float32)
+    ms_yttre = np.zeros((uh, ub), dtype=np.uint8)
+
+    for g_r, z_r, ms_r in yttre_delar:
+        c0 = int(round((float(g_r.x_min) - ux_min) / dx))
+        r0 = int(round((uy_max - float(g_r.y_max)) / dy))
+        h_r, b_r = z_r.shape
+        giltig = np.isfinite(z_r)
+        vy_z = z_yttre[r0 : r0 + h_r, c0 : c0 + b_r]
+        vy_ms = ms_yttre[r0 : r0 + h_r, c0 : c0 + b_r]
+        vy_z[giltig] = z_r[giltig]
+        vy_ms[giltig] = ms_r[giltig]
+
+    # Målfönstret skrivs sist så att K3/K9-ändringar och öppningar i scenariot alltid råder.
+    mc0 = int(round((float(mal_geo.x_min) - ux_min) / dx))
+    mr0 = int(round((uy_max - float(mal_geo.y_max)) / dy))
+    mh, mb = mal_mark_z.shape
+    z_yttre[mr0 : mr0 + mh, mc0 : mc0 + mb] = mal_mark_z
+    ms_yttre[mr0 : mr0 + mh, mc0 : mc0 + mb] = mal_markslag
+
+    yttre_geo = GeoTransformInfo(
+        bredd=ub,
+        hojd=uh,
+        x_min=ux_min,
+        y_max=uy_max,
+        pixelstorlek_x=dx,
+        pixelstorlek_y=dy,
+        epsg=epsg,
+        dtype="float32",
+    )
+
+    tak_extra_m2: NDArray[np.float64] | None = None
+    if takvatten_aktiv:
+        tak_yttre = bygg_takvatten(
+            z_yttre,
+            ms_yttre,
+            yttre_geo,
+            byggnader=tuple(tak_karta[bid] for bid in sorted(tak_karta)),
+            andel_ledning=takvatten_andel_ledning,
+        )
+        tak_extra_m2 = tak_yttre.extra_area_m2
+
+    init_per_kod: dict[int, float] | None = None
+    if infiltration_spec is not None:
+        bas_init = float(infiltration_spec["initial_mm"])
+        jordart = str(infiltration_spec["jordart"])
+        hog_fukt = bool(infiltration_spec.get("hog_markfukt", False))
+        tjale = bool(infiltration_spec.get("tjale", False))
+        init_per_kod = {}
+        for kod in np.unique(ms_yttre):
+            ki = int(kod)
+            mp = effektiv_markparametrar(ki, jordart, hog_markfukt=hog_fukt, tjale=tjale)
+            init_per_kod[ki] = bas_init * mp.initial_faktor
+
+    return extrahera_uppstroms_inflode(
+        z_yttre,
+        ms_yttre,
+        yttre_geo,
+        mal_geo,
+        tider,
+        mm_h,
+        slut_tid_s=slut_tid_s,
+        min_tillrinning_m2=min_yta,
+        metod=metod,
+        avtappning_mm_h=avtappning_mm_h,
+        initialforlust_mm=init_per_kod,
+        takvatten_extra_area_m2=tak_extra_m2,
+        brytlinjer=alla_bryt,
+        dt_hydrograf_s=float(spec["dt_hydrograf_s"]),
+        grov_subgrid_faktor=int(spec["grov_subgrid_faktor"]),
+    )
 
 
 class TvadLokalTroghet(Analyslosare):
@@ -1428,13 +1880,15 @@ class TvadLokalTroghet(Analyslosare):
 
     namn: ClassVar[str] = "vatten.2d"
     doman: ClassVar[str] = "vatten"
-    version: ClassVar[str] = "1"
+    version: ClassVar[str] = "2"
+    """v2: sann tidssammanfallande `fara.tif`, `uppstroms_inflode` och rättad subgrid-sänka."""
     beskrivning: ClassVar[str] = (
         "2D ytvattenberäkning med lokal tröghetsformulering (T05), automatisk bitidentisk "
-        "Rust-dispatch och valfri 1D-rännstenskoppling."
+        "Rust-dispatch, sann tidssammanfallande fara (h·v), valfri 1D-rännstenskoppling och "
+        "uppströms randinflöde."
     )
     valfria_indataroller: ClassVar[tuple[str, ...]] = ("avtappning_omraden",)
-    utdataroller: ClassVar[tuple[str, ...]] = ("max_djup", "hastighet", "ankomsttid")
+    utdataroller: ClassVar[tuple[str, ...]] = ("max_djup", "hastighet", "fara", "ankomsttid")
 
     def validera_parametrar(self, parametrar: Mapping[str, Any]) -> dict[str, Any]:
         okanda = sorted(set(parametrar) - _TVAD_PARAMETRAR)
@@ -1579,6 +2033,22 @@ class TvadLokalTroghet(Analyslosare):
                 f"fick {sida!r}."
             )
         ut["rannsten_korbana_sida"] = sida
+
+        if "uppstroms_inflode" in parametrar and parametrar["uppstroms_inflode"] is not None:
+            ut["uppstroms_inflode"] = _validera_uppstroms_inflode_param(
+                self.namn, parametrar["uppstroms_inflode"]
+            )
+
+        if (
+            "max_fysikalisk_hastighet_m_s" in parametrar
+            and parametrar["max_fysikalisk_hastighet_m_s"] is not None
+        ):
+            max_v = _tal(parametrar, "max_fysikalisk_hastighet_m_s", minst=0.0)
+            if max_v <= 0.0:
+                raise LosarFel(
+                    f"{self.namn}: 'max_fysikalisk_hastighet_m_s' måste vara > 0, fick {max_v}."
+                )
+            ut["max_fysikalisk_hastighet_m_s"] = max_v
         return ut
 
     def kor(self, kontext: LosarKontext) -> LosarUtdata:
@@ -1711,6 +2181,46 @@ class TvadLokalTroghet(Analyslosare):
         )
         subgrid_faktor = int(p["subgrid_faktor"])
         extra_varningar: list[str] = []
+        rand_inflode: Any = None
+        uppstroms_spec = p.get("uppstroms_inflode")
+        if isinstance(uppstroms_spec, Mapping):
+            from tvad.uppstroms_inflode import RandInflode
+
+            if "punkter" in uppstroms_spec or uppstroms_spec.get("metod") == "manuell":
+                try:
+                    rand_inflode = RandInflode.fran_dict(uppstroms_spec)
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise LosarFel(f"{self.namn}: ogiltigt uppstroms_inflode: {exc}") from exc
+            elif bool(uppstroms_spec.get("aktiv", False)):
+                avt_yttre_mm_h = float(p["avtappning_mm_h"]) * (
+                    1.0 - float(p["brunnar_igensatta_andel"])
+                )
+                if avt_yttre_mm_h == 0.0 and avt_raster is not None and np.any(avt_raster > 0.0):
+                    akt_mask = (markslag != MARKSLAG_BYGGNAD) & np.isfinite(mark_z)
+                    if bool(np.any(akt_mask)):
+                        avt_yttre_mm_h = float(np.mean(avt_raster[akt_mask])) * (
+                            1.0 - float(p["brunnar_igensatta_andel"])
+                        )
+                try:
+                    rand_inflode = _extrahera_uppstroms_for_k21(
+                        self.namn,
+                        scenario_rutor=kontext.scenario.rutor,
+                        mal_mark_z=mark_z,
+                        mal_markslag=markslag,
+                        mal_geo=geo,
+                        mal_brytlinjer=brytlinjer,
+                        tider=tider,
+                        mm_h=mm_h,
+                        slut_tid_s=p.get("slut_tid_s"),
+                        spec=uppstroms_spec,
+                        avtappning_mm_h=avt_yttre_mm_h,
+                        infiltration_spec=p.get("infiltration"),
+                        takvatten_aktiv=bool(p["takvatten"]),
+                        takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
+                    )
+                except (ValueError, TvadFel) as exc:
+                    raise LosarFel(f"{self.namn}: {exc}") from exc
+
         if kor_1d and subgrid_faktor > 1:
             if rannsten_lage is True:
                 raise LosarFel(
@@ -1723,9 +2233,21 @@ class TvadLokalTroghet(Analyslosare):
                 "körde 2D utan 1D-rännsten."
             )
 
+        if kor_1d and rand_inflode is not None and not rand_inflode.tom:
+            if rannsten_lage is True:
+                raise LosarFel(
+                    f"{self.namn}: uppstroms_inflode stöds ännu inte tillsammans med "
+                    "rannsten_1d=true; sätt rannsten_1d=false."
+                )
+            kor_1d = False
+            extra_varningar.append(
+                "1D-rännstenskoppling inaktiverades i auto-läge eftersom uppstroms_inflode angavs."
+            )
+
         filer: dict[str, str] = {
             "max_djup": "max_djup.tif",
             "hastighet": "hastighet.tif",
+            "fara": "fara.tif",
             "ankomsttid": "ankomsttid.tif",
         }
         rannsten_info: dict[str, Any] = {"rannsten_1d_aktiv": False}
@@ -1748,6 +2270,8 @@ class TvadLokalTroghet(Analyslosare):
                         "1D-rännstenskoppling körs i Python CPU f64; anvand_rust=true "
                         "stöds inte för kopplad 1D/2D och föll tillbaka till Python."
                     )
+                if rand_inflode is not None and rand_inflode.varningar:
+                    extra_varningar.extend(rand_inflode.varningar)
                 lank_linjer = kantstenar_3d or [
                     b for b in brytlinjer if b.typ in ("kantsten", "sankt_kantsten")
                 ]
@@ -1810,13 +2334,19 @@ class TvadLokalTroghet(Analyslosare):
                     precision=p["precision"],
                     vattenniva_rh2000_m=p.get("vattenniva_rh2000_m"),
                     anvand_rust=p["anvand_rust"],
+                    rand_inflode=rand_inflode,
                 )
                 extra_varningar.extend(res.varningar)
         except (TvadFel, RannstenFel) as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc
 
-        from vatten.rimlighet import RimlighetsFel, kontrollera_skyfall_rimlighet
+        from vatten.rimlighet import (
+            MAX_FYSIKALISK_HASTIGHET_M_S,
+            RimlighetsFel,
+            kontrollera_skyfall_rimlighet,
+        )
 
+        max_v_grans = float(p.get("max_fysikalisk_hastighet_m_s", MAX_FYSIKALISK_HASTIGHET_M_S))
         try:
             rim = kontrollera_skyfall_rimlighet(
                 res.max_djup_m,
@@ -1824,6 +2354,7 @@ class TvadLokalTroghet(Analyslosare):
                 markslag,
                 geo,
                 max_hastighet_m_s=res.max_hastighet_m_s,
+                max_fysikalisk_hastighet_m_s=max_v_grans,
             )
         except RimlighetsFel as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc
@@ -1845,6 +2376,14 @@ class TvadLokalTroghet(Analyslosare):
             epsg=geo.epsg,
         )
         skriv_komprimerad_cog(
+            kontext.utmapp / "fara.tif",
+            np.asarray(res.fara_m2_s, dtype=np.float32),
+            x_min=geo.x_min,
+            y_max=geo.y_max,
+            pixelstorlek=geo.pixelstorlek_x,
+            epsg=geo.epsg,
+        )
+        skriv_komprimerad_cog(
             kontext.utmapp / "ankomsttid.tif",
             np.asarray(res.tid_till_0_1m_s, dtype=np.float32),
             x_min=geo.x_min,
@@ -1852,6 +2391,18 @@ class TvadLokalTroghet(Analyslosare):
             pixelstorlek=geo.pixelstorlek_x,
             epsg=geo.epsg,
             nodata=float("nan"),
+        )
+
+        uppstroms_matvarden: dict[str, Any] = {"rand_in_m3": float(res.rand_in_m3)}
+        if rand_inflode is not None:
+            slut_t_sam = float(p["slut_tid_s"]) if p.get("slut_tid_s") is not None else tider[-1]
+            uppstroms_matvarden["uppstroms_nar_yttre_kant"] = bool(rand_inflode.nar_yttre_kant)
+            uppstroms_matvarden["uppstroms_inflode"] = rand_inflode.sammanfattning(
+                tider[0], slut_t_sam
+            )
+
+        alla_varningar = tuple(
+            dict.fromkeys((*takvatten_varningar(takvatten), *extra_varningar, *rim.varningar))
         )
 
         return LosarUtdata(
@@ -1871,13 +2422,14 @@ class TvadLokalTroghet(Analyslosare):
                 "antal_tidssteg": int(res.antal_tidssteg),
                 "anvande_rust": bool(res.anvande_rust),
                 "berakningsplats": str(res.berakningsplats),
+                **uppstroms_matvarden,
                 **regn_matvarden,
                 **vattenantaganden_matvarden(takvatten, avt_info),
                 **rannsten_info,
                 **rim.till_matvarden(),
                 "volymbalans": res.volymbalans(),
             },
-            varningar=(*takvatten_varningar(takvatten), *extra_varningar, *rim.varningar),
+            varningar=alla_varningar,
         )
 
 

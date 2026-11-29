@@ -313,47 +313,56 @@ class SanktermTillstand:
         """Tar bort vatten ur `volym` (m³, ändras på plats) under `dt` sekunder.
 
         Ordning: initial ytmagasinering → infiltration → avtappning. Varje steg begränsas av
-        vattnet som finns kvar i cellen, så volymen blir aldrig negativ. När `vat_area` anges
-        (subgrid) verkar sänkorna enbart över den faktiskt våta delarean i varje grov cell.
+        vattnet som finns kvar i cellen, så volymen blir aldrig negativ och massbalansen hålls
+        exakt.
+
+        Samtliga sänktermer verkar konsekvent över cellens aktiva markyta (`area`), eftersom
+        regnet, tillståndsvariablerna (`initial_fylld_m`, `infiltrerat_m`) och de
+        blockaggregerade parametrarna definieras per aktiv grovcellsyta. Argumentet `vat_area`
+        behålls endast för bakåtkompatibel signatur: krympning till momentan subgrid-pölarea
+        underskattade förluster på lutande terräng med upp till 98–99 % vid `subgrid_faktor > 1`.
         """
+        del vat_area
         if (
             self.initial_tak_m is None
             and self.ksat_m_s is None
             and self.kap_m_s is None
         ):
             return
-        eff_area = (
-            area
-            if vat_area is None
-            else np.minimum(area, np.maximum(vat_area, 0.0))
-        )
-        aktiv = eff_area > 0.0
-        safe = np.where(aktiv, eff_area, 1.0)
-        djup = np.where(aktiv, volym / safe, 0.0)
+        dt_eff = max(0.0, float(dt))
+        aktiv = area > 0.0
+        safe = np.where(aktiv, area, 1.0)
+        v_kvar = np.where(aktiv, np.maximum(volym, 0.0), 0.0)
+        djup = np.where(aktiv, v_kvar / safe, 0.0)
 
         if self.initial_tak_m is not None:
             ledigt = np.maximum(0.0, self.initial_tak_m - self.initial_fylld_m)
             d = np.minimum(djup, ledigt)
-            self.initial_fylld_m += d
-            djup -= d
-            self.initial_m3 += float(np.sum(d * eff_area))
+            dv = np.where(aktiv, np.minimum(v_kvar, d * area), 0.0)
+            self.initial_fylld_m += np.where(aktiv, dv / safe, 0.0)
+            v_kvar -= dv
+            djup = np.where(aktiv, v_kvar / safe, 0.0)
+            self.initial_m3 += float(np.sum(dv))
 
-        if self.ksat_m_s is not None and self.psi_dtheta_m is not None:
-            m = (self.ksat_m_s > 0.0) & (djup > 0.0)
+        if self.ksat_m_s is not None and self.psi_dtheta_m is not None and dt_eff > 0.0:
+            m = aktiv & (self.ksat_m_s > 0.0) & (v_kvar > 0.0)
             if np.any(m):
                 f0 = self.infiltrerat_m[m]
-                f_pot = _los_green_ampt_vektor(f0, self.ksat_m_s[m] * dt, self.psi_dtheta_m[m])
+                f_pot = _los_green_ampt_vektor(f0, self.ksat_m_s[m] * dt_eff, self.psi_dtheta_m[m])
                 d = np.minimum(f_pot - f0, djup[m])
                 if self.lagring_tak_m is not None:
                     d = np.minimum(d, np.maximum(0.0, self.lagring_tak_m[m] - f0))
                 d = np.maximum(d, 0.0)
-                self.infiltrerat_m[m] = f0 + d
-                djup[m] -= d
-                self.infiltrerat_m3 += float(np.sum(d * eff_area[m]))
+                dv_m = np.minimum(v_kvar[m], d * area[m])
+                self.infiltrerat_m[m] = f0 + dv_m / area[m]
+                v_kvar[m] -= dv_m
+                djup[m] = v_kvar[m] / area[m]
+                self.infiltrerat_m3 += float(np.sum(dv_m))
 
-        if self.kap_m_s is not None:
-            d = np.minimum(djup, self.kap_m_s * dt)
-            djup -= d
-            self.avtappat_m3 += float(np.sum(d * eff_area))
+        if self.kap_m_s is not None and dt_eff > 0.0:
+            d = np.minimum(djup, self.kap_m_s * dt_eff)
+            dv = np.where(aktiv, np.minimum(v_kvar, d * area), 0.0)
+            v_kvar -= dv
+            self.avtappat_m3 += float(np.sum(dv))
 
-        volym[...] = np.where(aktiv, np.maximum(djup, 0.0) * eff_area, volym)
+        volym[...] = np.where(aktiv, v_kvar, volym)
