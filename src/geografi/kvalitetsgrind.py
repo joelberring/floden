@@ -33,6 +33,7 @@ from geografi.modell import GeografiFel
 from karna.paverkan import dagsljus_paverkansradie_m
 
 KONTRAKT_KVALITETSGRIND = "floden-geografi-kvalitetsgrind/v1"
+MAX_TILLATEN_KARNA_NAN_ANDEL = 0.50
 _NODATA_GRANS = -9000.0
 _ROKTEST_REGN_MM = 50.0
 _ROKTEST_AZIMUT = 16
@@ -78,7 +79,7 @@ class TerrangRutFynd:
 
 @dataclass(frozen=True)
 class TerrangKontrollResultat:
-    """Utfall av terrängkontrollen (0 NaN i kärna + dagsljusbuffert)."""
+    """Utfall av terrängkontrollen (katastrofala luckor stoppas; partiella flaggas som osäkra rutor)."""
 
     godkand: bool
     karna_rutor: tuple[str, ...]
@@ -88,6 +89,8 @@ class TerrangKontrollResultat:
     totalt_hal_celler: int
     fynd: tuple[TerrangRutFynd, ...]
     fel: tuple[str, ...]
+    osakra_rutor: tuple[str, ...] = ()
+    varningar: tuple[str, ...] = ()
 
     def till_dict(self) -> dict[str, Any]:
         return {
@@ -98,7 +101,9 @@ class TerrangKontrollResultat:
             "dagsljus_buffert_m": round(float(self.dagsljus_buffert_m), 2),
             "totalt_hal_celler": int(self.totalt_hal_celler),
             "fynd": [f.till_dict() for f in self.fynd],
+            "osakra_rutor": list(self.osakra_rutor),
             "fel": list(self.fel),
+            "varningar": list(self.varningar),
         }
 
 
@@ -160,6 +165,7 @@ class KvalitetsgrindResultat:
     roktest: RoktestResultat
     fel: tuple[str, ...]
     varningar: tuple[str, ...]
+    osakra_rutor: tuple[str, ...] = ()
 
     def till_dict(self) -> dict[str, Any]:
         ut: dict[str, Any] = {
@@ -167,6 +173,7 @@ class KvalitetsgrindResultat:
             "godkand": bool(self.godkand),
             "terrang": self.terrang.till_dict(),
             "roktest": self.roktest.till_dict(),
+            "osakra_rutor": list(self.osakra_rutor),
             "fel": list(self.fel),
             "varningar": list(self.varningar),
         }
@@ -260,8 +267,15 @@ def kontrollera_terrang_k1(
     h_min_grader: float = 5.0,
     krav_k1_v2: bool = True,
     hojd_kvalitet: Mapping[str, Any] | None = None,
+    max_karna_nan_andel: float = MAX_TILLATEN_KARNA_NAN_ANDEL,
 ) -> TerrangKontrollResultat:
-    """Kontrollerar 0 NaN-/nodata-hål i alla K1-rutor som täcker kärnan eller dagsljusbufferten."""
+    """Kontrollerar höjddata i alla K1-rutor som täcker kärnan eller dagsljusbufferten.
+
+    Partiella gräns-/vattenluckor (`< 50 %` NaN i kärnan och `> 0` giltiga celler) blockerar inte
+    publiceringen utan rapporteras tydligt i `osakra_rutor` + `varningar` (visas med rött
+    osäkerhetsraster i webben utan att höjder gissas). Katastrofala luckor (`>= 50 %` NaN i
+    kärnan eller `0` giltiga celler i någon ruta) samt saknad `mark.tif`/`terrang.tif` stoppas hårt.
+    """
     from testsvit.k1_io import las_geotiff
 
     eff_buffert_m = (
@@ -325,6 +339,8 @@ def kontrollera_terrang_k1(
 
     fynd: list[TerrangRutFynd] = []
     fel: list[str] = []
+    varningar: list[str] = []
+    osakra_rutor: list[str] = []
     totalt_hal = 0
 
     for (rut_namn, rut_mapp, rut_bbox, _px), zon in att_kontrollera:
@@ -412,14 +428,28 @@ def kontrollera_terrang_k1(
                 fil_txt = "mark.tif"
 
             andel = float(n_hal) / float(tot_celler) if tot_celler > 0 else 1.0
+            giltiga_celler = max(0, tot_celler - n_hal)
             orsak = orsaker.get(rut_namn, "saknar_markdata")
             bb = hal_bbox if hal_bbox is not None else rut_bbox
-            fel_rad = (
-                f"Terränghål i K1-rutan {rut_namn} ({zon}): {n_hal} NaN-celler "
-                f"({100.0 * andel:.2f} %) i {fil_txt}, EPSG:3011 bbox "
-                f"[{bb[0]:.1f}, {bb[1]:.1f}, {bb[2]:.1f}, {bb[3]:.1f}] (orsak: {orsak})."
+            katastrofal = giltiga_celler == 0 or (
+                zon == "karna" and andel >= float(max_karna_nan_andel)
             )
-            fel.append(fel_rad)
+            if katastrofal:
+                fel_rad = (
+                    f"Katastrofalt terränghål i K1-rutan {rut_namn} ({zon}): {n_hal} NaN-celler "
+                    f"({100.0 * andel:.2f} %, {giltiga_celler} giltiga) i {fil_txt}, EPSG:3011 bbox "
+                    f"[{bb[0]:.1f}, {bb[1]:.1f}, {bb[2]:.1f}, {bb[3]:.1f}] (orsak: {orsak})."
+                )
+                fel.append(fel_rad)
+            else:
+                osakra_rutor.append(rut_namn)
+                varn_rad = (
+                    f"Partiell höjdlucka i K1-rutan {rut_namn} ({zon}): {n_hal} NaN-celler "
+                    f"({100.0 * andel:.2f} %) i {fil_txt}, EPSG:3011 bbox "
+                    f"[{bb[0]:.1f}, {bb[1]:.1f}, {bb[2]:.1f}, {bb[3]:.1f}] (orsak: {orsak}); "
+                    "visas med rött osäkerhetsraster utan gissade höjder."
+                )
+                varningar.append(varn_rad)
             fynd.append(
                 TerrangRutFynd(
                     ruta=rut_namn,
@@ -446,6 +476,8 @@ def kontrollera_terrang_k1(
         totalt_hal_celler=totalt_hal,
         fynd=tuple(fynd),
         fel=tuple(fel),
+        osakra_rutor=tuple(sorted(dict.fromkeys(osakra_rutor))),
+        varningar=tuple(varningar),
     )
 
 
@@ -630,10 +662,16 @@ def kor_roktest_laget_idag(
             )
             svf_arr, _ = las_geotiff(svf_ut / "svf.tif")
             svf64 = np.asarray(svf_arr, dtype=np.float64)
-            if not np.isfinite(svf64).all():
-                raise ValueError("svf.tif innehåller NaN/Inf.")
-            if float(svf64.min()) < -1e-5 or float(svf64.max()) > 1.0 + 1e-5:
-                raise ValueError(f"SVF utanför [0, 1]: min={svf64.min():.4f}, max={svf64.max():.4f}.")
+            if np.isinf(svf64).any():
+                raise ValueError("svf.tif innehåller Inf.")
+            giltiga_svf = svf64[np.isfinite(svf64)]
+            if giltiga_svf.size == 0:
+                raise ValueError("svf.tif saknar giltiga ändliga värden (100 % NaN).")
+            if float(giltiga_svf.min()) < -1e-5 or float(giltiga_svf.max()) > 1.0 + 1e-5:
+                raise ValueError(
+                    f"SVF utanför [0, 1]: min={giltiga_svf.min():.4f}, max={giltiga_svf.max():.4f}."
+                )
+            varningar.extend(svf_res.varningar)
             steg.append(
                 RoktestStegResultat(
                     namn="dagsljus.svf",
@@ -645,6 +683,7 @@ def kor_roktest_laget_idag(
                         "svf_medel": round(float(svf_res.matvarden["svf_medel"]), 4),
                         "svf_min": round(float(svf_res.matvarden["svf_min"]), 4),
                     },
+                    varningar=tuple(svf_res.varningar),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -680,12 +719,16 @@ def kor_roktest_laget_idag(
             )
             sol_arr, _ = las_geotiff(sol_ut / "soltimmar.tif")
             sol64 = np.asarray(sol_arr, dtype=np.float64)
-            if not np.isfinite(sol64).all():
-                raise ValueError("soltimmar.tif innehåller NaN/Inf.")
-            if float(sol64.min()) < -1e-5 or float(sol64.max()) > 24.0 + 1e-5:
+            if np.isinf(sol64).any():
+                raise ValueError("soltimmar.tif innehåller Inf.")
+            giltiga_sol = sol64[np.isfinite(sol64)]
+            if giltiga_sol.size == 0:
+                raise ValueError("soltimmar.tif saknar giltiga ändliga värden (100 % NaN).")
+            if float(giltiga_sol.min()) < -1e-5 or float(giltiga_sol.max()) > 24.0 + 1e-5:
                 raise ValueError(
-                    f"soltimmar utanför [0, 24]: min={sol64.min():.4f}, max={sol64.max():.4f}."
+                    f"soltimmar utanför [0, 24]: min={giltiga_sol.min():.4f}, max={giltiga_sol.max():.4f}."
                 )
+            varningar.extend(sol_res.varningar)
             steg.append(
                 RoktestStegResultat(
                     namn="dagsljus.sol",
@@ -697,6 +740,7 @@ def kor_roktest_laget_idag(
                         "soltimmar_medel_h": round(float(sol_res.matvarden["soltimmar_medel_h"]), 4),
                         "soltimmar_max_h": round(float(sol_res.matvarden["soltimmar_max_h"]), 4),
                     },
+                    varningar=tuple(sol_res.varningar),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -742,8 +786,13 @@ def kor_kvalitetsgrind(
     )
     if skriv is not None:
         if terrang.godkand:
+            osak_del = (
+                f" ({len(terrang.osakra_rutor)} osäkra rutor med partiella luckor)"
+                if terrang.osakra_rutor
+                else " — 0 NaN-celler"
+            )
             skriv(
-                f"Kvalitetsgrind (terräng): OK — 0 NaN-celler i {len(terrang.kontrollerade_rutor)} "
+                f"Kvalitetsgrind (terräng): OK{osak_del} i {len(terrang.kontrollerade_rutor)} "
                 f"K1-rutor ({len(terrang.karna_rutor)} kärna + {len(terrang.dagsljusbuffert_rutor)} dagsljusbuffert)."
             )
         else:
@@ -774,6 +823,7 @@ def kor_kvalitetsgrind(
                 skriv(f"Kvalitetsgrind (röktest läget idag): STOPPAD — {'; '.join(roktest.fel)}")
 
     alla_fel = (*terrang.fel, *roktest.fel)
+    alla_varn = tuple(dict.fromkeys((*terrang.varningar, *roktest.varningar)))
     godkand = terrang.godkand and (roktest.godkand if kor_roktest else True)
     return KvalitetsgrindResultat(
         godkand=godkand,
@@ -781,12 +831,14 @@ def kor_kvalitetsgrind(
         terrang=terrang,
         roktest=roktest,
         fel=alla_fel,
-        varningar=roktest.varningar,
+        varningar=alla_varn,
+        osakra_rutor=terrang.osakra_rutor,
     )
 
 
 __all__ = [
     "KONTRAKT_KVALITETSGRIND",
+    "MAX_TILLATEN_KARNA_NAN_ANDEL",
     "KvalitetsgrindFel",
     "KvalitetsgrindResultat",
     "RoktestResultat",

@@ -174,11 +174,30 @@ class TestLosare(unittest.TestCase):
         skriv_geotiff(mapp / "terrang.tif", z, x_min=geo.x_min, y_max=geo.y_max, pixelstorlek=1.0)
         with self.assertRaises(Exception) as cm:
             kor_utredning(
-                _fraga(bas, [{"id": "svf", "losare": "dagsljus.svf_mark", "parametrar": PAR}]),
+                _fraga(
+                    bas,
+                    [
+                        {
+                            "id": "svf",
+                            "losare": "dagsljus.svf_mark",
+                            "parametrar": {**PAR, "nan_policy": "fel"},
+                        }
+                    ],
+                ),
                 self.cache,
                 self.tmp / "ut",
             )
         self.assertIn("NaN", str(cm.exception))
+        # 100 % NaN i egen ruta ger fortsatt hårt fel även med standardpolicyn "maskera".
+        z[:, :] = np.nan
+        skriv_geotiff(mapp / "terrang.tif", z, x_min=geo.x_min, y_max=geo.y_max, pixelstorlek=1.0)
+        with self.assertRaises(Exception) as cm2:
+            kor_utredning(
+                _fraga(bas, [{"id": "svf", "losare": "dagsljus.svf_mark", "parametrar": PAR}]),
+                self.cache,
+                self.tmp / "ut_hel_nan",
+            )
+        self.assertIn("NaN", str(cm2.exception))
 
     def test_v1_ruta_vagras_med_tydligt_fel(self) -> None:
         """K1 v1 har 'fast hinderhöjd' i mark.tif: dagsljus ger fel, inte ett tyst fel resultat."""

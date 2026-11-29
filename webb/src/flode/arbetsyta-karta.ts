@@ -15,10 +15,16 @@ import { esc } from "../sidor.ts";
 import { formatera } from "../tal.ts";
 import type { ProjektVy } from "../types.ts";
 import {
+  OSAKER_DATA_KLASS2_FARG,
+  OSAKER_DATA_LAGER_ID,
+  hittaOsakerDataLager,
+  osakerDataAvlasningText,
+  osakerDataTeckenHtml,
   sankaKortHtml,
   sankaUrl,
   vektorScenario,
   vektorTeckenHtml,
+  type AvlasningVardeMedOsaker,
   type SankaSvar,
   type VektorSlag,
   type VektorSvar,
@@ -440,6 +446,13 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
       }
     }
     if (fasadTand) html += deps.fasadForklaringHtml("skillnad", Boolean(skill));
+    const osakerTeckenLager =
+      lage !== "3d" && lage !== "redigera" ? hittaOsakerDataLager(r?.lager, tl) : null;
+    const osakerTeckenPa =
+      Boolean(osakerTeckenLager) && (kartLager.hamta(OSAKER_DATA_LAGER_ID)?.synlig ?? true);
+    if (osakerTeckenPa && osakerTeckenLager) {
+      html += `<div class="flode-vektortecken ar-osaker-tecken">${osakerDataTeckenHtml(osakerTeckenLager)}</div>`;
+    }
     html += vektorHtml.map((x) => `<div class="flode-vektortecken">${x}</div>`).join("");
     tecken.innerHTML = `<div class="ar-tecken-huvud"><span class="ar-tecken-titel">Teckenförklaring</span><button type="button" class="ar-min-knapp" id="ar-tecken-vaxla" aria-expanded="true" aria-label="Minimera teckenförklaring" title="Minimera teckenförklaring">−</button></div><div class="ar-tecken-kropp">${html}</div>`;
   };
@@ -465,9 +478,11 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     }
 
     el("ar-centrum-sikte").hidden = !centrumAktiv || lage === "3d";
-    renderaAvlasningElement(el("ar-avl"), {
+    const avlEl = el("ar-avl");
+    const vyNu = ctx.hamtaVy();
+    renderaAvlasningElement(avlEl, {
       senasteAvl,
-      vy: ctx.hamtaVy(),
+      vy: vyNu,
       lage,
       amne: ctx.hamtaAmne(),
       visaTak: ctx.hamtaVisaTak(),
@@ -476,6 +491,42 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
       punktEtikett: centrumAktiv ? centrumEtikett : null,
       tomText: centrumAktiv ? "Inget beräknat kartvärde i denna punkt" : null,
     });
+    if (senasteAvl && vyNu) {
+      const varden = senasteAvl.varden as AvlasningVardeMedOsaker[];
+      const aktuellaIds = new Set(
+        (lage === "nulage" || lage === "redigera" || vyNu.lage_idag
+          ? [vyNu.fore_lager]
+          : [vyNu.fore_lager, vyNu.efter_lager, vyNu.skillnad_lager]
+        ).filter((x): x is string => Boolean(x)),
+      );
+      const aktivaRader = varden.filter((v) => v.inom && aktuellaIds.has(v.lager_id));
+      const klass2 = aktivaRader.find(
+        (v) => v.osaker_klass === 2 || (senasteAvl?.roll === "osaker_data" && v.varde !== null && Math.round(v.varde) >= 2),
+      );
+      const klass1 = !klass2
+        ? aktivaRader.find(
+            (v) => v.osaker_klass === 1 || (senasteAvl?.roll === "osaker_data" && v.varde !== null && Math.round(v.varde) === 1),
+          )
+        : undefined;
+      const osakText = klass2
+        ? osakerDataAvlasningText(2, klass2.osaker_text)
+        : klass1
+          ? osakerDataAvlasningText(1, klass1.osaker_text)
+          : null;
+      if (osakText) {
+        if (klass2) {
+          avlEl.innerHTML = avlEl.innerHTML
+            .replaceAll("<strong>inget värde</strong>", `<strong style="color:${OSAKER_DATA_KLASS2_FARG}">${esc(osakText)}</strong>`)
+            .replaceAll("<strong>torr mark (0 cm)</strong>", `<strong style="color:${OSAKER_DATA_KLASS2_FARG}">${esc(osakText)}</strong>`);
+          if (!avlEl.innerHTML.includes(esc(osakText))) {
+            avlEl.innerHTML += `<span class="ar-avl-osaker" style="color:${OSAKER_DATA_KLASS2_FARG}"><strong>${esc(osakText)}</strong></span>`;
+          }
+        } else {
+          avlEl.innerHTML += `<span class="ar-avl-osaker" style="color:${OSAKER_DATA_KLASS2_FARG}">${esc(osakText)}</span>`;
+        }
+        avlEl.hidden = false;
+      }
+    }
   };
 
   const planeraAvlasning = (e: number | null, n: number | null, kallaLage: "pekare" | "centrum" = "pekare"): void => {
@@ -827,8 +878,44 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
                   },
                 ]
               : rasterAv("res:visad", visad, true, rasterOpacitet, ekoOverrideUrl ?? tidStegUrl ?? troskelBildUrl);
-    bas.synka = () => ctx.hamtaKartaA()?.settLager([...ctx.hamtaBasLagerListan(), ...ovan]);
+
+    // Rött osäkerhetsraster (`osaker_data`) läggs automatiskt påslaget ovanpå analyslagret när det finns.
+    const osakerVisad = lage !== "3d" && lage !== "redigera" ? hittaOsakerDataLager(r?.lager, visad) : null;
+    const osakBef = kartLager.hamta(OSAKER_DATA_LAGER_ID);
+    const harOsakerFore = Boolean(osakBef?.data?.finns);
+    const harOsakerNu = Boolean(osakerVisad);
+    if (harOsakerNu) {
+      if (!osakBef) {
+        kartLager.registrera({
+          id: OSAKER_DATA_LAGER_ID,
+          grupp: "resultat",
+          namn: "Osäker data (rött raster)",
+          synlig: true,
+          opacitet: 1,
+          data: { finns: true },
+        });
+      } else {
+        osakBef.data = { ...(osakBef.data ?? {}), finns: true };
+      }
+    } else if (osakBef) {
+      osakBef.data = { ...(osakBef.data ?? {}), finns: false };
+    }
+    const osakerSynlig = harOsakerNu && (kartLager.hamta(OSAKER_DATA_LAGER_ID)?.synlig ?? true);
+    const ovanMedOsaker: RasterLager[] =
+      osakerSynlig && osakerVisad
+        ? [
+            ...ovan,
+            {
+              id: "res:osaker_data",
+              opacitet: 1,
+              synlig: true,
+              kalla: { slag: "bild", url: osakerVisad.png, utbredning: osakerVisad.utbredning, skarpa: true },
+            },
+          ]
+        : ovan;
+    bas.synka = () => ctx.hamtaKartaA()?.settLager([...ctx.hamtaBasLagerListan(), ...ovanMedOsaker]);
     bas.synka();
+    if (harOsakerNu !== harOsakerFore) ctx.ritaSkiktPanel();
 
     const medVarden = lage !== "3d" && lage !== "redigera" && visaTak && Boolean(visad?.png_med_tak);
     const byggStil = bas.byggnadStil();
@@ -871,7 +958,21 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
         b.onMarkor = planeraAvlasning;
         ctx.sattKartaB(b);
       }
-      b.settLager([...basLagerListan, ...rasterAv("res:efter", efter, true, rasterOpacitet, troskelEfterUrl)]);
+      const osakerEfter = hittaOsakerDataLager(r?.lager, efter);
+      const efterOvan = [
+        ...rasterAv("res:efter", efter, true, rasterOpacitet, troskelEfterUrl),
+        ...(osakerEfter && (kartLager.hamta(OSAKER_DATA_LAGER_ID)?.synlig ?? true)
+          ? [
+              {
+                id: "res:osaker_data_efter",
+                opacitet: 1,
+                synlig: true,
+                kalla: { slag: "bild" as const, url: osakerEfter.png, utbredning: osakerEfter.utbredning, skarpa: true },
+              },
+            ]
+          : []),
+      ];
+      b.settLager([...basLagerListan, ...efterOvan]);
       b.settByggnadStil(bStil);
       b.settOverfall(overfall);
       b.settOverfallStil(overfallStil());

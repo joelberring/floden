@@ -24,6 +24,16 @@ Exempel i en Colab-cell (med GPU aktiverad under Körtid -> Ändra körtidstyp -
         --upplosning-m 1.0 \\
         --utdata /tmp/floden_batch_status
 
+    # Återupptagbar 2-fas stadsgeografi (K1 v2 + NMD + Rust sankgraf_k2 + GPU-horisont -> S3):
+    !python scripts/colab_forberakna.py \\
+        --stadsgeografi \\
+        --kommun goteborg \\
+        --geografi-id goteborg-centrum \\
+        --omrade-namn centrum-5km \\
+        --lagring s3 \\
+        --enhet auto \\
+        --geo-rot /tmp/floden_geo
+
 Endast öppen data (`--dataklass oppen`) tillåts i moln-/Colab-miljö enligt `AGENTS.md`.
 """
 
@@ -39,11 +49,13 @@ from typing import Any
 from gemensamt.gpu import cuda_tillganglig, tillgangligt_vram_mb
 from gemensamt.konfig import KonfigFel, las_konfig
 from gemensamt.objektlagring import (
+    LokalLagring,
     ObjektLagring,
     ObjektLagringFel,
     las_lagring_konfig,
     skapa_lagring,
 )
+from geografi.stadsbatch import StadsbatchFel, StadsbatchKonfig, kor_stadsbatch
 from karna.batch import (
     BatchFel,
     BatchKonfig,
@@ -57,11 +69,28 @@ from karna.batch import (
 
 
 def bygg_parser() -> argparse.ArgumentParser:
-    """Bygger argumentparser för Colab-förberäkning (matchar `floden forberakna`)."""
+    """Bygger argumentparser för Colab-förberäkning (`floden forberakna` + `--stadsgeografi`)."""
     parser = argparse.ArgumentParser(
         description="Förberäkna öppna data i Google Colab eller lokal GPU-miljö."
     )
-    parser.add_argument("--omrade", type=Path, required=True, help="GeoJSON eller GeoPackage.")
+    parser.add_argument(
+        "--stadsgeografi",
+        action="store_true",
+        default=False,
+        help=(
+            "Kör återupptagbar 2-fas stadsgeografi-byggare (K1 v2 + inbränd NMD + Rust sankgraf_k2 "
+            "+ GPU/CPU horisont + rutindex.json + K46 manifest.json via geografi.stadsbatch)."
+        ),
+    )
+    parser.add_argument(
+        "--omrade",
+        type=Path,
+        default=None,
+        help=(
+            "GeoJSON eller GeoPackage (krävs utan --stadsgeografi; "
+            "valfri områdesfil med --stadsgeografi)."
+        ),
+    )
     parser.add_argument(
         "--moduler",
         default="vatten2d,dagsljus",
@@ -70,8 +99,126 @@ def bygg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--utdata",
         type=Path,
-        required=True,
-        help="Utdatamapp för rutcache och batch_status.json (t.ex. på Drive eller /tmp).",
+        default=None,
+        help=(
+            "Utdatamapp för rutcache och batch_status.json "
+            "(krävs utan --stadsgeografi; lokal lagring vid --stadsgeografi --lagring lokal)."
+        ),
+    )
+    parser.add_argument(
+        "--geografi-id",
+        type=str,
+        default=None,
+        help=(
+            "Geografi-id för --stadsgeografi "
+            "(t.ex. goteborg-centrum; standard: <kommun>-centrum)."
+        ),
+    )
+    parser.add_argument(
+        "--omrade-namn",
+        type=str,
+        default=None,
+        help="Områdesnamn ur kommunfilen [omraden.<namn>] vid --stadsgeografi (t.ex. centrum-5km).",
+    )
+    parser.add_argument(
+        "--version",
+        type=str,
+        default="v1",
+        help="Versionsnummer vid --stadsgeografi (standard: v1).",
+    )
+    parser.add_argument(
+        "--geo-rot",
+        type=Path,
+        default=Path("data/lokal/geo"),
+        help="Lokal geo-rot för manifest.json, rutindex.json och _filcache vid --stadsgeografi.",
+    )
+    parser.add_argument(
+        "--azimutriktningar",
+        type=int,
+        default=None,
+        help=(
+            "Antal azimutriktningar K för horisont vid --stadsgeografi "
+            "(standard: kommunfilens värde)."
+        ),
+    )
+    parser.add_argument(
+        "--hojd-max-m",
+        type=float,
+        default=None,
+        help="Max hinderhöjd (m) för horisontens påverkansradie vid --stadsgeografi.",
+    )
+    parser.add_argument(
+        "--h-min-grader",
+        type=float,
+        default=None,
+        help="Minsta solhöjd (grader) för horisontens påverkansradie vid --stadsgeografi.",
+    )
+    parser.add_argument(
+        "--hojdmodell-url",
+        action="append",
+        default=[],
+        help="Extra URL till kommunens höjdmodellpaket vid --stadsgeografi (kan upprepas).",
+    )
+    parser.add_argument(
+        "--hojdmodell-fil",
+        action="append",
+        type=Path,
+        default=[],
+        help="Lokal ZIP/GeoTIFF-fil för höjdmodell vid --stadsgeografi (kan upprepas).",
+    )
+    parser.add_argument(
+        "--nmd-fil",
+        type=Path,
+        default=None,
+        help=(
+            "Lokal NMD-fil (.tif) för inbränning i markslag.tif "
+            "och markunderlag vid --stadsgeografi."
+        ),
+    )
+    parser.add_argument(
+        "--vmi-fil",
+        type=Path,
+        default=None,
+        help="Valfri lokal VMI-fil vid --stadsgeografi.",
+    )
+    parser.add_argument(
+        "--trafik-fil",
+        type=Path,
+        default=None,
+        help="Valfri öppen trafikfil (.csv/.gpkg) vid --stadsgeografi.",
+    )
+    parser.add_argument(
+        "--hamta-vader-luft",
+        action="store_true",
+        default=False,
+        help=(
+            "Hämta SMHI + urban bakgrundsluft (t.ex. Göteborg Femman) "
+            "i Fas 3 vid --stadsgeografi."
+        ),
+    )
+    parser.add_argument(
+        "--hamta-skyddad-natur",
+        action="store_true",
+        default=False,
+        help="Hämta Naturvårdsverket WFS + Skogsstyrelsen + VMI i Fas 3 vid --stadsgeografi.",
+    )
+    parser.add_argument(
+        "--hoppa-sankgraf",
+        action="store_true",
+        default=False,
+        help="Hoppa över Rust sankgraf_k2 i Fas 1 vid --stadsgeografi.",
+    )
+    parser.add_argument(
+        "--hoppa-horisont",
+        action="store_true",
+        default=False,
+        help="Hoppa över horisontberäkning i Fas 2 vid --stadsgeografi.",
+    )
+    parser.add_argument(
+        "--max-rutor",
+        type=int,
+        default=None,
+        help="Begränsa antal rutor vid --stadsgeografi (t.ex. provkörning).",
     )
     parser.add_argument(
         "--enhet",
@@ -181,6 +328,41 @@ def _skapa_s3_lagring(konfig_fil: Path) -> ObjektLagring:
     return skapa_lagring(lk)
 
 
+def skapa_stadsbatch_konfig(args: argparse.Namespace) -> StadsbatchKonfig:
+    """Bygger en deterministisk `StadsbatchKonfig` för `--stadsgeografi`."""
+    kommun_id = str(args.kommun).strip()
+    if kommun_id == "standard":
+        kommun_id = "goteborg"
+    geografi_id = (args.geografi_id or f"{kommun_id}-centrum").strip()
+    return StadsbatchKonfig(
+        kommun_id=kommun_id,
+        geografi_id=geografi_id,
+        omrade_namn=args.omrade_namn,
+        version=str(args.version).strip(),
+        geo_rot=Path(args.geo_rot),
+        enhet=args.enhet,
+        rutstorlek_m=float(args.rutstorlek_m),
+        upplosning_m=float(args.upplosning_m) if args.upplosning_m is not None else None,
+        azimutriktningar=args.azimutriktningar,
+        hojd_max_m=args.hojd_max_m,
+        h_min_grader=args.h_min_grader,
+        bygg_sankgraf=not bool(args.hoppa_sankgraf),
+        bygg_horisont=not bool(args.hoppa_horisont),
+        torrkor=bool(args.torrkor),
+        behall_radata=bool(args.behall_radata),
+        max_rutor=args.max_rutor,
+        k1_kalla_rot=args.k1_rot,
+        hojdmodell_urlar=tuple(str(u) for u in (args.hojdmodell_url or ())),
+        hojdmodell_filer=tuple(Path(p) for p in (args.hojdmodell_fil or ())),
+        nmd_fil=args.nmd_fil,
+        vmi_fil=args.vmi_fil,
+        trafik_fil=args.trafik_fil,
+        hamta_vader_luft=bool(args.hamta_vader_luft),
+        hamta_skyddad_natur=bool(args.hamta_skyddad_natur),
+        omrade_fil=args.omrade,
+    )
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -200,6 +382,44 @@ def main(
     vram = tillgangligt_vram_mb()
     print(f"Molnmiljö: {'ja' if ar_molnmiljo() else 'nej'}")
     print(f"CUDA tillgänglig: {'ja' if cuda_tillganglig() else 'nej'} (VRAM: {vram} MB)")
+
+    if args.stadsgeografi:
+        try:
+            sb_konfig = skapa_stadsbatch_konfig(args)
+            vald_s3 = objektlagring
+            if vald_s3 is None:
+                if args.lagring == "s3":
+                    vald_s3 = _skapa_s3_lagring(args.konfig)
+                else:
+                    lokal_rot = (
+                        args.utdata
+                        if args.utdata is not None
+                        else (Path(args.geo_rot) / "_s3_lokal")
+                    )
+                    vald_s3 = LokalLagring(lokal_rot)
+            res = kor_stadsbatch(sb_konfig, objektlagring=vald_s3)
+        except (StadsbatchFel, KonfigFel, ObjektLagringFel) as exc:
+            print(f"Fel vid stadsgeografi-förberäkning: {exc}", file=sys.stderr)
+            return 2
+
+        if res.torrkor:
+            print(f"[torrkör] {res.ref}: {res.antal_rutor} rutor ({res.berakningsplats}).")
+        else:
+            print(
+                f"Stadsgeografi klar ({res.ref}, {res.berakningsplats}): "
+                f"{res.antal_rutor} rutor "
+                f"(K1 {res.k1_byggda} nya / {res.k1_hoppade} hoppade, "
+                f"sänkgraf {res.sankgraf_byggda} / {res.sankgraf_hoppade}, "
+                f"horisont {res.horisont_byggda} / {res.horisont_hoppade})."
+            )
+        return 0
+
+    if args.omrade is None or args.utdata is None:
+        print(
+            "Fel: --omrade och --utdata krävs när --stadsgeografi inte anges.",
+            file=sys.stderr,
+        )
+        return 2
 
     try:
         rutor = generera_rutor_for_omrade(

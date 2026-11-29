@@ -73,6 +73,7 @@ from webb.resultatlager import (
     etikett_och_enhet,
     fara_mosaik,
     farg_for_roll,
+    mark_osaker_data_mosaik,
     rita_bild,
     sammanfoga,
     skillnad_mosaik,
@@ -100,7 +101,7 @@ _logg = logging.getLogger(__name__)
 _ID = re.compile(r"^[a-z0-9][a-z0-9_.\-]*$")
 _FRAGEFEL = (FragaFel, LosarFel, ScenarioFel, CacheFel)
 MAX_TABELLRADER = 200
-LAGER_VERSION = 13
+LAGER_VERSION = 14
 STANDARD_MAX_KO = 16
 STANDARD_EXEKUTOR = "trad"
 STANDARD_MIN_LEDIG_DISK_MB = 500.0
@@ -1573,9 +1574,8 @@ class FragaTjanst:
         for (analys, sid), jobb in grupper.items():
             roller: dict[str, str] = {}
             for j_kand in jobb:
-                roller = self._roller(k, j_kand)
-                if roller:
-                    break
+                for rk, rn in self._roller(k, j_kand).items():
+                    roller.setdefault(rk, rn)
             if not roller:
                 varningar.append(
                     f"Utdata saknas för {analys}/{sid} (run.json saknas eller kunde inte läsas)."
@@ -1588,7 +1588,19 @@ class FragaTjanst:
             for roll, namn in roller.items():
                 if not namn.lower().endswith((".tif", ".tiff")):
                     continue
-                filer = [self._jobbmapp(k, j) / namn for j in jobb]
+                if roll == "osaker_data":
+                    par = [
+                        (j.get("ruta"), self._jobbmapp(k, j) / namn)
+                        for j in jobb
+                        if (self._jobbmapp(k, j) / namn).is_file()
+                    ]
+                    if not par:
+                        continue
+                    ruta_ider = [r_id for r_id, _ in par]
+                    filer = [f for _, f in par]
+                else:
+                    filer = [self._jobbmapp(k, j) / namn for j in jobb]
+                    ruta_ider = [j.get("ruta") for j in jobb]
                 poster.append(
                     {
                         "id": f"{analys}.{sid}.{roll}",
@@ -1598,7 +1610,7 @@ class FragaTjanst:
                         "typ": typ(sid),
                         "primar": bool(primar_ordning) and roll == primar_ordning[0],
                         "filer": filer,
-                        "ruta_ider": [j.get("ruta") for j in jobb],
+                        "ruta_ider": ruta_ider,
                         "skillnad": False,
                         "troskel": 0.0,
                     }
@@ -1624,11 +1636,26 @@ class FragaTjanst:
             )
 
         mosaiker: dict[str, Mosaik] = {}
+        filtrerade_poster: list[dict[str, Any]] = []
         for p in poster:
             try:
-                mosaiker[p["id"]] = sammanfoga(p["filer"])
+                m_in = sammanfoga(p["filer"])
             except (LagerFel, OSError, ValueError) as exc:
                 varningar.append(f"Lagret {p['id']} kunde inte visas: {exc}")
+                filtrerade_poster.append(p)
+                continue
+            if p["roll"] == "osaker_data":
+                giltig_osak = np.isfinite(m_in.raster) & (m_in.raster > 0.0)
+                if not bool(giltig_osak.any()):
+                    continue
+            mosaiker[p["id"]] = m_in
+            filtrerade_poster.append(p)
+        poster = filtrerade_poster
+
+        rutor_per_scenario, rutvarning = self._scenariorutor(k, s)
+        if rutvarning:
+            varningar.append(rutvarning)
+
         # Sann tidssammanfallande `fara` (`max_t(h·v)`, m²/s) från 2D-lösarens `fara.tif` används
         # alltid när filen finns (via `run.json` eller direkt i jobbmappen). Bara när `fara.tif`
         # saknas faller webben tillbaka på den härledda produkten `max_djup * hastighet`.
@@ -1685,6 +1712,45 @@ class FragaTjanst:
                     "harledd": harledd_fara,
                 }
             )
+        # Skyfall (`doman == "vatten"`): härled `osaker_data` direkt ur `mark.tif` NaN-celler på
+        # icke-byggnadsmark så snart minst en markcell saknar höjddata.
+        if rutor_per_scenario is not None:
+            for (analys_id, scen_id, roll), p_djup in list(per_as_roll.items()):
+                if (
+                    roll != "max_djup"
+                    or doman_for.get(analys_id) != "vatten"
+                    or (analys_id, scen_id, "osaker_data") in per_as_roll
+                ):
+                    continue
+                mappar = list(rutor_per_scenario.get(scen_id, {}).values())
+                if not mappar:
+                    continue
+                try:
+                    osak_m = mark_osaker_data_mosaik(mosaiker[p_djup["id"]], mappar)
+                except (LagerFel, OSError, ValueError) as exc:
+                    varningar.append(
+                        f"Osäkerhetsraster för {analys_id}/{scen_id} kunde inte byggas: {exc}"
+                    )
+                    continue
+                if osak_m is None:
+                    continue
+                osak_id = f"{analys_id}.{scen_id}.osaker_data"
+                mosaiker[osak_id] = osak_m
+                p_osak = {
+                    "id": osak_id,
+                    "analys": analys_id,
+                    "scenario": scen_id,
+                    "roll": "osaker_data",
+                    "typ": p_djup["typ"],
+                    "primar": False,
+                    "filer": [],
+                    "ruta_ider": [],
+                    "skillnad": False,
+                    "troskel": 0.0,
+                    "harledd": True,
+                }
+                poster.append(p_osak)
+                per_as_roll[(analys_id, scen_id, "osaker_data")] = p_osak
         # Roller som frågan inte jämför får ändå en skillnad (efter minus före, cell för cell),
         # så att varje roll går att se som före, efter och skillnad.
         jamforda = {(p["analys"], p["roll"], p["scenario"]) for p in poster if p["skillnad"]}
@@ -1695,7 +1761,12 @@ class FragaTjanst:
             bas = basposter.get((p["analys"], p["roll"]))
             if bas is None or (p["analys"], p["roll"], p["scenario"]) in jamforda:
                 continue
-            if p["roll"] in KONTROLLROLLER or bas["id"] not in mosaiker or p["id"] not in mosaiker:
+            if (
+                p["roll"] in KONTROLLROLLER
+                or p["roll"] == "osaker_data"
+                or bas["id"] not in mosaiker
+                or p["id"] not in mosaiker
+            ):
                 continue
             diff = skillnad_mosaik(mosaiker[bas["id"]], mosaiker[p["id"]])
             if diff is None:
@@ -1722,6 +1793,9 @@ class FragaTjanst:
         # Gemensam skala per (analys, roll) så att bas och scenario går att jämföra.
         skalor: dict[tuple[str, str], tuple[float, float]] = {}
         for nyckel in {(p["analys"], p["roll"]) for p in poster if not p["skillnad"]}:
+            if nyckel[1] == "osaker_data":
+                skalor[nyckel] = (0.0, 2.0)
+                continue
             ras = [
                 mosaiker[p["id"]].raster
                 for p in poster
@@ -1729,9 +1803,6 @@ class FragaTjanst:
             ]
             skalor[nyckel] = varde_intervall(ras)
 
-        rutor_per_scenario, rutvarning = self._scenariorutor(k, s)
-        if rutvarning:
-            varningar.append(rutvarning)
         lager: list[dict[str, Any]] = []
         for p in poster:
             m = mosaiker.get(p["id"])
@@ -1804,7 +1875,7 @@ class FragaTjanst:
                     "typ": p["typ"],
                     "primar": p["primar"],
                     "doman": doman_for.get(p["analys"], ""),
-                    "kontroll": p["roll"] in KONTROLLROLLER,
+                    "kontroll": p["roll"] in KONTROLLROLLER or p["roll"] == "osaker_data",
                     "harledd": bool(p.get("harledd")),
                     "enhet": enhet,
                     "farg": farg,
@@ -2698,6 +2769,11 @@ class FragaTjanst:
         valt = next((la for la in lager if la["id"] == lager_id), None)
         if valt is None:
             raise FlodenWebbFel(f"Okänt lager '{lager_id}'.", status_kod=404)
+        osaker_per_as: dict[tuple[str, str], dict[str, Any]] = {
+            (str(la["analys"]), str(la["scenario"])): la
+            for la in lager
+            if la.get("roll") == "osaker_data" and la.get("typ") != "skillnad"
+        }
         rader: list[dict[str, Any]] = []
         for la in lager:
             if la["analys"] != valt["analys"] or la["roll"] != valt["roll"]:
@@ -2708,6 +2784,7 @@ class FragaTjanst:
             inom = u["x_min"] <= e < u["x_max"] and u["y_min"] < n <= u["y_max"]
             varde: float | None = None
             tak = False
+            osaker_klass = 0
             if inom:
                 arr = np.load(k.mapp / "webb" / f"{la['id']}.npy", mmap_mode="r")
                 if 0 <= rad < arr.shape[0] and 0 <= kol < arr.shape[1]:
@@ -2716,20 +2793,41 @@ class FragaTjanst:
                     takfil = k.mapp / "webb" / f"{la['id']}.tak.npy"
                     if takfil.is_file():
                         tak = bool(np.load(takfil, mmap_mode="r")[rad, kol])
-            rader.append(
-                {
-                    "lager_id": la["id"],
-                    "namn": la["namn"],
-                    "typ": la["typ"],
-                    "scenario": la["scenario"],
-                    "enhet": la["enhet"],
-                    "etikett": la["etikett"],
-                    "varde": varde,
-                    "tak": tak,
-                    "inom": inom,
-                    "kalla": self._cellkalla(k, la, e, n) if inom else None,
-                }
-            )
+                la_osak = (
+                    la
+                    if la.get("roll") == "osaker_data"
+                    else osaker_per_as.get((str(la["analys"]), str(la["scenario"])))
+                )
+                if la_osak is not None:
+                    ou = la_osak["utbredning"]
+                    opx = la_osak["pixelstorlek_m"]
+                    if ou["x_min"] <= e < ou["x_max"] and ou["y_min"] < n <= ou["y_max"]:
+                        okol = int((e - ou["x_min"]) // opx)
+                        orad = int((ou["y_max"] - n) // opx)
+                        oarr = np.load(k.mapp / "webb" / f"{la_osak['id']}.npy", mmap_mode="r")
+                        if 0 <= orad < oarr.shape[0] and 0 <= okol < oarr.shape[1]:
+                            ov = float(oarr[orad, okol])
+                            if np.isfinite(ov) and round(ov) >= 1:
+                                osaker_klass = int(round(ov))
+            rad_post: dict[str, Any] = {
+                "lager_id": la["id"],
+                "namn": la["namn"],
+                "typ": la["typ"],
+                "scenario": la["scenario"],
+                "enhet": la["enhet"],
+                "etikett": la["etikett"],
+                "varde": varde,
+                "tak": tak,
+                "inom": inom,
+                "kalla": self._cellkalla(k, la, e, n) if inom else None,
+            }
+            if osaker_klass >= 2:
+                rad_post["osaker_klass"] = 2
+                rad_post["osaker_text"] = "Saknar höjddata (osäker cell)"
+            elif osaker_klass == 1:
+                rad_post["osaker_klass"] = 1
+                rad_post["osaker_text"] = "Påverkad av närliggande höjdlucka"
+            rader.append(rad_post)
         ordning = {"bas": 0, "scenario": 1, "skillnad": 2}
         rader.sort(key=lambda x: (ordning[x["typ"]], x["lager_id"]))
         return {"e": e, "n": n, "analys": valt["analys"], "roll": valt["roll"], "varden": rader}

@@ -94,6 +94,18 @@ VATTEN_VARNINGSMASK_FARG = "#b4462b"
 VATTEN_VARNINGSMASK_ALFA = 191
 """Opacitet (~75 %) för `mask_lage == 'varningsmask'` så grundkartan syns under."""
 
+OSAKER_DATA_KLASS1_FARG = "#e57373"
+"""Mjukare röd/orange för klass 1 (påverkad av närliggande höjdlucka)."""
+OSAKER_DATA_KLASS1_ALFA = 135
+"""Halvtransparent opacitet för klass 1."""
+OSAKER_DATA_KLASS2_FARG = "#c62828"
+"""Tydlig röd varningsfärg för klass 2 (saknar höjddata, inget beräknat värde)."""
+OSAKER_DATA_KLASS2_STRECK_ALFA = 210
+"""Opacitet på diagonala streck för klass 2."""
+OSAKER_DATA_KLASS2_BAKGRUND_ALFA = 110
+"""Opacitet mellan diagonala streck för klass 2."""
+_NODATA_GRANS = -9000.0
+
 MASKADE_ROLLER = frozenset(
     {
         "soltimmar",
@@ -151,6 +163,7 @@ ETIKETTER: dict[str, tuple[str, str]] = {
     "trunkering": ("Kontroll: avskuren horisont", ""),
     "standardhojd": ("Kontroll: byggnad utan känd höjd", ""),
     "slutsanka": ("Kontroll: slutet område, vattnet har ingen väg ut", ""),
+    "osaker_data": ("Osäker data (saknar höjd)", "klass"),
 }
 
 SKALA_FOR_ROLL: dict[str, str] = {
@@ -173,6 +186,7 @@ SKALA_FOR_ROLL: dict[str, str] = {
     "trunkering": "klass",
     "standardhojd": "klass",
     "slutsanka": "klass",
+    "osaker_data": "osaker_data",
 }
 """Roller som inte ska ha den förvalda sekventiella skalan (soltimmar, himmelsandel, lutning)."""
 
@@ -504,6 +518,36 @@ def _klass(
     return rgb, synlig
 
 
+def _osaker_data(
+    v: NDArray[np.float32],
+) -> tuple[NDArray[np.uint8], NDArray[np.uint8], NDArray[np.bool_]]:
+    """Deterministiskt rött osäkerhetsraster:
+    - klass 0 (eller NaN): helt transparent (alpha = 0)
+    - klass 1: #e57373, halvtransparent (alpha = 135) — påverkad av närliggande höjdlucka
+    - klass 2: #c62828 med 45° diagonal streckning (alpha = 210 på streck, 110 emellan)
+    """
+    rgb = np.zeros((*v.shape, 3), dtype=np.uint8)
+    alfa = np.zeros(v.shape, dtype=np.uint8)
+    ok = np.isfinite(v)
+    rund = np.rint(np.nan_to_num(v, nan=0.0)).astype(np.int32)
+    k1 = ok & (rund == 1)
+    k2 = ok & (rund >= 2)
+    if k1.any():
+        rgb[k1] = _hex(OSAKER_DATA_KLASS1_FARG).astype(np.uint8)
+        alfa[k1] = np.uint8(OSAKER_DATA_KLASS1_ALFA)
+    if k2.any():
+        rgb[k2] = _hex(OSAKER_DATA_KLASS2_FARG).astype(np.uint8)
+        rr, cc = np.indices(v.shape)
+        streck = ((rr + cc) % 4) < 2
+        alfa[k2] = np.where(
+            streck[k2],
+            np.uint8(OSAKER_DATA_KLASS2_STRECK_ALFA),
+            np.uint8(OSAKER_DATA_KLASS2_BAKGRUND_ALFA),
+        )
+    synlig = k1 | k2
+    return rgb, alfa, synlig
+
+
 def _skillnad(
     v: NDArray[np.float32], gransvarde: float, troskel: float
 ) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
@@ -611,12 +655,15 @@ def rita_bild(
         v = raster
 
     ok = np.isfinite(v)
+    alfa_karta: NDArray[np.uint8] | None = None
     if farg == "vatten":
         rgb, synlig = _vatten(v, min_djup_m=min_djup_m, mask_lage=mask_lage)
     elif farg == "skillnad":
         rgb, synlig = _skillnad(v, hi, troskel)
     elif farg == "klass":
         rgb, synlig = _klass(v, lo, hi)
+    elif farg == "osaker_data":
+        rgb, alfa_karta, synlig = _osaker_data(v)
     elif farg in PALETTER:
         rgb = _sekventiell(v, lo, hi, PALETTER[farg])
         synlig = ok
@@ -624,6 +671,8 @@ def rita_bild(
         raise LagerFel(f"Okänd färgskala '{farg}'.")
     if dold is not None and not nedskalad:
         synlig = synlig & ~dold
+        if alfa_karta is not None:
+            alfa_karta = np.where(synlig, alfa_karta, np.uint8(0))
 
     bild_h, bild_b = int(v.shape[0]), int(v.shape[1])
     rader = np.flatnonzero(synlig.any(axis=1))
@@ -646,13 +695,16 @@ def rita_bild(
 
     rgba = np.empty((bild_h, bild_b, 4), dtype=np.uint8)
     rgba[..., :3] = rgb
-    synlig_alfa = (
-        VATTEN_VARNINGSMASK_ALFA
-        if (farg == "vatten" and mask_lage == "varningsmask")
-        else 255
-    )
-    rgba[..., 3] = np.where(synlig, synlig_alfa, 0).astype(np.uint8)
-    del rgb, synlig, ok
+    if alfa_karta is not None:
+        rgba[..., 3] = alfa_karta
+    else:
+        synlig_alfa = (
+            VATTEN_VARNINGSMASK_ALFA
+            if (farg == "vatten" and mask_lage == "varningsmask")
+            else 255
+        )
+        rgba[..., 3] = np.where(synlig, synlig_alfa, 0).astype(np.uint8)
+    del rgb, synlig, ok, alfa_karta
     if nedskalad:
         del v
 
@@ -803,9 +855,76 @@ def teckenforklaring(
                 for i, (v, f) in enumerate(klass_farger(lo, hi))
             ],
         }
+    if farg == "osaker_data":
+        return {
+            "typ": "kategorier",
+            "kategorier": [
+                {
+                    "varde": 1,
+                    "farg": OSAKER_DATA_KLASS1_FARG,
+                    "etikett": "Påverkad av närliggande höjdlucka",
+                },
+                {
+                    "varde": 2,
+                    "farg": OSAKER_DATA_KLASS2_FARG,
+                    "etikett": "Saknar höjddata (inget beräknat värde)",
+                },
+            ],
+        }
     if farg not in PALETTER:
         raise LagerFel(f"Okänd färgskala '{farg}'.")
     return {"typ": "kontinuerlig", "min": lo, "max": hi, "stopp": list(PALETTER[farg])}
+
+
+def mark_osaker_data_mosaik(mall: Mosaik, rutor: Sequence[Path]) -> Mosaik | None:
+    """Härleder `osaker_data`-raster (0 = giltig, 2 = NaN i `mark.tif` på icke-byggnadsmark)
+    inpassat på `mall`:s rutnät (används för skyfall). Returnerar `None` om 0 celler är osäkra."""
+    px = mall.pixelstorlek_m
+    u = mall.utbredning
+    h, b = mall.raster.shape
+    ut = np.zeros((h, b), dtype=np.float32)
+    hittade_osaker = False
+    for mapp in rutor:
+        mark_fil = mapp / "mark.tif"
+        if not mark_fil.is_file():
+            continue
+        z_raw, geo = las_geotiff(mark_fil)
+        z = np.asarray(z_raw, dtype=np.float32)
+        nan_mask = (~np.isfinite(z)) | (z <= np.float32(_NODATA_GRANS))
+        if not nan_mask.any():
+            continue
+        slag_fil = mapp / "markslag.tif"
+        if slag_fil.is_file():
+            slag_raw, _ = las_geotiff(slag_fil)
+            slag = np.asarray(slag_raw)
+            if slag.shape == nan_mask.shape:
+                nan_mask = nan_mask & (slag != BYGGNAD)
+        if not nan_mask.any():
+            continue
+        f = px / geo.pixelstorlek_x
+        if f >= 1.0 - 1e-9 and abs(f - round(f)) <= 1e-6:
+            fi = round(f)
+            if fi > 1:
+                hh = (nan_mask.shape[0] // fi) * fi
+                bb = (nan_mask.shape[1] // fi) * fi
+                nan_mask = nan_mask[:hh, :bb].reshape(hh // fi, fi, bb // fi, fi).any(axis=(1, 3))
+        else:
+            continue
+        c0f, r0f = (geo.x_min - u.x_min) / px, (u.y_max - geo.y_max) / px
+        if abs(c0f - round(c0f)) > 1e-3 or abs(r0f - round(r0f)) > 1e-3:
+            continue
+        c0, r0 = round(c0f), round(r0f)
+        rs, cs = max(0, r0), max(0, c0)
+        re, ce = min(h, r0 + nan_mask.shape[0]), min(b, c0 + nan_mask.shape[1])
+        if re <= rs or ce <= cs:
+            continue
+        sub = nan_mask[rs - r0 : re - r0, cs - c0 : ce - c0]
+        if sub.any():
+            ut[rs:re, cs:ce] = np.where(sub, np.float32(2.0), ut[rs:re, cs:ce])
+            hittade_osaker = True
+    if not hittade_osaker:
+        return None
+    return Mosaik(ut, u, px)
 
 
 def skillnad_mosaik(fore: Mosaik, efter: Mosaik) -> Mosaik | None:

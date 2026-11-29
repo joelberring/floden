@@ -15,7 +15,15 @@ import type { ArbetsLage } from "../kartforklaring.ts";
 import { swerefTillWgs84 } from "../sweref.ts";
 import { formatera, formateraHogst } from "../tal.ts";
 import type { ProjektSvar, ProjektVy } from "../types.ts";
-import { GRANSER, gransVarde, vektorTillKarta, type VektorSlag, type VektorSvar } from "./analyslager.ts";
+import {
+  GRANSER,
+  OSAKER_DATA_LAGER_ID,
+  gransVarde,
+  osakerDataKryssHtml,
+  vektorTillKarta,
+  type VektorSlag,
+  type VektorSvar,
+} from "./analyslager.ts";
 import {
   AMNEN_ORDNING,
   AMNESNAMN,
@@ -220,6 +228,11 @@ export function renderaSkiktPanelDOM(indata: {
     tillgangligaVektorer,
     aktivaVektorer: vektorPa,
   });
+  const osakerLagerDef = kartLager.hamta(OSAKER_DATA_LAGER_ID);
+  if (osakerLagerDef?.data?.finns === true) {
+    const lista = lagerEl.querySelector<HTMLElement>(".ar-skikt-krysslista");
+    if (lista) lista.insertAdjacentHTML("beforeend", osakerDataKryssHtml(osakerLagerDef.synlig));
+  }
 
   const opPct = Math.round(klammaRasterOpacitet(rasterOpacitetVal) * 100);
   if (opSlider && document.activeElement !== opSlider) opSlider.value = String(opPct);
@@ -1054,6 +1067,13 @@ export function hanteraArbetsytaChange(
     valjVy: (ny: ProjektVy | null) => Promise<void>;
   },
 ): boolean {
+  if (m.dataset.skiktOsakerData !== undefined) {
+    ctx.kartLager.sattSynlig(OSAKER_DATA_LAGER_ID, (m as HTMLInputElement).checked);
+    ctx.synkaKarta();
+    ctx.ritaTecken();
+    ctx.ritaSkiktPanel();
+    return true;
+  }
   if (m.dataset.skiktBas) {
     ctx.kartLager.sattSynlig(m.dataset.skiktBas, (m as HTMLInputElement).checked);
     ctx.sattBasLagerListan(ctx.hamtaBasLager());
