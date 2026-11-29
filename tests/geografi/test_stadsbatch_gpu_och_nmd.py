@@ -38,7 +38,7 @@ from geografi.stadsbatch import (
     kor_stadsbatch,
 )
 from kommuner.konfig import las_kommun
-from markmodell.hinder_oppningar import BYGGNAD, GRAS, GRUS, HARDGJORT, SKOG, VATTEN
+from markmodell.hinder_oppningar import BERG, BYGGNAD, GRAS, GRUS, HARDGJORT, SKOG, VATTEN
 from markmodell.rutnat import Ruta
 from testsvit.k1_io import las_geotiff, skriv_geotiff
 
@@ -49,7 +49,7 @@ def _skriv_syntetisk_nmd_geotiff(
     fil: Path,
     bbox_3011: tuple[float, float, float, float],
 ) -> Path:
-    """Skriver en NMD-liknande EPSG:3006 GeoTIFF i 4 kvadranter (gräs=42, skog=111, grus=41, hårdgjort=51)."""
+    """Skriver en NMD-liknande EPSG:3006 GeoTIFF i 4 kvadranter (gräs=42, skog=111, berg=41, hårdgjort=51)."""
     e0, n0, e1, n1 = transform_bounds(3011, 3006, *bbox_3011, densify_pts=21)
     marg = 50.0
     e0, n0, e1, n1 = e0 - marg, n0 - marg, e1 + marg, n1 + marg
@@ -61,7 +61,7 @@ def _skriv_syntetisk_nmd_geotiff(
     mb = bredd // 2
     data[:mh, :mb] = 42   # öppen mark med vegetation -> GRAS (4)
     data[:mh, mb:] = 111  # skog -> SKOG (5)
-    data[mh:, :mb] = 41   # öppen mark utan vegetation / grus -> GRUS (7)
+    data[mh:, :mb] = 41   # öppen mark utan vegetation / hällmark -> BERG (6), aldrig GRUS (7)
     data[mh:, mb:] = 51   # exploaterad -> lämnar HARDGJORT (1)
 
     fil.parent.mkdir(parents=True, exist_ok=True)
@@ -81,7 +81,7 @@ def _skriv_syntetisk_nmd_geotiff(
 
 
 def test_nmd_inbranning_bevarar_byggnad_och_vatten_och_uppdaterar_run_json(tmp_path: Path) -> None:
-    """NMD-inbränning skriver 4 (gräs), 5 (skog), 7 (grus) utan att röra byggnad (9) eller vatten (8)."""
+    """NMD-inbränning skriver 4 (gräs), 5 (skog), 6 (berg) utan att röra byggnad (9), vatten (8) eller berg (6)."""
     bas = tmp_path / "k1"
     hus = [rektangel(-209980.0, -209965.0, 6413570.0, 6413590.0, 12.0, "hus1")]
     mapp = bygg_ruta(bas, -210000.0, 6413500.0, 100.0, hus, upplosning_m=2.0)
@@ -112,9 +112,10 @@ def test_nmd_inbranning_bevarar_byggnad_och_vatten_och_uppdaterar_run_json(tmp_p
     # Byggnader (9) och vatten (8) är helt orörda
     assert np.all(efter_u8[bygg_mask] == BYGGNAD)
     assert np.all(efter_u8[2:6, 2:6] == VATTEN)
-    # Alla tre grönyte-/öppnamarksklasser (4, 5, 7) samt orörd hårdgjord (1) finns i rutan
+    # Alla tre natur-/öppenmarksklasser (4, 5, 6) samt orörd hårdgjord (1) finns i rutan; kod 41 blir aldrig GRUS (7)
     klasser = set(int(x) for x in np.unique(efter_u8))
-    assert {HARDGJORT, GRAS, SKOG, GRUS, VATTEN, BYGGNAD}.issubset(klasser)
+    assert {HARDGJORT, GRAS, SKOG, BERG, VATTEN, BYGGNAD}.issubset(klasser)
+    assert GRUS not in klasser
 
     run_efter = json.loads((mapp / "run.json").read_text(encoding="utf-8"))
     assert run_efter["utdata"][0]["sha256"] == sha256_fil(mapp / "markslag.tif")
@@ -204,6 +205,8 @@ def test_gpu_horisont_engangsuppladdning_och_cpu_paritet_med_partiell_nan(tmp_pa
 
     hj = json.loads((ut_gpu / "horisont.json").read_text(encoding="utf-8"))
     assert hj["berakningsplats"].startswith("cuda_")
+    assert hj["form"] == ["riktning", "rad", "kolumn"]
+    assert hj["form_dimensioner"] == [16, 60, 60]
     assert hj["egen_nan_celler"] == 4
     assert hj["buffert_nan_celler"] == 4
     assert set(hj["k1_rutor_sha256"]) == {"mm_150000_6576000", "mm_150060_6576000"}
@@ -323,23 +326,28 @@ def test_stadsbatch_aterupptagbar_tvafas_exakt_rutindex_och_nmd(tmp_path: Path) 
             mdata = json.loads(dl.read_text(encoding="utf-8"))
             ber = trad_hash(sorted((f["fil"], f["sha256"]) for f in mdata["filer"]))
             assert ber == forv_sha
+            if man_nyckel.endswith(SANKGRAF_K2_MANIFEST_FIL):
+                assert isinstance(mdata["antal_noder"], int)
+                assert isinstance(mdata["antal_lovnoder"], int)
+                assert isinstance(mdata["max_sankvolym_m3"], float)
 
     assert rutindex["rutor"]["mm_-210000_6413500"]["har_nan_i_karna"] is True
     assert rutindex["rutor"]["mm_-210000_6413500"]["nan_andel_karna"] > 0.0
     assert rutindex["rutor"]["mm_-209900_6413500"]["har_nan_i_karna"] is False
     assert rutindex["rutor"]["mm_-209900_6413500"]["nan_andel_karna"] == 0.0
 
-    # Verifiera NMD-inbränning i uppladdat markslag.tif (4/5/7 inbrända, 8 och 9 orörda)
+    # Verifiera NMD-inbränning i uppladdat markslag.tif (4/5/6 inbrända, 8 och 9 orörda, aldrig GRUS=7)
     dl_slag = tmp_path / "dl_markslag.tif"
     lagring.ladda_ner_fil(k1_s3_nyckel("goteborg", "mm_-210000_6413500", "markslag.tif"), dl_slag)
     slag_s3, _ = las_geotiff(dl_slag)
     slag_s3_u8 = np.asarray(slag_s3, dtype=np.uint8)
     assert np.all(slag_s3_u8[0:2, 0:2] == VATTEN)
     assert BYGGNAD in np.unique(slag_s3_u8)
-    assert any(k in np.unique(slag_s3_u8) for k in (GRAS, SKOG, GRUS))
+    assert any(k in np.unique(slag_s3_u8) for k in (GRAS, SKOG, BERG))
+    assert GRUS not in np.unique(slag_s3_u8)
 
-    # Verifiera K46 manifest.json (lagring: "s3", rutindex_sha256, oppen_for_mcp) och S3-uppladdning
-    manifest, _ = las_manifest(geo_rot, "goteborg-centrum@v1", verifiera=False)
+    # Verifiera K46 manifest.json (lagring: "s3", rutindex_sha256, oppen_for_mcp, tillrinning) och S3-uppladdning
+    manifest, _ = las_manifest(geo_rot, "goteborg-centrum@v1", verifiera=True)
     k1_lager = manifest["lager"]["k1_rutnat"]
     assert k1_lager["lagring"] == "s3"
     assert k1_lager["kommun"] == "goteborg"
@@ -348,9 +356,14 @@ def test_stadsbatch_aterupptagbar_tvafas_exakt_rutindex_och_nmd(tmp_path: Path) 
     assert k1_lager["sha256"] == res1.rutindex_sha256
     assert k1_lager["antal_rutor"] == 2
     assert manifest["oppen_for_mcp"] is True
+    assert isinstance(manifest["forberakningar"]["tillrinning"], dict)
     assert lagring.finns("geografi/goteborg/rutindex.json")
     assert lagring.finns("geografi/goteborg/manifest/goteborg-centrum/v1/manifest.json")
     assert lagring.finns("geografi/goteborg/manifest/goteborg-centrum/v1/rutindex.json")
+    assert lagring.finns("geografi/goteborg/manifest/goteborg-centrum/v1/oppenhet.toml")
+    nmd_sha_lager = manifest["lager"]["nmd"]["sha256"]
+    assert lagring.finns(f"geografi/goteborg/lager/{nmd_sha_lager}/lager_filer.json")
+    assert lagring.finns(f"geografi/goteborg/lager/{nmd_sha_lager}/nmd.tif")
 
     # Körning 2 (återupptagbarhet): 0 byggda, alla hoppade!
     res2 = kor_stadsbatch(konfig, objektlagring=lagring, k1_rutbyggare=_bygg_k1_ruta, skriv=lambda _: None)
