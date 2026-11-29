@@ -85,7 +85,7 @@ Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskninga
   - Granska och fastställ föreslagna gränser för skarvkontrollen vid redigering av ny mark (bandbredd `10 m`, djup `0,05 m`, djupökning `0,03 m`).
 - [ ] **E2-regeln och öppna beslut i `docs/BESLUT.md`:**
   - Bekräfta E2-regeln om organisationsroller och delning per projekt (`organisation_synlig`, `docs/BESLUT.md` rad 30 / `PLAN.md`) samt se över listan *Öppna beslut (Joel)* nederst i `docs/BESLUT.md` (bl.a. `prov1.gpkg`, K7-trösklar med räddningstjänsten, prioritetsordning för markslag, preliminära tabeller i `data/markklasser.toml`, samt ev. mejl till Kunskapscentrum om buller och Referenslaboratoriet).
-- [x] **PR `#211` (`rapport/ai-resonemang`):** Joel beslutade 2026-11-29 att slå ihop den. AI-skriven löptext är valfri per rapport och kräver egen nyckel för Anthropic.
+- [x] **PR #211 (`rapport/ai-resonemang`):** Joel beslutade 2026-11-29 att slå ihop den. AI-skriven löptext är valfri per rapport och kräver egen nyckel för Anthropic.
 - [ ] **Första riktiga körningen av AI-skriven löptext:**
   - Koppla en organisation i Claude Console till planen, skapa en API-nyckel och spara den under Konto (leverantör Anthropic).
   - Skapa en skyfallsrapport på demokvarteret med "Låt en språkmodell skriva löptexten" och läs texten. Anropet är inte kört mot Anthropics riktiga API förut; promptarna är ett första utkast (`docs/RAPPORTER.md`).
