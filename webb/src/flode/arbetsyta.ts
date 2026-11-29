@@ -1239,7 +1239,8 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
           </div>
         </nav>
 
-        <div class="ar-verktyg" id="ar-verktyg" role="toolbar" aria-label="Ritverktyg" aria-orientation="vertical" hidden>
+        <div class="ar-verktyg" id="ar-verktyg" role="toolbar" aria-label="Ritverktyg" aria-orientation="vertical" data-skikt-amne="vatten" hidden>
+          <div class="ar-verktyg-huvud" aria-hidden="true"><span class="ar-skikt-titel">Rita förslag</span><span class="ar-skikt-rubrik">Verktyg</span></div>
           <button type="button" data-hv="valj" aria-pressed="true" title="Flytta eller markera hus, markytor och linjer (${TANGENTER.valj})">Flytta / markera</button>
           <button type="button" data-hv="hus" aria-pressed="false" title="Rita nytt hus (${TANGENTER.hus})">Nytt hus</button>
           <button type="button" data-hv="mark" aria-pressed="false" title="Rita en yta för att höja eller sänka marken (${TANGENTER.yta})">Höj / sänk mark</button>
@@ -2589,6 +2590,10 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     el("ar-skikt-panel").hidden = redigera;
     rot.querySelector<HTMLElement>(".ar-karta")?.classList.toggle("har-skikt-panel", !redigera && !skiktHopfalld);
     rot.querySelector<HTMLElement>(".ar-karta")?.classList.toggle("har-skikt-flikar", !redigera);
+    rot.querySelector<HTMLElement>(".ar-karta")?.classList.toggle("har-ritpanel", redigera);
+    // Ritpanelen är samma block som skiktpanelen, i det aktiva ämnets färg.
+    el("ar-verktyg").dataset.skiktAmne = amne;
+    el("ar-hjalp").dataset.skiktAmne = amne;
     el("ar-analys-del").hidden = redigera;
     el("ar-redigera-del").hidden = !redigera;
     el("ar-mat-knapp").setAttribute("aria-pressed", String(mat.aktiv));
@@ -2872,6 +2877,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     const kartEl = rot.querySelector<HTMLElement>(".ar-karta");
     kartEl?.classList.toggle("har-skikt-panel", lage !== "redigera" && !skiktHopfalld);
     kartEl?.classList.toggle("har-skikt-flikar", lage !== "redigera");
+    kartEl?.classList.toggle("har-ritpanel", lage === "redigera");
   };
 
   const ekoLagerVaxelHtml = (): string => {

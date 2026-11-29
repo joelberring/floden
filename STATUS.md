@@ -2,6 +2,15 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-11-29 – Webben: ritpanel som ämnesblock, lugnare valda knappar, ordmärket på inloggningssidan
+
+Gjort: (1) Redigera förslag har fått samma vänsterblock som nuläget: verktygen står i ett block i det aktiva ämnets färg ("Rita förslag"), det valda verktyget är ett vitt block och hjälptexten står nederst i blocket i stället för över kartan (`webb/src/flode/arbetsyta.css`, `.ts`). (2) Valda lägen i knapprader är vita block med mossgrönt streck i stället för mörka block (`--f-vald-yta`, `--f-vald-streck` i `tema.css`); det mörka blocket finns kvar bara på vyns viktigaste handling. Fällhandtag och kontoknapp är dämpade. (3) Inloggningssidan: "Floden" i Newsreader Medium Italic, meningen i Newsreader, platt knapp. `docs/GRAFISK-RIKTLINJE.md` uppdaterad.
+
+Mätt: `npm test` 528 godkända, `tsc --noEmit` 0 fel, `vite build` OK. Granskat i skärmbilder mot demokvarteret (dator 1500 px, nuläge och redigera i skyfall och buller; inloggningssidan dator och mobil).
+
+Öppet: På smala skärmar ligger ritverktygens rad fortfarande över kartans knapprad i redigeringsläget (oförändrat sedan tidigare).
+Nästa: –
+
 ## 2026-11-29 – Rapportmall v2: utredningsdisposition med framsida, textspalt till höger och teknisk bilaga som eget dokument
 
 Gjort: (1) Ny inställning `disposition` (`"utredning"` förval, `"protokoll"` = det äldre upplägget) i `src/rapport/installningar.py`. (2) `_bygg_utredning` i `skissmall.py`: framsida, Om underlaget, Sammanfattning, Bakgrund och förutsättningar i dag, Krav och utgångspunkter, Resultat, Analys, Diskussion, Behov av fortsatt arbete. Påståendena står som löpande text i kapitlen, inte per fråga; frågetabellen, påståendenas belägg och metoderna ligger i bilagan. Kravtexter per ämne i `amnestext.krav`. (3) PDF och Word (`skissexport.py`): framsida utan sidhuvud och sidfot, brödtext i högerspalt (106 mm) med fri vänsteryta (64 mm), nyckeltal i vänsterytan, kartor och tabeller i full bredd. (4) Den tekniska bilagan är alltid ett eget dokument i utredningsdispositionen. Webben ger den via `…/fil/pdf-bilaga|word-bilaga` och knappar i rapportvyn och i Skapa rapport; MCP via `rapport_exportera` (`bilaga_fil`) och `rapport_export_hamta(bilaga=true)`. (5) Exemplen i `docs/exempel/` omgjorda för alla fyra ämnen, nu med `_bilaga`-filer. `docs/RAPPORTER.md`, `docs/GRAFISK-RIKTLINJE.md` och `docs/DATAKONTRAKT.md` uppdaterade. Föregås av #208 (webben i C5) och #209 (rapportexporten i C5), båda på `main`.
