@@ -216,7 +216,9 @@ def test_mappa_geografi_satter_flagga_och_varning_i_manifest_vid_hog_nan(
 
     res = mappa(v, nycklar_fran=inga_nycklar, filhamtare=v["fh"], utskrift=[])
     assert res.nytt
-    d, _ = las_manifest(v["rot"] / "geo", "goteborg-test@v1")
+    # M2: underkänd kvalitetsgrind bränner aldrig v1 utan sparar manifestet som @utkast.
+    assert res.ref == "goteborg-test@utkast"
+    d, _ = las_manifest(v["rot"] / "geo", res.ref)
     hk = d["forberakningar"]["hojdmodell_kvalitet"]
     assert hk["hog_nan_flagga"] is True
     assert d["flaggor"]["hojdmodell_hog_nan"] is True

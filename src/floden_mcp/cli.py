@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,10 @@ def bygg(
     logg: str | None = None,
     app: Any = None,
 ) -> tuple[Any, Policy, Korlogg, Any]:
-    """Bygger (server, policy, logg, app) ur repots konfiguration. Ändrar aktuell mapp till `rot`.
+    """Bygger (server, policy, logg, app) ur repots konfiguration.
+
+    Byter tillfälligt aktuell arbetskatalog till `rot` under initieringen och återställer alltid
+    föregående arbetskatalog i `finally` så anropare och tester aldrig får läckt `cwd`.
 
     Med `app` (en `FlodenApiApp`) delas appen, och därmed kontodatabasen, med den som ropar: så
     monteras `/mcp` i webbens ASGI-server (`floden webb --server asgi`) i samma process."""
@@ -53,30 +57,35 @@ def bygg(
     from gemensamt.konfig import las_konfig
     from webb.api import FlodenApiApp
 
+    tidigare_cwd = Path.cwd()
     os.chdir(rot)
-    konfig = las_konfig(rot / "config.toml", rot / "config.local.toml")
     try:
-        policy = Policy.fran_konfig(konfig)
-        if tillat_klass:
-            standard = frozenset(tolka_klass(k) for k in tillat_klass.split(",") if k.strip())
-            policy = Policy(standard, policy.per_klient, policy.projektklasser)
-    except PolicyFel as exc:
-        raise McpStartFel(f"Ogiltig datapolicy: {exc}") from exc
-    if app is None:
-        app = FlodenApiApp(testsvit_rot=rot / "testsvit", konfig_fil=rot / "config.toml")
-    tjanst = FlodenTjanst(app, rot=rot)
-    logg_fil = Path(logg or dict(konfig.get("mcp", {})).get("logg", STANDARD_LOGG))
-    korlogg = Korlogg(logg_fil if logg_fil.is_absolute() else rot / logg_fil)
-    # Med inloggning på kräver varje projektverktyg en roll (docs/KONTO.md); spärren för icke-öppna
-    # data är alltid på (docs/MCP.md).
-    server = bygg_server(
-        tjanst,
-        policy=policy,
-        logg=korlogg,
-        behorighet=app.konto.har_roll if app.konto.aktiv else None,
-        oppenhet=Oppenhet.for_tjanst(tjanst, konfig),
-    )
-    return server, policy, korlogg, app
+        konfig = las_konfig(rot / "config.toml", rot / "config.local.toml")
+        try:
+            policy = Policy.fran_konfig(konfig)
+            if tillat_klass:
+                standard = frozenset(tolka_klass(k) for k in tillat_klass.split(",") if k.strip())
+                policy = Policy(standard, policy.per_klient, policy.projektklasser)
+        except PolicyFel as exc:
+            raise McpStartFel(f"Ogiltig datapolicy: {exc}") from exc
+        if app is None:
+            app = FlodenApiApp(testsvit_rot=rot / "testsvit", konfig_fil=rot / "config.toml")
+        tjanst = FlodenTjanst(app, rot=rot)
+        logg_fil = Path(logg or dict(konfig.get("mcp", {})).get("logg", STANDARD_LOGG))
+        korlogg = Korlogg(logg_fil if logg_fil.is_absolute() else rot / logg_fil)
+        # Med inloggning på kräver varje projektverktyg en roll (docs/KONTO.md); spärren för icke-öppna
+        # data är alltid på (docs/MCP.md).
+        server = bygg_server(
+            tjanst,
+            policy=policy,
+            logg=korlogg,
+            behorighet=app.konto.har_roll if app.konto.aktiv else None,
+            oppenhet=Oppenhet.for_tjanst(tjanst, konfig),
+        )
+        return server, policy, korlogg, app
+    finally:
+        with suppress(OSError):
+            os.chdir(tidigare_cwd)
 
 
 def registrera(subparsers: Any) -> None:

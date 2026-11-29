@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import threading
 import tomllib
@@ -219,6 +220,7 @@ from webb.rendering import (
 from webb.subproc_kor import (
     cgroup_minne_grans_mb,
     disk_ledig_gb,
+    las_disk_varning_gb,
     process_rss_mb,
 )
 from webb.vy3d import Vy3dTjanst
@@ -651,6 +653,11 @@ class FlodenApiApp:
                 exekutor_lage = las_exekutor_lage()
             except ValueError:
                 exekutor_lage = STANDARD_EXEKUTOR
+        ledig_gb = disk_ledig_gb(cachemapp)
+        varning_gb = las_disk_varning_gb()
+        disk_varning = bool(
+            ledig_gb is not None and math.isfinite(ledig_gb) and ledig_gb < varning_gb
+        )
         return {
             "status": "ok",
             "version": API_VERSION,
@@ -668,7 +675,8 @@ class FlodenApiApp:
             "ko": ko_status,
             "minne_rss_mb": process_rss_mb(),
             "minne_grans_mb": cgroup_minne_grans_mb(),
-            "disk_ledig_gb": disk_ledig_gb(cachemapp),
+            "disk_ledig_gb": ledig_gb,
+            "disk_varning": disk_varning,
             "exekutor": exekutor_lage,
             "mcp_utvecklingslage": os.environ.get("FLODEN_MCP_UTVECKLINGSLAGE") == "1",
         }

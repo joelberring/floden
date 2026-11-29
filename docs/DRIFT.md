@@ -404,6 +404,7 @@ systemctl list-timers 'floden-*'
 2. **Obligatorisk backup före uppgradering:** vid ny avbildning körs först en online-säker SQLite-backup (`docker compose -f docker-compose.prod.yml exec -T floden floden konto backup --ut data/lokal/backup/konto --behall-antal 48 --behall-dagar 14`, samt `--s3 --s3-prefix backup/konto` när `FLODEN_S3_TYP=s3` är satt i `.env`). Om backupen misslyckas avbryts driftsättningen helt — `floden` startas aldrig om utan färsk backup.
 3. **Återställningsankare och isolerad omstart:** föregående körande avbildnings-ID taggas lokalt som `floden-rollback:senaste`, varefter enbart tjänsten `floden` startas om (`docker compose -f docker-compose.prod.yml up -d --no-deps floden`; Caddy förblir orörd).
 4. **Hälsokontroll inifrån containern och automatisk rollback:** eftersom `floden` inte exponerar port 8765 på värden pollas `http://127.0.0.1:8765/api/halsa` (`FLODEN_HALSA_URL`) inifrån containern i upp till `FLODEN_HALSA_TIMEOUT_S` sekunder (förval `30`). Om svaret inte ger `"status": "ok"` inom tidsgränsen återtaggar skriptet automatiskt `floden-rollback:senaste` tillbaka till målavbildningen, startar om `floden` på föregående version, verifierar återställd hälsa, loggar tydligt fel till `stderr`/`journalctl` och avslutar med slutkod skild från `0`.
+5. **Automatisk rensning av otaggade Docker-avbildningar (A16):** först *efter* att steg 4 verifierat en frisk ny avbildning kör skriptet `docker image prune -f` (utan `-a`). Det rensar enbart otaggade dangling-avbildningar (ca `1,2 GB` per tidigare driftsättning) och rör aldrig `floden-rollback:senaste` eller aktiv container. Ett eventuellt prune-fel loggas bara som varning och rullar aldrig tillbaka en redan frisk driftsättning.
 
 Konfigurerbara miljövariabler i `.env`: `FLODEN_COMPOSE_FIL`, `FLODEN_IMAGE`, `FLODEN_TAG`, `FLODEN_HALSA_URL`, `FLODEN_HALSA_TIMEOUT_S`, `FLODEN_LASFIL` och `FLODEN_S3_TYP`. Loggar läses med:
 
@@ -584,7 +585,7 @@ Samma Docker-avbildning (`ghcr.io/joelberring/floden`) kör både ensam basserve
 | Server / hårdvara | 1 × Hetzner CX23 (4 GB RAM, 2 vCPU, 40 GB SSD) | 1 × Hetzner CX33 (8 GB RAM, 4 vCPU, 80 GB SSD) | Basserver (CX23/CX33) + on-demand CPU-/GPU-nod |
 | Extra tjänster | **0 extra tjänster** (ingen GPU, ingen S3, ingen extern kö) | **0 extra tjänster** (samma Compose-stack) | Hetzner Object Storage (S3) och/eller lokal `data/forberaknat/` + `floden drift arbetare` |
 | `FLODEN_MEM_LIMIT` | `3g` | `6g` | `3g`–`6g` på webb; friare på arbetarnod |
-| `FLODEN_EXEKUTOR` | `process` | `process` | `process` på webb; pull-kö (`S5k`) för tunga jobb |
+| `FLODEN_EXEKUTOR` | `process` | `process` | `process` (barnprocesser på webb) eller opt-in `jobbko` (producent till SQLite pull-kö `S5k`) |
 | `FLODEN_JOBB_MAX_RAM_MB` | `2200` | `4200` | Basserver `2200`–`4200`; arbetarnod efter maskin |
 | `FLODEN_JOBB_MAX_TID_S` | `300` | `300` | Basserver `300`; långa jobb på arbetarnod med lease-heartbeat |
 | `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` | `2` | `4` | `2`–`4` på webb + valfritt antal arbetarnoder |
@@ -658,6 +659,7 @@ När behovet växer läggs lagring och beräkningsnoder på stegvis utan kodänd
 3. **Enhetlig arbetare (`floden drift arbetare`) och `floden-arbetare` i Compose (A11):** samma avbildning startas antingen som lättviktig bakgrundsarbetare direkt i `docker-compose.prod.yml` (`floden-arbetare`, opt-in via profilen `arbetare`) eller som tillfällig Colab/GPU-nod mot samma S3-kö (`src/drift/jobbko.py`, S5k):
 
    - **CX23-minnesbudget (4 GB RAM) när `floden-arbetare` aktiveras på basservern:** sänk webbens tak till `FLODEN_MEM_LIMIT=2g` (och `FLODEN_JOBB_MAX_RAM_MB=1400`) i `.env` så att totalen ligger tryggt inom 4 GB: **`floden 2g + floden-arbetare 1,5g (1536m) + caddy 192m <= 4 GB`**. Utan `--profile arbetare` (eller `COMPOSE_PROFILES=arbetare`) startas inte arbetaren, så befintlig drift med `FLODEN_MEM_LIMIT=3g` OOM:ar aldrig vid vanlig `docker compose up`.
+   - **Opt-in producentkoppling från webben (`FLODEN_EXEKUTOR=jobbko`, K5):** med standardläget `FLODEN_EXEKUTOR=process` kör webbservern K20-utredningar i isolerade lokala barnprocesser och lägger **inte** jobb i `JobbKo` (då används `floden drift arbetare` enbart för jobb som läggs i kön via CLI/batch). Vill du att webbens K20-körningar ska skickas vidare till `floden-arbetare` sätter du opt-in **`FLODEN_EXEKUTOR=jobbko`** och delar **`FLODEN_JOBBKO_ROT=/app/data/lokal/drift`** mellan `floden` och `floden-arbetare` (samma volym för `data/lokal`, `data/cache` och `korningar`). Webbservern lägger då K20-frågan i `JobbKo` och speglar live-status tillbaka till `/api/korningar/<id>` när arbetaren hämtar och slutför jobbet.
    - **Konfigurerbara miljövariabler för arbetaren:** `FLODEN_ARBETARE_LAGRING` (förval `s3`, eller `lokal`), `FLODEN_ARBETARE_ENHET` (förval `auto`), `FLODEN_ARBETARE_MEM_LIMIT` (förval `1536m`), `FLODEN_ARBETARE_CPUS` (förval `1.0`).
 
 ```bash
@@ -717,8 +719,9 @@ docker compose -f docker-compose.prod.yml exec floden \
 | --- | --- | --- |
 | `minne_rss_mb` | Webbprocessens verkliga fysiska RAM (MiB) via `/proc/self/status` (`VmRSS`). | Vanligtvis `150`–`500` MiB; ska inte växa obegränsat mellan körningar. |
 | `minne_grans_mb` | Containerns cgroup-minnestak i MiB (från `/sys/fs/cgroup/memory.max` eller cgroup v1; `null` utanför container). | `3072.0` vid `FLODEN_MEM_LIMIT=3g` (`6144.0` på CX33). |
-| `disk_ledig_gb` | Ledigt diskutrymme i GB på filsystemet för `data/cache`. | Tydligt över `8,0` GB (`FLODEN_DISK_VARNING_GB`, under `8,0` GB larmar `utv_drift_halsa` i `varningar`; under `0,5` GB stoppar diskvakten nya körningar med HTTP `507`). |
-| `exekutor` | Aktivt körläge för tunga K20-utredningar (`process` eller `trad`). | `process` i produktion (isolerade barnprocesser skyddar webbservern från OOM). |
+| `disk_ledig_gb` | Ledigt diskutrymme i GB på filsystemet för `data/cache`. | Tydligt över `8,0` GB (`FLODEN_DISK_VARNING_GB`, under `8,0` GB sätts `disk_varning: true` och `utv_drift_halsa` larmar i `varningar`; under `0,5` GB stoppar diskvakten nya körningar med HTTP `507`). |
+| `disk_varning` | Boolesk låg-disk-flagga (`disk_ledig_gb < FLODEN_DISK_VARNING_GB`, PII-fri, inga sökvägar). | `false` vid normal drift (`true` indikerar att cache eller gamla Docker-lager behöver rensas). |
+| `exekutor` | Aktivt körläge för tunga K20-utredningar (`process`, `trad` eller opt-in `jobbko`). | `process` i produktion (isolerade barnprocesser skyddar webbservern från OOM; `jobbko` skickar K20-jobb till `floden-arbetare`). |
 | `ko` | Ögonblicksbild `{koade, pagaende, max_ko}` för webbens körkö. | `koade < max_ko` (`max_ko` standard `16`). |
 
 ### Diskfördelning och låg-disk-varning (`< 8,0 GB`, A16)

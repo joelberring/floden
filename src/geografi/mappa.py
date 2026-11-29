@@ -694,7 +694,7 @@ def mappa_geografi(
     if gdef is None:
         raise SkapaFel(f"Kommunen {kommun.id} har ingen geografi '{geografi_id}'.")
     omrade = kommun.omrade(gdef.omrade)
-    ar_utkast = bool(utkast) or ar_utkast_version(version)
+    ar_utkast = bool(utkast) or (not bool(publicera)) or ar_utkast_version(version)
     eff_version = UTKAST_VERSION if ar_utkast else version
     ref = f"{geografi_id}@{eff_version}"
     yta = beraekna_yta(kommun, omrade)
@@ -1615,12 +1615,20 @@ def mappa_geografi(
 
     if ar_utkast or not publicera:
         status = STATUS_UTKAST
+        eff_version = UTKAST_VERSION
+        ref = f"{geografi_id}@{eff_version}"
     elif kor_grind and not grind_godkand:
+        # Bränn aldrig ett oföränderligt vN-nummer vid underkänd kvalitetsgrind (M2):
+        # spara alltid det underkända manifestet i `<geo_rot>/<id>/utkast/manifest.json`.
         status = STATUS_UTKAST
+        begard_ref = ref
+        eff_version = UTKAST_VERSION
+        ref = f"{geografi_id}@{eff_version}"
         assert grind_dict is not None
         fel_sam = "; ".join(str(x) for x in grind_dict.get("fel", [])[:5])
         grind_varn = (
-            f"Kvalitetsgrinden stoppade publicering av {ref} (sparad med status='utkast'): {fel_sam}"
+            f"Kvalitetsgrinden stoppade publicering av {begard_ref} "
+            f"(sparad som {ref} med status='utkast' utan att bränna {version}): {fel_sam}"
         )
         _lagg_till_varning(grind_varn)
         skriv(f"VARNING: {grind_varn}")

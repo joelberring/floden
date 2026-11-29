@@ -55,6 +55,7 @@ from karna import ritlager as ritl
 from karna.geometri import las_byggnader
 from karna.geometri.tillampa import valj_k1_version, verifiera_byggnadsreferenser
 from karna.k9_till_k1 import dela_andringar
+from karna.korplan import ForhandsgranskningFel, ForhandsgranskningResultat
 from karna.ritat import (
     HOJD_MAX_M,
     VANINGSHOJD_M,
@@ -197,9 +198,12 @@ FORLUST_PROFILER: dict[str, dict[str, Any]] = {
         "namn": "SMHI-lik jämförelseprofil",
         "kalla": (
             "Jämförelseprofil mot SMHI:s nationella skyfallskartering (2026): "
-            "18 mm initialt/ledningsavdrag på hårdgjord yta + Green–Ampt markinfiltration "
-            "på genomsläpplig mark (morän)."
+            "18 mm engångsavdrag på hårdgjord yta + Green–Ampt markinfiltration "
+            "på genomsläpplig mark (morän). I graf-läge räknas 18 mm engångsavdrag om "
+            "över regnets varaktighet (18 / varaktighet_h mm/h); grönyteinfiltration "
+            "(Green–Ampt) körs endast i 2D."
         ),
+        "avdrag_mm_graf": 18.0,
         "avtappning_mm_h_graf": 18.0,
         "avtappning_mm_h_2d": 0.0,
         "infiltration_2d": {
@@ -373,17 +377,55 @@ def _infiltration(v: Any) -> dict[str, Any] | None:
     }
 
 
+class ForhandsgranskningWebbFel(FlodenWebbFel):
+    """HTTP 422-fel när A9 `forhandsgranska` nekar en körplan före start i kartverktyget."""
+
+    def __init__(self, granskning: ForhandsgranskningResultat) -> None:
+        self.granskning = granskning
+        super().__init__(str(ForhandsgranskningFel(granskning)), status_kod=422)
+
+
+def _effektiv_varaktighet_min(
+    parametrar: Mapping[str, Any],
+    regn: Mapping[str, Any] | None,
+) -> float:
+    """Returnerar regnets effektiva varaktighet i minuter (standard 60 min)."""
+    if regn is not None and "varaktighet_min" in regn:
+        return float(regn["varaktighet_min"])
+    mall_var = parametrar.get("varaktighet_min")
+    if (
+        isinstance(mall_var, int | float)
+        and not isinstance(mall_var, bool)
+        and math.isfinite(float(mall_var))
+        and float(mall_var) > 0.0
+    ):
+        return float(mall_var)
+    tider = parametrar.get("regn_tid_s")
+    if isinstance(tider, Sequence) and not isinstance(tider, str | bytes) and len(tider) >= 2:
+        try:
+            dt_min = (float(tider[-1]) - float(tider[0])) / 60.0
+            if math.isfinite(dt_min) and dt_min > 0.0:
+                return dt_min
+        except (TypeError, ValueError):
+            pass
+    return 60.0
+
+
 def _los_forluster(
     losare: str,
     avtappning_mm_h: float | None,
     forlust_profil: str | None,
     infiltration: Mapping[str, Any] | None,
+    *,
+    varaktighet_min: float | None = None,
 ) -> tuple[float | None, dict[str, Any] | None]:
     """Översätter förlustprofil + ev. egna värden till `(avtappning_mm_h, infiltration)` för `losare`.
 
     - `konservativ` ger `(None, None)` (oförändrat förval: 0 mm/h, ingen infiltration).
     - `p110_schablon` ger 20 mm/h (och Green–Ampt morän + 2 mm initial i `vatten.2d`).
-    - `smhi_lik` ger 18 mm initialt + Green–Ampt i `vatten.2d` (och 18 mm/h avdrag i graf-lösare).
+    - `smhi_lik` ger 18 mm initialt + Green–Ampt i `vatten.2d`; i graf-läge saknas initialt
+      engångsavdrag/Green–Ampt, så SMHI:s 18 mm engångsavdrag räknas om över regnets varaktighet
+      (`18.0 / max(varaktighet_h, 1/60)` mm/h) för att aldrig ge 108 mm på ett 6-timmarsregn (M1).
     - `eget` (eller `None`) använder anroparens `avtappning_mm_h` och (för `vatten.2d`) `infiltration`.
     """
     if losare not in _LOSARE_MED_AVTAPPNING:
@@ -399,9 +441,21 @@ def _los_forluster(
         inf_spec = spec["infiltration_2d"]
         eff_inf = dict(infiltration) if infiltration is not None else (dict(inf_spec) if inf_spec is not None else None)
         return eff_avt, eff_inf
+    if avtappning_mm_h is not None:
+        return avtappning_mm_h, None
+    if forlust_profil == FORLUST_PROFIL_SMHI:
+        # SMHI gör ett 18 mm engångsavdrag (inte 18 mm/h). Omräknas över regnets varaktighet
+        # så totala avdraget i graf-läget blir 18 mm oavsett regnvaraktighet (grönyteinfiltration
+        # via Green–Ampt körs bara i 2D).
+        avdrag_mm = float(spec.get("avdrag_mm_graf", 18.0))
+        var_h = (
+            float(varaktighet_min) / 60.0
+            if (varaktighet_min is not None and math.isfinite(float(varaktighet_min)) and float(varaktighet_min) > 0.0)
+            else 1.0
+        )
+        return round(avdrag_mm / max(var_h, 1.0 / 60.0), 6), None
     avt_def_g = spec["avtappning_mm_h_graf"]
-    eff_avt_g = avtappning_mm_h if avtappning_mm_h is not None else avt_def_g
-    return eff_avt_g, None
+    return avt_def_g, None
 
 
 def _regn(v: Any) -> dict[str, Any] | None:
@@ -2329,7 +2383,14 @@ class KartverktygTjanst:
                     post["parametrar"].pop("regntyp", None)
                 post["parametrar"]["rannsten_1d"] = "auto"
                 post["parametrar"].setdefault("anvand_rust", None)
-            eff_avt, eff_inf = _los_forluster(losare, avtappning_mm_h, forlust_profil, infiltration)
+            var_min = _effektiv_varaktighet_min(post["parametrar"], regn)
+            eff_avt, eff_inf = _los_forluster(
+                losare,
+                avtappning_mm_h,
+                forlust_profil,
+                infiltration,
+                varaktighet_min=var_min,
+            )
             if eff_avt is not None and losare in _LOSARE_MED_AVTAPPNING:
                 post["parametrar"]["avtappning_mm_h"] = float(eff_avt)
             if eff_inf is not None and losare == "vatten.2d":
@@ -2476,6 +2537,15 @@ class KartverktygTjanst:
             )
         return ut
 
+    def _forhandsgranska_poster(self, poster: Sequence[Mapping[str, Any]]) -> None:
+        """Kör deterministisk A9-förhandsgranskning på alla frågor innan något läggs i körkön."""
+        for p in poster:
+            granskning = self.fragor.forhandsgranska_fraga(
+                str(p["ref"]), tillat_isolerad_2d_nan=True
+            )
+            if not granskning.godkand:
+                raise ForhandsgranskningWebbFel(granskning)
+
     def kor(
         self,
         projekt: str,
@@ -2508,6 +2578,7 @@ class KartverktygTjanst:
             forlust_profil=profil,
             infiltration=inf_val,
         )
+        self._forhandsgranska_poster(poster)
         d = self._las(projekt, namn_slug)
         korningar: dict[str, Any] = dict(d.get("korningar", {}))
         ut: list[dict[str, Any]] = []
@@ -2595,7 +2666,14 @@ class KartverktygTjanst:
                     post["parametrar"].pop("regntyp", None)
                 post["parametrar"]["rannsten_1d"] = "auto"
                 post["parametrar"].setdefault("anvand_rust", None)
-            eff_avt, eff_inf = _los_forluster(losare, avtappning_mm_h, forlust_profil, infiltration)
+            var_min = _effektiv_varaktighet_min(post["parametrar"], regn)
+            eff_avt, eff_inf = _los_forluster(
+                losare,
+                avtappning_mm_h,
+                forlust_profil,
+                infiltration,
+                varaktighet_min=var_min,
+            )
             if eff_avt is not None and losare in _LOSARE_MED_AVTAPPNING:
                 post["parametrar"]["avtappning_mm_h"] = float(eff_avt)
             if eff_inf is not None and losare == "vatten.2d":
@@ -2741,6 +2819,7 @@ class KartverktygTjanst:
             profil,
             inf_val,
         )
+        self._forhandsgranska_poster(poster)
         d = self._las_lage(projekt)
         korningar: dict[str, Any] = dict(d.get("korningar", {}))
         ut: list[dict[str, Any]] = []

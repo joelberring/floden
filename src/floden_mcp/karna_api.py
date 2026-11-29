@@ -35,6 +35,7 @@ from gemensamt.hash import sha256_fil
 from gemensamt.manifest import visningsversion
 from karna.analyslosare import LosarFel, lista_losare
 from karna.geometri import GeometriFel, las_byggnader, las_terrang
+from karna.korplan import ForhandsgranskningFel
 from karna.ritat import HOJD_MAX_M, RitatFel
 from karna.scenario import ScenarioFel
 from karna.utredning import FragaFel, fraga_fran_dict, las_fraga
@@ -1815,6 +1816,9 @@ class FlodenTjanst:
                     "behorighet",
                 )
             with _oversatt():
+                granskning = self.fragor.forhandsgranska_fraga(fraga)
+                if not granskning.godkand:
+                    raise ForhandsgranskningFel(granskning)
                 svar = self.fragor.starta_korning(fraga, projekt)
             return {
                 "korningar": [self._start_post(svar, fraga=fraga)],

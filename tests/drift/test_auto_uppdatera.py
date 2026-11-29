@@ -127,6 +127,25 @@ if len(args) == 3 and args[0] == "tag":
     spara()
     sys.exit(0)
 
+if len(args) >= 2 and args[0] == "image" and args[1] == "prune":
+    if "-a" in args or "--all" in args:
+        print("FÖRBJUDET: docker image prune med -a/--all får aldrig användas!", file=sys.stderr)
+        sys.exit(98)
+    rc = int(state.get("prune_rc", 0))
+    if rc != 0:
+        print("simulerat prune-fel", file=sys.stderr)
+        sys.exit(rc)
+    taggade_ids = set(state.get("local_tags", {{}}).values())
+    aktiv_id = state.get("running_image_id", "")
+    dangling_fore = list(state.get("dangling_images", []))
+    kvar = [i for i in dangling_fore if i in taggade_ids or i == aktiv_id]
+    bort = [i for i in dangling_fore if i not in taggade_ids and i != aktiv_id]
+    state["dangling_images"] = kvar
+    state["pruned_images"] = bort
+    spara()
+    print(f"Total reclaimed space: {{len(bort) * 1.2:.1f}}GB")
+    sys.exit(0)
+
 print(f"Oväntat docker-anrop: {{args}}", file=sys.stderr)
 sys.exit(99)
 """
@@ -372,12 +391,14 @@ def test_ny_avbildning_backup_ok_och_halsa_ok_lyckas_med_s3(tmp_path: Path) -> N
     assert "--s3-prefix" in backup_anrop[0]
     assert "backup/konto" in backup_anrop[0]
 
-    # Backup måste köras före taggning och omstart
+    # Backup måste köras före taggning och omstart; image prune körs sist efter frisk hälsa (A16)
     idx_backup = next(i for i, a in enumerate(docker_anrop) if "backup" in a)
     idx_tag = next(i for i, a in enumerate(docker_anrop) if a[:1] == ["tag"])
     idx_up = next(i for i, a in enumerate(docker_anrop) if "up" in a)
     idx_halsa = next(i for i, a in enumerate(docker_anrop) if "python" in a)
-    assert idx_backup < idx_tag < idx_up < idx_halsa
+    idx_prune = next(i for i, a in enumerate(docker_anrop) if a[:2] == ["image", "prune"])
+    assert idx_backup < idx_tag < idx_up < idx_halsa < idx_prune
+    assert docker_anrop[idx_prune] == ["image", "prune", "-f"]
 
 
 def test_backup_misslyckas_avbryter_utan_uppgradering(tmp_path: Path) -> None:
@@ -550,3 +571,98 @@ def test_ogiltig_halsa_timeout_avvisas(tmp_path: Path, ogiltig_timeout: str) -> 
     res = _kor_skript(miljo)
     assert res.returncode == 2
     assert "FLODEN_HALSA_TIMEOUT_S" in res.stderr
+
+
+def test_a16_image_prune_rensar_bara_dangling_och_bevarar_rollback(tmp_path: Path) -> None:
+    """(A16) Efter frisk uppgradering rensas otaggade dangling-avbildningar (`image prune -f`),
+    medan `floden-rollback:senaste` och aktiv avbildning alltid bevaras."""
+    state: dict[str, Any] = {
+        "container_id": "cid-floden-1",
+        "target_tag": "ghcr.io/joelberring/floden:main",
+        "running_image_id": "sha256:old_111",
+        "local_tags": {"ghcr.io/joelberring/floden:main": "sha256:old_111"},
+        "remote_tags": {
+            "ghcr.io/joelberring/floden:main": {
+                "id": "sha256:new_222",
+                "digest": "ghcr.io/joelberring/floden@sha256:dignew222",
+            }
+        },
+        "digests_by_id": {"sha256:old_111": "ghcr.io/joelberring/floden@sha256:digold111"},
+        "dangling_images": ["sha256:prev_000", "sha256:old_111", "sha256:new_222"],
+        "backup_rc": 0,
+        "health_by_image": {"sha256:old_111": [0], "sha256:new_222": [0]},
+    }
+    _, state_fil, logg_fil, miljo = _bygg_mockmiljo(tmp_path, state)
+    res = _kor_skript(miljo)
+
+    assert res.returncode == 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+    assert "Docker image prune klart" in res.stdout
+    slut = json.loads(state_fil.read_text(encoding="utf-8"))
+    assert slut["running_image_id"] == "sha256:new_222"
+    assert slut["local_tags"]["floden-rollback:senaste"] == "sha256:old_111"
+    assert slut["pruned_images"] == ["sha256:prev_000"]
+    assert set(slut["dangling_images"]) == {"sha256:old_111", "sha256:new_222"}
+
+    docker_anrop = [a["args"] for a in _las_logg(logg_fil) if a["cmd"] == "docker"]
+    prune_anrop = [a for a in docker_anrop if a[:2] == ["image", "prune"]]
+    assert prune_anrop == [["image", "prune", "-f"]]
+
+
+def test_a16_prune_fel_rullar_aldrig_tillbaka_frisk_uppgradering(tmp_path: Path) -> None:
+    """(A16) Misslyckad `docker image prune -f` loggar varning utan att rulla tillbaka deploy."""
+    state: dict[str, Any] = {
+        "container_id": "cid-floden-1",
+        "target_tag": "ghcr.io/joelberring/floden:main",
+        "running_image_id": "sha256:old_111",
+        "local_tags": {"ghcr.io/joelberring/floden:main": "sha256:old_111"},
+        "remote_tags": {
+            "ghcr.io/joelberring/floden:main": {
+                "id": "sha256:new_222",
+                "digest": "ghcr.io/joelberring/floden@sha256:dignew222",
+            }
+        },
+        "digests_by_id": {"sha256:old_111": "ghcr.io/joelberring/floden@sha256:digold111"},
+        "backup_rc": 0,
+        "prune_rc": 1,
+        "health_by_image": {"sha256:old_111": [0], "sha256:new_222": [0]},
+    }
+    _, state_fil, logg_fil, miljo = _bygg_mockmiljo(tmp_path, state)
+    res = _kor_skript(miljo)
+
+    assert res.returncode == 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+    assert "Varning: docker image prune -f misslyckades" in res.stdout
+    assert "ÅTERSTÄLLNING" not in res.stderr
+    slut = json.loads(state_fil.read_text(encoding="utf-8"))
+    assert slut["running_image_id"] == "sha256:new_222"
+    assert slut["local_tags"]["floden-rollback:senaste"] == "sha256:old_111"
+
+    docker_anrop = [a["args"] for a in _las_logg(logg_fil) if a["cmd"] == "docker"]
+    up_anrop = [a for a in docker_anrop if "up" in a]
+    assert len(up_anrop) == 1
+
+
+def test_a16_prune_kors_aldrig_vid_rollback_eller_noop(tmp_path: Path) -> None:
+    """(A16) `docker image prune` körs ALDRIG vid rollback, torrkörning eller oförändrad bild."""
+    state_rb: dict[str, Any] = {
+        "container_id": "cid-floden-1",
+        "target_tag": "ghcr.io/joelberring/floden:main",
+        "running_image_id": "sha256:old_111",
+        "local_tags": {"ghcr.io/joelberring/floden:main": "sha256:old_111"},
+        "remote_tags": {
+            "ghcr.io/joelberring/floden:main": {
+                "id": "sha256:broken_999",
+                "digest": "ghcr.io/joelberring/floden@sha256:digbroken",
+            }
+        },
+        "digests_by_id": {"sha256:old_111": "ghcr.io/joelberring/floden@sha256:digold"},
+        "backup_rc": 0,
+        "health_by_image": {"sha256:old_111": [0], "sha256:broken_999": [1]},
+    }
+    rb_dir = tmp_path / "rb"
+    rb_dir.mkdir()
+    _, _, logg_rb, miljo_rb = _bygg_mockmiljo(rb_dir, state_rb)
+    res_rb = _kor_skript(miljo_rb)
+    assert res_rb.returncode != 0
+    docker_rb = [a["args"] for a in _las_logg(logg_rb) if a["cmd"] == "docker"]
+    assert not any(a[:2] == ["image", "prune"] for a in docker_rb)
+

@@ -667,7 +667,13 @@ def registrera_utvecklingsverktyg(
     )
     def utv_geografi_lista(modell: Modell = None, roll: Roll = None) -> dict[str, Any]:
         _krav_superadmin()
-        from geografi.modell import LAGERMAPP, GeografiFel, las_manifest
+        from geografi.modell import (
+            LAGERMAPP,
+            STATUS_UTKAST,
+            GeografiFel,
+            las_manifest,
+            manifest_status,
+        )
         from geografi.planera import bedom_kommun_dataklass
         from kommuner.konfig import KommunKonfigFel, las_kommun, lista_kommuner
 
@@ -703,6 +709,7 @@ def registrera_utvecklingsverktyg(
             )
 
         mappade: list[dict[str, Any]] = []
+        oppna_utkast: list[dict[str, Any]] = []
         dolda_geografier = 0
         geomapp = tjanst.app.projekt_skapa.geomapp
         if geomapp.is_dir():
@@ -716,38 +723,59 @@ def registrera_utvecklingsverktyg(
                     ref = f"{idmapp.name}@{vmapp.name}"
                     try:
                         d, sha = las_manifest(geomapp, ref, verifiera=False)
+                        status = manifest_status(d)
                     except GeografiFel:
                         continue
                     kommun_id = str(d.get("kommun", ""))
                     bygg_kalla = str((d.get("parametrar") or {}).get("byggnadskalla", ""))
                     bygg_stangd = bool(((d.get("kallor") or {}).get("byggnader") or {}).get("stangd", False))
-                    ar_oppen = (
-                        bool(d.get("oppen_for_mcp"))
-                        and not bygg_stangd
+                    ar_oppen_kalla = (
+                        not bygg_stangd
                         and bygg_kalla != "lokal_fil"
                         and (not kommun_id or _ar_oppen_kommun(kommun_id))
+                    )
+                    grind = d.get("kvalitetsgrind")
+                    flaggor = d.get("flaggor")
+                    grind_godkand: bool | None = None
+                    if isinstance(grind, Mapping) and "godkand" in grind:
+                        grind_godkand = bool(grind["godkand"])
+                    elif isinstance(flaggor, Mapping) and "kvalitetsgrind_godkand" in flaggor:
+                        grind_godkand = bool(flaggor["kvalitetsgrind_godkand"])
+
+                    post_meta = {
+                        "ref": ref,
+                        "id": str(d.get("id", idmapp.name)),
+                        "version": str(d.get("version", vmapp.name)),
+                        "status": status,
+                        "kvalitetsgrind_godkand": grind_godkand,
+                        "namn": str(d.get("namn", idmapp.name)),
+                        "kommun": kommun_id,
+                        "karna_3011": d.get("karna_3011"),
+                        "gransen_3011": d.get("gransen_3011"),
+                        "manifest_sha256": sha,
+                    }
+                    if status == STATUS_UTKAST:
+                        # Öppna kommuners utkast separeras från `dolda_icke_oppna_geografier`,
+                        # medan stängda kommuners/baskartors utkast alltid döljs enligt K38.
+                        if not ar_oppen_kalla:
+                            dolda_geografier += 1
+                            continue
+                        oppna_utkast.append({**post_meta, "oppen_for_mcp": False})
+                        continue
+                    ar_oppen = (
+                        bool(d.get("oppen_for_mcp"))
+                        and ar_oppen_kalla
                         and oppenhet.bedom(vmapp).oppen
                     )
                     if not ar_oppen:
                         dolda_geografier += 1
                         continue
-                    mappade.append(
-                        {
-                            "ref": ref,
-                            "id": str(d.get("id", idmapp.name)),
-                            "version": str(d.get("version", vmapp.name)),
-                            "namn": str(d.get("namn", idmapp.name)),
-                            "kommun": kommun_id,
-                            "oppen_for_mcp": True,
-                            "karna_3011": d.get("karna_3011"),
-                            "gransen_3011": d.get("gransen_3011"),
-                            "manifest_sha256": sha,
-                        }
-                    )
+                    mappade.append({**post_meta, "oppen_for_mcp": True})
 
         return {
             "oppna_kommuner": oppna_kommuner,
             "mappade_geografier": mappade,
+            "oppna_utkast": oppna_utkast,
             "dolda_icke_oppna_kommuner": dolda_kommuner,
             "dolda_icke_oppna_geografier": dolda_geografier,
         }
@@ -858,19 +886,31 @@ def registrera_utvecklingsverktyg(
                 description="Valfritt: hämta publika rödlistade/fridlysta artfynd via SLU Artdatabanken SOS med hård OSL-spärr."
             ),
         ] = False,
+        utkast: Annotated[
+            bool,
+            Field(
+                description="Valfritt: mappa till om-mappningsbart utkast (<id>@utkast, status='utkast') utan att bränna vN."
+            ),
+        ] = False,
+        publicera: Annotated[
+            bool,
+            Field(
+                description="Valfritt: publicera till vN när kvalitetsgrinden passerar (standard true; false sparar som utkast)."
+            ),
+        ] = True,
         modell: Modell = None,
         roll: Roll = None,
     ) -> dict[str, Any]:
         konto_id = _krav_superadmin()
         from geografi.mappa import mappa_geografi
-        from geografi.modell import GeografiFel
+        from geografi.modell import UTKAST_VERSION, GeografiFel
         from geografi.planera import bedom_kommun_dataklass
         from kommuner.konfig import KommunKonfigFel, hitta_kommun_for_geografi
         from kommuner.skapa import SkapaFel
 
-        if not _VERSION_RE.match(version):
+        if version != UTKAST_VERSION and not _VERSION_RE.match(version):
             raise ToolError(
-                f"Ogiltig version '{version}': förväntade format v1, v2, ... {_FEL_PREFIX}fel_indata"
+                f"Ogiltig version '{version}': förväntade format v1, v2, ... eller utkast. {_FEL_PREFIX}fel_indata"
             )
         ren_vmi_lan: str | None = None
         if vmi_lan is not None and str(vmi_lan).strip():
@@ -915,6 +955,8 @@ def registrera_utvecklingsverktyg(
                 konfig_fil=tjanst.app.konfig_fil,
                 version=version,
                 villkor_kontrollerade=bool(villkor_kontrollerade),
+                utkast=bool(utkast),
+                publicera=bool(publicera),
                 register=tjanst.app.konto.register,
                 skriv=lambda rad: loggradder.append(redigera_text(rad)),
                 **extra_kwargs,
@@ -922,10 +964,13 @@ def registrera_utvecklingsverktyg(
         except (SkapaFel, GeografiFel) as exc:
             raise ToolError(f"{redigera_text(str(exc))} {_FEL_PREFIX}geografi_fel") from exc
         varn_sam = sammanfatta_mappningsvarningar(res.varningar)
+        fallback_status = "utkast" if (utkast or not publicera or version == UTKAST_VERSION) else "publicerad"
         return {
             "ref": res.ref,
             "manifest_sha256": res.manifest_sha256,
             "nytt": res.nytt,
+            "status": str(getattr(res, "status", fallback_status)),
+            "kvalitetsgrind": getattr(res, "kvalitetsgrind", None),
             "oppen_for_mcp": res.oppen_for_mcp,
             "varningar": varn_sam["varningar"],
             "varningar_totalt": varn_sam["varningar_totalt"],
