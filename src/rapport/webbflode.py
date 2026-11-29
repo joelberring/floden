@@ -326,12 +326,15 @@ def _skyfall_pastaenden_lage_idag(
             "status": "underlag_saknas",
             "fordjupning": "ja",
             "text": (
-                f"Det relativa felet i beräkningens vattenbalans är {_m(mv + '.volymfel_rel', 'format=exp')} i läget idag. "
-                "Känslighetsberäkningar har inte gjorts."
+                "Känslighetsberäkningar har inte gjorts för läget idag. Osäkerheten i underlaget "
+                "styrs främst av höjdmodellens årgång och upplösning (inklusive eventuella "
+                "tillfälliga byggschakt och mindre hinder), schablonmässigt ledningsavdrag, "
+                "antagen infiltration i marken samt val av dimensionerande regn och klimatfaktor. "
+                "Numerisk vattenbalans redovisas i den tekniska bilagan."
             ),
-            "belagg": [f"{mv}.volymfel_rel"],
             "saknat_underlag": [
-                "Känslighetsberäkningar för terräng, regn och avledning, och jämförelse med ett oberoende underlag."
+                "Känslighetsberäkningar för höjdmodell, regn, klimatfaktor, infiltration och "
+                "ledningsavdrag, samt jämförelse med ett oberoende underlag."
             ],
         },
         {

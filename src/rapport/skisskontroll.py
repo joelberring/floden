@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from gemensamt.hash import sha256_fil
-from rapport.belaggskalla import BelaggFel
+from rapport.belaggskalla import HELA_OMRADET_NAMN, PROJEKTOMRADE_NAMN, BelaggFel
 from rapport.pastaende import (
     Belagg,
     Pastaende,
@@ -78,6 +78,10 @@ _SAKERHETSORD: Final[tuple[str, ...]] = (
     "bekräftat",
     "validerad",
     "validerat",
+)
+_PRECISION_FORBJUDET: Final[tuple[str, ...]] = (
+    "mycket hög precision",
+    "hög numerisk precision",
 )
 _NIVAORD: Final[re.Pattern[str]] = re.compile(r"\b(vattennivå\w*|vattenyta\w*|nivå\w*)\b", re.I)
 _MEDELORD: Final[re.Pattern[str]] = re.compile(r"\b(medel\w*|genomsnitt\w*|i snitt)\b", re.I)
@@ -358,16 +362,20 @@ def mottagarfel(p: Pastaende, r: Rapport) -> list[str]:
     for b in p.belagg:
         if b.adress.startswith("omrade."):
             namn = b.adress.split(".")[1]
-            if namn not in r.mottagare_per_namn and namn != "hela_omradet":
+            if namn not in r.mottagare_per_namn and namn not in (HELA_OMRADET_NAMN, PROJEKTOMRADE_NAMN):
                 fel.append(f"{_pid(p)}: mottagaren '{namn}' finns inte i rapporten.")
             if p.mottagare and p.mottagare != namn:
                 fel.append(
                     f"{_pid(p)}: påståendet anger mottagaren '{p.mottagare}', men belägget "
                     f"{b.adress} gäller '{namn}'."
                 )
-    if p.mottagare and p.mottagare not in r.mottagare_per_namn and p.mottagare != "hela_omradet":
+    if (
+        p.mottagare
+        and p.mottagare not in r.mottagare_per_namn
+        and p.mottagare not in (HELA_OMRADET_NAMN, PROJEKTOMRADE_NAMN)
+    ):
         fel.append(
-            f"{_pid(p)}: mottagaren '{p.mottagare}' finns inte i rapporten (eller 'hela_omradet')."
+            f"{_pid(p)}: mottagaren '{p.mottagare}' finns inte i rapporten (eller 'hela_omradet'/'projektomrade')."
         )
     return fel
 
@@ -419,6 +427,13 @@ def sprakfel(p: Pastaende, r: Rapport) -> list[str]:
                     f"{_pid(p)}: '{o}' passar inte för ett resultat från en metod som är "
                     "klassad som skiss."
                 )
+    for fras in _PRECISION_FORBJUDET:
+        if fras in texter:
+            fel.append(
+                f"{_pid(p)}: '{fras}' passar inte i en skissrapport. Numerisk vattenbalans "
+                "hör till den tekniska bilagan och säger inget om säkerheten i indata eller "
+                "modellantaganden."
+            )
     for monster, vad in ((_EPOST, "e-postadress"), (_PERSONNR, "personnummer")):
         if monster.search(texter):
             fel.append(f"{_pid(p)}: texten innehåller något som liknar en {vad}.")
@@ -467,7 +482,12 @@ def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
         for b in p.belagg:
             antal += 1
             try:
-                nu = tj.kalla.hamta(b.adress, b.korning_id, mott)
+                nu = tj.kalla.hamta(
+                    b.adress,
+                    b.korning_id,
+                    mott,
+                    skyfall_troskel_m=r.installningar.skyfall_troskel_m,
+                )
             except (BelaggFel, PastaendeFel) as exc:
                 fel.append(f"{_pid(p)}: belägget {b.adress} går inte att hämta: {exc}")
                 continue
@@ -482,17 +502,31 @@ def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
         if sha256_fil(fil) != k.png_sha256:
             fel.append(f"Kartan {k.kart_id}: filen har ändrats (sha256 stämmer inte).")
         try:
-            png, _meta = tj.tjanst.karta(
-                k.korning_id,
-                k.analys,
-                typ=k.typ,
-                scenario=k.scenario,
-                roll=k.meta.get("roll"),
-                utsnitt=k.meta.get("utsnitt"),
-                max_px=KART_PX,
-                rubrik=k.meta.get("rubrik"),
-            )
-        except Exception as exc:  # FlodenFel
+            if k.typ == "troskel":
+                tr_v = k.meta.get("troskel_m")
+                if not isinstance(tr_v, int | float):
+                    raise ValueError("tröskelvärde saknas i kartans metadata")
+                png, _meta = tj.rendera_troskelkarta_bytes(
+                    k.korning_id,
+                    k.analys,
+                    k.scenario,
+                    float(tr_v),
+                    utsnitt=k.meta.get("utsnitt"),
+                    rubrik=k.meta.get("rubrik"),
+                    max_px=KART_PX,
+                )
+            else:
+                png, _meta = tj.tjanst.karta(
+                    k.korning_id,
+                    k.analys,
+                    typ=k.typ,
+                    scenario=k.scenario,
+                    roll=k.meta.get("roll"),
+                    utsnitt=k.meta.get("utsnitt"),
+                    max_px=KART_PX,
+                    rubrik=k.meta.get("rubrik"),
+                )
+        except Exception as exc:  # FlodenFel / RapportFel / ValueError
             fel.append(f"Kartan {k.kart_id} kan inte ritas om ur körningen: {exc}")
             continue
         if hashlib.sha256(png).hexdigest() != k.png_sha256:

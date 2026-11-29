@@ -80,6 +80,7 @@ def kartrubrik(
     efter: str,
     *,
     roll: str | None = None,
+    troskel_m: float | None = None,
 ) -> str:
     """Kartans rubrik i bilden (ritas av Floden), i klarspråk."""
     if amne == "ekologi":
@@ -97,6 +98,13 @@ def kartrubrik(
         if typ == "skillnad":
             return f"Skillnad i soltimmar på marken, {scenarionamn(efter)} minus {scenarionamn(fore)}"
         return f"Soltimmar på marken {lage(amne, scenario or '')}"
+    if typ == "troskel" and troskel_m is not None:
+        from rapport.figurer import formatera_troskel_text
+
+        tr = formatera_troskel_text(troskel_m)
+        if fore == efter:
+            return f"Översvämmade ytor ≥ {tr} (läget idag)"
+        return f"Översvämmade ytor ≥ {tr} ({lage(amne, scenario or efter)})"
     if typ == "skillnad":
         return f"Skillnad i största vattendjup, {scenarionamn(efter)} minus {scenarionamn(fore)}"
     return f"Största vattendjup {lage(amne, scenario or '')}"
@@ -111,12 +119,18 @@ def bildtext_lagrad(
     korning: str,
     *,
     roll: str | None = None,
+    troskel_m: float | None = None,
 ) -> str:
     """Flodens neutrala bildtext, lagrad i K33 (kontrollen läser den)."""
     vad = {
         "bas": f"före (scenario {j['fore']})",
         "scenario": f"efter (scenario {j['efter']})",
         "skillnad": f"skillnad, efter minus före ({j['efter']} − {j['fore']})",
+        "troskel": (
+            f"läget idag (scenario {j['efter']})"
+            if j["fore"] == j["efter"]
+            else f"efter (scenario {j['efter']})"
+        ),
     }[typ]
     enhet = meta.get("enhet") or ""
     if amne == "ekologi":
@@ -143,6 +157,14 @@ def bildtext_lagrad(
         if losare == "vatten.statisk_fyllning"
         else "Högsta djup per cell under händelsen."
     )
+    if typ == "troskel" and troskel_m is not None:
+        from rapport.figurer import formatera_troskel_text
+
+        tr = formatera_troskel_text(troskel_m)
+        return (
+            f"Översvämmade ytor ≥ {tr} över mark (transparent under {tr}), {vad}, i {enhet}. "
+            f"{tid} Körning {korning}. Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
+        )
     return (
         f"Största vattendjup över mark, {vad}, i {enhet}. {tid} Körning {korning}. "
         f"Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
@@ -219,6 +241,7 @@ def bildtext_sbk(
     losare: str,
     *,
     roll: str | None = None,
+    troskel_m: float | None = None,
 ) -> str:
     """Bildtexten i språkprofilen sbk (utan figurnummer och utan råa körnings-slugs)."""
     del korning  # körnings-id hör hemma i teknisk spårbarhetsbilaga
@@ -255,7 +278,15 @@ def bildtext_sbk(
         if statisk
         else "Det största djupet under regnet."
     )
-    if typ == "skillnad":
+    if typ == "troskel" and troskel_m is not None:
+        from rapport.figurer import formatera_troskel_text
+
+        tr = formatera_troskel_text(troskel_m)
+        vad = (
+            f"Översvämmade ytor ≥ {tr} på marken {lage(amne, scenario)}, i meter (m). "
+            f"Ytor under {tr} visas transparenta."
+        )
+    elif typ == "skillnad":
         vad = (
             f"Skillnad i största vattendjup på marken, {scenarionamn(efter)} minus "
             f"{scenarionamn(fore)} förslaget, i meter (m). Rött: djupare, blått: grundare."
@@ -378,6 +409,7 @@ def _urvalstext(r: Rapport, roll: str) -> str:
 
 
 def resultatintro(r: Rapport, sbk: bool, bilref: str) -> str:
+    har_jfr = any(bool(k.get("jamforelser")) for k in r.korningar)
     if r.amne == "luft":
         if sbk:
             return (
@@ -392,6 +424,17 @@ def resultatintro(r: Rapport, sbk: bool, bilref: str) -> str:
             f"varje tal har ett belägg i {bilref}. Intervallet är en känslighet, ingen statistisk konfidens."
         )
     if r.amne == "ekologi":
+        if not har_jfr:
+            if sbk:
+                return (
+                    "Kartan nedan visar var rörelsen genom sambandet är koncentrerad (flaskhalsar) "
+                    f"i läget idag. Resultatet gäller {EKOLOGI_ETIKETT}, inte verkliga arters förekomst. "
+                    f"Talen i texten är framräknade av Floden ur beräkningen. Varje tal har ett belägg i {bilref}."
+                )
+            return (
+                f"Kartan visar strömtäthet (flaskhalsar) i läget idag. Resultatet gäller {EKOLOGI_ETIKETT}. "
+                f"Talen i texten är ifyllda av Floden ur körningen; varje tal har ett belägg i {bilref}."
+            )
         if sbk:
             return (
                 "Kartorna nedan visar var rörelsen genom sambandet är koncentrerad (flaskhalsar) "
@@ -406,6 +449,16 @@ def resultatintro(r: Rapport, sbk: bool, bilref: str) -> str:
             f"ett belägg i {bilref}."
         )
     if r.amne == "dagsljus":
+        if not har_jfr:
+            if sbk:
+                return (
+                    "Kartan nedan visar direkt sol på marken i läget idag. Talen i texten är "
+                    f"framräknade av Floden ur beräkningen. Varje tal har ett belägg i {bilref}."
+                )
+            return (
+                "Kartan visar direkt sol på marken (timmar per dygn) i läget idag. Talen i texten "
+                f"är ifyllda av Floden ur körningen; varje tal har ett belägg i {bilref}."
+            )
         if sbk:
             return (
                 "Kartorna nedan visar direkt sol på marken före och efter förslaget, med samma "
@@ -416,6 +469,16 @@ def resultatintro(r: Rapport, sbk: bool, bilref: str) -> str:
             "Kartorna visar direkt sol på marken (timmar per dygn) före och efter förslaget, med "
             "samma färgskala, och skillnaden efter minus före. Talen i texten är ifyllda av "
             f"Floden ur körningen; varje tal har ett belägg i {bilref}."
+        )
+    if not har_jfr:
+        if sbk:
+            return (
+                "Kartorna nedan visar det största vattendjupet på marken i läget idag. Talen i "
+                f"texten är framräknade av Floden ur beräkningen. Varje tal har ett belägg i {bilref}."
+            )
+        return (
+            "Kartorna visar största vattendjup över mark i läget idag. Talen i texten är ifyllda "
+            f"av Floden ur körningen; varje tal har ett belägg i {bilref}."
         )
     if sbk:
         return (

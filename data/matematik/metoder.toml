@@ -71,6 +71,7 @@ doman = "vatten"
 namn = "2D lokal tröghet, subgrid och hybrid"
 sammanfattning = "Lokal-tröghetsapproximationen (Bates 2010, de Almeida m.fl. 2012) på rutnät med θ-viktning, subgridtabeller och koppling till grafens djupa noder; en a posteriori-indikator pekar ut var 2D behövs."
 anvandarflode = "cli"
+metodstatus = "vatten.2d"
 kod = ["src/tvad/lokal_troghet.py", "src/tvad/hybrid.py", "src/tvad/subgrid.py", "src/tvad/felindikator.py", "src/vatten/losare_2d.py", "rust/tvad_karna"]
 kontrakt = ["K1", "K5", "K6", "K36 (felindikator i API-svaret)"]
 facit = ["testsvit EA1, EA2, EA8A (`floden testsvit`)", "testsvit grupp D (Hunter, `floden testsvit --grupp D`)", "tests/tvad/test_hastighet_facit.py", "tests/tvad/test_lokal_troghet_och_hybrid.py", "tests/tvad/test_felindikator.py"]
@@ -122,7 +123,14 @@ namn = "Horisont, soltimmar, SVF och VSC"
 sammanfattning = "Horisontvinkel per azimut över ett prismafält (DSM), soltimmar ur solbanan, himmelsandel (SVF) och vertikal himmelskomponent (VSC, mulen CIE-himmel, BRE-normering)."
 anvandarflode = "flode"
 metodstatus = "dagsljus.horisont"
-metodstatus_ocksa = ["dagsljus.soltimmar_mark", "dagsljus.svf_mark", "dagsljus.vsc_fasad"]
+metodstatus_ocksa = [
+  "dagsljus.soltimmar_mark",
+  "dagsljus.svf_mark",
+  "dagsljus.vsc_fasad",
+  "dagsljus.skuggmask_vid_klockslag",
+  "dagsljus.soltimmar_fasad",
+  "dagsljus.soltimmar_sammanhangande",
+]
 kod = ["src/dagsljus/horisont.py", "src/dagsljus/matt.py", "src/dagsljus/solposition.py", "src/dagsljus/floden_losare.py", "src/dagsljus/ruta.py"]
 kontrakt = ["K1 (v2)", "K11", "K21 (lösarna dagsljus.*)"]
 facit = ["testsvit grupp E, E1–E7 (`floden testsvit --grupp E`)", "tests/dagsljus/test_horisont.py", "tests/dagsljus/test_matt.py", "tests/dagsljus/test_losare.py"]
@@ -203,6 +211,7 @@ doman = "luft"
 namn = "Monotona MKN-intervall"
 sammanfattning = "Halten är monoton i emission och antiton i deposition; två extremserier av en färdig timserie ger ett garanterat intervall för dygn över 50 µg/m³ (MKN: högst 35 dygn per år)."
 anvandarflode = "flode"
+metodstatus = "luft.mkn"
 kod = ["src/luft/kanslighet.py (kor_monoton_mkn_intervall)", "src/webb/api.py (POST /api/analys/luft-mkn)", "webb/src/flode/extranalyser.ts"]
 kontrakt = ["K43"]
 facit = ["tests/luft/test_kanslighet.py (50 MKN-scenarier inneslutna)", "tests/webb/test_analys_steg_b.py"]
@@ -219,6 +228,7 @@ doman = "buller"
 namn = "Nord2000 referenskärna"
 sammanfattning = "Punkt-till-punkt-överföring enligt Nord2000 (delmodell 1–9: plan mark, terräng, skärmar, refraktion) med operatorlager och klustring med felgräns."
 anvandarflode = "cli"
+metodstatus = "buller.nord2000"
 kod = ["src/buller/nord2000/", "src/buller/operator/", "src/buller/lagen/", "src/buller/scen/", "src/buller/banor/"]
 kontrakt = ["KB1", "KB2", "KB3", "KB4 (docs/buller/KONTRAKT.md)"]
 facit = ["tests/buller/nord2000/", "tests/buller/test_helkedja.py", "testsvit grupp N (RL 18-18, 80 fall, kräver lokal källmapp)"]
