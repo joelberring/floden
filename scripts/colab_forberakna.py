@@ -68,9 +68,24 @@ from karna.batch import (
 )
 
 
+class _ColabArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser med `default=None` för `--upplosning-m` vid `--stadsgeografi`
+    (bevarar kommunens TOML) och bakåtkompatibelt `1.0` m för det äldre `--omrade`-läget."""
+
+    def parse_known_args(  # type: ignore[override]
+        self,
+        args: Sequence[str] | None = None,
+        namespace: argparse.Namespace | None = None,
+    ) -> tuple[argparse.Namespace, list[str]]:
+        ns, rest = super().parse_known_args(args, namespace)
+        if not getattr(ns, "stadsgeografi", False) and getattr(ns, "upplosning_m", None) is None:
+            ns.upplosning_m = 1.0
+        return ns, rest
+
+
 def bygg_parser() -> argparse.ArgumentParser:
     """Bygger argumentparser för Colab-förberäkning (`floden forberakna` + `--stadsgeografi`)."""
-    parser = argparse.ArgumentParser(
+    parser = _ColabArgumentParser(
         description="Förberäkna öppna data i Google Colab eller lokal GPU-miljö."
     )
     parser.add_argument(
@@ -247,8 +262,11 @@ def bygg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--upplosning-m",
         type=float,
-        default=1.0,
-        help="Rasterupplösning i meter (standard: 1.0).",
+        default=None,
+        help=(
+            "Rasterupplösning i meter "
+            "(standard: kommunfilens upplosning_m vid --stadsgeografi, annars 1.0)."
+        ),
     )
     parser.add_argument(
         "--k1-kalla",
@@ -301,6 +319,7 @@ def bygg_parser() -> argparse.ArgumentParser:
 def skapa_batch_konfig(args: argparse.Namespace) -> BatchKonfig:
     """Bygger en deterministisk `BatchKonfig` (alltid `dataklass='oppen'`) utifrån CLI-flaggor."""
     moduler = tuple(m.strip() for m in str(args.moduler).split(",") if m.strip())
+    eff_upplosning_m = float(args.upplosning_m) if args.upplosning_m is not None else 1.0
     return BatchKonfig(
         moduler=moduler,
         utdata_rot=args.utdata,
@@ -309,7 +328,7 @@ def skapa_batch_konfig(args: argparse.Namespace) -> BatchKonfig:
         dataklass="oppen",
         rutstorlek_m=args.rutstorlek_m,
         overlapp_m=args.overlapp_m,
-        upplosning_m=args.upplosning_m,
+        upplosning_m=eff_upplosning_m,
         kommun=args.kommun,
         lagring_typ=args.lagring,
         behall_radata=bool(args.behall_radata),
@@ -422,11 +441,12 @@ def main(
         return 2
 
     try:
+        eff_upplosning_m = float(args.upplosning_m) if args.upplosning_m is not None else 1.0
         rutor = generera_rutor_for_omrade(
             args.omrade,
             rutstorlek_m=args.rutstorlek_m,
             overlapp_m=args.overlapp_m,
-            upplosning_m=args.upplosning_m,
+            upplosning_m=eff_upplosning_m,
         )
         if args.torrkor:
             print(f"Totalt {len(rutor)} rutor för {args.omrade.name}:")

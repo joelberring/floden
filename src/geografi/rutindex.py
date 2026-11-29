@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from gemensamt.hash import sha256_fil
+from geografi.kvalitetsgrind import MAX_TILLATEN_KARNA_NAN_ANDEL
 from geografi.modell import GeografiFel, versionsmapp
 from geografi.s3_sync import K38SyncNekad, S3SyncFel, _validera_segment_strikt
 
@@ -116,6 +117,7 @@ class RutPost:
     horisont_sha256: str | None = None
     har_nan_i_karna: bool = False
     nan_andel_karna: float = 0.0
+    sankgraf_k2_fel: str | None = None
 
     def __post_init__(self) -> None:
         ren_id = _validera_segment(self.rut_id, "rut_id")
@@ -135,12 +137,26 @@ class RutPost:
             raise RutIndexFel(
                 f"rutor.{ren_id}.nan_andel_karna måste ligga i [0.0, 1.0], fick {nan_andel}."
             )
+        sg_fel: str | None
+        if self.sankgraf_k2_fel is None:
+            sg_fel = None
+        elif isinstance(self.sankgraf_k2_fel, str):
+            ren_fel = self.sankgraf_k2_fel.strip()
+            sg_fel = ren_fel if ren_fel else None
+        else:
+            raise RutIndexFel(f"rutor.{ren_id}.sankgraf_k2_fel måste vara en sträng eller None.")
         object.__setattr__(self, "rut_id", ren_id)
         object.__setattr__(self, "bbox_3011", bbox)
         object.__setattr__(self, "k1_sha256", k1_sha)
         object.__setattr__(self, "sankgraf_k2_sha256", sg_sha)
         object.__setattr__(self, "horisont_sha256", hor_sha)
         object.__setattr__(self, "nan_andel_karna", nan_andel)
+        object.__setattr__(self, "sankgraf_k2_fel", sg_fel)
+
+    @property
+    def godkand_for_projekt(self) -> bool:
+        """Sant när rutans kärna uppfyller per-ruta kvalitetsgrinden (`nan_andel_karna < 0.50`)."""
+        return self.nan_andel_karna < MAX_TILLATEN_KARNA_NAN_ANDEL
 
     def overlappar(self, bbox_3011: Bbox3011, *, buffert_m: float = 0.0) -> bool:
         """Returnerar True om rutans bbox skär `bbox_3011` utvidgad med `buffert_m`."""
@@ -153,7 +169,7 @@ class RutPost:
 
     def till_dict(self) -> dict[str, Any]:
         """Serialiserar rutposten enligt exakt `floden-rutindex/v1`-schema."""
-        return {
+        ut: dict[str, Any] = {
             "bbox_3011": [float(c) for c in self.bbox_3011],
             "k1_sha256": self.k1_sha256,
             "sankgraf_k2_sha256": self.sankgraf_k2_sha256,
@@ -161,6 +177,9 @@ class RutPost:
             "har_nan_i_karna": self.har_nan_i_karna,
             "nan_andel_karna": self.nan_andel_karna,
         }
+        if self.sankgraf_k2_fel is not None:
+            ut["sankgraf_k2_fel"] = self.sankgraf_k2_fel
+        return ut
 
 
 @dataclass(frozen=True)
@@ -295,6 +314,7 @@ def las_rutindex(fil: str | Path, *, forvantad_sha256: str | None = None) -> Rut
             raise RutIndexFel(f"Ogiltig rutpost för '{rut_id}' i rutindex.")
         har_nan = post_raw.get("har_nan_i_karna", False)
         nan_andel = post_raw.get("nan_andel_karna", 0.0)
+        sg_fel = post_raw.get("sankgraf_k2_fel")
         poster[rut_id] = RutPost(
             rut_id=rut_id,
             bbox_3011=_validera_bbox(post_raw.get("bbox_3011"), f"rutor.{rut_id}.bbox_3011"),
@@ -314,6 +334,7 @@ def las_rutindex(fil: str | Path, *, forvantad_sha256: str | None = None) -> Rut
             ),
             har_nan_i_karna=har_nan,
             nan_andel_karna=nan_andel,
+            sankgraf_k2_fel=sg_fel,
         )
 
     return RutIndex(

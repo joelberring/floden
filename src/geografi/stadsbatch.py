@@ -7,7 +7,7 @@ rut-för-rut med konstant minnes- och diskfotavtryck:
 - **K38 fail-closed:** Vägrar alltid kommuner som inte är verifierat öppna (`dataklass == "oppen"`,
   ej stängd/lokal baskarta) och läcker aldrig stängda kommuners namn eller sökvägar.
 - **Fas 1 (`K1 v2` + inbränd NMD + Rust `sankgraf_k2`):** För varje `500 × 500 m`-ruta som saknas
-  eller har ändrad SHA-256 i S3 byggs K1 v2 (med inbränd NMD-grönyta `4/5/7` utan att röra byggnad `9`
+  eller har ändrad SHA-256 i S3 byggs K1 v2 (med inbränd NMD `4/5/6` där kod 41 är `BERG=6` utan att röra byggnad `9`
   eller vatten `8`) och Rust `sankgraf_k2`, laddas upp till `geografi/<kommun>/<rut_id>/{k1,sankgraf_k2}/`
   med SHA-256-manifest, varefter lokal temporärmapp raderas omedelbart.
 - **Fas 2 (`horisont` på GPU eller CPU):** För varje ruta vars `horisont/` saknas eller har ändrade
@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import tempfile
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,8 +43,12 @@ from geografi.kvalitetsgrind import MAX_TILLATEN_KARNA_NAN_ANDEL
 from geografi.mappa import (
     _lankar_fran_gator_gpkg,
     _sammanfatta_vmi_fil,
+)
+from geografi.mappa_horisont import (
     berakna_horisont_for_ruta,
     brann_in_nmd_i_ruta_markslag,
+    dagsljus_paverkansradie_med_cell_m,
+    hitta_dagsljus_grannrutor_euklidiskt,
 )
 from geografi.modell import (
     KONTRAKT_GEOGRAFI,
@@ -52,7 +57,10 @@ from geografi.modell import (
     STATUS_PUBLICERAD,
     GeografiFel,
     arkivera_publicerade_versioner,
+    lager_mapp,
+    lagra,
     skriv_manifest,
+    trad_filer,
     trad_hash,
     validera_geografi_id,
     versionsmapp,
@@ -85,8 +93,12 @@ from kommuner.skapa import (
 from markmodell.rutnat import Ruta
 
 KONTRAKT_RUTINDEX = "floden-rutindex/v1"
+KONTRAKT_S3_LAGER = "floden-s3-lager/v1"
 RUTINDEX_FIL = "rutindex.json"
+LAGER_FILER_FIL = "lager_filer.json"
+STANDARD_FAS2_MAX_CACHE_RUTOR = 64
 _VERSION_RE = re.compile(r"^v[1-9][0-9]*$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _K38_STADSBATCH_NEKAD = (
     "Nekad (K38): stadsbatch tillåter enbart verifierat öppna kommuner och öppna datakällor "
     "(dataklass == 'oppen', ej lokal/stängd baskarta)."
@@ -150,6 +162,8 @@ class StadsbatchKonfig:
     vmi_lan: str | None = None
     omrade_fil: Path | None = None
     kommun_rot: Path | None = None
+    tvinga_omrakning: bool = False
+    max_cache_rutor: int = STANDARD_FAS2_MAX_CACHE_RUTOR
 
 
 @dataclass(frozen=True)
@@ -167,10 +181,16 @@ class RutBatchPost:
     sankgraf_byggd: bool
     horisont_byggd: bool
     nmd_andrade_celler: int = 0
+    sankgraf_k2_fel: str | None = None
+
+    @property
+    def godkand_for_projekt(self) -> bool:
+        """Sant när rutans kärna uppfyller per-ruta kvalitetsgrinden (`nan_andel_karna < 0.50`)."""
+        return float(self.nan_andel_karna) < MAX_TILLATEN_KARNA_NAN_ANDEL
 
     def till_rutindex_dict(self) -> dict[str, Any]:
         """Returnerar exakt rutpost enligt kontraktet `floden-rutindex/v1`."""
-        return {
+        ut: dict[str, Any] = {
             "bbox_3011": [float(v) for v in self.bbox_3011],
             "k1_sha256": self.k1_sha256,
             "sankgraf_k2_sha256": self.sankgraf_k2_sha256,
@@ -178,6 +198,9 @@ class RutBatchPost:
             "har_nan_i_karna": bool(self.har_nan_i_karna),
             "nan_andel_karna": round(float(self.nan_andel_karna), 6),
         }
+        if self.sankgraf_k2_fel is not None:
+            ut["sankgraf_k2_fel"] = self.sankgraf_k2_fel
+        return ut
 
 
 @dataclass(frozen=True)
@@ -204,6 +227,8 @@ class StadsbatchResultat:
     manifest_sha256: str | None
     rutor: tuple[RutBatchPost, ...]
     varningar: tuple[str, ...]
+    sankgraf_felade: int = 0
+    sankgraf_fel: tuple[tuple[str, str], ...] = ()
 
     def till_dict(self) -> dict[str, Any]:
         return {
@@ -219,6 +244,8 @@ class StadsbatchResultat:
             "k1_hoppade": self.k1_hoppade,
             "sankgraf_byggda": self.sankgraf_byggda,
             "sankgraf_hoppade": self.sankgraf_hoppade,
+            "sankgraf_felade": self.sankgraf_felade,
+            "sankgraf_fel": dict(self.sankgraf_fel),
             "horisont_byggda": self.horisont_byggda,
             "horisont_hoppade": self.horisont_hoppade,
             "rutindex_fil": str(self.rutindex_fil) if self.rutindex_fil is not None else None,
@@ -389,13 +416,478 @@ def _skriv_json_atomiskt(fil: Path, payload: Mapping[str, Any]) -> str:
     return sha256_fil(fil)
 
 
+class _Fas2LruRutCache:
+    """Storleksbegränsad lokal LRU-rutcache för Fas 2 så varje K1-ruta laddas ned högst 1 gång."""
+
+    def __init__(
+        self,
+        cache_rot: Path,
+        *,
+        objektlagring: ObjektLagring,
+        kommun_id: str,
+        fil_filter: frozenset[str],
+        max_rutor: int = STANDARD_FAS2_MAX_CACHE_RUTOR,
+    ) -> None:
+        self._rot = cache_rot
+        self._rot.mkdir(parents=True, exist_ok=True)
+        self._objektlagring = objektlagring
+        self._kommun_id = kommun_id
+        self._fil_filter = fil_filter
+        self._max_rutor = max(1, int(max_rutor))
+        self._poster: OrderedDict[str, tuple[Path, str]] = OrderedDict()
+        self.s3_hamtningar = 0
+        self.cache_traffar = 0
+
+    def hamta(
+        self,
+        rut_id: str,
+        k1_sha256: str,
+        *,
+        skyddade: frozenset[str] = frozenset(),
+    ) -> Path:
+        bef = self._poster.get(rut_id)
+        if bef is not None and bef[1] == k1_sha256 and bef[0].is_dir():
+            self._poster.move_to_end(rut_id)
+            self.cache_traffar += 1
+            return bef[0]
+
+        mal = self._rot / rut_id
+        tmp = self._rot / f".tmp_{rut_id}"
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            _ladda_ner_k1_ruta_fran_s3(
+                self._objektlagring,
+                self._kommun_id,
+                rut_id,
+                tmp,
+                fil_filter=self._fil_filter,
+            )
+            if mal.exists():
+                shutil.rmtree(mal, ignore_errors=True)
+            os.replace(tmp, mal)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+
+        self._poster[rut_id] = (mal, k1_sha256)
+        self._poster.move_to_end(rut_id)
+        self.s3_hamtningar += 1
+        self._rensa(skyddade=skyddade | {rut_id})
+        return mal
+
+    def trimma(self) -> None:
+        """Trimmar cachen till `max_rutor` efter att aktiv rutberäkning är klar."""
+        self._rensa(skyddade=frozenset())
+
+    def _rensa(self, *, skyddade: frozenset[str]) -> None:
+        if len(self._poster) <= self._max_rutor:
+            return
+        for cand_id in list(self._poster.keys()):
+            if len(self._poster) <= self._max_rutor:
+                break
+            if cand_id in skyddade:
+                continue
+            gammal_mapp, _ = self._poster.pop(cand_id)
+            shutil.rmtree(gammal_mapp, ignore_errors=True)
+
+
+def _ladda_upp_extra_lager_till_s3(
+    objektlagring: ObjektLagring,
+    *,
+    kommun_id: str,
+    geo_rot: Path,
+    lager_namn: str,
+    lager_post: Mapping[str, Any],
+) -> int:
+    """Laddar upp ett innehållsadresserat extra `_lager/<sha>/` + `lager_filer.json` (`floden-s3-lager/v1`)."""
+    sha_raw = lager_post.get("sha256")
+    if not isinstance(sha_raw, str):
+        raise StadsbatchFel(f"Extra lagret '{lager_namn}' saknar giltig sha256 i manifestet.")
+    sha = sha_raw.strip().lower()
+    if not _SHA256_RE.match(sha):
+        raise StadsbatchFel(f"Extra lagret '{lager_namn}' har ogiltig sha256: {sha_raw!r}.")
+
+    mapp = lager_mapp(geo_rot, sha)
+    mapp_abs = mapp.resolve()
+    beraknad_sha = trad_hash(trad_filer(mapp)).lower()
+    if beraknad_sha != sha:
+        raise StadsbatchFel(
+            f"Extra lagret '{lager_namn}' ({sha[:12]}) stämmer inte med trädhashen på disk ({beraknad_sha[:12]})."
+        )
+
+    filer_poster: list[tuple[str, Path, str, int]] = []
+    for f in sorted(mapp.rglob("*")):
+        rel = f.relative_to(mapp)
+        if any(d.startswith(".") for d in rel.parts):
+            continue
+        if f.is_symlink():
+            raise StadsbatchFel(f"Säkerhetsfel: symlänk i extra lagret '{lager_namn}'/{rel.as_posix()}.")
+        if not f.is_file():
+            continue
+        if not f.resolve().is_relative_to(mapp_abs):
+            raise StadsbatchFel(f"Säkerhetsfel: fil pekar utanför lagermappen i '{lager_namn}'.")
+        rel_posix = rel.as_posix()
+        filer_poster.append((rel_posix, f, sha256_fil(f).lower(), int(f.stat().st_size)))
+
+    if not filer_poster:
+        raise StadsbatchFel(f"Extra lagret '{lager_namn}' ({sha[:12]}) innehåller inga filer att ladda upp.")
+
+    manifest_nyckel = f"geografi/{kommun_id}/lager/{sha}/{LAGER_FILER_FIL}"
+    fjarr_sha_map: dict[str, str] = {}
+    if objektlagring.finns(manifest_nyckel):
+        with tempfile.TemporaryDirectory(prefix="floden_sb_lman_") as tmp_dir:
+            lokal_man = Path(tmp_dir) / LAGER_FILER_FIL
+            try:
+                objektlagring.ladda_ner_fil(manifest_nyckel, lokal_man)
+                fjarr_data = json.loads(lokal_man.read_text(encoding="utf-8"))
+                if (
+                    isinstance(fjarr_data, Mapping)
+                    and fjarr_data.get("kontrakt") == KONTRAKT_S3_LAGER
+                    and isinstance(fjarr_data.get("filer"), list)
+                ):
+                    for post in fjarr_data["filer"]:
+                        if (
+                            isinstance(post, Mapping)
+                            and isinstance(post.get("rel_sokvag"), str)
+                            and isinstance(post.get("sha256"), str)
+                        ):
+                            fjarr_sha_map[post["rel_sokvag"]] = post["sha256"].strip().lower()
+            except (ObjektLagringFel, OSError, ValueError):
+                fjarr_sha_map = {}
+
+    uppladdade = 0
+    for rel_posix, lokal_fil, fil_sha, _ in filer_poster:
+        nyckel = f"geografi/{kommun_id}/lager/{sha}/{rel_posix}"
+        if fjarr_sha_map.get(rel_posix) == fil_sha and objektlagring.finns(nyckel):
+            continue
+        objektlagring.ladda_upp_fil(lokal_fil, nyckel, sha256=fil_sha)
+        uppladdade += 1
+
+    lager_manifest: dict[str, Any] = {
+        "kontrakt": KONTRAKT_S3_LAGER,
+        "sha256": sha,
+        "lager_namn": lager_namn,
+        "filer": [
+            {
+                "rel_sokvag": rel_posix,
+                "sha256": fil_sha,
+                "storlek_bytes": storlek_bytes,
+            }
+            for rel_posix, _, fil_sha, storlek_bytes in filer_poster
+        ],
+    }
+    _ladda_upp_json(objektlagring, manifest_nyckel, lager_manifest, filnamn=LAGER_FILER_FIL)
+    return uppladdade
+
+
+def _los_auto_nmd_fil(
+    kommun: KommunKonfig,
+    konfig: StadsbatchKonfig,
+    *,
+    cache: Path,
+    filhamtare: Any,
+    hamta_bytes: Any,
+    skriv: Skriv,
+    varningar: list[str],
+    tillat_natverk: bool,
+) -> Path | None:
+    """Löser effektiv NMD-fil (explicit `--nmd-fil` eller kommunens `[filpaket.nmd]`) även vid återupptagen Fas 1."""
+    if konfig.nmd_fil is not None:
+        return Path(konfig.nmd_fil)
+    fk = kommun.filpaket
+    if fk is None or fk.nmd is None or not tillat_natverk:
+        return None
+    nmd_urlar = fk.nmd.urlar
+    mock_saknar_nmd = (
+        filhamtare is not None
+        and hasattr(filhamtare, "filer")
+        and isinstance(filhamtare.filer, Mapping)
+        and bool(nmd_urlar)
+        and nmd_urlar[0] not in filhamtare.filer
+    )
+    if mock_saknar_nmd:
+        return None
+    from kommuner.filkallor import hamta_nmd
+    from kommuner.wfs import KommunKallaFel
+
+    try:
+        nmd_fil, _ = hamta_nmd(
+            kommun, cache, hamtare=filhamtare, hamta_bytes=hamta_bytes, skriv=skriv
+        )
+        return nmd_fil
+    except (KommunKallaFel, OSError, KeyError) as exc:
+        varn = f"NMD (CC0) kunde inte hämtas ({exc}); fortsätter utan NMD."
+        if varn not in varningar:
+            varningar.append(varn)
+        return None
+
+
+def _los_gator_gpkg_fil(
+    kommun: KommunKonfig,
+    *,
+    extent_3011: tuple[float, float, float, float],
+    rutstorlek_m: float,
+    cache: Path,
+    ut_fil: Path,
+    filhamtare: Any,
+    hamta_bytes: Any,
+    skriv: Skriv,
+    varningar: list[str],
+) -> Path | None:
+    """Bygger `gator.gpkg` ur baskartan utan att läsa höjdmodellen (t.ex. vid 100 % återupptagen Fas 1)."""
+    fk = kommun.filpaket
+    if fk is None or fk.baskarta is None or fk.baskarta.vektorbakgrund is None or not fk.baskarta.vektorbakgrund.gator:
+        return None
+    baskarta_urlar = fk.baskarta.urlar
+    mock_saknar_baskarta = (
+        filhamtare is not None
+        and hasattr(filhamtare, "filer")
+        and isinstance(filhamtare.filer, Mapping)
+        and bool(baskarta_urlar)
+        and baskarta_urlar[0] not in filhamtare.filer
+    )
+    if mock_saknar_baskarta:
+        return None
+    from kommuner.baskarta import gator_till_gpkg
+    from kommuner.filkallor import hamta_baskarta
+    from kommuner.wfs import KommunKallaFel
+
+    marg = 5.0
+    hojd_extent = (
+        math.floor(extent_3011[0] / rutstorlek_m) * rutstorlek_m - marg,
+        math.floor(extent_3011[1] / rutstorlek_m) * rutstorlek_m - marg,
+        math.ceil(extent_3011[2] / rutstorlek_m) * rutstorlek_m + marg,
+        math.ceil(extent_3011[3] / rutstorlek_m) * rutstorlek_m + marg,
+    )
+    wfs_bbox = bbox_till_kommun(kommun.publicering_epsg, hojd_extent)
+    try:
+        bpaket = hamta_baskarta(
+            kommun, cache, hamtare=filhamtare, hamta_bytes=hamta_bytes, skriv=skriv
+        )
+        gfil, n_gator, v_gat = gator_till_gpkg(
+            [q.fil for q in bpaket],
+            regler=fk.baskarta.vektorbakgrund.gator,
+            bbox_publicering=wfs_bbox,
+            epsg_publicering=fk.baskarta.epsg,
+            ut=ut_fil,
+        )
+        varningar.extend(x for x in v_gat if x not in varningar)
+        return gfil if (n_gator > 0 and gfil.is_file()) else None
+    except (KommunKallaFel, OSError, KeyError, Exception) as exc:  # noqa: BLE001
+        varn = f"Gator ur baskartan kunde inte läsas ({exc})."
+        if varn not in varningar:
+            varningar.append(varn)
+        return None
+
+
+def _las_ruta_z_for_vatten(hojdmodell: Any, ruta: Ruta) -> np.ndarray[Any, Any]:
+    if hasattr(hojdmodell, "grund_z_med_diagnos"):
+        z_ra, _, _ = hojdmodell.grund_z_med_diagnos(ruta)
+        return np.asarray(z_ra, dtype=np.float32)
+    z_ra, _ = hojdmodell.grund_z(ruta)
+    return np.asarray(z_ra, dtype=np.float32)
+
+
+def _forberakna_vattenytor_klustrade(
+    rutor: Sequence[Ruta],
+    *,
+    hojdmodell: Any,
+    strandlinjer: Sequence[Any],
+    barriarlinjer: Sequence[Any],
+    vatten_marginal_m: float,
+    vatten_max_avstand_m: float,
+    nmd_fil: Path | None,
+    vatten_cache_mapp: Path,
+    skriv: Skriv,
+) -> dict[str, Path | None]:
+    """Klustrar anslutna vattenrutor i ett lättviktigt strömningssvep och beräknar globala vattenytor per kluster.
+
+    Ger exakt samma hydrologiska kontinuitet över rutgränser (inkl. öppna vattenrutor utan egen
+    strandlinje som gränsar till en strandruta) som `k1_filpaket.bygg_omrade_filpaket`, utan att
+    hålla hela stadens torra höjdraster i RAM samtidigt.
+    """
+    from scipy.spatial import cKDTree
+
+    from kommuner.k1_filpaket import nmd_raster_for_ruta
+    from kommuner.vattenytor import (
+        _NMD_EXPLOATERAD_KODER,
+        _punkter,
+        _rasterisera_barriar,
+        vattenytor_for_rutor,
+    )
+
+    resultat: dict[str, Path | None] = {r.namn: None for r in rutor}
+    if not rutor or not strandlinjer:
+        return resultat
+
+    px = float(rutor[0].upplosning_m)
+    punkter = _punkter(strandlinjer, 0.5 * px)
+    if len(punkter) == 0:
+        return resultat
+    punkter = punkter[np.all(np.isfinite(punkter), axis=1)]
+    if len(punkter) == 0:
+        return resultat
+
+    ue0 = min(r.yttre_bbox[0] for r in rutor)
+    un0 = min(r.yttre_bbox[1] for r in rutor)
+    ue1 = max(r.yttre_bbox[2] for r in rutor)
+    un1 = max(r.yttre_bbox[3] for r in rutor)
+    marg = max(float(vatten_max_avstand_m), 5.0 * px) + 50.0
+    punkter = punkter[
+        (punkter[:, 0] > ue0 - marg)
+        & (punkter[:, 0] < ue1 + marg)
+        & (punkter[:, 1] > un0 - marg)
+        & (punkter[:, 1] < un1 + marg)
+    ]
+    if len(punkter) == 0:
+        return resultat
+
+    trad = cKDTree(punkter[:, :2])
+    har_nmd = nmd_fil is not None and nmd_fil.is_file()
+
+    # Pass 1 (1 ruta i RAM åt gången): spara bara 4 enpixlars kantvektorer per kandidatruta.
+    kandidat_rutor: list[Ruta] = []
+    kanter: list[tuple[np.ndarray[Any, Any], np.ndarray[Any, Any], np.ndarray[Any, Any], np.ndarray[Any, Any]]] = []
+    har_strand_lista: list[bool] = []
+
+    for ruta in rutor:
+        try:
+            z_ra = _las_ruta_z_for_vatten(hojdmodell, ruta)
+        except Exception:  # noqa: BLE001
+            continue
+        e0, _, _, n1 = ruta.yttre_bbox
+        rader, kol = z_ra.shape
+        ex = e0 + (np.arange(kol, dtype=np.float64) + 0.5) * px
+        ny = n1 - (np.arange(rader, dtype=np.float64) + 0.5) * px
+        gx, gy = np.meshgrid(ex, ny)
+        d, idx = trad.query(np.column_stack([gx.ravel(), gy.ravel()]))
+        avst = np.asarray(d, dtype=np.float64).reshape(z_ra.shape)
+        lokal_niva = punkter[np.asarray(idx, dtype=np.intp), 2].reshape(z_ra.shape)
+        with np.errstate(invalid="ignore"):
+            kandidat = np.isfinite(z_ra) & (z_ra < lokal_niva - float(vatten_marginal_m))
+        if barriarlinjer:
+            kandidat &= ~_rasterisera_barriar(barriarlinjer, ruta)
+        if har_nmd and nmd_fil is not None:
+            nmd_arr = nmd_raster_for_ruta(nmd_fil, ruta)
+            kandidat &= ~np.isin(nmd_arr, _NMD_EXPLOATERAD_KODER)
+        if not np.any(kandidat):
+            continue
+        kandidat_rutor.append(ruta)
+        kanter.append(
+            (
+                kandidat[0, :].copy(),
+                kandidat[-1, :].copy(),
+                kandidat[:, 0].copy(),
+                kandidat[:, -1].copy(),
+            )
+        )
+        har_strand_lista.append(bool(np.any(kandidat & (avst <= float(vatten_max_avstand_m)))))
+
+    if not kandidat_rutor or not any(har_strand_lista):
+        return resultat
+
+    n_kand = len(kandidat_rutor)
+    parent = list(range(n_kand))
+
+    def _hitta(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _foga(a: int, b: int) -> None:
+        ra, rb = _hitta(a), _hitta(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    tol = 1e-6 * max(1.0, px)
+    for ia in range(n_kand):
+        ea0, na0, ea1, na1 = kandidat_rutor[ia].yttre_bbox
+        ka_n, ka_s, ka_v, ka_o = kanter[ia]
+        for ib in range(ia + 1, n_kand):
+            eb0, nb0, eb1, nb1 = kandidat_rutor[ib].yttre_bbox
+            gem_e0, gem_e1 = max(ea0, eb0), min(ea1, eb1)
+            gem_n0, gem_n1 = max(na0, nb0), min(na1, nb1)
+            if gem_e1 > gem_e0 + tol and gem_n1 > gem_n0 + tol:
+                _foga(ia, ib)
+            elif gem_n1 > gem_n0 + tol and (abs(ea1 - eb0) <= tol or abs(eb1 - ea0) <= tol):
+                ra0 = max(0, round((na1 - gem_n1) / px))
+                ra1 = min(ka_o.size, round((na1 - gem_n0) / px))
+                rb0 = max(0, round((nb1 - gem_n1) / px))
+                rb1 = min(kanter[ib][2].size, round((nb1 - gem_n0) / px))
+                if (ra1 - ra0) == (rb1 - rb0) > 0:
+                    if abs(ea1 - eb0) <= tol:
+                        if bool(np.any(ka_o[ra0:ra1] & kanter[ib][2][rb0:rb1])):
+                            _foga(ia, ib)
+                    elif bool(np.any(ka_v[ra0:ra1] & kanter[ib][3][rb0:rb1])):
+                        _foga(ia, ib)
+            elif gem_e1 > gem_e0 + tol and (abs(na1 - nb0) <= tol or abs(nb1 - na0) <= tol):
+                ka0 = max(0, round((gem_e0 - ea0) / px))
+                ka1 = min(ka_n.size, round((gem_e1 - ea0) / px))
+                kb0 = max(0, round((gem_e0 - eb0) / px))
+                kb1 = min(kanter[ib][0].size, round((gem_e1 - eb0) / px))
+                if (ka1 - ka0) == (kb1 - kb0) > 0:
+                    if abs(na1 - nb0) <= tol:
+                        if bool(np.any(ka_n[ka0:ka1] & kanter[ib][1][kb0:kb1])):
+                            _foga(ia, ib)
+                    elif bool(np.any(ka_s[ka0:ka1] & kanter[ib][0][kb0:kb1])):
+                        _foga(ia, ib)
+
+    kluster_map: dict[int, list[int]] = {}
+    for i in range(n_kand):
+        kluster_map.setdefault(_hitta(i), []).append(i)
+
+    vatten_cache_mapp.mkdir(parents=True, exist_ok=True)
+    aktiva_kluster = 0
+    vatten_rutor_antal = 0
+    for medlemmar in kluster_map.values():
+        if not any(har_strand_lista[i] for i in medlemmar):
+            continue
+        aktiva_kluster += 1
+        kluster_rutor = [kandidat_rutor[i] for i in medlemmar]
+        laddade = [(r, _las_ruta_z_for_vatten(hojdmodell, r)) for r in kluster_rutor]
+        nmd_lista = (
+            [nmd_raster_for_ruta(nmd_fil, r) for r in kluster_rutor]
+            if (har_nmd and nmd_fil is not None)
+            else None
+        )
+        vatten_lista = vattenytor_for_rutor(
+            laddade,
+            strandlinjer,
+            marginal_m=float(vatten_marginal_m),
+            max_avstand_m=float(vatten_max_avstand_m),
+            barriar_linjer=barriarlinjer,
+            nmd_per_ruta=nmd_lista,
+        )
+        for r, (vmask, vniva) in zip(kluster_rutor, vatten_lista, strict=True):
+            if vmask.any():
+                cache_fil = vatten_cache_mapp / f"{r.namn}.npz"
+                np.savez_compressed(cache_fil, vmask=vmask, vniva=vniva)
+                resultat[r.namn] = cache_fil
+                vatten_rutor_antal += 1
+        del laddade, nmd_lista, vatten_lista
+
+    if vatten_rutor_antal > 0:
+        skriv(
+            f"Stadsbatch: förberäknade skarvlösa vattenytor för {vatten_rutor_antal} rutor "
+            f"i {aktiva_kluster} anslutna vattenkluster."
+        )
+    return resultat
+
+
 def _bygg_k1_kallkontext(
     kommun: KommunKonfig,
     konfig: StadsbatchKonfig,
     *,
+    rutor: Sequence[Ruta],
     extent: tuple[float, float, float, float],
     cache: Path,
     bygge: Path,
+    nmd_fil: Path | None,
     filhamtare: Any,
     hamta_bytes: Any,
     skriv: Skriv,
@@ -408,7 +900,7 @@ def _bygg_k1_kallkontext(
         tak_till_gpkg,
         trad_fran_baskarta,
     )
-    from kommuner.filkallor import hamta_baskarta, hamta_hojdmodell, hamta_nmd
+    from kommuner.filkallor import hamta_baskarta, hamta_hojdmodell
     from kommuner.vattenytor import las_barriarlinjer, las_strandlinjer
     from kommuner.wfs import KommunKallaFel
     from lantmateriet.omrade import las_omrade
@@ -544,9 +1036,9 @@ def _bygg_k1_kallkontext(
             except Exception as exc:  # noqa: BLE001
                 varningar.append(f"Träd ur baskartan kunde inte läsas ({exc}); fortsätter utan.")
 
-        if vb is not None and vb.gator and konfig.trafik_fran_baskarta:
+        if vb is not None and vb.gator:
             try:
-                gator_fil, _, v_gat = gator_till_gpkg(
+                byggd_gator, n_gator, v_gat = gator_till_gpkg(
                     [q.fil for q in bpaket],
                     regler=vb.gator,
                     bbox_publicering=wfs_bbox,
@@ -554,26 +1046,45 @@ def _bygg_k1_kallkontext(
                     ut=bygge / "gator.gpkg",
                 )
                 varningar.extend(x for x in v_gat if x not in varningar)
+                if n_gator > 0 and byggd_gator.is_file():
+                    gator_fil = byggd_gator
             except Exception as exc:  # noqa: BLE001
                 varningar.append(f"Gator ur baskartan kunde inte läsas ({exc}).")
 
-    eff_nmd_fil = konfig.nmd_fil
-    if eff_nmd_fil is None and fk.nmd is not None:
-        nmd_urlar = fk.nmd.urlar
-        mock_saknar_nmd = (
-            filhamtare is not None
-            and hasattr(filhamtare, "filer")
-            and isinstance(filhamtare.filer, Mapping)
-            and bool(nmd_urlar)
-            and nmd_urlar[0] not in filhamtare.filer
+    eff_nmd_fil = nmd_fil
+    if eff_nmd_fil is None:
+        eff_nmd_fil = _los_auto_nmd_fil(
+            kommun,
+            konfig,
+            cache=cache,
+            filhamtare=filhamtare,
+            hamta_bytes=hamta_bytes,
+            skriv=skriv,
+            varningar=varningar,
+            tillat_natverk=True,
         )
-        if not mock_saknar_nmd:
-            try:
-                eff_nmd_fil, _ = hamta_nmd(
-                    kommun, cache, hamtare=filhamtare, hamta_bytes=hamta_bytes, skriv=skriv
-                )
-            except (KommunKallaFel, OSError, KeyError) as exc:
-                varningar.append(f"NMD (CC0) kunde inte hämtas ({exc}); fortsätter utan NMD.")
+
+    vatten_marginal_m = (
+        float(fk.baskarta.vatten.marginal_m) if (fk.baskarta and fk.baskarta.vatten) else 0.2
+    )
+    vatten_max_avstand_m = (
+        float(fk.baskarta.vatten.max_avstand_m) if (fk.baskarta and fk.baskarta.vatten) else 2.0
+    )
+    vatten_per_ruta: dict[str, Path | None] = (
+        _forberakna_vattenytor_klustrade(
+            rutor,
+            hojdmodell=hoj,
+            strandlinjer=strandlinjer,
+            barriarlinjer=barriarlinjer,
+            vatten_marginal_m=vatten_marginal_m,
+            vatten_max_avstand_m=vatten_max_avstand_m,
+            nmd_fil=eff_nmd_fil,
+            vatten_cache_mapp=bygge / "vatten_cache",
+            skriv=skriv,
+        )
+        if strandlinjer
+        else {r.namn: None for r in rutor}
+    )
 
     return {
         "hojdmodell": hoj,
@@ -585,8 +1096,9 @@ def _bygg_k1_kallkontext(
         "brytlinjer": brytlinjer,
         "strandlinjer": strandlinjer,
         "barriarlinjer": barriarlinjer,
-        "vatten_marginal_m": float(fk.baskarta.vatten.marginal_m) if (fk.baskarta and fk.baskarta.vatten) else 0.2,
-        "vatten_max_avstand_m": float(fk.baskarta.vatten.max_avstand_m) if (fk.baskarta and fk.baskarta.vatten) else 2.0,
+        "vatten_marginal_m": vatten_marginal_m,
+        "vatten_max_avstand_m": vatten_max_avstand_m,
+        "vatten_per_ruta": vatten_per_ruta,
         "trad_punkter": trad_punkter,
         "trad_kronradie_m": trad_kronradie_m,
         "trad_hojd_m": trad_hojd_m,
@@ -641,7 +1153,17 @@ def _bygg_enskild_filpaket_ruta(
     slag_grund = nmd_till_k1_markslag(nmd_arr) if nmd_arr is not None else None
 
     strandlinjer = kontext["strandlinjer"]
-    if strandlinjer:
+    vatten_karta = kontext.get("vatten_per_ruta")
+    vatten_par: tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]] | None = None
+    if isinstance(vatten_karta, Mapping) and ruta.namn in vatten_karta:
+        cache_fil = vatten_karta[ruta.namn]
+        if cache_fil is not None and Path(cache_fil).is_file():
+            with np.load(cache_fil) as npz:
+                vatten_par = (
+                    np.asarray(npz["vmask"], dtype=bool),
+                    np.asarray(npz["vniva"], dtype=np.float32),
+                )
+    elif strandlinjer:
         vatten_lista = vattenytor_for_rutor(
             [(ruta, z_ra)],
             strandlinjer,
@@ -651,15 +1173,18 @@ def _bygg_enskild_filpaket_ruta(
             nmd_per_ruta=[nmd_arr] if nmd_fil is not None else None,
         )
         if vatten_lista:
-            vmask, vniva = vatten_lista[0]
-            if vmask.any():
-                z_ra = np.array(z_ra, dtype=np.float32, copy=True)
-                z_ra[vmask] = vniva[vmask]
-                if slag_grund is None:
-                    slag_grund = np.where(vmask, VATTEN, HARDGJORT).astype(np.uint8)
-                else:
-                    slag_grund = slag_grund.copy()
-                    slag_grund[vmask] = VATTEN
+            vatten_par = vatten_lista[0]
+
+    if vatten_par is not None:
+        vmask, vniva = vatten_par
+        if vmask.any():
+            z_ra = np.array(z_ra, dtype=np.float32, copy=True)
+            z_ra[vmask] = vniva[vmask]
+            if slag_grund is None:
+                slag_grund = np.where(vmask, VATTEN, HARDGJORT).astype(np.uint8)
+            else:
+                slag_grund = slag_grund.copy()
+                slag_grund[vmask] = VATTEN
 
     trad_punkter = kontext["trad_punkter"]
     veg_px = max(1.0, float(ruta.upplosning_m))
@@ -896,6 +1421,35 @@ def _bygg_extra_oppna_lager(
             for vr in vl_varn:
                 _varn(vr)
 
+    # 3b. Baskartans gator.gpkg som eget innehållsadresserat lager (för framtida S3-trafikkomplettering)
+    if gator_fil is not None and gator_fil.is_file():
+        gator_bygge = bygge / "gator"
+        if gator_bygge.exists():
+            shutil.rmtree(gator_bygge)
+        gator_bygge.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(gator_fil, gator_bygge / "gator.gpkg")
+        lag_gator = lagra(geo_rot, gator_bygge)
+        gator_lic = (
+            fk.baskarta.licens
+            if (fk is not None and fk.baskarta is not None)
+            else kommun.byggnader.licens
+        )
+        skriv_oppenhet_toml(
+            lag_gator.mapp,
+            oppen=True,
+            licens=gator_lic,
+            kalla=f"{kommun.namn} baskarta (gator.gpkg).",
+            anledning="Öppna gatuvektorer ur kommunens baskarta (K38).",
+        )
+        extra_lager["gator"] = {
+            "sha256": lag_gator.sha256,
+            "filer": [{"fil": f, "sha256": s} for f, s in lag_gator.filer],
+        }
+        extra_kallor["gator"] = {
+            "kalla": f"{kommun.namn} baskarta (gator.gpkg)",
+            "licens": gator_lic,
+        }
+
     # 4. Trafik (öppen kommunal trafikfil eller gator.gpkg utan påhittat ÅDT)
     if konfig.trafik_fil is not None or (konfig.trafik_fran_baskarta and gator_fil is not None):
         from data_inlasning.trafikverket import las_kommunal_trafik_fil, las_lastkajen_trafik_gpkg
@@ -964,7 +1518,7 @@ def kor_stadsbatch(
     """Kör återupptagbar 2-fas stadsgeografi-förberäkning + S3-uppladdning + `rutindex.json` + K46 `manifest.json`."""
     from gemensamt.gpu import berakningsplats, hamta_backend
     from karna.paverkan import dagsljus_paverkansradie_m
-    from sankgraf.typer import skriv_sankgraf_k2
+    from sankgraf.typer import InstangtOmradeFel, skriv_sankgraf_k2
     from vatten.blaytor import bygg_graf, k1_filer, las_k1
     from vatten.losare import _k1_sha256_for_indata
 
@@ -993,6 +1547,8 @@ def kor_stadsbatch(
         raise StadsbatchFel(f"Ogiltig enhet {konfig.enhet!r}; ange 'auto', 'cuda' eller 'cpu'.")
     if konfig.max_rutor is not None and (isinstance(konfig.max_rutor, bool) or int(konfig.max_rutor) < 1):
         raise StadsbatchFel("max_rutor måste vara ett heltal >= 1.")
+    if isinstance(konfig.max_cache_rutor, bool) or int(konfig.max_cache_rutor) < 1:
+        raise StadsbatchFel("max_cache_rutor måste vara ett heltal >= 1.")
 
     for fil_opt, etikett in (
         (konfig.nmd_fil, "NMD"),
@@ -1124,7 +1680,17 @@ def kor_stadsbatch(
     bygge_kontext_mapp = Path(tempfile.mkdtemp(prefix=f"floden_stadsbatch_{geografi_id}_"))
     try:
         kallkontext: dict[str, Any] | None = None
-        eff_nmd_fil: Path | None = konfig.nmd_fil
+        k1_fran_filpaket = k1_rutbyggare is None and konfig.k1_kalla_rot is None
+        eff_nmd_fil = _los_auto_nmd_fil(
+            kommun,
+            konfig,
+            cache=geo_rot / "_filcache",
+            filhamtare=filhamtare,
+            hamta_bytes=hamta_bytes,
+            skriv=skriv,
+            varningar=varningar,
+            tillat_natverk=k1_fran_filpaket or (filhamtare is not None),
+        )
         nmd_sha: str | None = (
             sha256_fil(eff_nmd_fil).lower() if eff_nmd_fil is not None and eff_nmd_fil.is_file() else None
         )
@@ -1136,9 +1702,11 @@ def kor_stadsbatch(
                 kallkontext = _bygg_k1_kallkontext(
                     kommun,
                     konfig,
+                    rutor=rutor,
                     extent=extent_3011,
                     cache=geo_rot / "_filcache",
                     bygge=bygge_kontext_mapp / "kallor",
+                    nmd_fil=eff_nmd_fil,
                     filhamtare=filhamtare,
                     hamta_bytes=hamta_bytes,
                     skriv=skriv,
@@ -1159,13 +1727,15 @@ def kor_stadsbatch(
         k1_hoppade = 0
         sg_byggda = 0
         sg_hoppade = 0
+        sankgraf_fel_per_ruta: dict[str, str] = {}
 
         for idx, ruta in enumerate(rutor, start=1):
             rut_id = _validera_segment_strikt(ruta.namn, "rut_id")
             k1_man_nyckel = k1_s3_nyckel(kommun_id, rut_id, K1_MANIFEST_FIL)
             fjarr_k1, fjarr_k1_sha = _las_fjarr_k1_manifest(objektlagring, k1_man_nyckel)
             fjarr_k1_giltig = (
-                fjarr_k1 is not None
+                not konfig.tvinga_omrakning
+                and fjarr_k1 is not None
                 and "mark.tif" in fjarr_k1_sha
                 and _alla_manifestfiler_finns(objektlagring, kommun_id, rut_id, fjarr_k1_sha, k1_s3_nyckel)
             )
@@ -1213,7 +1783,9 @@ def kor_stadsbatch(
                         kontext = _sakerstall_kallkontext()
                         lokal_k1_mapp = _bygg_enskild_filpaket_ruta(ruta, k1_arb, kontext)
 
-                    if eff_nmd_fil is not None and eff_nmd_fil.is_file():
+                    # Filpaket-vägen bränner redan in NMD (inkl. kod 41 -> BERG=6) via markslag_grund;
+                    # bränn bara in NMD i efterhand för extern k1_rutbyggare eller k1_kalla_rot.
+                    if not k1_fran_filpaket and eff_nmd_fil is not None and eff_nmd_fil.is_file():
                         nmd_andrade = brann_in_nmd_i_ruta_markslag(lokal_k1_mapp, eff_nmd_fil)
 
                     lokala_k1 = _samla_tillatna_filer(lokal_k1_mapp, K1_TILLATNA_FILER, rut_id=rut_id)
@@ -1248,17 +1820,22 @@ def kor_stadsbatch(
                     k1_byggd = True
                     k1_byggda += 1
 
-                # Rust sankgraf_k2 för rutan (återupptagbar via SHA-256)
+                # Rust sankgraf_k2 för rutan (återupptagbar via SHA-256; kraschar inte hela batchen vid InstangtOmradeFel/RutaFel)
                 sg_sha: str | None = None
                 sg_byggd = False
+                sg_fel: str | None = None
                 if konfig.bygg_sankgraf:
                     sg_man_nyckel = sankgraf_k2_s3_nyckel(kommun_id, rut_id, SANKGRAF_K2_MANIFEST_FIL)
                     fjarr_sg, fjarr_sg_sha = _las_fjarr_k1_manifest(objektlagring, sg_man_nyckel)
                     fjarr_sg_giltig = (
-                        fjarr_sg is not None
+                        not konfig.tvinga_omrakning
+                        and fjarr_sg is not None
                         and "sankgraf.json" in fjarr_sg_sha
                         and fjarr_sg.get("k1_sha256") == k1_sha
                         and fjarr_sg.get("persistens_faktor") == konfig.persistens_faktor
+                        and "antal_noder" in fjarr_sg
+                        and "antal_lovnoder" in fjarr_sg
+                        and "max_sankvolym_m3" in fjarr_sg
                         and _alla_manifestfiler_finns(
                             objektlagring, kommun_id, rut_id, fjarr_sg_sha, sankgraf_k2_s3_nyckel
                         )
@@ -1273,48 +1850,61 @@ def kor_stadsbatch(
                             )
                         filer_map = k1_filer(lokal_k1_mapp)
                         k1_data = las_k1(filer_map)
-                        graf = bygg_graf(k1_data, konfig.persistens_faktor)
-                        sg_ut = rut_tmp / "sankgraf_k2" / rut_id
-                        skriv_sankgraf_k2(graf, sg_ut, start="1970-01-01T00:00:00Z")
+                        try:
+                            graf = bygg_graf(k1_data, konfig.persistens_faktor)
+                        except (InstangtOmradeFel, RutaFel) as exc:
+                            sg_fel = f"{type(exc).__name__}: {exc}"
+                            sankgraf_fel_per_ruta[rut_id] = sg_fel
+                            varn = f"Sänkgraf hoppades över för {rut_id} ({sg_fel})."
+                            varningar.append(varn)
+                            skriv(f"  VARNING: {varn}")
+                        else:
+                            sg_ut = rut_tmp / "sankgraf_k2" / rut_id
+                            skriv_sankgraf_k2(graf, sg_ut, start="1970-01-01T00:00:00Z")
 
-                        lokala_sg = _samla_tillatna_filer(
-                            sg_ut, SANKGRAF_K2_TILLATNA_FILER, rut_id=rut_id
-                        )
-                        for filnamn, lokal_fil, sha, _ in lokala_sg:
-                            nyckel = sankgraf_k2_s3_nyckel(kommun_id, rut_id, filnamn)
-                            if fjarr_sg_sha.get(filnamn) == sha and objektlagring.finns(nyckel):
-                                continue
-                            objektlagring.ladda_upp_fil(lokal_fil, nyckel, sha256=sha)
+                            lokala_sg = _samla_tillatna_filer(
+                                sg_ut, SANKGRAF_K2_TILLATNA_FILER, rut_id=rut_id
+                            )
+                            for filnamn, lokal_fil, sha, _ in lokala_sg:
+                                nyckel = sankgraf_k2_s3_nyckel(kommun_id, rut_id, filnamn)
+                                if fjarr_sg_sha.get(filnamn) == sha and objektlagring.finns(nyckel):
+                                    continue
+                                objektlagring.ladda_upp_fil(lokal_fil, nyckel, sha256=sha)
 
-                        sg_filer_poster = [
-                            {"fil": namn, "sha256": sha, "storlek_byte": storlek}
-                            for namn, _, sha, storlek in lokala_sg
-                        ]
-                        sg_sha = _trad_hash_fran_filer(sg_filer_poster)
-                        sg_manifest: dict[str, Any] = {
-                            "kontrakt": SANKGRAF_K2_MANIFEST_KONTRAKT,
-                            "dataklass": "oppen",
-                            "kommun": kommun_id,
-                            "rut_id": rut_id,
-                            "geografi_ref": ref,
-                            "k1_sha256": k1_sha,
-                            "k1_filer_sha256": _k1_sha256_for_indata(filer_map),
-                            "persistens_faktor": konfig.persistens_faktor,
-                            "sankgraf_k2_sha256": sg_sha,
-                            "antal_noder": len(graf.noder),
-                            "filer": sg_filer_poster,
-                        }
-                        _ladda_upp_json(
-                            objektlagring, sg_man_nyckel, sg_manifest, filnamn=SANKGRAF_K2_MANIFEST_FIL
-                        )
-                        sg_byggd = True
-                        sg_byggda += 1
+                            sg_filer_poster = [
+                                {"fil": namn, "sha256": sha, "storlek_byte": storlek}
+                                for namn, _, sha, storlek in lokala_sg
+                            ]
+                            sg_sha = _trad_hash_fran_filer(sg_filer_poster)
+                            sg_manifest: dict[str, Any] = {
+                                "kontrakt": SANKGRAF_K2_MANIFEST_KONTRAKT,
+                                "dataklass": "oppen",
+                                "kommun": kommun_id,
+                                "rut_id": rut_id,
+                                "geografi_ref": ref,
+                                "k1_sha256": k1_sha,
+                                "k1_filer_sha256": _k1_sha256_for_indata(filer_map),
+                                "persistens_faktor": konfig.persistens_faktor,
+                                "sankgraf_k2_sha256": sg_sha,
+                                "antal_noder": int(len(graf.noder)),
+                                "antal_lovnoder": int(len(graf.lovnoder())),
+                                "max_sankvolym_m3": float(
+                                    max((float(n.max_volym_m3) for n in graf.noder.values()), default=0.0)
+                                ),
+                                "filer": sg_filer_poster,
+                            }
+                            _ladda_upp_json(
+                                objektlagring, sg_man_nyckel, sg_manifest, filnamn=SANKGRAF_K2_MANIFEST_FIL
+                            )
+                            sg_byggd = True
+                            sg_byggda += 1
 
                 fas1_info[rut_id] = {
                     "ruta": ruta,
                     "bbox_3011": ruta.inre_bbox,
                     "k1_sha256": k1_sha,
                     "sankgraf_k2_sha256": sg_sha,
+                    "sankgraf_k2_fel": sg_fel,
                     "har_nan_i_karna": har_nan,
                     "nan_andel_karna": nan_andel,
                     "k1_byggd": k1_byggd,
@@ -1322,25 +1912,32 @@ def kor_stadsbatch(
                     "nmd_andrade_celler": nmd_andrade,
                 }
                 if idx == 1 or idx % 10 == 0 or idx == len(rutor):
+                    sg_status = (
+                        "byggd"
+                        if sg_byggd
+                        else ("fel/hoppad" if sg_fel is not None else ("hoppad" if konfig.bygg_sankgraf else "av"))
+                    )
                     skriv(
                         f"  Fas 1 [{idx}/{len(rutor)}] {rut_id}: "
                         f"k1={'byggd' if k1_byggd else 'hoppad'}, "
-                        f"sankgraf={'byggd' if sg_byggd else ('hoppad' if konfig.bygg_sankgraf else 'av')}"
+                        f"sankgraf={sg_status}"
                     )
             finally:
                 if not konfig.behall_radata:
                     shutil.rmtree(rut_tmp, ignore_errors=True)
 
         # -----------------------------------------------------------------
-        # FAS 2: Horisont (GPU/CPU) per ruta -> S3 (laddar bara grannar ±radie_m)
+        # FAS 2: Horisont (GPU/CPU) per ruta -> S3 (Euklidiska grannar + LRU-rutcache)
         # -----------------------------------------------------------------
         hor_byggda = 0
         hor_hoppade = 0
         hor_per_ruta: dict[str, tuple[str | None, bool]] = {}
+        paverkansradie_m = dagsljus_paverkansradie_med_cell_m(hojd_max_m, h_min_grader, dagsljus_cell_m)
 
         if konfig.bygg_horisont:
             skriv(
-                f"Fas 2/3: Horisont (K={azimutriktningar}, radie={radie_m:.0f} m, {plats}) "
+                f"Fas 2/3: Horisont (K={azimutriktningar}, radie={radie_m:.0f} m / "
+                f"påverkansradie={paverkansradie_m:.1f} m, LRU={konfig.max_cache_rutor}, {plats}) "
                 f"för {len(rutor)} rutor ..."
             )
             k1_fil_filter = frozenset(
@@ -1355,141 +1952,149 @@ def kor_stadsbatch(
                 }
             )
             alla_ids = [r.namn for r in rutor]
-            for idx, rut_id in enumerate(alla_ids, start=1):
-                info = fas1_info[rut_id]
-                e0, n0, e1, n1 = info["bbox_3011"]
-                grann_ids = [
-                    gid
-                    for gid in alla_ids
-                    if gid != rut_id
-                    and fas1_info[gid]["bbox_3011"][2] >= e0 - radie_m
-                    and fas1_info[gid]["bbox_3011"][0] <= e1 + radie_m
-                    and fas1_info[gid]["bbox_3011"][3] >= n0 - radie_m
-                    and fas1_info[gid]["bbox_3011"][1] <= n1 + radie_m
-                ]
-                forvantad_grann_sha = {
-                    tid: str(fas1_info[tid]["k1_sha256"]) for tid in sorted((rut_id, *grann_ids))
-                }
-                hor_man_nyckel = horisont_s3_nyckel(kommun_id, rut_id, HORISONT_MANIFEST_FIL)
-                fjarr_hor, fjarr_hor_sha = _las_fjarr_k1_manifest(objektlagring, hor_man_nyckel)
-                fjarr_hor_giltig = (
-                    fjarr_hor is not None
-                    and "horisont.npz" in fjarr_hor_sha
-                    and "horisont.json" in fjarr_hor_sha
-                    and fjarr_hor.get("k1_sha256") == info["k1_sha256"]
-                    and fjarr_hor.get("k1_grannar_sha256") == forvantad_grann_sha
-                    and fjarr_hor.get("azimutriktningar") == azimutriktningar
-                    and float(fjarr_hor.get("hojd_max_m", -1.0)) == hojd_max_m
-                    and float(fjarr_hor.get("h_min_grader", -1.0)) == h_min_grader
-                    and float(fjarr_hor.get("cellstorlek_m", -1.0)) == dagsljus_cell_m
-                    and str(fjarr_hor.get("omsampling", "")) == konfig.omsampling
-                    and bool(fjarr_hor.get("vegetation", False)) == bool(konfig.vegetation)
-                    and _alla_manifestfiler_finns(
-                        objektlagring, kommun_id, rut_id, fjarr_hor_sha, horisont_s3_nyckel
-                    )
+            alla_bbox = {rid: fas1_info[rid]["bbox_3011"] for rid in alla_ids}
+            alla_ids_svep = sorted(
+                alla_ids, key=lambda rid: (alla_bbox[rid][0], alla_bbox[rid][1], rid)
+            )
+            fas2_rot = Path(tempfile.mkdtemp(prefix=f"floden_sb_f2_cache_{geografi_id}_"))
+            try:
+                rut_cache = _Fas2LruRutCache(
+                    fas2_rot / "k1_cache",
+                    objektlagring=objektlagring,
+                    kommun_id=kommun_id,
+                    fil_filter=k1_fil_filter,
+                    max_rutor=konfig.max_cache_rutor,
                 )
-                if fjarr_hor_giltig and fjarr_hor is not None:
-                    hor_sha = _trad_hash_fran_filer(fjarr_hor.get("filer", []))
-                    hor_per_ruta[rut_id] = (hor_sha, False)
-                    hor_hoppade += 1
-                    continue
-
-                hor_tmp = Path(tempfile.mkdtemp(prefix=f"floden_sb_f2_{rut_id}_"))
-                try:
-                    k1_dl_rot = hor_tmp / "k1"
-                    egen_mapp = _ladda_ner_k1_ruta_fran_s3(
-                        objektlagring,
-                        kommun_id,
+                for idx, rut_id in enumerate(alla_ids_svep, start=1):
+                    info = fas1_info[rut_id]
+                    grann_ids = hitta_dagsljus_grannrutor_euklidiskt(
                         rut_id,
-                        k1_dl_rot / rut_id,
-                        fil_filter=k1_fil_filter,
+                        alla_bbox[rut_id],
+                        alla_bbox,
+                        paverkansradie_m,
                     )
-                    egen_ref = _EnkelRutRef(
-                        ruta_id=rut_id, mapp=egen_mapp, bbox_3011=info["bbox_3011"]
+                    forvantad_grann_sha = {
+                        tid: str(fas1_info[tid]["k1_sha256"]) for tid in sorted((rut_id, *grann_ids))
+                    }
+                    hor_man_nyckel = horisont_s3_nyckel(kommun_id, rut_id, HORISONT_MANIFEST_FIL)
+                    fjarr_hor, fjarr_hor_sha = _las_fjarr_k1_manifest(objektlagring, hor_man_nyckel)
+                    fjarr_hor_giltig = (
+                        not konfig.tvinga_omrakning
+                        and fjarr_hor is not None
+                        and "horisont.npz" in fjarr_hor_sha
+                        and "horisont.json" in fjarr_hor_sha
+                        and fjarr_hor.get("k1_sha256") == info["k1_sha256"]
+                        and fjarr_hor.get("k1_grannar_sha256") == forvantad_grann_sha
+                        and fjarr_hor.get("azimutriktningar") == azimutriktningar
+                        and float(fjarr_hor.get("hojd_max_m", -1.0)) == hojd_max_m
+                        and float(fjarr_hor.get("h_min_grader", -1.0)) == h_min_grader
+                        and float(fjarr_hor.get("cellstorlek_m", -1.0)) == dagsljus_cell_m
+                        and str(fjarr_hor.get("omsampling", "")) == konfig.omsampling
+                        and bool(fjarr_hor.get("vegetation", False)) == bool(konfig.vegetation)
+                        and _alla_manifestfiler_finns(
+                            objektlagring, kommun_id, rut_id, fjarr_hor_sha, horisont_s3_nyckel
+                        )
                     )
-                    grann_refs: list[_EnkelRutRef] = []
-                    for gid in grann_ids:
-                        gmapp = _ladda_ner_k1_ruta_fran_s3(
-                            objektlagring,
-                            kommun_id,
-                            gid,
-                            k1_dl_rot / gid,
-                            fil_filter=k1_fil_filter,
-                        )
-                        grann_refs.append(
-                            _EnkelRutRef(
-                                ruta_id=gid, mapp=gmapp, bbox_3011=fas1_info[gid]["bbox_3011"]
-                            )
-                        )
-
-                    hor_ut = hor_tmp / "horisont" / rut_id
-                    try:
-                        berakna_horisont_for_ruta(
-                            egen_ref,
-                            grann_refs,
-                            hor_ut,
-                            azimutriktningar=azimutriktningar,
-                            hojd_max_m=hojd_max_m,
-                            h_min_grader=h_min_grader,
-                            cellstorlek_m=dagsljus_cell_m,
-                            omsampling=konfig.omsampling,
-                            vegetation=konfig.vegetation,
-                            enhet=konfig.enhet,
-                            xp=xp,
-                            enhet_namn=enhet_namn,
-                        )
-                    except RutaFel as exc:
-                        varn = f"Horisont hoppades över för {rut_id} (saknar giltig markhöjd: {exc})."
-                        varningar.append(varn)
-                        skriv(f"  VARNING: {varn}")
-                        hor_per_ruta[rut_id] = (None, False)
+                    if fjarr_hor_giltig and fjarr_hor is not None:
+                        hor_sha = _trad_hash_fran_filer(fjarr_hor.get("filer", []))
+                        hor_per_ruta[rut_id] = (hor_sha, False)
+                        hor_hoppade += 1
                         continue
 
-                    lokala_hor = _samla_tillatna_filer(
-                        hor_ut, HORISONT_TILLATNA_FILER, rut_id=rut_id
-                    )
-                    for filnamn, lokal_fil, sha, _ in lokala_hor:
-                        nyckel = horisont_s3_nyckel(kommun_id, rut_id, filnamn)
-                        if fjarr_hor_sha.get(filnamn) == sha and objektlagring.finns(nyckel):
-                            continue
-                        objektlagring.ladda_upp_fil(lokal_fil, nyckel, sha256=sha)
-
-                    hor_filer_poster = [
-                        {"fil": namn, "sha256": sha, "storlek_byte": storlek}
-                        for namn, _, sha, storlek in lokala_hor
-                    ]
-                    hor_sha = _trad_hash_fran_filer(hor_filer_poster)
-                    hor_manifest: dict[str, Any] = {
-                        "kontrakt": HORISONT_MANIFEST_KONTRAKT,
-                        "dataklass": "oppen",
-                        "kommun": kommun_id,
-                        "rut_id": rut_id,
-                        "geografi_ref": ref,
-                        "k1_sha256": info["k1_sha256"],
-                        "k1_grannar_sha256": forvantad_grann_sha,
-                        "horisont_sha256": hor_sha,
-                        "azimutriktningar": azimutriktningar,
-                        "hojd_max_m": hojd_max_m,
-                        "h_min_grader": h_min_grader,
-                        "cellstorlek_m": dagsljus_cell_m,
-                        "omsampling": konfig.omsampling,
-                        "vegetation": bool(konfig.vegetation),
-                        "berakningsplats": plats,
-                        "filer": hor_filer_poster,
-                    }
-                    _ladda_upp_json(
-                        objektlagring, hor_man_nyckel, hor_manifest, filnamn=HORISONT_MANIFEST_FIL
-                    )
-                    hor_per_ruta[rut_id] = (hor_sha, True)
-                    hor_byggda += 1
-                    if idx == 1 or idx % 10 == 0 or idx == len(alla_ids):
-                        skriv(
-                            f"  Fas 2 [{idx}/{len(alla_ids)}] {rut_id}: horisont byggd "
-                            f"({len(grann_refs)} grannar, {plats})"
+                    skyddade = frozenset((rut_id, *grann_ids))
+                    hor_ut = fas2_rot / "horisont_ut" / rut_id
+                    if hor_ut.exists():
+                        shutil.rmtree(hor_ut, ignore_errors=True)
+                    try:
+                        egen_mapp = rut_cache.hamta(
+                            rut_id, str(info["k1_sha256"]), skyddade=skyddade
                         )
-                finally:
-                    if not konfig.behall_radata:
-                        shutil.rmtree(hor_tmp, ignore_errors=True)
+                        egen_ref = _EnkelRutRef(
+                            ruta_id=rut_id, mapp=egen_mapp, bbox_3011=info["bbox_3011"]
+                        )
+                        grann_refs: list[_EnkelRutRef] = []
+                        for gid in grann_ids:
+                            gmapp = rut_cache.hamta(
+                                gid, str(fas1_info[gid]["k1_sha256"]), skyddade=skyddade
+                            )
+                            grann_refs.append(
+                                _EnkelRutRef(
+                                    ruta_id=gid, mapp=gmapp, bbox_3011=fas1_info[gid]["bbox_3011"]
+                                )
+                            )
+
+                        try:
+                            berakna_horisont_for_ruta(
+                                egen_ref,
+                                grann_refs,
+                                hor_ut,
+                                azimutriktningar=azimutriktningar,
+                                hojd_max_m=hojd_max_m,
+                                h_min_grader=h_min_grader,
+                                cellstorlek_m=dagsljus_cell_m,
+                                omsampling=konfig.omsampling,
+                                vegetation=konfig.vegetation,
+                                enhet=konfig.enhet,
+                                xp=xp,
+                                enhet_namn=enhet_namn,
+                            )
+                        except RutaFel as exc:
+                            varn = f"Horisont hoppades över för {rut_id} (saknar giltig markhöjd: {exc})."
+                            varningar.append(varn)
+                            skriv(f"  VARNING: {varn}")
+                            hor_per_ruta[rut_id] = (None, False)
+                            continue
+
+                        lokala_hor = _samla_tillatna_filer(
+                            hor_ut, HORISONT_TILLATNA_FILER, rut_id=rut_id
+                        )
+                        for filnamn, lokal_fil, sha, _ in lokala_hor:
+                            nyckel = horisont_s3_nyckel(kommun_id, rut_id, filnamn)
+                            if fjarr_hor_sha.get(filnamn) == sha and objektlagring.finns(nyckel):
+                                continue
+                            objektlagring.ladda_upp_fil(lokal_fil, nyckel, sha256=sha)
+
+                        hor_filer_poster = [
+                            {"fil": namn, "sha256": sha, "storlek_byte": storlek}
+                            for namn, _, sha, storlek in lokala_hor
+                        ]
+                        hor_sha = _trad_hash_fran_filer(hor_filer_poster)
+                        hor_manifest: dict[str, Any] = {
+                            "kontrakt": HORISONT_MANIFEST_KONTRAKT,
+                            "dataklass": "oppen",
+                            "kommun": kommun_id,
+                            "rut_id": rut_id,
+                            "geografi_ref": ref,
+                            "k1_sha256": info["k1_sha256"],
+                            "k1_grannar_sha256": forvantad_grann_sha,
+                            "horisont_sha256": hor_sha,
+                            "azimutriktningar": azimutriktningar,
+                            "hojd_max_m": hojd_max_m,
+                            "h_min_grader": h_min_grader,
+                            "cellstorlek_m": dagsljus_cell_m,
+                            "omsampling": konfig.omsampling,
+                            "vegetation": bool(konfig.vegetation),
+                            "berakningsplats": plats,
+                            "filer": hor_filer_poster,
+                        }
+                        _ladda_upp_json(
+                            objektlagring, hor_man_nyckel, hor_manifest, filnamn=HORISONT_MANIFEST_FIL
+                        )
+                        hor_per_ruta[rut_id] = (hor_sha, True)
+                        hor_byggda += 1
+                        if idx == 1 or idx % 10 == 0 or idx == len(alla_ids_svep):
+                            skriv(
+                                f"  Fas 2 [{idx}/{len(alla_ids_svep)}] {rut_id}: horisont byggd "
+                                f"({len(grann_refs)} grannar, {plats}, "
+                                f"cacheträffar={rut_cache.cache_traffar}, s3={rut_cache.s3_hamtningar})"
+                            )
+                    finally:
+                        rut_cache.trimma()
+                        if not konfig.behall_radata:
+                            shutil.rmtree(hor_ut, ignore_errors=True)
+            finally:
+                if not konfig.behall_radata:
+                    shutil.rmtree(fas2_rot, ignore_errors=True)
         else:
             for r in rutor:
                 hor_per_ruta[r.namn] = (None, False)
@@ -1500,7 +2105,7 @@ def kor_stadsbatch(
         skriv(f"Fas 3/3: Skriver rutindex.json och K46 manifest.json för {ref} ...")
         rut_poster: list[RutBatchPost] = []
         osakra_rutor: list[dict[str, Any]] = []
-        katastrofala_rutor: list[str] = []
+        underkanda_rutor: list[str] = []
         for r in rutor:
             rut_id = r.namn
             info = fas1_info[rut_id]
@@ -1517,6 +2122,7 @@ def kor_stadsbatch(
                 sankgraf_byggd=bool(info["sankgraf_byggd"]),
                 horisont_byggd=bool(hor_byggd),
                 nmd_andrade_celler=int(info["nmd_andrade_celler"]),
+                sankgraf_k2_fel=info["sankgraf_k2_fel"],
             )
             rut_poster.append(post)
             if post.har_nan_i_karna:
@@ -1527,13 +2133,23 @@ def kor_stadsbatch(
                         "nan_procent": round(100.0 * post.nan_andel_karna, 2),
                     }
                 )
-                if post.nan_andel_karna >= MAX_TILLATEN_KARNA_NAN_ANDEL:
-                    katastrofala_rutor.append(rut_id)
+            if not post.godkand_for_projekt:
+                underkanda_rutor.append(rut_id)
+
+        antal_underkanda_rutor = len(underkanda_rutor)
+        antal_godkanda_rutor = len(rut_poster) - antal_underkanda_rutor
+        grind_godkand = antal_godkanda_rutor > 0
 
         if osakra_rutor:
             varningar.append(
                 f"{len(osakra_rutor)} av {len(rut_poster)} rutor har partiella höjdluckor (NaN) "
                 "och visas med rött osäkerhetsraster utan att höjder gissas."
+            )
+        if underkanda_rutor:
+            varningar.append(
+                f"{antal_underkanda_rutor} av {len(rut_poster)} rutor har >= 50 % NaN och "
+                f"blockeras per ruta vid projektskapande ({', '.join(underkanda_rutor[:5])}); "
+                f"{antal_godkanda_rutor} rutor är godkända."
             )
 
         rutindex_payload: dict[str, Any] = {
@@ -1549,8 +2165,26 @@ def kor_stadsbatch(
         rutindex_fil = vmapp / RUTINDEX_FIL
         rutindex_sha = _skriv_json_atomiskt(rutindex_fil, rutindex_payload)
 
-        # Valfria öppna tilläggslager (NMD, VMI, skyddad_natur, vader_luft, trafik)
-        gator_fil = kallkontext.get("gator_fil") if kallkontext is not None else None
+        # Valfria öppna tilläggslager (NMD, VMI, skyddad_natur, vader_luft, gator, trafik)
+        gator_fil: Path | None = kallkontext.get("gator_fil") if kallkontext is not None else None
+        ska_losa_gator = (
+            k1_fran_filpaket
+            or konfig.trafik_fran_baskarta
+            or (konfig.trafik_fil is not None and Path(konfig.trafik_fil).suffix.lower() == ".csv")
+        )
+        if kallkontext is None and gator_fil is None and ska_losa_gator:
+            gator_fil = _los_gator_gpkg_fil(
+                kommun,
+                extent_3011=extent_3011,
+                rutstorlek_m=float(konfig.rutstorlek_m),
+                cache=geo_rot / "_filcache",
+                ut_fil=bygge_kontext_mapp / "extra_lager" / "gator.gpkg",
+                filhamtare=filhamtare,
+                hamta_bytes=hamta_bytes,
+                skriv=skriv,
+                varningar=varningar,
+            )
+
         extra_lager, extra_kallor = _bygg_extra_oppna_lager(
             kommun=kommun,
             konfig=konfig,
@@ -1633,6 +2267,16 @@ def kor_stadsbatch(
                 **extra_lager,
             },
             "forberakningar": {
+                "tillrinning": {
+                    "metod": "stadsgeografi_rutnat",
+                    "cell_m": float(gdef.tillrinning_cell_m) if gdef is not None else float(upplosning_m),
+                    "yta_m2": round(
+                        (extent_3011[2] - extent_3011[0]) * (extent_3011[3] - extent_3011[1]), 1
+                    ),
+                    "antal_rutor": len(rut_poster),
+                    "krav_buffert_m": 0.0,
+                    "nar_kanten": False,
+                },
                 "hojdmodell_kvalitet": {
                     "max_nan_andel": round(max_nan, 6),
                     "antal_osakra_rutor": len(osakra_rutor),
@@ -1642,6 +2286,8 @@ def kor_stadsbatch(
                     "forberaknad": antal_sg > 0,
                     "lagring": "s3",
                     "antal_rutor": antal_sg,
+                    "antal_felade": len(sankgraf_fel_per_ruta),
+                    "felade_rutor": dict(sorted(sankgraf_fel_per_ruta.items())),
                     "persistens_faktor": konfig.persistens_faktor,
                 },
                 "horisont": {
@@ -1657,13 +2303,17 @@ def kor_stadsbatch(
             },
             "flaggor": {
                 "hojdmodell_hog_nan": max_nan >= MAX_TILLATEN_KARNA_NAN_ANDEL,
-                "kvalitetsgrind_godkand": len(katastrofala_rutor) == 0,
+                "kvalitetsgrind_godkand": grind_godkand,
             },
             "kvalitetsgrind": {
-                "godkand": len(katastrofala_rutor) == 0,
+                "godkand": grind_godkand,
+                "per_ruta": True,
                 "antal_rutor": len(rut_poster),
+                "antal_godkanda_rutor": antal_godkanda_rutor,
+                "antal_underkanda_rutor": antal_underkanda_rutor,
+                "underkanda_rutor": underkanda_rutor,
                 "osakra_rutor": osakra_rutor,
-                "katastrofala_rutor": katastrofala_rutor,
+                "katastrofala_rutor": underkanda_rutor,
             },
             "kallor": {
                 "hojd": {
@@ -1691,17 +2341,35 @@ def kor_stadsbatch(
             "varningar": varningar,
         }
         manifest_fil, manifest_sha = skriv_manifest(geo_rot, manifest)
-        skriv_oppenhet_toml(
+        oppenhet_fil = skriv_oppenhet_toml(
             vmapp,
             oppen=True,
             licens=licens,
             kalla=f"Härlett ur öppna geodata för {kommun.namn} (S3-stadsgeografi).",
             anledning="Verifierat öppen kommun (K38) och öppna källor förberäknade till S3.",
         )
+        oppenhet_sha = sha256_fil(oppenhet_fil)
         arkivera_publicerade_versioner(geo_rot, geografi_id, utom_version=konfig.version)
 
-        # Ladda upp rutindex.json + manifest.json till S3 (både versionsspecifikt och kanoniskt index)
+        # Ladda upp extra _lager/<sha>/ + oppenhet.toml + rutindex.json + manifest.json till S3
         try:
+            for lager_namn, lager_post in sorted(manifest["lager"].items()):
+                if lager_namn == "k1_rutnat":
+                    continue
+                if not isinstance(lager_post, Mapping) or "sha256" not in lager_post:
+                    continue
+                _ladda_upp_extra_lager_till_s3(
+                    objektlagring,
+                    kommun_id=kommun_id,
+                    geo_rot=geo_rot,
+                    lager_namn=lager_namn,
+                    lager_post=lager_post,
+                )
+            objektlagring.ladda_upp_fil(
+                oppenhet_fil,
+                f"geografi/{kommun_id}/manifest/{geografi_id}/{konfig.version}/oppenhet.toml",
+                sha256=oppenhet_sha,
+            )
             objektlagring.ladda_upp_fil(
                 rutindex_fil,
                 f"geografi/{kommun_id}/rutindex.json",
@@ -1723,8 +2391,9 @@ def kor_stadsbatch(
         skriv(
             f"Klart {ref}: {len(rut_poster)} rutor "
             f"(K1 {k1_byggda} byggda / {k1_hoppade} hoppade, "
-            f"sänkgraf {sg_byggda} / {sg_hoppade}, "
-            f"horisont {hor_byggda} / {hor_hoppade}), "
+            f"sänkgraf {sg_byggda} / {sg_hoppade}"
+            + (f" / {len(sankgraf_fel_per_ruta)} fel" if sankgraf_fel_per_ruta else "")
+            + f", horisont {hor_byggda} / {hor_hoppade}), "
             f"rutindex {rutindex_sha[:12]}, manifest {manifest_sha[:12]}."
         )
         return StadsbatchResultat(
@@ -1748,6 +2417,8 @@ def kor_stadsbatch(
             manifest_sha256=manifest_sha,
             rutor=tuple(rut_poster),
             varningar=tuple(varningar),
+            sankgraf_felade=len(sankgraf_fel_per_ruta),
+            sankgraf_fel=tuple(sorted(sankgraf_fel_per_ruta.items())),
         )
     finally:
         if not konfig.behall_radata:
@@ -1756,7 +2427,10 @@ def kor_stadsbatch(
 
 __all__ = [
     "KONTRAKT_RUTINDEX",
+    "KONTRAKT_S3_LAGER",
+    "LAGER_FILER_FIL",
     "RUTINDEX_FIL",
+    "STANDARD_FAS2_MAX_CACHE_RUTOR",
     "RutBatchPost",
     "StadsbatchFel",
     "StadsbatchK38Nekad",
