@@ -9,6 +9,107 @@ import type { InstallningarMedlem, ProjektInstallningar, RaderaSvar } from "../t
 
 export const DEMO_PROJEKT_ID = "demokvarteret";
 
+export interface TillaggsLagerAndring {
+  lager: string;
+  status: string;
+  sammanfattning: string;
+  gammal_sha256?: string | null;
+  ny_sha256?: string | null;
+}
+
+export interface NyareTillaggsGeografi {
+  ref: string;
+  version?: string;
+  fran_ref?: string;
+  manifest_sha256?: string;
+  geometri_oforandrad?: boolean;
+  andrade_lager: string[];
+  andrade_tillaggslager?: TillaggsLagerAndring[];
+  sammanfattning: string;
+  oppen_for_mcp?: boolean;
+}
+
+export type ProjektInstallningarMedTillagg = ProjektInstallningar & {
+  geografi?: string | null;
+  nyare_tillaggs_geografi?: NyareTillaggsGeografi | null;
+};
+
+export interface ProjektFlyttSvar {
+  status: string;
+  torrkor: boolean;
+  projekt_id: string;
+  fran_geografi: string;
+  till_geografi: string;
+  geometri_oforandrad?: boolean;
+  andrade_tillaggslager?: TillaggsLagerAndring[];
+  antal_flyttar?: number;
+  varningar?: string[];
+}
+
+const TILLAGGSLAGER_ETIKETTER: Record<string, string> = {
+  trafik: "Trafik (väglänkar & ÅDT)",
+  skyddad_natur: "Skyddad natur (NV/SKS/VMI)",
+  artfynd_publika: "Publika artfynd (SLU SOS)",
+  vader_luft: "Väder & bakgrundsluft (SMHI)",
+  nmd: "NMD marktäcke",
+  vmi: "VMI våtmarker",
+  tradpunkter: "Inventerade trädpunkter",
+  sankgraf_k2: "Förberäknad sänkgraf",
+  horisont: "Förberäknad horisont",
+};
+
+const TILLAGGSSTATUS_ETIKETTER: Record<string, string> = {
+  tillagd: "nytt",
+  uppdaterad: "uppdaterat",
+  borttagen: "borttaget",
+};
+
+/** Visningsnamn för ett tilläggslager i projektinställningarna. */
+export function tillaggslagerEtikett(lager: string): string {
+  return TILLAGGSLAGER_ETIKETTER[lager] ?? lager;
+}
+
+/** Bekräftelsetext efter 1-klicksaktivering av nya tilläggsdata utan omräkning. */
+export function aktiveradTillaggText(ny: NyareTillaggsGeografi): string {
+  const lagerLista = ny.andrade_lager.length
+    ? ny.andrade_lager.map((l) => tillaggslagerEtikett(l)).join(", ")
+    : "nya tilläggsdata";
+  return `Nya tilläggsdata aktiverade (${ny.ref}: ${lagerLista}) utan omräkning. Tidigare skyfalls- och dagsljuscacher samt ritade förslag är oförändrade.`;
+}
+
+/** C5-ruta för 1-klicksaktivering av nya tilläggsdata när `nyare_tillaggs_geografi` finns. */
+export function tillaggsGeografiHtml(d: ProjektInstallningarMedTillagg): string {
+  const ny = d.nyare_tillaggs_geografi;
+  if (!ny || !ny.ref) return "";
+  const poster = ny.andrade_tillaggslager && ny.andrade_tillaggslager.length > 0
+    ? ny.andrade_tillaggslager
+        .map((p) => {
+          const st = TILLAGGSSTATUS_ETIKETTER[p.status] ?? p.status;
+          return `<li><strong>${esc(tillaggslagerEtikett(p.lager))}</strong> (<code>${esc(p.lager)}</code> · ${esc(st)}): ${esc(p.sammanfattning)}</li>`;
+        })
+        .join("")
+    : ny.andrade_lager
+        .map((l) => `<li><strong>${esc(tillaggslagerEtikett(l))}</strong> (<code>${esc(l)}</code>)</li>`)
+        .join("");
+  const listaHtml = poster
+    ? `<ul class="flode-lista-enkel">${poster}</ul>`
+    : ny.sammanfattning
+      ? `<p>${esc(ny.sammanfattning)}</p>`
+      : "";
+  const franText = ny.fran_ref ? ` från <code>${esc(ny.fran_ref)}</code>` : "";
+  const k38Notis =
+    ny.oppen_for_mcp === false
+      ? `<p class="flode-dampad flode-liten">Observera (K38): den nya versionen innehåller lager som är stängda för MCP.</p>`
+      : "";
+  return `<section class="flode-ruta" aria-labelledby="pi-tillagg" data-tillaggs-geografi>
+    <h2 id="pi-tillagg" class="flode-h2">Nya tilläggsdata tillgängliga</h2>
+    <p>Geografin har uppdaterats${franText} till <strong><code>${esc(ny.ref)}</code></strong> med exakt samma höjdmodell och byggnader. Aktiveringen tar mindre än en sekund och kräver <strong>ingen omräkning</strong> — befintliga skyfalls- och dagsljuscacher samt ritade förslag förblir giltiga.</p>
+    ${listaHtml}
+    ${k38Notis}
+    <p><button type="button" class="flode-knapp svart liten" data-aktivera-tillagg="${esc(ny.ref)}">Aktivera nya tilläggsdata utan omräkning</button></p>
+  </section>`;
+}
+
 /** Radera-knappen är tillåten först när projektets namn är skrivet exakt (blanksteg runt om räknas inte). */
 export function raderaTillaten(namn: string, skrivet: string): boolean {
   return namn.length > 0 && skrivet.trim() === namn;
@@ -73,7 +174,7 @@ function medlemmarHtml(d: ProjektInstallningar): string {
 }
 
 /** Hela sidan Projektinställningar. `meddelande` visas överst (bekräftelse eller fel). */
-export function installningarHtml(d: ProjektInstallningar, meddelande = "", fel = false): string {
+export function installningarHtml(d: ProjektInstallningarMedTillagg, meddelande = "", fel = false): string {
   const p = d.projekt;
   const namn = d.far_andra
     ? `<form data-byt-namn class="flode-rad-form"><label>Projektets namn <input class="flode-falt" type="text" name="namn" value="${esc(p.namn)}" maxlength="120" required autocomplete="off" /></label>
@@ -98,6 +199,7 @@ export function installningarHtml(d: ProjektInstallningar, meddelande = "", fel 
     <p class="flode-dampad">${esc(p.organisation)} · ${roll}${d.far_andra ? "" : " Du kan se inställningarna men inte ändra dem."}</p>
     <div data-meddelande class="${fel ? "flode-fel" : "flode-dampad"}" role="${fel ? "alert" : "status"}"${meddelande ? "" : " hidden"}>${esc(meddelande)}</div>
     <section class="flode-ruta" aria-labelledby="pi-namn"><h2 id="pi-namn" class="flode-h2">Namn och synlighet</h2>${namn}${delning}</section>
+    ${tillaggsGeografiHtml(d)}
     ${medlemmarHtml(d)}
     ${arkiv}
     <p><a href="#/p/${encodeURIComponent(p.id)}/forslag">Tillbaka till projektet</a> · <a href="#/">Projektlistan</a></p>

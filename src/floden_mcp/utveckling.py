@@ -978,6 +978,188 @@ def registrera_utvecklingsverktyg(
             "logg": loggradder[-50:],
         }
 
+    @utv(
+        "utv_geografi_komplettera",
+        "Superadmin-utvecklingsverktyg: fyller på öppna tilläggslager (trafik, väder/luft SMHI, "
+        "skyddad natur/Skogsstyrelsen/VMI och publika rödlistefynd SLU SOS) på en publicerad öppen "
+        "K46-geografi utan omräkning av K1, sänkgraf eller horisont. Stängda geografier/kommuner "
+        "nekas alltid (K38); inga lokala filsökvägar tillåts.",
+    )
+    def utv_geografi_komplettera(
+        ref: Annotated[
+            str,
+            Field(description="Befintlig publicerad öppen geografi på formen <id>@vN, t.ex. 'goteborg-test@v1'."),
+        ],
+        hamta_trafikverket: Annotated[
+            bool,
+            Field(description="Valfritt: hämta NVDB-vägnät från Trafikverket Öppet API till lager.trafik."),
+        ] = False,
+        trafik_fran_baskarta: Annotated[
+            bool,
+            Field(description="Valfritt: bygg klickbara väglänkar utan påhittat ÅDT ur geografins gator.gpkg."),
+        ] = False,
+        hamta_vader_luft: Annotated[
+            bool,
+            Field(description="Valfritt: hämta SMHI MetObs/STRÅNG och urban bakgrundsluft till lager.vader_luft."),
+        ] = False,
+        hamta_skyddad_natur: Annotated[
+            bool,
+            Field(description="Valfritt: hämta Naturvårdsverket WFS + Skogsstyrelsen ArcGIS REST (+ VMI) till lager.skyddad_natur."),
+        ] = False,
+        vmi_lan: Annotated[
+            str | None,
+            Field(description="Valfritt: VMI-länskatalog på Naturvårdsverket (t.ex. 'O_Goteborg_Bohus')."),
+        ] = None,
+        hamta_artfynd: Annotated[
+            bool,
+            Field(description="Valfritt: hämta publika artfynd via SLU Artdatabanken SOS med hård OSL-spärr."),
+        ] = False,
+        villkor_kontrollerade: Annotated[
+            bool,
+            Field(description="Bekräfta att villkoren för de nya öppna tilläggslagren är kontrollerade (K38)."),
+        ] = False,
+        ny_version: Annotated[
+            str | None,
+            Field(description="Valfri målversion på formen v2, v3, ...; annars väljs nästa lediga vN."),
+        ] = None,
+        modell: Modell = None,
+        roll: Roll = None,
+    ) -> dict[str, Any]:
+        konto_id = _krav_superadmin()
+        from geografi.komplettera import komplettera_geografi
+        from geografi.modell import (
+            STATUS_UTKAST,
+            GeografiFel,
+            las_manifest,
+            manifest_status,
+            tolka_ref,
+        )
+        from geografi.planera import bedom_kommun_dataklass
+        from kommuner.konfig import KommunKonfigFel, hitta_kommun_for_geografi, las_kommun
+
+        try:
+            geo_id, bas_ver = tolka_ref(ref.strip(), tillat_utkast=False)
+        except GeografiFel as exc:
+            raise ToolError(f"{redigera_text(str(exc))} {_FEL_PREFIX}fel_indata") from exc
+
+        if ny_version is not None and not _VERSION_RE.match(ny_version):
+            raise ToolError(
+                f"Ogiltig ny_version '{ny_version}': förväntade format v1, v2, ... {_FEL_PREFIX}fel_indata"
+            )
+        ren_vmi_lan: str | None = None
+        if vmi_lan is not None and str(vmi_lan).strip():
+            cand = str(vmi_lan).strip()
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", cand):
+                raise ToolError(
+                    f"Ogiltigt vmi_lan '{cand}': endast bokstäver, siffror, '_' och '-' tillåts. {_FEL_PREFIX}fel_indata"
+                )
+            ren_vmi_lan = cand
+
+        if not any((hamta_trafikverket, trafik_fran_baskarta, hamta_vader_luft, hamta_skyddad_natur, ren_vmi_lan, hamta_artfynd)):
+            raise ToolError(
+                f"Ange minst en tilläggskälla att komplettera med. {_FEL_PREFIX}fel_indata"
+            )
+
+        geo_rot = tjanst.app.projekt_skapa.geomapp
+        try:
+            bas_manifest, _ = las_manifest(geo_rot, ref.strip(), verifiera=False)
+        except GeografiFel as exc:
+            raise ToolError(f"{redigera_text(str(exc))} {_FEL_PREFIX}okand") from exc
+
+        if manifest_status(bas_manifest) == STATUS_UTKAST:
+            raise ToolError(
+                f"Geografin '{ref}' är ett utkast och kan inte kompletteras. {_FEL_PREFIX}fel_indata"
+            )
+
+        # K38 fail-closed: både basgeografin, dess oppenhet.toml och dess kommun måste vara verifierat öppna.
+        kallor_ra = bas_manifest.get("kallor")
+        kallor: Mapping[str, Any] = kallor_ra if isinstance(kallor_ra, Mapping) else {}
+        bygg_kalla = kallor.get("byggnader")
+        par_ra = bas_manifest.get("parametrar")
+        parametrar: Mapping[str, Any] = par_ra if isinstance(par_ra, Mapping) else {}
+        oppenhet_stangd = False
+        oppenhet_fil = geo_rot / geo_id / bas_ver / "oppenhet.toml"
+        if oppenhet_fil.is_file():
+            try:
+                import tomllib as _tomllib
+
+                opp_data = _tomllib.loads(oppenhet_fil.read_text(encoding="utf-8"))
+                oppenhet_stangd = opp_data.get("oppen") is not True
+            except (OSError, ValueError):
+                oppenhet_stangd = True
+        stangd_bas = (
+            bas_manifest.get("oppen_for_mcp") is not True
+            or oppenhet_stangd
+            or (isinstance(bygg_kalla, Mapping) and bool(bygg_kalla.get("stangd")))
+            or parametrar.get("byggnadskalla") == "lokal_fil"
+        )
+        if stangd_bas:
+            raise ToolError(
+                f"Nekad (K38): geografin '{ref}' är inte öppen för MCP och får inte kompletteras via MCP. "
+                f"{_FEL_PREFIX}nekad_oppenhet"
+            )
+
+        kommun_obj = None
+        try:
+            kommun_obj = hitta_kommun_for_geografi(geo_id, rot=tjanst.rot)
+        except KommunKonfigFel:
+            kid = bas_manifest.get("kommun")
+            if isinstance(kid, str) and kid.strip():
+                try:
+                    kommun_obj = las_kommun(kid.strip(), rot=tjanst.rot)
+                except KommunKonfigFel:
+                    kommun_obj = None
+        if kommun_obj is not None:
+            dataklass, stangd_baskarta, _, _ = bedom_kommun_dataklass(kommun_obj)
+            if dataklass != "oppen" or stangd_baskarta or kommun_obj.byggnader.kalla == "lokal_fil":
+                raise ToolError(
+                    f"Nekad (K38): geografin '{ref}' hör till icke-öppen kommun/lokal baskarta och får "
+                    f"inte kompletteras via MCP. {_FEL_PREFIX}nekad_oppenhet"
+                )
+
+        konfig = _las_app_konfig(tjanst.app.konfig_fil)
+        loggradder: list[str] = []
+        try:
+            res = komplettera_geografi(
+                geo_rot,
+                ref.strip(),
+                hamta_trafikverket=bool(hamta_trafikverket),
+                trafik_fran_baskarta=bool(trafik_fran_baskarta),
+                hamta_vader_luft=bool(hamta_vader_luft),
+                hamta_skyddad_natur=bool(hamta_skyddad_natur),
+                vmi_lan=ren_vmi_lan,
+                hamta_artfynd=bool(hamta_artfynd),
+                villkor_kontrollerade=bool(villkor_kontrollerade),
+                ny_version=ny_version,
+                konto_id=konto_id,
+                konfig=konfig,
+                konfig_fil=tjanst.app.konfig_fil,
+                register=tjanst.app.konto.register,
+                kommun=kommun_obj,
+                konfig_rot=tjanst.rot,
+                skriv=lambda rad: loggradder.append(redigera_text(rad)),
+            )
+        except GeografiFel as exc:
+            raise ToolError(f"{redigera_text(str(exc))} {_FEL_PREFIX}geografi_fel") from exc
+
+        varn_sam = sammanfatta_mappningsvarningar(list(res.varningar))
+        return {
+            "ref": res.ref,
+            "bas_ref": res.bas_ref,
+            "bas_version": res.bas_version,
+            "version": res.version,
+            "manifest_sha256": res.manifest_sha256,
+            "status": res.status,
+            "andrade_lager": list(res.andrade_lager),
+            "bevarade_lager": list(res.bevarade_lager),
+            "arkiverade_versioner": list(res.arkiverade_versioner),
+            "oppen_for_mcp": res.oppen_for_mcp,
+            "varningar": varn_sam["varningar"],
+            "varningar_totalt": varn_sam["varningar_totalt"],
+            "varningar_sammanfattning": varn_sam["varningar_sammanfattning"],
+            "logg": loggradder[-50:],
+        }
+
     # ------------------------------------------------------------------ 3. lagring och lokal diskstädning
 
     @utv(

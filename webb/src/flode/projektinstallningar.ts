@@ -9,22 +9,29 @@ import {
   arkiveraProjekt,
   bjudInTillProjekt,
   bytProjektNamn,
+  flyttaProjekt,
   hamtaProjektInstallningar,
   raderaProjekt,
   sattProjektDelning,
   taBortMedlem,
 } from "../api.ts";
 import { esc } from "../sidor.ts";
-import type { ProjektInstallningar } from "../types.ts";
 import { sattProjektNamn } from "./huvud.ts";
-import { DEMO_PROJEKT_ID, installningarHtml, raderaTillaten, raderadText } from "./projektinstallningar-logik.ts";
+import {
+  aktiveradTillaggText,
+  DEMO_PROJEKT_ID,
+  installningarHtml,
+  raderaTillaten,
+  raderadText,
+  type ProjektInstallningarMedTillagg,
+} from "./projektinstallningar-logik.ts";
 import type { Avslutbar } from "./projektlista.ts";
 
 const felText = (e: unknown): string => (e instanceof Error ? e.message : "Något gick fel.");
 
 export function visaProjektInstallningar(rot: HTMLElement, projekt: string): Avslutbar {
   let avslutad = false;
-  let data: ProjektInstallningar | null = null;
+  let data: ProjektInstallningarMedTillagg | null = null;
   if (projekt === DEMO_PROJEKT_ID) {
     rot.innerHTML = `<div class="flode-sida-smal"><h1 class="flode-h">Projektinställningar</h1>
       <p>Demokvarteret är ett påhittat exempelprojekt. Det har inga medlemmar att ändra och kan inte arkiveras eller raderas.</p>
@@ -68,6 +75,14 @@ export function visaProjektInstallningar(rot: HTMLElement, projekt: string): Avs
     q<HTMLInputElement>("[data-delning]")?.addEventListener("change", (h) => {
       const synlig = (h.target as HTMLInputElement).checked;
       void gor(() => sattProjektDelning(projekt, synlig), synlig ? "Projektet är delat med organisationen." : "Projektet är privat.");
+    });
+    const tillaggKnapp = q<HTMLButtonElement>("[data-aktivera-tillagg]");
+    tillaggKnapp?.addEventListener("click", () => {
+      const ny = d.nyare_tillaggs_geografi;
+      const ref = tillaggKnapp.dataset.aktiveraTillagg ?? ny?.ref ?? "";
+      if (!ref || !ny) return;
+      tillaggKnapp.disabled = true;
+      void gor(() => flyttaProjekt(projekt, ref, false), aktiveradTillaggText(ny));
     });
     q<HTMLFormElement>("[data-bjud-in]")?.addEventListener("submit", (h) => {
       h.preventDefault();

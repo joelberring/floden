@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProjektInstallningar } from "../types.ts";
-import { arkiveradeLankHtml, installningarHtml, raderaTillaten, raderadText } from "./projektinstallningar-logik.ts";
+import {
+  aktiveradTillaggText,
+  arkiveradeLankHtml,
+  installningarHtml,
+  raderaTillaten,
+  raderadText,
+  tillaggsGeografiHtml,
+  tillaggslagerEtikett,
+  type NyareTillaggsGeografi,
+} from "./projektinstallningar-logik.ts";
 
 const bas: ProjektInstallningar = {
   projekt: { id: "p1", namn: "Haga <b>", organisation_id: "o1", organisation: "Staden", organisation_synlig: false, arkiverad: false, skapad: 1800000000 },
@@ -84,4 +93,53 @@ test("raderingens sammanfattning använder svenska tal", () => {
 test("länken Visa arkiverade och tillbaka", () => {
   assert.match(arkiveradeLankHtml(false, "#/"), /href="#\/\?arkiverade=1"[^>]*>Visa arkiverade/);
   assert.match(arkiveradeLankHtml(true, "#/"), /href="#\/"[^>]*>Visa aktiva projekt/);
+});
+
+test("C5-ruta för 1-klicksaktivering av nya tilläggsdata utan omräkning", () => {
+  const ny: NyareTillaggsGeografi = {
+    ref: "goteborg-centrum@v2",
+    fran_ref: "goteborg-centrum@v1",
+    andrade_lager: ["trafik", "skyddad_natur"],
+    andrade_tillaggslager: [
+      { lager: "trafik", status: "tillagd", sammanfattning: "37 väglänkar (37 med ÅDT)" },
+      { lager: "skyddad_natur", status: "tillagd", sammanfattning: "2 skyddade områden, 1 skogliga naturvärden" },
+    ],
+    sammanfattning: "trafik: 37 väglänkar; skyddad_natur: 2 skyddade områden",
+    oppen_for_mcp: true,
+  };
+  const h = installningarHtml({ ...bas, nyare_tillaggs_geografi: ny });
+  assert.match(h, /data-tillaggs-geografi/);
+  assert.match(h, /data-aktivera-tillagg="goteborg-centrum@v2"/);
+  assert.match(h, /Aktivera nya tilläggsdata utan omräkning/);
+  assert.match(h, /<code>trafik<\/code>/);
+  assert.match(h, /<code>skyddad_natur<\/code>/);
+  assert.match(text(h), /37 väglänkar \(37 med ÅDT\)/);
+  assert.match(text(h), /ingen omräkning/);
+  assert.doesNotMatch(text(h), /stängda för MCP/);
+
+  const bekr = aktiveradTillaggText(ny);
+  assert.match(bekr, /goteborg-centrum@v2/);
+  assert.match(bekr, /Trafik \(väglänkar & ÅDT\)/);
+  assert.match(bekr, /Skyddad natur \(NV\/SKS\/VMI\)/);
+  assert.equal(tillaggslagerEtikett("okant_lager"), "okant_lager");
+});
+
+test("C5-ruta döljs utan nyare_tillaggs_geografi och visar K38-notis samt HTML-maskerar", () => {
+  assert.equal(tillaggsGeografiHtml(bas), "");
+  assert.equal(tillaggsGeografiHtml({ ...lasare, nyare_tillaggs_geografi: null }), "");
+  assert.doesNotMatch(installningarHtml(lasare), /data-tillaggs-geografi|data-aktivera-tillagg/);
+
+  const stangd: NyareTillaggsGeografi = {
+    ref: "goteborg@v3",
+    andrade_lager: ["tradpunkter"],
+    andrade_tillaggslager: [
+      { lager: "tradpunkter", status: "tillagd", sammanfattning: "12 trädpunkter <script>" },
+    ],
+    sammanfattning: "tradpunkter",
+    oppen_for_mcp: false,
+  };
+  const h = tillaggsGeografiHtml({ ...bas, nyare_tillaggs_geografi: stangd });
+  assert.match(h, /Observera \(K38\)/);
+  assert.doesNotMatch(h, /<script>/);
+  assert.match(h, /&lt;script&gt;/);
 });

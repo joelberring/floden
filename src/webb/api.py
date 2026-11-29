@@ -846,6 +846,7 @@ class FlodenApiApp:
     _projekt_svar_for_konto = _api_projekt._projekt_svar_for_konto
     _hantera_projektflytt_http = _api_projekt._hantera_projektflytt_http
     _hantera_projektinstallning = _api_projekt._hantera_projektinstallning
+    projekt_installningar_lokalt = _api_projekt.projekt_installningar_lokalt
     _hantera_skapa_projekt = _api_projekt._hantera_skapa_projekt
     _projekt_for_analys = _api_projekt._projekt_for_analys
     _registrerat_projekt = _api_projekt._registrerat_projekt

@@ -109,6 +109,8 @@ def hantera_forfragan(
                 svar = app.projekt.hamta(delar[0])
                 svar["rapporter"] = app.rapporter_for(delar[0])
                 return _json_svar(200, svar)
+            if len(delar) == 2 and delar[1] == "installningar":
+                return _json_svar(200, app.projekt_installningar_lokalt(delar[0]))
             if len(delar) == 2 and delar[1] == "trafik":
                 return _json_svar(200, app.hamta_projekt_trafik_endpoint(delar[0]))
             if len(delar) == 2 and delar[1] == "vader_luft":
