@@ -716,14 +716,43 @@ class FragaTjanst:
             return las_jobb_max_tid_s()
         return self.jobb_max_tid_s
 
-    def forhandsgranska_fraga(self, ref: str) -> ForhandsgranskningResultat:
-        """Deterministisk A9-förhandsgranskning av frågan `ref` mot serverns RAM-/tidsgräns."""
+    def forhandsgranska_fraga(
+        self,
+        ref: str,
+        *,
+        tillat_isolerad_2d_nan: bool = False,
+    ) -> ForhandsgranskningResultat:
+        """Deterministisk A9-förhandsgranskning av frågan `ref` mot serverns RAM-/tidsgräns.
+
+        Med `tillat_isolerad_2d_nan=True` (Steg 2 i kartverktyget) tillåts enstaka isolerade
+        NaN-celler (<= 5 %, utan `over_troskel`) för `vatten.2d`, eftersom 2D-lösaren maskar och
+        bevarar enstaka NaN-pixlar rent (medan RAM-, tids-, ekologi-, `over_troskel`- och
+        dagsljus-NaN-hinder alltid stoppas).
+        """
         _, fraga = self._las(ref)
         plan = self._planera(fraga)
+        ram_grans = self._effektiv_jobb_max_ram_mb()
+        tid_grans = self._effektiv_jobb_max_tid_s()
+        res = forhandsgranska(plan, ram_grans_mb=ram_grans, tid_grans_s=tid_grans)
+        if res.godkand or not tillat_isolerad_2d_nan:
+            return res
+        bara_2d_nan = bool(res.hinder) and all(
+            "vatten.2d kräver fullständig höjdmodell" in h for h in res.hinder
+        )
+        if not bara_2d_nan:
+            return res
+        alla_isolerade = all(
+            (j.nan_celler / max(1, j.uppskattat_celler)) <= 0.05
+            for j in res.jobb
+            if j.losare == "vatten.2d" and j.nan_celler > 0
+        )
+        if not alla_isolerade:
+            return res
         return forhandsgranska(
             plan,
-            ram_grans_mb=self._effektiv_jobb_max_ram_mb(),
-            tid_grans_s=self._effektiv_jobb_max_tid_s(),
+            ram_grans_mb=ram_grans,
+            tid_grans_s=tid_grans,
+            kontrollera_indata_nan=False,
         )
 
     def _jobbko(self) -> Any:

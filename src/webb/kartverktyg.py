@@ -2540,7 +2540,9 @@ class KartverktygTjanst:
     def _forhandsgranska_poster(self, poster: Sequence[Mapping[str, Any]]) -> None:
         """Kör deterministisk A9-förhandsgranskning på alla frågor innan något läggs i körkön."""
         for p in poster:
-            granskning = self.fragor.forhandsgranska_fraga(str(p["ref"]))
+            granskning = self.fragor.forhandsgranska_fraga(
+                str(p["ref"]), tillat_isolerad_2d_nan=True
+            )
             if not granskning.godkand:
                 raise ForhandsgranskningWebbFel(granskning)
 
