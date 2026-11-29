@@ -375,6 +375,90 @@ def _s3_projekt_bbox(avgransning: Rektangel, vatten_ruta: Rektangel | None = Non
     )
 
 
+def _las_lokal_konfig_fallback(rot: Path | None = None) -> dict[str, Any]:
+    """Läser `config.toml` + `config.local.toml` om `konfig` inte skickats in explicit."""
+    from gemensamt.konfig import KonfigFel, las_konfig
+
+    kandidater: list[Path] = []
+    if rot is not None:
+        kandidater.append(rot)
+    kandidater.extend([Path.cwd(), _REPO_ROT])
+    for bas in kandidater:
+        k_fil = bas / "config.toml"
+        l_fil = bas / "config.local.toml"
+        if l_fil.is_file() or k_fil.is_file():
+            try:
+                return las_konfig(k_fil, l_fil)
+            except KonfigFel:
+                return {}
+    return {}
+
+
+def ar_geografi_grind_underkand(geo_rot: Path, manifest: Mapping[str, Any]) -> bool:
+    """Avgör om en geografi är helt blockerad av kvalitetsgrinden.
+
+    För lokala geografier gäller manifestets globala `kvalitetsgrind.godkand` rakt av.
+    För S3-stadsgeografier (P0-8) tillåts staden om `kvalitetsgrind.godkand` är `True`
+    ELLER om underkännandet enbart gäller per-ruta `underkanda_rutor`/`katastrofala_rutor`
+    medan minst en ruta i `rutindex.json` uppfyller `nan_andel_karna < 0.50`; projektets
+    egna kärnrutor granskas då per ruta i `kontrollera_s3_karnrutor_kvalitet`.
+    """
+    from geografi.kvalitetsgrind import MAX_TILLATEN_KARNA_NAN_ANDEL
+    from geografi.rutindex import ar_s3_geografi, las_rutindex_for_manifest
+
+    grind = manifest.get("kvalitetsgrind")
+    flaggor = manifest.get("flaggor")
+    globalt_underkand = (isinstance(grind, Mapping) and grind.get("godkand") is False) or (
+        isinstance(flaggor, Mapping) and flaggor.get("kvalitetsgrind_godkand") is False
+    )
+    if not globalt_underkand:
+        return False
+    if not ar_s3_geografi(manifest):
+        return True
+    if not isinstance(grind, Mapping) or (
+        "underkanda_rutor" not in grind and "katastrofala_rutor" not in grind
+    ):
+        return True
+    try:
+        _, idx = las_rutindex_for_manifest(geo_rot, manifest, verifiera_sha256=False)
+    except GeografiFel:
+        return True
+    return not any(p.nan_andel_karna < MAX_TILLATEN_KARNA_NAN_ANDEL for p in idx.rutor.values())
+
+
+def kontrollera_s3_karnrutor_kvalitet(
+    geo_rot: Path,
+    manifest: Mapping[str, Any],
+    avgransning_3011: Rektangel,
+    *,
+    ref: str | None = None,
+) -> None:
+    """Kontrollerar (P0-8) att varje kärnruta som skär projektets `avgransning_3011` har `< 50 %` NaN."""
+    from geografi.kvalitetsgrind import MAX_TILLATEN_KARNA_NAN_ANDEL
+    from geografi.rutindex import ar_s3_geografi, las_rutindex_for_manifest, rutor_for_avgransning
+
+    if not ar_s3_geografi(manifest):
+        return
+    try:
+        _, idx = las_rutindex_for_manifest(geo_rot, manifest, verifiera_sha256=False)
+    except GeografiFel as exc:
+        raise SkapaFel(f"Kunde inte läsa rutindex.json för S3-geografin: {exc}") from exc
+    karnrutor = rutor_for_avgransning(idx, avgransning_3011, buffert_m=0.0)
+    if not karnrutor:
+        raise SkapaFel("Inga rutor i S3-geografins rutindex överlappar projektets avgränsning.")
+    underkanda = [
+        f"{p.rut_id} ({100.0 * p.nan_andel_karna:.1f} % NaN)"
+        for p in karnrutor
+        if p.nan_andel_karna >= MAX_TILLATEN_KARNA_NAN_ANDEL
+    ]
+    if underkanda:
+        geo_namn = ref or f"{manifest.get('id', '?')}@{manifest.get('version', '?')}"
+        raise SkapaFel(
+            f"Projektets avgränsning i {geo_namn} träffar kärnruta med >= {100.0 * MAX_TILLATEN_KARNA_NAN_ANDEL:.0f} % "
+            f"saknad höjddata (NaN): {', '.join(underkanda)}. Flytta avgränsningen till godkända rutor."
+        )
+
+
 def _sakerstall_projekt_k1(
     mapp: Path,
     geo_rot: Path,
@@ -392,19 +476,21 @@ def _sakerstall_projekt_k1(
 
     if not ar_s3_geografi(manifest):
         return _geo_k1(geo_rot, manifest)
-    from geografi.s3_rutkalla import sakerstall_rutor_lokalt
+    from geografi.s3_rutkalla import dagsljus_k1_grannradie_m, sakerstall_rutor_lokalt
 
+    eff_konfig = konfig if konfig is not None else (_las_lokal_konfig_fallback() if lagring is None else {})
     mal_bbox = _s3_projekt_bbox(avgransning, vatten_ruta)
     vy = sakerstall_rutor_lokalt(
         geo_rot,
         manifest,
         mal_bbox,
         buffert_m=0.0,
+        k1_grannradie_m=dagsljus_k1_grannradie_m(manifest),
         lager=("k1", "sankgraf_k2", "horisont"),
         lagring=lagring,
         cache_rot=cache_rot,
         vy_rot=mapp / S3_VY_MAPPNAMN,
-        konfig=konfig,
+        konfig=eff_konfig,
         registrera_forberaknade=True,
     )
     return vy.k1_rot
@@ -441,11 +527,7 @@ def skapa_projekt(
             "Publicera geografin med godkänd kvalitetsgrind (floden geografi publicera) "
             "innan ett projekt skapas."
         )
-    grind = manifest.get("kvalitetsgrind")
-    flaggor = manifest.get("flaggor")
-    if (isinstance(grind, Mapping) and grind.get("godkand") is False) or (
-        isinstance(flaggor, Mapping) and flaggor.get("kvalitetsgrind_godkand") is False
-    ):
+    if ar_geografi_grind_underkand(geo_rot, manifest):
         raise SkapaFel(
             f"Geografin {ref} har underkänd kvalitetsgrind och kan inte användas för skarpa projekt. "
             "Åtgärda kvalitetsfelen och publicera en godkänd geografiversion."
@@ -469,6 +551,7 @@ def skapa_projekt(
             f"Avgränsningen ligger utanför geografin {ref}, som saknar data där. Geografins yttre gräns "
             f"(EPSG:3011): {', '.join(f'{v:.0f}' for v in gransen)}."
         )
+    kontrollera_s3_karnrutor_kvalitet(geo_rot, manifest, avgransning, ref=ref)
     if not box(*karna).covers(form):
         andel = 100.0 * form.difference(box(*karna)).area / form.area
         varningar.append(
@@ -555,7 +638,16 @@ def skapa_projekt(
     }
     _skriv_json(mapp / "projekt.json", projekt)
     _skriv_json(mapp / "scenarier.json", {"kontrakt": "floden-scenarier/v1", "scenarier": []})
-    skriv_fragor(mapp, kommun, geo_rot, manifest, k1_mapp=geo_k1, lagring=lagring, cache_rot=cache_rot)
+    skriv_fragor(
+        mapp,
+        kommun,
+        geo_rot,
+        manifest,
+        k1_mapp=geo_k1,
+        konfig=konfig,
+        lagring=lagring,
+        cache_rot=cache_rot,
+    )
     registrerat = _registrera(reg, org, konto_id, mapp, namn)
     for w in varningar:
         skriv(f"Varning: {w}")
@@ -712,6 +804,7 @@ def skriv_fragor(
     *,
     projektbunden_filnamn: bool = False,
     k1_mapp: Path | None = None,
+    konfig: Mapping[str, Any] | None = None,
     lagring: Any = None,
     cache_rot: Path | None = None,
 ) -> list[Path]:
@@ -737,6 +830,7 @@ def skriv_fragor(
             manifest,
             avgransning=avgr,
             vatten_ruta=_giltig_rektangel(projekt.get("vatten_ruta_3011")),
+            konfig=konfig,
             lagring=lagring,
             cache_rot=cache_rot,
         )
@@ -959,6 +1053,9 @@ def skapa_scenario_hus(
     hojd_m: float,
     status: str = "forslag",
     skriv: Skriv = print,
+    konfig: Mapping[str, Any] | None = None,
+    lagring: Any = None,
+    cache_rot: Path | None = None,
 ) -> dict[str, Any]:
     """Ett ritat hus (byggnad_ny) som K9-scenario mot geografin i projektet, och diffen mot nuläget."""
     from karna.ritat import RitatFel, kontrollera_andringar, normalisera_ring
@@ -986,6 +1083,9 @@ def skapa_scenario_hus(
         manifest,
         avgransning=tuple(projekt["avgransning_3011"]),
         vatten_ruta=_giltig_rektangel(projekt.get("vatten_ruta_3011")),
+        konfig=konfig,
+        lagring=lagring,
+        cache_rot=cache_rot,
     )
     rutor_geo = [r for _, r in _rutor(geo_k1)]
     try:
@@ -1014,7 +1114,16 @@ def skapa_scenario_hus(
     d = json.loads(fil.read_text(encoding="utf-8"))
     d["scenarier"] = [s for s in d["scenarier"] if s["slug"] != slugg] + [post]
     _skriv_json(fil, d)
-    skriv_fragor(mapp, kommun, geo_rot, manifest, k1_mapp=geo_k1)
+    skriv_fragor(
+        mapp,
+        kommun,
+        geo_rot,
+        manifest,
+        k1_mapp=geo_k1,
+        konfig=konfig,
+        lagring=lagring,
+        cache_rot=cache_rot,
+    )
     ut.update(post)
     skriv(
         f"Scenario '{slugg}' ({status}): diff mot nuläget = {len(diff.tillagda)} tillagda, {len(diff.borttagna)} borttagna, "

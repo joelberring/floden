@@ -207,6 +207,17 @@ def flytta_projekt_endpoint(
     if mapp is None:
         raise FlodenWebbFel(f"Okänt projekt '{projekt_id}'.", status_kod=404)
 
+    konfig_rot = app.konfig_fil.resolve().parent
+    app_konfig: dict[str, Any] | None = None
+    lokal_konfig = konfig_rot / "config.local.toml"
+    if app.konfig_fil.is_file() or lokal_konfig.is_file():
+        from gemensamt.konfig import KonfigFel, las_konfig
+
+        try:
+            app_konfig = las_konfig(app.konfig_fil, lokal_konfig)
+        except KonfigFel:
+            app_konfig = None
+
     if torrkor:
         diff = torrkor_projektflytt(
             mapp,
@@ -214,6 +225,7 @@ def flytta_projekt_endpoint(
             ny_ref.strip(),
             inkluder_skyfall=inkluder_skyfall,
             regn_mm=float(regn_mm) if regn_mm is not None else None,
+            konfig=app_konfig,
         )
         return {
             "status": STATUS_TORRKORT,
@@ -252,9 +264,10 @@ def flytta_projekt_endpoint(
         ny_ref.strip(),
         utford_av=utford_av,
         kommun=kommun_override,
-        konfig_rot=app.konfig_fil.resolve().parent,
+        konfig_rot=konfig_rot,
         inkluder_skyfall=inkluder_skyfall,
         regn_mm=float(regn_mm) if regn_mm is not None else None,
+        konfig=app_konfig,
     )
     if res.get("geometri_oforandrad"):
         # Ren tilläggsuppdatering: bevara K1-/sänkgraf-/3D-cacher orörda, uppdatera källpekaren.
@@ -782,8 +795,37 @@ def projekt_installningar_lokalt(app: FlodenApiApp, projekt_id: str) -> dict[str
     mapp = hitta_projektmapp(app.projektmapp, projekt_id, tillat_projektid=True)
     if mapp is None:
         raise FlodenWebbFel(f"Okänt projekt '{projekt_id}'.", status_kod=404)
+    namn = projekt_id
+    skapad_ts = 0
+    try:
+        pdata = json.loads((mapp / "projekt.json").read_text(encoding="utf-8"))
+        if isinstance(pdata, Mapping):
+            raw_namn = pdata.get("namn")
+            if isinstance(raw_namn, str) and raw_namn.strip():
+                namn = raw_namn.strip()
+        skapad_ts = int((mapp / "projekt.json").stat().st_mtime)
+    except (OSError, ValueError):
+        pass
     return {
         "projekt_id": projekt_id,
+        "projekt": {
+            "id": projekt_id,
+            "namn": namn,
+            "organisation_id": "",
+            "organisation": "Lokalt läge",
+            "organisation_synlig": False,
+            "arkiverad": False,
+            "skapad": skapad_ts,
+        },
+        "din_roll": "utredare",
+        "din_roll_kalla": "lokalt",
+        "ar_agare": True,
+        "far_andra": False,
+        "far_andra_delning": False,
+        "far_arkivera_radera": False,
+        "roller": ["lasare", "utredare"],
+        "medlemmar": [],
+        "inbjudningar": [],
         "geografi": _las_projekt_geografi_ref(mapp),
         "nyare_tillaggs_geografi": hitta_nyare_tillaggs_geografi(mapp, app.geomapp),
     }

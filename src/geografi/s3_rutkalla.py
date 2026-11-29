@@ -23,14 +23,18 @@ Säkerhetsinvarianter (K38 / `AGENTS.md`, fail-closed):
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import math
 import os
 import re
 import shutil
+import struct
 import tempfile
 import threading
+import time
+import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -41,6 +45,7 @@ from gemensamt.hash import sha256_fil
 from gemensamt.lokal_cache import (
     BYTES_PER_GB,
     TEMPFIL_PREFIX,
+    StadaResultat,
     las_lokal_cache_konfig,
     markera_cache_anvand,
     stada_lokal_cache,
@@ -92,6 +97,9 @@ _K38_NEKAD_TEXT = (
 _RUT_LAS_META_LOCK = threading.Lock()
 _RUT_LAS_TABELL: dict[tuple[str, str, str, str], threading.Lock] = {}
 _VY_LAS_TABELL: dict[str, threading.Lock] = {}
+_STADNING_LOCK = threading.Lock()
+_STADNING_TRAD_LOCK = threading.Lock()
+_AKTIV_STADNING_TRAD: threading.Thread | None = None
 
 
 class S3RutKallaFel(GeografiFel):
@@ -444,9 +452,11 @@ def _las_s3_cache_konfig(
 
 
 def _katalog_storlek_bytes(rot: Path) -> int:
+    """Summerar unik diskstorlek i byte (deduplicerar hårdlänkar på `(st_dev, st_ino)`)."""
     total = 0
     if not rot.is_dir() or rot.is_symlink():
         return 0
+    sedda_inoder: set[tuple[int, int]] = set()
     for aktuell_str, mappar, filer in os.walk(rot, topdown=True, followlinks=False):
         aktuell = Path(aktuell_str)
         mappar[:] = [m for m in mappar if not (aktuell / m).is_symlink()]
@@ -457,10 +467,245 @@ def _katalog_storlek_bytes(rot: Path) -> int:
             if fil.is_symlink():
                 continue
             try:
-                total += int(fil.lstat().st_size)
+                st = fil.lstat()
             except OSError:
                 continue
+            nyckel = (int(st.st_dev), int(st.st_ino))
+            if nyckel in sedda_inoder:
+                continue
+            sedda_inoder.add(nyckel)
+            total += int(st.st_size)
     return total
+
+
+def _samla_inoder(rot: Path) -> set[tuple[int, int]]:
+    """Returnerar alla `(st_dev, st_ino)` för vanliga, icke-temporära filer under `rot`."""
+    inoder: set[tuple[int, int]] = set()
+    if not rot.is_dir() or rot.is_symlink():
+        return inoder
+    for aktuell_str, mappar, filer in os.walk(rot, topdown=True, followlinks=False):
+        aktuell = Path(aktuell_str)
+        mappar[:] = [m for m in mappar if not (aktuell / m).is_symlink()]
+        for filnamn in filer:
+            if filnamn.startswith(TEMPFIL_PREFIX):
+                continue
+            fil = aktuell / filnamn
+            if fil.is_symlink():
+                continue
+            try:
+                st = fil.lstat()
+            except OSError:
+                continue
+            inoder.add((int(st.st_dev), int(st.st_ino)))
+    return inoder
+
+
+def _vy_mapp_inoder_och_alder(mapp: Path) -> tuple[set[tuple[int, int]], float, int]:
+    """Returnerar `(inoder, nyaste_ts, unika_bytes)` för en materialiserad vymapp."""
+    inoder: set[tuple[int, int]] = set()
+    nyaste_ts = 0.0
+    total_bytes = 0
+    for aktuell_str, mappar, filer in os.walk(mapp, topdown=True, followlinks=False):
+        aktuell = Path(aktuell_str)
+        mappar[:] = [m for m in mappar if not (aktuell / m).is_symlink()]
+        for filnamn in filer:
+            if filnamn.startswith(TEMPFIL_PREFIX):
+                continue
+            fil = aktuell / filnamn
+            if fil.is_symlink():
+                continue
+            try:
+                st = fil.lstat()
+            except OSError:
+                continue
+            nyckel = (int(st.st_dev), int(st.st_ino))
+            if nyckel not in inoder:
+                inoder.add(nyckel)
+                total_bytes += int(st.st_size)
+            ts = max(float(st.st_mtime), float(st.st_atime))
+            if ts > nyaste_ts:
+                nyaste_ts = ts
+    if nyaste_ts == 0.0:
+        try:
+            nyaste_ts = float(mapp.lstat().st_mtime)
+        except OSError:
+            nyaste_ts = 0.0
+    return inoder, nyaste_ts, total_bytes
+
+
+def _rensa_tomma_vy_mappar(rot: Path) -> None:
+    if not rot.is_dir() or rot.is_symlink():
+        return
+    rot_abs = rot.resolve()
+    for aktuell_str, mappar, _ in os.walk(rot_abs, topdown=False, followlinks=False):
+        aktuell = Path(aktuell_str)
+        for m in mappar:
+            kand = aktuell / m
+            if kand.is_symlink():
+                continue
+            try:
+                kand_abs = kand.resolve()
+                if kand_abs != rot_abs and kand_abs.is_relative_to(rot_abs):
+                    kand.rmdir()
+            except OSError:
+                pass
+
+
+def stada_s3_cache(
+    cache_rot: str | Path,
+    *,
+    max_gb: float = STANDARD_S3_GEO_CACHE_MAX_GB,
+    max_alder_dagar: float = STANDARD_S3_GEO_CACHE_ALDER_DAGAR,
+    skyddad_vy_rot: str | Path | None = None,
+    projekt_vy_rotter: Sequence[str | Path] = (),
+    torrkor: bool = False,
+    nu_ts: float | None = None,
+) -> StadaResultat:
+    """Städar lokal S3-cache (`s3_geo/` + temporära `s3_vy/`) så riktiga diskblock frigörs.
+
+    När `stada_lokal_cache` tar bort rutfiler i `s3_geo/` skulle kvardröjande hårdlänkar i
+    temporära `s3_vy/`-vyer hålla `st_nlink >= 1` och hindra ext4 från att frigöra diskblock.
+    Den här funktionen identifierar alla rensade inoder i `s3_geo/` och tar samtidigt bort
+    inaktuella/gamla temporära `s3_vy`-vyer (aldrig `skyddad_vy_rot`).
+
+    Projektspecifika `<projekt>/_s3_vy`-kataloger (utanför `cache_rot`) behålls för aktiva
+    projekt men kan städas säkert genom att skicka in dem via `projekt_vy_rotter` — eftersom
+    `bygg_geografikalla` och `_sakerstall_projekt_k1` automatiskt återskapar `_s3_vy` ur S3
+    vid nästa öppning.
+    """
+    rot_path = Path(cache_rot)
+    if rot_path.is_symlink():
+        raise S3RutKallaFel(f"Cachemappen får inte vara en symlänk: {rot_path}")
+    rot_abs = rot_path.resolve()
+    s3_geo_rot = rot_abs / "s3_geo"
+    s3_vy_rot = rot_abs / "s3_vy"
+    skyddad_abs = Path(skyddad_vy_rot).resolve() if skyddad_vy_rot is not None else None
+    nu = time.time() if nu_ts is None else float(nu_ts)
+    alder_grans_s = float(max_alder_dagar) * 86400.0
+    max_bytes = int(float(max_gb) * BYTES_PER_GB)
+
+    inoder_fore = _samla_inoder(s3_geo_rot)
+    res = stada_lokal_cache(
+        s3_geo_rot,
+        max_gb=max_gb,
+        max_alder_dagar=max_alder_dagar,
+        torrkor=torrkor,
+        nu_ts=nu,
+    )
+    if torrkor:
+        return res
+
+    inoder_efter = _samla_inoder(s3_geo_rot)
+    rensade_inoder = inoder_fore - inoder_efter
+
+    # 1. Rensa temporära s3_vy/<kommun>/<vy_nyckel>-vyer som håller hårdlänkar till rensade
+    #    inoder eller har överskridit maxålder (aldrig skyddad_vy_rot).
+    if s3_vy_rot.is_dir() and not s3_vy_rot.is_symlink():
+        s3_vy_abs = s3_vy_rot.resolve()
+        kvar_vyer: list[tuple[float, Path]] = []
+        for kommun_mapp in sorted(s3_vy_abs.iterdir()):
+            if kommun_mapp.is_symlink() or not kommun_mapp.is_dir():
+                continue
+            for vy_mapp in sorted(kommun_mapp.iterdir()):
+                if vy_mapp.is_symlink() or not vy_mapp.is_dir():
+                    continue
+                try:
+                    vy_abs = vy_mapp.resolve()
+                except OSError:
+                    continue
+                if not vy_abs.is_relative_to(s3_vy_abs):
+                    continue
+                if skyddad_abs is not None and vy_abs == skyddad_abs:
+                    continue
+                vy_inoder, nyaste_ts, _ = _vy_mapp_inoder_och_alder(vy_abs)
+                har_rensad_inod = bool(vy_inoder & rensade_inoder)
+                for_gammal = (nu - nyaste_ts) > alder_grans_s
+                if har_rensad_inod or for_gammal:
+                    with _vy_las(vy_abs):
+                        shutil.rmtree(vy_abs, ignore_errors=True)
+                else:
+                    kvar_vyer.append((nyaste_ts, vy_abs))
+
+        # Om total unik storlek över s3_geo + s3_vy fortfarande överskrider budgeten:
+        # ta bort äldsta icke-skyddade s3_vy-mapparna tills vi ligger inom taket.
+        if kvar_vyer and _katalog_storlek_bytes(rot_abs) > max_bytes:
+            kvar_vyer.sort(key=lambda item: (item[0], str(item[1])))
+            for _ts, vy_abs in kvar_vyer:
+                if _katalog_storlek_bytes(rot_abs) <= max_bytes:
+                    break
+                with _vy_las(vy_abs):
+                    shutil.rmtree(vy_abs, ignore_errors=True)
+        _rensa_tomma_vy_mappar(s3_vy_abs)
+
+    # 2. Valfri städning av explicit angivna, inaktuella projektspecifika `_s3_vy`-vyer.
+    for p_vy in projekt_vy_rotter:
+        p_path = Path(p_vy)
+        if p_path.is_symlink() or not p_path.is_dir() or p_path.name != "_s3_vy":
+            continue
+        try:
+            p_abs = p_path.resolve()
+        except OSError:
+            continue
+        if skyddad_abs is not None and p_abs == skyddad_abs:
+            continue
+        vy_inoder, nyaste_ts, _ = _vy_mapp_inoder_och_alder(p_abs)
+        if bool(vy_inoder & rensade_inoder) or (nu - nyaste_ts) > alder_grans_s:
+            with _vy_las(p_abs):
+                shutil.rmtree(p_abs, ignore_errors=True)
+
+    return res
+
+
+def _trigga_s3_cache_stadning(
+    cache_rot: Path,
+    *,
+    max_gb: float,
+    max_alder_dagar: float,
+    skyddad_vy_rot: Path | None,
+    synkron: bool,
+) -> None:
+    """Kör S3-cachestädning synkront eller asynkront i daemon-tråd med icke-blockande try-lock."""
+    global _AKTIV_STADNING_TRAD
+    if synkron:
+        with _STADNING_LOCK:
+            stada_s3_cache(
+                cache_rot,
+                max_gb=max_gb,
+                max_alder_dagar=max_alder_dagar,
+                skyddad_vy_rot=skyddad_vy_rot,
+            )
+        return
+
+    if not _STADNING_LOCK.acquire(blocking=False):
+        return
+
+    def _arbetare() -> None:
+        try:
+            stada_s3_cache(
+                cache_rot,
+                max_gb=max_gb,
+                max_alder_dagar=max_alder_dagar,
+                skyddad_vy_rot=skyddad_vy_rot,
+            )
+        except Exception:  # noqa: BLE001 - bakgrundsstädning får aldrig krascha processen
+            pass
+        finally:
+            _STADNING_LOCK.release()
+
+    trad = threading.Thread(target=_arbetare, name="floden-s3-lru-stada", daemon=True)
+    with _STADNING_TRAD_LOCK:
+        _AKTIV_STADNING_TRAD = trad
+    trad.start()
+
+
+def vanta_pa_cache_stadning(timeout_s: float = 5.0) -> bool:
+    """Väntar på ev. pågående asynkron LRU-cachestädning (returnerar True när den är klar)."""
+    with _STADNING_TRAD_LOCK:
+        trad = _AKTIV_STADNING_TRAD
+    if trad is None or not trad.is_alive():
+        return True
+    trad.join(timeout=timeout_s)
+    return not trad.is_alive()
 
 
 def _lanka_eller_kopiera_atomiskt(kalla: Path, mal: Path) -> None:
@@ -558,6 +803,45 @@ def _materialisera_del_rot(
     return tuple(materialiserade)
 
 
+def _sankgraf_statistik_fran_lokal_fil(sg_rut_mapp: Path) -> tuple[int, int, float]:
+    """Härleder `(antal_noder, antal_lovnoder, max_sankvolym_m3)` direkt ur lokal `sankgraf.json`."""
+    sg_fil = sg_rut_mapp / "sankgraf.json"
+    if not sg_fil.is_file() or sg_fil.is_symlink():
+        return 0, 0, 0.0
+    try:
+        huvud = json.loads(sg_fil.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0, 0, 0.0
+    if not isinstance(huvud, Mapping):
+        return 0, 0, 0.0
+    noder_raw = huvud.get("noder")
+    noder = noder_raw if isinstance(noder_raw, list) else []
+    antal_noder_raw = huvud.get("antal_noder")
+    antal_noder = (
+        int(antal_noder_raw)
+        if isinstance(antal_noder_raw, int) and not isinstance(antal_noder_raw, bool)
+        else len(noder)
+    )
+    antal_lovnoder = 0
+    max_volym = 0.0
+    for nod in noder:
+        if not isinstance(nod, Mapping):
+            continue
+        barn = nod.get("barn_id")
+        if not isinstance(barn, list) or len(barn) == 0:
+            antal_lovnoder += 1
+        vk = nod.get("volymkurva")
+        if isinstance(vk, list) and vk:
+            sista = vk[-1]
+            if isinstance(sista, Mapping):
+                v_raw = sista.get("v_m3")
+                if isinstance(v_raw, int | float) and not isinstance(v_raw, bool):
+                    v_f = float(v_raw)
+                    if math.isfinite(v_f) and v_f > max_volym:
+                        max_volym = v_f
+    return antal_noder, antal_lovnoder, max_volym
+
+
 def _skriv_sankgraf_meta(
     *,
     sankgraf_rot: Path,
@@ -590,8 +874,45 @@ def _skriv_sankgraf_meta(
             k1_rut_mapp = k1_rot / post.rut_id
             if (k1_rut_mapp / "mark.tif").is_file():
                 k1_filer_sha = _k1_sha256_for_indata(k1_filer(k1_rut_mapp))
-        if k1_filer_sha:
-            rutor_meta[post.rut_id] = {"k1_filer_sha256": k1_filer_sha}
+        if not k1_filer_sha:
+            continue
+
+        raw_noder = man_data.get("antal_noder")
+        raw_lov = man_data.get("antal_lovnoder")
+        raw_vol = man_data.get("max_sankvolym_m3")
+        antal_noder: int | None = (
+            int(raw_noder)
+            if isinstance(raw_noder, int) and not isinstance(raw_noder, bool) and raw_noder >= 0
+            else None
+        )
+        antal_lovnoder: int | None = (
+            int(raw_lov)
+            if isinstance(raw_lov, int) and not isinstance(raw_lov, bool) and raw_lov >= 0
+            else None
+        )
+        max_sankvolym_m3: float | None = (
+            float(raw_vol)
+            if isinstance(raw_vol, int | float)
+            and not isinstance(raw_vol, bool)
+            and math.isfinite(float(raw_vol))
+            and float(raw_vol) >= 0.0
+            else None
+        )
+        if antal_noder is None or antal_lovnoder is None or max_sankvolym_m3 is None:
+            fb_noder, fb_lov, fb_vol = _sankgraf_statistik_fran_lokal_fil(sankgraf_rot / post.rut_id)
+            if antal_noder is None:
+                antal_noder = fb_noder
+            if antal_lovnoder is None:
+                antal_lovnoder = fb_lov
+            if max_sankvolym_m3 is None:
+                max_sankvolym_m3 = fb_vol
+
+        rutor_meta[post.rut_id] = {
+            "k1_filer_sha256": k1_filer_sha,
+            "antal_noder": antal_noder,
+            "antal_lovnoder": antal_lovnoder,
+            "max_sankvolym_m3": max_sankvolym_m3,
+        }
 
     if not rutor_meta:
         return
@@ -608,6 +929,134 @@ def _rut_avstand_m(a: Bbox3011, b: Bbox3011) -> float:
     dx = max(0.0, max(b[0] - a[2], a[0] - b[2]))
     dy = max(0.0, max(b[1] - a[3], a[1] - b[3]))
     return float(math.hypot(dx, dy))
+
+
+def dagsljus_k1_grannradie_m(
+    manifest: Mapping[str, Any] | None = None,
+    *,
+    hojd_max_m: float = 60.0,
+    h_min_grader: float = 5.0,
+    cellstorlek_m: float = 1.0,
+) -> float:
+    """Beräknar dagsljusets konservativa påverkansradie `H_max / tan(h_min) + sqrt(2) * cell_m`.
+
+    Använder exakt samma formel som `mappa.py` och `dagsljus.floden_losare` (≈ 687,22 m vid
+    standardvärdena `hojd_max_m=60`, `h_min_grader=5°`, `cellstorlek_m=1 m`).
+    """
+    from karna.paverkan import dagsljus_paverkansradie_m
+
+    eff_h_max = float(hojd_max_m)
+    eff_h_min = float(h_min_grader)
+    eff_cell = float(cellstorlek_m)
+    par = manifest.get("parametrar") if isinstance(manifest, Mapping) else None
+    if isinstance(par, Mapping):
+        raw_h = par.get("hojd_max_m")
+        if isinstance(raw_h, int | float) and not isinstance(raw_h, bool) and math.isfinite(float(raw_h)) and float(raw_h) > 0.0:
+            eff_h_max = float(raw_h)
+        raw_min = par.get("h_min_grader")
+        if (
+            isinstance(raw_min, int | float)
+            and not isinstance(raw_min, bool)
+            and math.isfinite(float(raw_min))
+            and 0.0 < float(raw_min) < 90.0
+        ):
+            eff_h_min = float(raw_min)
+        raw_cell = par.get("dagsljus_cellstorlek_m")
+        if raw_cell is None:
+            raw_cell = par.get("upplosning_m")
+        if (
+            isinstance(raw_cell, int | float)
+            and not isinstance(raw_cell, bool)
+            and math.isfinite(float(raw_cell))
+            and float(raw_cell) > 0.0
+        ):
+            eff_cell = float(raw_cell)
+    return float(dagsljus_paverkansradie_m(eff_h_max, eff_h_min) + math.sqrt(2.0) * eff_cell)
+
+
+def _giltig_3d_form(varde: Any) -> list[int] | None:
+    if not isinstance(varde, list | tuple) or len(varde) != 3:
+        return None
+    ut: list[int] = []
+    for elem in varde:
+        if isinstance(elem, bool) or not isinstance(elem, int) or elem <= 0:
+            return None
+        ut.append(int(elem))
+    return ut
+
+
+def _las_npy_header_form(fh: Any) -> list[int] | None:
+    """Läser 3D-formen direkt ur en `.npy`-fils header (v1/v2/v3) utan att avkoda arraydata."""
+    magic = fh.read(6)
+    if magic != b"\x93NUMPY":
+        return None
+    ver = fh.read(2)
+    if len(ver) != 2:
+        return None
+    major = ver[0]
+    if major == 1:
+        len_raw = fh.read(2)
+        if len(len_raw) != 2:
+            return None
+        header_len = int(struct.unpack("<H", len_raw)[0])
+    elif major in (2, 3):
+        len_raw = fh.read(4)
+        if len(len_raw) != 4:
+            return None
+        header_len = int(struct.unpack("<I", len_raw)[0])
+    else:
+        return None
+    if header_len <= 0 or header_len > 65536:
+        return None
+    header_bytes = fh.read(header_len)
+    encoding = "utf-8" if major == 3 else "latin-1"
+    header_obj = ast.literal_eval(header_bytes.decode(encoding).strip())
+    if not isinstance(header_obj, Mapping):
+        return None
+    return _giltig_3d_form(header_obj.get("shape"))
+
+
+def _horisont_form_fran_npz(npz_fil: Path) -> list[int] | None:
+    """Läser exakt `[K, H, W]` ur `horisont.npz` (primärt bara NPY-huvudet utan full avkodning)."""
+    import numpy as np
+
+    if not npz_fil.is_file() or npz_fil.is_symlink():
+        return None
+    try:
+        with zipfile.ZipFile(npz_fil, mode="r") as zf:
+            namnlista = set(zf.namelist())
+            vald = (
+                "h_rad.npy"
+                if "h_rad.npy" in namnlista
+                else ("h_centideg.npy" if "h_centideg.npy" in namnlista else None)
+            )
+            if vald is not None:
+                with zf.open(vald, mode="r") as fh:
+                    dims = _las_npy_header_form(fh)
+                    if dims is not None:
+                        return dims
+    except (OSError, ValueError, SyntaxError, zipfile.BadZipFile):
+        pass
+    try:
+        with np.load(npz_fil, allow_pickle=False) as arkiv:
+            nyckel = "h_rad" if "h_rad" in arkiv else ("h_centideg" if "h_centideg" in arkiv else None)
+            if nyckel is None:
+                return None
+            arr = arkiv[nyckel]
+            return _giltig_3d_form(tuple(int(x) for x in arr.shape))
+    except (OSError, ValueError):
+        return None
+
+
+def _extrahera_horisont_form(rut_json: Mapping[str, Any], npz_fil: Path) -> list[int] | None:
+    """Returnerar alltid heltalslistan `[K, H, W]` (aldrig axelnamn som `['riktning', 'rad', 'kolumn']`)."""
+    form_dim = _giltig_3d_form(rut_json.get("form_dimensioner"))
+    if form_dim is not None:
+        return form_dim
+    form_val = _giltig_3d_form(rut_json.get("form"))
+    if form_val is not None:
+        return form_val
+    return _horisont_form_fran_npz(npz_fil)
 
 
 def _skriv_horisont_meta(
@@ -676,8 +1125,9 @@ def _skriv_horisont_meta(
             "har_standardhojd": bool(rut_json.get("har_standardhojd", False)),
             "k1_rutor_sha256": k1_rutor_sha,
         }
-        if "form" in rut_json:
-            rut_post_meta["form"] = list(rut_json["form"])
+        form_dims = _extrahera_horisont_form(rut_json, npz_fil)
+        if form_dims is not None:
+            rut_post_meta["form"] = form_dims
         if "x_min_m" in rut_json:
             rut_post_meta["x_min_m"] = rut_json["x_min_m"]
         if "y_max_m" in rut_json:
@@ -722,6 +1172,7 @@ def _valj_rutposter(
     buffert_m: float,
     valda_lager: tuple[str, ...],
     bara_k1_for_horisont_karnrutor: bool,
+    k1_grannradie_m: float | None = None,
 ) -> tuple[tuple[RutPost, ...], tuple[RutPost, ...], tuple[RutPost, ...]]:
     karnrutor = rutor_for_avgransning(index, avgransning_3011, buffert_m=0.0)
     alla_rutor = rutor_for_avgransning(index, avgransning_3011, buffert_m=buffert_m)
@@ -734,6 +1185,30 @@ def _valj_rutposter(
         and bool(karnrutor)
         and all(p.horisont_sha256 is not None for p in karnrutor)
     )
+    if k1_grannradie_m is not None and k1_grannradie_m > 0.0 and not horisont_genvag:
+        karn_bas = karnrutor if karnrutor else alla_rutor
+        if "k1" in valda_lager:
+            k1_map: dict[str, RutPost] = {p.rut_id: p for p in alla_rutor}
+            for cand in index.rutor.values():
+                if cand.rut_id in k1_map:
+                    continue
+                if any(_rut_avstand_m(k.bbox_3011, cand.bbox_3011) < k1_grannradie_m for k in karn_bas):
+                    k1_map[cand.rut_id] = cand
+            k1_poster = tuple(k1_map[rid] for rid in sorted(k1_map))
+        else:
+            k1_poster = ()
+        sg_poster = (
+            tuple(p for p in karn_bas if p.sankgraf_k2_sha256 is not None)
+            if "sankgraf_k2" in valda_lager
+            else ()
+        )
+        hor_poster = (
+            tuple(p for p in karn_bas if p.horisont_sha256 is not None)
+            if "horisont" in valda_lager
+            else ()
+        )
+        return k1_poster, sg_poster, hor_poster
+
     bas_urval = karnrutor if horisont_genvag else alla_rutor
 
     k1_poster = bas_urval if "k1" in valda_lager else ()
@@ -761,9 +1236,11 @@ def sakerstall_rutor_lokalt(
     cache_rot: str | Path | None = None,
     max_arbetare: int = 4,
     bara_k1_for_horisont_karnrutor: bool = False,
+    k1_grannradie_m: float | None = None,
     vy_rot: str | Path | None = None,
     konfig: Mapping[str, Any] | None = None,
     registrera_forberaknade: bool = False,
+    synkron_stadning: bool = False,
 ) -> LokalRutVy:
     """Säkerställer begärda S3-rutor i lokal LRU-cache och materialiserar en symlänksfri `LokalRutVy`.
 
@@ -772,11 +1249,29 @@ def sakerstall_rutor_lokalt(
     - Cacheträff ger 0 S3-anrop och uppdaterar LRU-tidsstämpel (`markera_cache_anvand`).
     - Saknade rutor laddas ned parallellt via `ThreadPoolExecutor(max_workers=max_arbetare)`,
       SHA-256-verifieras och committas atomiskt under per-ruta-lås.
+    - När `k1_grannradie_m > 0` hämtas `sankgraf_k2` och `horisont` enbart för kärnrutorna,
+      medan `k1` även hämtar alla grannrutor i `rutindex` vars Euklidiska kantavstånd till
+      någon kärnruta är `< k1_grannradie_m` (0 fantom-solvinster vid K9/VSC).
     - När `bara_k1_for_horisont_karnrutor=True` och alla kärnrutor har förberäknad horisont
       hämtas enbart kärnrutorna (0 yttre buffert-rutor) för blixtsnabbt nuläge.
+    - LRU-städning körs asynkront i daemon-tråd med icke-blockande try-lock (eller synkront
+      när `synkron_stadning=True`) och rensar temporära `s3_vy`-hårdlänkar så ext4 frigör
+      verkliga diskblock.
     """
     if isinstance(max_arbetare, bool) or not isinstance(max_arbetare, int) or max_arbetare < 1:
         raise S3RutKallaFel(f"max_arbetare måste vara ett heltal >= 1, fick {max_arbetare!r}.")
+    eff_grannradie: float | None = None
+    if k1_grannradie_m is not None:
+        if (
+            isinstance(k1_grannradie_m, bool)
+            or not isinstance(k1_grannradie_m, int | float)
+            or not math.isfinite(float(k1_grannradie_m))
+            or float(k1_grannradie_m) < 0.0
+        ):
+            raise S3RutKallaFel(
+                f"k1_grannradie_m måste vara ett ändligt tal >= 0, fick {k1_grannradie_m!r}."
+            )
+        eff_grannradie = float(k1_grannradie_m)
     if not lager:
         raise S3RutKallaFel("Minst ett lager måste anges (t.ex. 'k1').")
     valda_lager_lista: list[str] = []
@@ -804,13 +1299,14 @@ def sakerstall_rutor_lokalt(
     except S3SyncFel as exc:
         raise S3RutKallaFel(str(exc)) from exc
 
-    # 3. Spatial filtrering (och ev. horisont-genväg för kärnrutor).
+    # 3. Spatial filtrering (med ev. Euklidisk K1-grannradie eller horisont-genväg).
     k1_poster, sg_poster, hor_poster = _valj_rutposter(
         index,
         avgransning_3011,
         buffert_m=buffert_m,
         valda_lager=valda_lager,
         bara_k1_for_horisont_karnrutor=bara_k1_for_horisont_karnrutor,
+        k1_grannradie_m=eff_grannradie,
     )
     for post in (*k1_poster, *sg_poster, *hor_poster):
         try:
@@ -943,7 +1439,13 @@ def sakerstall_rutor_lokalt(
 
     # 7. Automatisk lokal LRU-cachestädning när ny data hämtats och cachen överstiger budget.
     if hamtade and _katalog_storlek_bytes(s3_geo_rot) > int(max_gb * BYTES_PER_GB):
-        stada_lokal_cache(s3_geo_rot, max_gb=max_gb, max_alder_dagar=max_alder_dagar)
+        _trigga_s3_cache_stadning(
+            eff_cache_abs,
+            max_gb=max_gb,
+            max_alder_dagar=max_alder_dagar,
+            skyddad_vy_rot=eff_vy_rot,
+            synkron=synkron_stadning,
+        )
 
     # 8. Valfri registrering av förberäknade lager i live-fysikmotorerna.
     if registrera_forberaknade:
@@ -992,6 +1494,9 @@ __all__ = [
     "STANDARD_S3_GEO_CACHE_MAX_GB",
     "STANDARD_S3_GEO_LAGER",
     "TILLATNA_S3_GEO_LAGER",
+    "dagsljus_k1_grannradie_m",
     "registrera_vy_forberakningar",
     "sakerstall_rutor_lokalt",
+    "stada_s3_cache",
+    "vanta_pa_cache_stadning",
 ]

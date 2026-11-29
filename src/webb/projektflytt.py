@@ -51,6 +51,7 @@ from geografi.modell import (
     trad_hash,
     versionsmapp,
 )
+from geografi.rutindex import ar_s3_geografi
 from karna.geometri import GeometriFel, k1_version, las_byggnader
 from karna.geometri.rasterfil import las_raster
 from karna.rutscenario import Ruta, ScenarioFel, las_bas_klippt
@@ -63,9 +64,12 @@ from kommuner.konfig import (
 )
 from kommuner.projekt import (
     Rektangel,
+    _las_lokal_konfig_fallback,
     _licens,
     _vatten_ruta,
+    ar_geografi_grind_underkand,
     hitta_grundfraga_fil,
+    kontrollera_s3_karnrutor_kvalitet,
     las_projekt,
     projekt_polygon,
     skriv_fragor,
@@ -586,27 +590,49 @@ def _berakna_skyfall_diff(
     )
 
 
+def _ar_s3_geografi_stangd_for_flytt(manifest: Mapping[str, Any]) -> bool:
+    """Sant om en S3-geografi inte får strömma rutor (K38: `oppen_for_mcp != True` eller stängd byggnadskälla)."""
+    if not ar_s3_geografi(manifest):
+        return False
+    if manifest.get("oppen_for_mcp") is not True:
+        return True
+    kallor = manifest.get("kallor")
+    bygg = kallor.get("byggnader") if isinstance(kallor, Mapping) else None
+    if isinstance(bygg, Mapping) and (bool(bygg.get("stangd")) or bygg.get("kalla") == "lokal_fil"):
+        return True
+    par = manifest.get("parametrar")
+    return isinstance(par, Mapping) and par.get("byggnadskalla") == "lokal_fil"
+
+
+def _kontrollera_s3_oppenhet_for_flytt(ny_ref: str, ny_manifest: Mapping[str, Any]) -> None:
+    """P0-4: nekar explicit (HTTP 409) att flytta ett projekt till en stängd S3-geografi."""
+    if _ar_s3_geografi_stangd_for_flytt(ny_manifest):
+        raise ProjektflyttFel(
+            f"Nekad (K38): S3-målgeografin {ny_ref} har oppen_for_mcp=false eller stängd "
+            "byggnadskälla och kan inte strömma rutor. Flytt nekas för att inte bryta projektet.",
+            status_kod=409,
+        )
+
+
 def _kontrollera_malgeografi_publicerad(
+    geo_rot: Path,
     ny_ref: str,
     ny_manifest: Mapping[str, Any],
 ) -> None:
-    """Nekar hårt (HTTP 409) att flytta skarpt projekt till utkast eller grindunderkänd geografi (K6)."""
+    """Nekar hårt (HTTP 409) att flytta skarpt projekt till utkast, grindunderkänd eller stängd S3-geografi."""
     if manifest_status(ny_manifest) == STATUS_UTKAST:
         raise ProjektflyttFel(
             f"Målgeografin {ny_ref} har status 'utkast' och kan inte användas för projektflytt. "
             "Publicera geografin med godkänd kvalitetsgrind (floden geografi publicera) först.",
             status_kod=409,
         )
-    grind = ny_manifest.get("kvalitetsgrind")
-    flaggor = ny_manifest.get("flaggor")
-    if (isinstance(grind, Mapping) and grind.get("godkand") is False) or (
-        isinstance(flaggor, Mapping) and flaggor.get("kvalitetsgrind_godkand") is False
-    ):
+    if ar_geografi_grind_underkand(geo_rot, ny_manifest):
         raise ProjektflyttFel(
             f"Målgeografin {ny_ref} har underkänd kvalitetsgrind och kan inte användas för projektflytt. "
             "Åtgärda kvalitetsfelen och publicera en godkänd version först.",
             status_kod=409,
         )
+    _kontrollera_s3_oppenhet_for_flytt(ny_ref, ny_manifest)
 
 
 def ar_ren_tillaggsuppdatering(
@@ -952,6 +978,7 @@ def hitta_nyare_tillaggs_geografi(
         return None
 
     nu_nr = int(nu_ver[1:])
+    kalla_ar_s3 = ar_s3_geografi(gammal_manifest)
     versioner = lista_versioner(grot, geo_id, inkludera_utkast=False)
     for ver in reversed(versioner):
         ver_nr = int(ver[1:])
@@ -964,12 +991,17 @@ def hitta_nyare_tillaggs_geografi(
             continue
         if manifest_status(kand_manifest) != STATUS_PUBLICERAD:
             continue
+        kand_ar_s3 = ar_s3_geografi(kand_manifest)
+        # P0-4: erbjud ALDRIG en stängd S3-version i 1-klicksknappen (skulle bricka projektet med HTTP 409).
+        if (kalla_ar_s3 or kand_ar_s3) and (
+            _ar_s3_geografi_stangd_for_flytt(kand_manifest)
+            or _geografi_oppenhet_stangd(grot, kand_ref)
+        ):
+            continue
+        if ar_geografi_grind_underkand(grot, kand_manifest):
+            continue
         grind = kand_manifest.get("kvalitetsgrind")
-        flaggor = kand_manifest.get("flaggor")
-        if isinstance(grind, Mapping):
-            if grind.get("godkand") is not True:
-                continue
-        elif isinstance(flaggor, Mapping) and flaggor.get("kvalitetsgrind_godkand") is False:
+        if not kand_ar_s3 and isinstance(grind, Mapping) and grind.get("godkand") is not True:
             continue
         if not ar_ren_tillaggsuppdatering(gammal_manifest, kand_manifest):
             continue
@@ -991,6 +1023,37 @@ def hitta_nyare_tillaggs_geografi(
     return None
 
 
+def _los_k1_mapp_for_diff(
+    geo_rot: Path,
+    ref: str,
+    manifest: Mapping[str, Any],
+    avgr: Rektangel,
+    *,
+    konfig: Mapping[str, Any] | None = None,
+    lagring: Any | None = None,
+    cache_rot: Path | None = None,
+) -> Path:
+    """Returnerar lokal K1-katalog för nuläges-diff; materialiserar S3-rutor on-demand vid behov."""
+    if ar_s3_geografi(manifest):
+        from geografi.s3_rutkalla import sakerstall_rutor_lokalt
+
+        eff_konfig = (
+            konfig if konfig is not None else (_las_lokal_konfig_fallback() if lagring is None else {})
+        )
+        vy = sakerstall_rutor_lokalt(
+            geo_rot,
+            manifest,
+            avgr,
+            buffert_m=0.0,
+            lager=("k1",),
+            lagring=lagring,
+            cache_rot=cache_rot,
+            konfig=eff_konfig,
+        )
+        return vy.k1_rot
+    return lager_mapp(geo_rot, str(manifest["lager"]["k1_rutnat"]["sha256"]))
+
+
 def torrkor_projektflytt(
     projekt_mapp: str | Path,
     geo_rot: str | Path,
@@ -1000,6 +1063,9 @@ def torrkor_projektflytt(
     regn_mm: float | None = None,
     max_skyfall_celler: int = MAX_TORRKOR_SKYFALL_CELLER,
     tillat_utkast: bool = False,
+    konfig: Mapping[str, Any] | None = None,
+    lagring: Any | None = None,
+    cache_rot: Path | None = None,
 ) -> ProjektflyttDiff:
     """Verifierar målgeografin och beräknar deterministisk nuläges-diff utan att ändra några filer."""
     pmapp = Path(projekt_mapp)
@@ -1033,7 +1099,9 @@ def torrkor_projektflytt(
         raise ProjektflyttFel(f"Målgeografin {ny_ref} kan inte användas: {exc}", status_kod=409) from exc
 
     if not tillat_utkast:
-        _kontrollera_malgeografi_publicerad(ny_ref, ny_manifest)
+        _kontrollera_malgeografi_publicerad(grot, ny_ref, ny_manifest)
+    else:
+        _kontrollera_s3_oppenhet_for_flytt(ny_ref, ny_manifest)
 
     fran_ref = str(projekt.get("geografi", "")).strip()
     if not fran_ref:
@@ -1053,6 +1121,11 @@ def torrkor_projektflytt(
             f"(EPSG:3011: {', '.join(f'{v:.0f}' for v in ny_grans)}).",
             status_kod=422,
         )
+    if ar_s3_geografi(ny_manifest):
+        try:
+            kontrollera_s3_karnrutor_kvalitet(grot, ny_manifest, avgr, ref=ny_ref)
+        except SkapaFel as exc:
+            raise ProjektflyttFel(str(exc), status_kod=409) from exc
 
     varningar: list[str] = []
     inom_karna = bool(box(*ny_karna).covers(form))
@@ -1130,14 +1203,30 @@ def torrkor_projektflytt(
         raise ProjektflyttFel(f"Målgeografin {ny_ref} kan inte användas: {exc}", status_kod=409) from exc
 
     try:
-        k1_fore = lager_mapp(grot, str(gammal_manifest["lager"]["k1_rutnat"]["sha256"]))
+        k1_fore = _los_k1_mapp_for_diff(
+            grot,
+            fran_ref,
+            gammal_manifest,
+            avgr,
+            konfig=konfig,
+            lagring=lagring,
+            cache_rot=cache_rot,
+        )
     except (GeografiFel, KeyError, TypeError) as exc:
         raise ProjektflyttFel(
             f"Nuvarande geografi {fran_ref} saknar läsbart K1-rutnät för nuläges-diff: {exc}",
             status_kod=409,
         ) from exc
     try:
-        k1_efter = lager_mapp(grot, str(ny_manifest["lager"]["k1_rutnat"]["sha256"]))
+        k1_efter = _los_k1_mapp_for_diff(
+            grot,
+            ny_ref,
+            ny_manifest,
+            avgr,
+            konfig=konfig,
+            lagring=lagring,
+            cache_rot=cache_rot,
+        )
     except (GeografiFel, KeyError, TypeError) as exc:
         raise ProjektflyttFel(
             f"Målgeografin {ny_ref} saknar sitt K1-rutnät: {exc}", status_kod=409
@@ -1243,6 +1332,9 @@ def flytta_projekt(
     inkluder_skyfall: bool = True,
     regn_mm: float | None = None,
     max_skyfall_celler: int = MAX_TORRKOR_SKYFALL_CELLER,
+    konfig: Mapping[str, Any] | None = None,
+    lagring: Any | None = None,
+    cache_rot: Path | None = None,
 ) -> dict[str, Any]:
     """Flyttar ett projekt aktivt till `ny_geografi_ref` med atomisk uppdatering och flyttlogg.
 
@@ -1265,11 +1357,14 @@ def flytta_projekt(
         regn_mm=regn_mm,
         max_skyfall_celler=max_skyfall_celler,
         tillat_utkast=False,
+        konfig=konfig,
+        lagring=lagring,
+        cache_rot=cache_rot,
     )
     projekt = las_projekt(pmapp)
     ny_ref = diff.till_geografi
     ny_manifest, ny_sha = las_manifest(grot, ny_ref, verifiera=not diff.geometri_oforandrad)
-    _kontrollera_malgeografi_publicerad(ny_ref, ny_manifest)
+    _kontrollera_malgeografi_publicerad(grot, ny_ref, ny_manifest)
 
     kommun_konfig: KommunKonfig | None = None
     if not diff.geometri_oforandrad:
@@ -1345,9 +1440,9 @@ def flytta_projekt(
     regenererade_namn: list[str] = []
     if diff.geometri_oforandrad:
         # Snabbspår: lämna skyfall.toml och dagsljus.toml 100 % orörda (0 cache-invalidering).
-        # Uppdatera bara ekologi.toml om nmd/vmi/tradpunkter ändrats.
+        # Uppdatera ekologi.toml om något ekologirelevant tilläggslager ändrats (P1-4).
         andrade_namn = {str(p["lager"]) for p in diff.andrade_tillaggslager}
-        if andrade_namn & {"nmd", "vmi", "tradpunkter"}:
+        if andrade_namn & {"nmd", "vmi", "tradpunkter", "skyddad_natur", "artfynd_publika"}:
             regenererade_namn = _uppdatera_ekologifraga_vid_tillagg(
                 pmapp,
                 grot,
@@ -1366,9 +1461,12 @@ def flytta_projekt(
                 grot,
                 ny_manifest,
                 projektbunden_filnamn=anvand_proj_namn,
+                konfig=konfig,
+                lagring=lagring,
+                cache_rot=cache_rot,
             )
             regenererade_namn = [p.name for p in skrivna]
-        except SkapaFel as exc:
+        except (SkapaFel, GeografiFel) as exc:
             _skriv_json_atomiskt(pmapp / "projekt.json", projekt)
             raise ProjektflyttFel(
                 f"Projektets frågefiler kunde inte regenereras mot {ny_ref}: {exc}", status_kod=409

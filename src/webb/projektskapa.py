@@ -42,7 +42,13 @@ from geografi.modell import (
 )
 from geografi.rutindex import LAGRING_LOKAL, LAGRING_S3, ar_s3_geografi, las_rutindex_for_manifest
 from kommuner.konfig import KommunKonfig, KommunKonfigFel, hitta_kommun_for_geografi, las_kommun
-from kommuner.projekt import skapa_projekt, slug, tolka_avgransning_objekt_form
+from kommuner.projekt import (
+    ar_geografi_grind_underkand,
+    kontrollera_s3_karnrutor_kvalitet,
+    skapa_projekt,
+    slug,
+    tolka_avgransning_objekt_form,
+)
 from kommuner.skapa import SkapaFel
 from konto.register import BehorighetFel, RegisterFel
 from webb.fel import FlodenWebbFel
@@ -184,6 +190,19 @@ class ProjektSkapaTjanst:
             )
         return reg
 
+    def _ladda_app_konfig(self) -> dict[str, Any]:
+        """Laddar `config.toml` + `config.local.toml` så `[lagring]` (m.fl.) bevaras i `skapa_projekt`."""
+        from gemensamt.konfig import KonfigFel, las_konfig
+
+        konfig_fil = self.app.konfig_fil
+        lokal_fil = self.rot / "config.local.toml"
+        if not konfig_fil.is_file() and not lokal_fil.is_file():
+            return {}
+        try:
+            return las_konfig(konfig_fil, lokal_fil)
+        except KonfigFel:
+            return {}
+
     def geografier(self, konto_id: str) -> dict[str, Any]:
         """`GET /api/geografier`: de mappade geografierna (K46) med giltig kärna och yttre gräns i EPSG:3011, och om
         kontot får skapa projekt i dem (och i vilka organisationer). Manifestets lager läses inte (ingen
@@ -218,8 +237,9 @@ class ProjektSkapaTjanst:
                     elif isinstance(flaggor, Mapping) and "kvalitetsgrind_godkand" in flaggor:
                         grind_godkand = bool(flaggor["kvalitetsgrind_godkand"])
                     # Filtrera bort opublicerade utkast och grindunderkända geografier från
-                    # standardlistan för nya skarpa projekt (K6).
-                    if status == STATUS_UTKAST or grind_godkand is False:
+                    # standardlistan för nya skarpa projekt (K6). För S3-stadsgeografier (P0-8)
+                    # visas staden om minst en ruta är godkänd (projektets kärnrutor granskas vid skapande).
+                    if status == STATUS_UTKAST or ar_geografi_grind_underkand(self.geomapp, d):
                         continue
                     lagring, antal_rutor, tillaggslager = _s3_geografi_sammanfattning(self.geomapp, d)
                     ut.append(
@@ -324,11 +344,7 @@ class ProjektSkapaTjanst:
                 "Publicera geografin med godkänd kvalitetsgrind (floden geografi publicera) först.",
                 status_kod=409,
             )
-        geo_grind = geo_manifest.get("kvalitetsgrind")
-        geo_flaggor = geo_manifest.get("flaggor")
-        if (isinstance(geo_grind, Mapping) and geo_grind.get("godkand") is False) or (
-            isinstance(geo_flaggor, Mapping) and geo_flaggor.get("kvalitetsgrind_godkand") is False
-        ):
+        if ar_geografi_grind_underkand(self.geomapp, geo_manifest):
             raise FlodenWebbFel(
                 f"Geografin {ref} har underkänd kvalitetsgrind och kan inte användas för skarpa projekt. "
                 "Åtgärda kvalitetsfelen och publicera en godkänd geografiversion.",
@@ -347,6 +363,14 @@ class ProjektSkapaTjanst:
             raise FlodenWebbFel(
                 f"Avgränsningen är för liten: minst {MIN_YTA_M2:.0f} m² (till exempel 10 x 10 m).", status_kod=400
             )
+        if ar_s3_geografi(geo_manifest):
+            try:
+                kontrollera_s3_karnrutor_kvalitet(self.geomapp, geo_manifest, avgr, ref=ref)
+            except SkapaFel as exc:
+                # Låt avgränsning utanför geografins yttre gräns falla igenom till 400 i skapa_projekt;
+                # kärnruta med >= 50 % NaN nekas med 409 (underkänd kvalitetsgrind för rutan).
+                if "NaN" in str(exc):
+                    raise FlodenWebbFel(str(exc), status_kod=409) from exc
         try:
             if self.kommun_for:
                 kommun = self.kommun_for(gid)
@@ -372,6 +396,12 @@ class ProjektSkapaTjanst:
                     "Namnet är upptaget (det ger samma projekt-id som ett befintligt projekt). Välj ett annat namn.",
                     status_kod=409,
                 )
+            eff_konfig = self._ladda_app_konfig()
+            konto_sek = (
+                dict(eff_konfig["konto"]) if isinstance(eff_konfig.get("konto"), Mapping) else {}
+            )
+            konto_sek["inloggning"] = "pa"
+            eff_konfig["konto"] = konto_sek
             try:
                 res = skapa_projekt(
                     kommun,
@@ -381,8 +411,8 @@ class ProjektSkapaTjanst:
                     konto_id=konto_id,
                     geo_rot=self.geomapp,
                     projektrot=self.projektmapp,
-                    konfig={"konto": {"inloggning": "pa"}},
-                    konfig_fil=self.rot / "config.toml",
+                    konfig=eff_konfig,
+                    konfig_fil=self.app.konfig_fil,
                     organisation_id=org,
                     skriv=lambda _t: None,
                     register=_RegisterIWebben(reg, synlig),
