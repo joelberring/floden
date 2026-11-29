@@ -274,11 +274,14 @@ def data_for_webben(
     }
 
 
+def kompakt(v: Any) -> str:
+    return json.dumps(v, ensure_ascii=False)
+
+
 def _js(d: dict[str, Any]) -> str:
     """JSON med ett avsnitt per rad, så att filen hålls kort.
 
     Se `tests/webb/test_e6_modulgranser.py`."""
-    kompakt = lambda v: json.dumps(v, ensure_ascii=False)  # noqa: E731
     rader = ["{"]
     topp = [k for k in d if k != "delar"]
     for k in topp:
