@@ -182,7 +182,8 @@ def test_forhandsgranska_nekar_ram_och_tidsgrans_med_subgrid_atgard(tmp_path: Pa
 def test_forhandsgranska_nekar_nan_i_dagsljus_och_over_troskel(tmp_path: Path) -> None:
     cache = ResultatCache(tmp_path / "cache")
 
-    # 1. NaN i terrang.tif blockerar dagsljus i förväg.
+    # 1. Partiell NaN (4 % < 50 %) i terrang.tif tillåts i dagsljus med tydlig osaker_data-varning
+    #    (Joels krav #3), medan >= 50 % NaN blockeras hårt i förväg.
     bas_nan = _skapa_k1_v2_ruta(tmp_path / "k1_nan", n=20, dx=1.0, nan_terrang=True)
     fraga_dag = fraga_fran_dict(
         {
@@ -200,9 +201,42 @@ def test_forhandsgranska_nekar_nan_i_dagsljus_och_over_troskel(tmp_path: Path) -
         tmp_path,
     )
     res_nan = forhandsgranska(planera(fraga_dag, cache))
-    assert res_nan.godkand is False
+    assert res_nan.godkand is True
     assert res_nan.jobb[0].nan_celler == 16
-    assert any("NaN" in h for h in res_nan.hinder)
+    assert any("osaker_data" in v or "höjddata" in v for v in res_nan.varningar)
+
+    # >= 50 % NaN i kärnan blockerar fortfarande hårt i förhandsgranskningen.
+    bas_katastrof = _skapa_k1_v2_ruta(tmp_path / "k1_nan_60", n=20, dx=1.0, nan_terrang=False)
+    from testsvit.k1_io import las_geotiff
+
+    z_kat, geo_kat = las_geotiff(bas_katastrof / "terrang.tif")
+    z_kat[:12, :] = np.nan  # 240 / 400 = 60 % (>= 50 %)
+    skriv_geotiff(
+        bas_katastrof / "terrang.tif",
+        z_kat.astype(np.float32),
+        x_min=geo_kat.x_min,
+        y_max=geo_kat.y_max,
+        pixelstorlek=geo_kat.pixelstorlek_x,
+    )
+    fraga_kat = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "a9-dag-nan-60",
+            "scenarier": {"bas": {"bas": str(bas_katastrof)}},
+            "analyser": [
+                {
+                    "id": "svf",
+                    "losare": "dagsljus.svf_mark",
+                    "parametrar": {"cellstorlek_m": 1.0, "azimutriktningar": 8},
+                }
+            ],
+        },
+        tmp_path,
+    )
+    res_kat = forhandsgranska(planera(fraga_kat, cache))
+    assert res_kat.godkand is False
+    assert res_kat.jobb[0].nan_celler == 240
+    assert any("NaN" in h for h in res_kat.hinder)
 
     # 2. over_troskel i recept.json blockerar vatten i förväg.
     bas_over = _skapa_k1_v2_ruta(tmp_path / "k1_over", n=20, dx=1.0, over_troskel=True)

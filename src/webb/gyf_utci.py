@@ -1580,17 +1580,19 @@ def _fonster_for_mask(mask: NDArray[np.bool_]) -> tuple[int, int, int, int]:
     return int(rader.min()), int(rader.max()) + 1, int(kol.min()), int(kol.max()) + 1
 
 
-def _fyll_icke_andlig_dsm(dsm: NDArray[np.float32]) -> NDArray[np.float64]:
+def _maskera_icke_andlig_dsm(
+    dsm: NDArray[np.float32],
+) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """Förbereder DSM för horisontberäkning utan höjdgissning: NaN får icke-skymmande golv
+    enbart i strålkastningen (som `dagsljus.ruta`) och återställs sedan till NaN."""
     arr = np.asarray(dsm, dtype=np.float64)
-    giltig = np.isfinite(arr)
-    if np.all(giltig):
-        return arr
-    if not np.any(giltig):
+    nan_mask = ~np.isfinite(arr)
+    if bool(np.all(nan_mask)):
         raise FlodenWebbFel("Ytmodellen saknar ändliga höjdvärden.", status_kod=400)
-    from scipy import ndimage
-
-    idx: Any = ndimage.distance_transform_edt(~giltig, return_distances=False, return_indices=True)
-    return np.asarray(arr[idx[0], idx[1]], dtype=np.float64)
+    if not bool(np.any(nan_mask)):
+        return arr, nan_mask
+    under = float(np.nanmin(arr)) - 1000.0
+    return np.where(nan_mask, under, arr), nan_mask
 
 
 def _berakna_verklig_svf_och_skugga(
@@ -1605,7 +1607,7 @@ def _berakna_verklig_svf_och_skugga(
     cache_nyckel_geo: str,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Beräknar verklig SVF och skuggmask ur DSM via dagsljusmotorn (`dagsljus.horisont`)."""
-    dsm_ren = _fyll_icke_andlig_dsm(dsm_m)
+    dsm_ren, nan_mask = _maskera_icke_andlig_dsm(dsm_m)
     try:
         falt = Hojdfalt(
             z_m=dsm_ren,
@@ -1619,6 +1621,7 @@ def _berakna_verklig_svf_och_skugga(
         ) from exc
 
     r0, r1, c0, c1 = fonster
+    nan_win = nan_mask[r0:r1, c0:c1]
     svf_key = (cache_nyckel_geo, int(antal_riktningar), float(max_avstand_m))
     svf_cachad = _GLOBAL_SVF_CACHE.hamta(svf_key)
     if svf_cachad is not None:
@@ -1643,6 +1646,8 @@ def _berakna_verklig_svf_och_skugga(
         if antal_iter == 0:
             raise FlodenWebbFel("Horisontberäkning saknar riktningar.", status_kod=400)
         svf = np.asarray(1.0 - summa / float(antal_iter), dtype=np.float64)
+        if bool(np.any(nan_win)):
+            svf = np.where(nan_win, np.nan, svf)
         _GLOBAL_SVF_CACHE.satt(svf_key, svf)
 
     if solhojd_grad <= 0.0:
@@ -1660,6 +1665,9 @@ def _berakna_verklig_svf_och_skugga(
         except HorisontFel as exc:
             raise FlodenWebbFel(f"Skuggberäkning misslyckades: {exc}", status_kod=400) from exc
         skuggmask = np.asarray(sol_hojd_rad > h_sol.astype(np.float64), dtype=np.float64)
+    if bool(np.any(nan_win)):
+        svf = np.where(nan_win, np.nan, svf)
+        skuggmask = np.where(nan_win, np.nan, skuggmask)
 
     stor_mosaik = falt.z_m.size >= _WEBB_GC_TROSKEL_CELLER
     del dsm_ren, falt
@@ -1935,8 +1943,19 @@ def kor_varmestress_analys(
         NDArray[np.bool_],
         NDArray[np.bool_],
     ]:
-        terr_saker = np.where(np.isfinite(terrang_m), terrang_m, np.float32(0.0))
-        dsm_full, _ = _brann_byggnader_mask(terr_saker, geo, byggnader)
+        terr_nan = ~np.isfinite(terrang_m)
+        if bool(np.all(terr_nan)):
+            raise FlodenWebbFel("Terrängmodellen saknar ändliga höjdvärden.", status_kod=400)
+        under = (
+            np.float32(float(np.nanmin(terrang_m)) - 1000.0)
+            if bool(np.any(terr_nan))
+            else np.float32(0.0)
+        )
+        terr_saker = np.where(terr_nan, under, terrang_m)
+        dsm_full, dsm_bygg = _brann_byggnader_mask(terr_saker, geo, byggnader)
+        # Bevara strikt NaN på icke-byggnadsmark som saknar höjddata (ersätt aldrig NaN med 0.0 m!).
+        if bool(np.any(terr_nan)):
+            dsm_full = np.where(terr_nan & (~dsm_bygg) & (~bygg_mask), np.float32(np.nan), dsm_full)
         if steg == 1:
             tomt_w = proj_geom.tomt_mask[r0:r1, c0:c1]
             bygg_w = bygg_mask[r0:r1, c0:c1]
@@ -1986,11 +2005,29 @@ def kor_varmestress_analys(
         cache_nyckel_geo=f"{proj_geom.stampel}:fore:s{steg}:{fonster_eff}",
     )
 
-    aktiv_fore = tomt_win & (~bygg_fore_win)
+    mark_fore_mask = tomt_win & (~bygg_fore_win)
+    nan_mark_fore = mark_fore_mask & (~np.isfinite(svf_fore_raw))
+    aktiv_fore = mark_fore_mask & np.isfinite(svf_fore_raw)
     if not np.any(aktiv_fore):
         raise FlodenWebbFel(
-            "Projektområdet saknar fria markceller utanför byggnader för värmestressanalys.",
+            "Projektområdet saknar giltiga fria markceller med höjddata för värmestressanalys.",
             status_kod=400,
+        )
+    tot_mark_fore = int(np.count_nonzero(mark_fore_mask))
+    saknar_hojd_fore = int(np.count_nonzero(nan_mark_fore))
+    saknar_hojd_andel_pct = round(100.0 * saknar_hojd_fore / max(1, tot_mark_fore), 2)
+    tot_dsm_nan = int(np.count_nonzero(~np.isfinite(dsm_fore)))
+    buffert_nan_antal = max(0, tot_dsm_nan - saknar_hojd_fore)
+    if saknar_hojd_fore > 0:
+        varningar.append(
+            f"{saknar_hojd_fore} markceller ({saknar_hojd_andel_pct:.1f} %) i projektområdet "
+            "saknar höjddata (NaN); inga höjder har extrapolerats eller gissats, cellerna "
+            "lämnas som NaN i UTCI/T_mrt och utesluts ur statistiken."
+        )
+    elif buffert_nan_antal > 0:
+        varningar.append(
+            f"{buffert_nan_antal} celler i omgivande höjdbuffert saknar höjddata (NaN); "
+            "inga höjder har extrapolerats och skugga från dessa riktningar kan underskattas."
         )
 
     svf_fore = np.where(aktiv_fore, svf_fore_raw, np.nan)
@@ -2058,10 +2095,10 @@ def kor_varmestress_analys(
             solazimut_grad=solazimut_grad,
             cache_nyckel_geo=f"{proj_geom.stampel}:sc-{sc_nyckel}:s{steg}:{fonster_eff}",
         )
-        aktiv_efter = tomt_win & (~bygg_efter_win)
+        aktiv_efter = tomt_win & (~bygg_efter_win) & np.isfinite(svf_efter_raw)
         if not np.any(aktiv_efter):
             raise FlodenWebbFel(
-                "Scenariot lämnar inga fria markceller utanför byggnader för värmestressanalys.",
+                "Scenariot lämnar inga giltiga fria markceller med höjddata för värmestressanalys.",
                 status_kod=400,
             )
         svf_efter = np.where(aktiv_efter, svf_efter_raw, np.nan)
@@ -2287,6 +2324,12 @@ def kor_varmestress_analys(
         "efter": efter_block,
         "jamforelse": jfr_block,
         "lager": lager,
+        "osaker_data": {
+            "saknar_hojd_celler": saknar_hojd_fore,
+            "totalt_markceller": tot_mark_fore,
+            "saknar_hojd_andel_pct": saknar_hojd_andel_pct,
+            "buffert_saknar_hojd_celler": buffert_nan_antal,
+        },
         "varningar": list(dict.fromkeys(varningar)),
     }
 

@@ -452,13 +452,8 @@ def _extrakt_svf_terrang_och_byggnader(
         giltig_terr = np.isfinite(terrang_m)
         if not np.any(giltig_terr):
             raise FlodenWebbFel("terrang.tif saknar ändliga höjdvärden.", status_kod=400)
-        if not np.all(giltig_terr):
-            idx_t: Any = ndimage.distance_transform_edt(
-                ~giltig_terr, return_distances=False, return_indices=True
-            )
-            mark_ren_m = np.asarray(terrang_m[idx_t[0], idx_t[1]], dtype=np.float64)
-        else:
-            mark_ren_m = terrang_m
+        # Bevara strikt NaN på celler utan höjddata (gissa aldrig höjder med närmaste-granne).
+        mark_ren_m = terrang_m
 
         if har_nagon_bygg:
             try:
@@ -500,7 +495,9 @@ def _extrakt_svf_terrang_och_byggnader(
                     "(saknar positiv takhöjd över terräng).",
                     status_kod=400,
                 )
-            bygg_hojd_m = np.where(dsm_bygg_mask, np.maximum(diff_m, 0.0), 0.0)
+            bygg_hojd_m = np.where(
+                dsm_bygg_mask & np.isfinite(diff_m), np.maximum(diff_m, 0.0), 0.0
+            )
             return mark_ren_m, bygg_hojd_m, bygg_mask
 
         bygg_mask = slag_bygg_mask
@@ -517,32 +514,31 @@ def _extrakt_svf_terrang_och_byggnader(
                     "(saknar positiv höjd över terräng).",
                     status_kod=400,
                 )
-            bygg_hojd_m = np.where(bygg_mask, np.maximum(diff_m, 0.0), 0.0)
+            bygg_hojd_m = np.where(bygg_mask & np.isfinite(diff_m), np.maximum(diff_m, 0.0), 0.0)
         else:
             bygg_hojd_m = np.zeros_like(mark_ren_m)
         return mark_ren_m, bygg_hojd_m, bygg_mask
 
-    # K1 v1 (saknar `terrang.tif` och `byggnader.gpkg`): använd `MARKSLAG_BYGGNAD` (9)
-    # och lokal markhöjd ur närmaste giltiga markcell.
+    # K1 v1 (saknar `terrang.tif` och `byggnader.gpkg`): använd `MARKSLAG_BYGGNAD` (9).
+    # Saknade markceller (NaN) extrapoleras aldrig utan bevaras strikt som NaN.
     bygg_mask = slag_bygg_mask
     giltig_mark = np.isfinite(mark_ra_m) & (~bygg_mask)
     if not np.any(giltig_mark):
         raise FlodenWebbFel(
             "Markmodellen saknar giltiga markceller för SVF-analys.", status_kod=400
         )
-    if not np.all(giltig_mark):
-        idx_m: Any = ndimage.distance_transform_edt(
-            ~giltig_mark, return_distances=False, return_indices=True
-        )
-        mark_ren_m = np.asarray(mark_ra_m[idx_m[0], idx_m[1]], dtype=np.float64)
-    else:
-        mark_ren_m = mark_ra_m
-
+    mark_ren_m = mark_ra_m.copy()
     if np.any(bygg_mask):
         if not np.all(np.isfinite(mark_ra_m[bygg_mask])):
             raise FlodenWebbFel(
                 "Byggnadsceller i mark.tif saknar ändliga höjdvärden.", status_kod=400
             )
+        # Endast byggnadsceller i K1 v1 saknar separat terrang.tif; uppskatta markfot
+        # enbart på byggnadscellerna (aldrig på NaN-markceller).
+        idx_b: Any = ndimage.distance_transform_edt(
+            ~giltig_mark, return_distances=False, return_indices=True
+        )
+        mark_ren_m[bygg_mask] = mark_ra_m[idx_b[0][bygg_mask], idx_b[1][bygg_mask]]
         diff_m = mark_ra_m - mark_ren_m
         if float(np.max(diff_m[bygg_mask])) <= 0.0:
             raise FlodenWebbFel(

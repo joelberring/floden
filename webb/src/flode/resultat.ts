@@ -27,11 +27,37 @@ import { esc } from "../sidor.ts";
 import { felBeskedHtml, kopplaLaddaOm, sidFel } from "./felhandling.ts";
 import { kontoLage } from "../konto.ts";
 import { swerefTillWgs84, wgs84TillSweref } from "../sweref.ts";
-import { formatera, formateraHogst } from "../tal.ts";
+import { formateraHogst } from "../tal.ts";
 import type { ProjektSvar, ProjektVy } from "../types.ts";
 import { meterPerPxFranZoom, zoomFranMeterPerPx } from "../vy3d/koord.ts";
 import { flodeAdress } from "./adress.ts";
-import { GRANSER, gransVarde, sankaKortHtml, sankaUrl, type SankaSvar, forvaldNyckel, lagerVal, valText, vektorScenario, vektorTeckenHtml, vektorTillKarta, vektorUrl, vektorVal, visaHtml, vyMedVal, type LagerVal, type VektorSlag, type VektorSvar } from "./analyslager.ts";
+import {
+  GRANSER,
+  OSAKER_DATA_LAGER_ID,
+  gransVarde,
+  sankaKortHtml,
+  sankaUrl,
+  type SankaSvar,
+  forvaldNyckel,
+  lagerVal,
+  valText,
+  vektorScenario,
+  vektorTeckenHtml,
+  vektorTillKarta,
+  vektorUrl,
+  vektorVal,
+  visaHtml,
+  vyMedVal,
+  type LagerVal,
+  type VektorSlag,
+  type VektorSvar,
+} from "./analyslager.ts";
+import {
+  resultatAvlasningHtml,
+  resultatOsakerLager,
+  resultatOsakerRasterLager,
+  resultatOsakerTeckenBlockHtml,
+} from "./arbetsyta-hjalp.ts";
 import { extraAnalyserHtml, kopplaExtraAnalyser } from "./extranalyser.ts";
 import { BasLager, skapaKarta } from "./kartdel.ts";
 import { harLuftKorningar, LUFT_AMNE, LUFT_FLIK_NAMN, luftFlikKnappHtml, luftLagerVal, luftNyckeltal, luftPanelHtml } from "./luftflik.ts";
@@ -87,6 +113,13 @@ export function teckenHtml(l: LagerPost, rubrik: string, osakerhetFore = false):
   return `<span class="flode-kort-rubrik">${esc(titel)}</span>${band}${notis ? `<span class="flode-tecken-notis">${esc(notis)}</span>` : ""}`;
 }
 
+export {
+  resultatAvlasningHtml,
+  resultatOsakerLager,
+  resultatOsakerRasterLager,
+  resultatOsakerTeckenBlockHtml,
+};
+
 export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
   const t = tillstandFor(projekt);
   let avslutad = false;
@@ -121,6 +154,7 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
   let vy3d: { avmontera(): void; uppdatera?(): void } | null = null;
   let seq = 0;
   let visaTak = false;
+  let visaOsakerData = true;
   let avlSeq = 0;
   let avlTimer: number | null = null;
   // Osäkerheten gäller projektets markmodell och hämtas per ämne när man trycker på knappen.
@@ -187,7 +221,9 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
     const fasadTand = lage === "3d" && Boolean(fasad?.synlig) && !fasad?.ejTillgangligt;
     const tecken = el("rs-tecken");
     const vektorHtml = lage === "3d" ? [] : aktivaVektorer().map((v) => vektorTeckenHtml(v));
-    tecken.hidden = (!tl || !vy) && !fasadTand && vektorHtml.length === 0;
+    const osakerLager = resultatOsakerLager(r?.lager, tl, lage);
+    const osakerBlock = resultatOsakerTeckenBlockHtml(osakerLager, visaOsakerData);
+    tecken.hidden = (!tl || !vy) && !fasadTand && !osakerBlock && vektorHtml.length === 0;
     let html = "";
     if (tl && vy) {
       const namn = lage === "skillnad" ? `Skillnad i ${tl.etikett.toLowerCase()}` : tl.etikett;
@@ -196,6 +232,7 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
       html = teckenHtml(tl, namn, osakFore) + takKryss;
     }
     if (fasadTand) html += fasadForklaringHtml("skillnad", Boolean(skill));
+    if (osakerBlock) html += osakerBlock;
     html += vektorHtml.map((x) => `<div class="flode-vektortecken">${x}</div>`).join("");
     tecken.innerHTML = html;
   };
@@ -309,7 +346,14 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
     const skill = lagerPost(r, vy?.skillnad_lager ?? null);
     const delat = lage === "svep" && Boolean(fore && efter);
     const visad = lage === "fore" ? fore : lage === "efter" ? efter : lage === "skillnad" ? skill : fore;
-    const ovan = lage === "3d" ? [] : rasterAv("res:visad", visad, true);
+    const osakerVisad = resultatOsakerLager(r?.lager, visad, lage);
+    const ovan =
+      lage === "3d"
+        ? []
+        : [
+            ...rasterAv("res:visad", visad, true),
+            ...resultatOsakerRasterLager(`res:${OSAKER_DATA_LAGER_ID}`, osakerVisad, visaOsakerData),
+          ];
     bas.synka = () => a?.settLager([...baslager(), ...ovan]);
     bas.synka();
     const medVarden = lage !== "3d" && visaTak && Boolean(visad?.png_med_tak);
@@ -333,7 +377,12 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
         b.onVyAndrad = () => b && a?.settVy(b.hamtaVy());
         b.onMarkor = planeraAvlasning;
       }
-      b.settLager([...baslager(), ...rasterAv("res:efter", efter, true)]);
+      const osakerEfter = resultatOsakerLager(r?.lager, efter, lage);
+      b.settLager([
+        ...baslager(),
+        ...rasterAv("res:efter", efter, true),
+        ...resultatOsakerRasterLager(`res:${OSAKER_DATA_LAGER_ID}_efter`, osakerEfter, visaOsakerData),
+      ]);
       b.settByggnadStil(bStil);
       b.settOverfall(overfall);
       b.settOverfallStil(overfallStil());
@@ -493,30 +542,17 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
   };
   const ritaAvlasning = (): void => {
     const ruta = el("rs-avl");
-    const svar = senasteAvl;
-    const delar: string[] = [];
-    if (svar && vy && lage !== "3d" && !svar.varden.every((x) => !x.inom)) {
-      const rader: Array<[string, string | null]> = vy.lage_idag
-        ? [["Läget idag", vy.fore_lager]]
-        : [
-            ["Före", vy.fore_lager],
-            [`Efter: ${vy.efter_namn.toLowerCase()}`, vy.efter_lager],
-            ["Skillnad", vy.skillnad_lager],
-          ];
-      for (const [namn, id] of rader) {
-        const x = svar.varden.find((v) => v.lager_id === id && v.inom);
-        if (!x) continue;
-        let text: string;
-        if (x.tak && !visaTak) text = "tak, inte mark";
-        else if (x.varde === null) text = "inget värde";
-        else text = `${x.typ === "skillnad" && x.varde > 0 ? "+" : ""}${formatera(x.varde, 2)}${x.enhet ? ` ${x.enhet}` : ""}${x.tak ? " (tak)" : ""}`;
-        delar.push(`<span><span class="flode-dampad">${esc(namn)}</span> <strong>${esc(text)}</strong></span>`);
-      }
-    }
-    if (sankaHtml && lage !== "3d" && vektorPa.has("sankor")) delar.push(sankaHtml);
-    if (hojdText && lage !== "3d") delar.push(`<span class="flode-dampad" id="rs-hojd">${esc(hojdText)}</span>`);
-    ruta.hidden = delar.length === 0;
-    ruta.innerHTML = delar.join("");
+    const html = resultatAvlasningHtml({
+      svar: senasteAvl,
+      vy,
+      lage,
+      visaTak,
+      sankaHtml,
+      sankaSynlig: vektorPa.has("sankor"),
+      hojdText,
+    });
+    ruta.hidden = html.length === 0;
+    ruta.innerHTML = html;
   };
 
   /** Klick på kartan med sänkorna tända: mått för hela den sammanhängande vattenytan (före, efter, skillnad). */
@@ -777,6 +813,11 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
     }
     if (s.id === "rs-tak") {
       visaTak = (s as unknown as HTMLInputElement).checked;
+      synkaKarta();
+      return;
+    }
+    if (s.id === "rs-osaker-data") {
+      visaOsakerData = (s as unknown as HTMLInputElement).checked;
       synkaKarta();
       return;
     }

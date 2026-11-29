@@ -938,7 +938,14 @@ class RapportTjanst:
             skalnot = _skalfelsantagande(koord)
             if skalnot and skalnot not in antaganden:
                 antaganden = [*antaganden, skalnot]
-        return {
+        osaker_info = _sammanfatta_osaker_data_i_korning(
+            utmapp, getattr(self.tjanst, "fragor", None), korning_id, res
+        )
+        if osaker_info is not None:
+            notis = str(osaker_info["notis"])
+            if notis not in antaganden:
+                antaganden = [*antaganden, notis]
+        post: dict[str, Any] = {
             "korning_id": korning_id,
             "fraga_id": res["fraga_id"],
             "beskrivning": res["beskrivning"],
@@ -958,6 +965,9 @@ class RapportTjanst:
             "antaganden": antaganden,
             "scenarier": [s["id"] for s in res["scenarier"]],
         }
+        if osaker_info is not None:
+            post["osaker_data"] = osaker_info
+        return post
 
     def _metoder(
         self, korningar: Sequence[Mapping[str, Any]], *, amne: str | None = None
@@ -1046,6 +1056,8 @@ class RapportTjanst:
         la = data["lager"]
         raster = np.asarray(data["raster"], dtype=np.float64)
         tak = None if data.get("tak") is None else np.asarray(data["tak"], dtype=bool)
+        osak_raw = data.get("osaker_data")
+        osak = None if osak_raw is None else np.asarray(osak_raw, dtype=np.uint8)
         h, b = raster.shape
         vatten_mask: NDArray[np.bool_] | None = None
         if hasattr(self.tjanst, "_vatten_mask_for_lager"):
@@ -1056,6 +1068,7 @@ class RapportTjanst:
         r_sub, t_sub, v_sub, _m_sub, geo_sub = _beskar_lager(
             raster, tak, vatten_mask, None, la, utsnitt
         )
+        o_sub = _beskar_osaker_data(osak, (h, b), la, utsnitt)
         byggnader = None
         if res.get("byggnader"):
             byggnader = res["byggnader"]["scenarier"].get(scenario)
@@ -1088,6 +1101,7 @@ class RapportTjanst:
             geo=geo_sub,
             byggnad_mask=t_sub,
             vatten_mask=v_sub if (v_sub is not None and bool(np.any(v_sub))) else None,
+            osaker_data_mask=o_sub if (o_sub is not None and bool(np.any(o_sub > 0))) else None,
             byggnader_3011=byggnader,
             projektpolygon_3011=proj_poly,
             anmarkning=anm,
@@ -2633,6 +2647,7 @@ class RapportTjanst:
             tak_sub: NDArray[np.bool_] | None,
             vatten_sub: NDArray[np.bool_] | None,
             mark_sub: NDArray[np.float64] | None,
+            osaker_sub: NDArray[np.uint8] | None = None,
             geo: GeoTransformInfo,
             la: Mapping[str, Any],
             titel: str,
@@ -2667,6 +2682,11 @@ class RapportTjanst:
                         if (vatten_sub is not None and bool(np.any(vatten_sub)))
                         else None
                     ),
+                    osaker_data_mask=(
+                        osaker_sub
+                        if (osaker_sub is not None and bool(np.any(osaker_sub > 0)))
+                        else None
+                    ),
                     byggnader_3011=byggnader,
                     projektpolygon_3011=projektpolygon,
                     baskarta_linjer_3011=baskarta or None,
@@ -2692,6 +2712,11 @@ class RapportTjanst:
                     vatten_mask=(
                         vatten_sub
                         if (vatten_sub is not None and bool(np.any(vatten_sub)))
+                        else None
+                    ),
+                    osaker_data_mask=(
+                        osaker_sub
+                        if (osaker_sub is not None and bool(np.any(osaker_sub > 0)))
                         else None
                     ),
                     byggnader_3011=byggnader,
@@ -2724,6 +2749,8 @@ class RapportTjanst:
             la = data["lager"]
             raster = np.asarray(data["raster"], dtype=np.float64)
             tak = None if data.get("tak") is None else np.asarray(data["tak"], dtype=bool)
+            osak_raw = data.get("osaker_data")
+            osak = None if osak_raw is None else np.asarray(osak_raw, dtype=np.uint8)
             h, b = raster.shape
             sc_kontext = str(la.get("efter") if la.get("typ") == "skillnad" else la.get("scenario") or k.scenario)
             ktx = _kontext(k.korning_id, sc_kontext, la, h, b)
@@ -2741,6 +2768,7 @@ class RapportTjanst:
             r_sub, t_sub, v_sub, m_sub, geo_sub = _beskar_lager(
                 raster, tak, vatten_mask, ktx["terrang"], la, utsnitt
             )
+            o_sub = _beskar_osaker_data(osak, (h, b), la, utsnitt)
             skiss = str(k.meta.get("metodstatus") or "skiss") != "rapport"
             kp_post = next((x for x in r.korningar if x["korning_id"] == k.korning_id), {})
             run_hash = str(kp_post.get("manifest_sha256") or "")
@@ -2762,6 +2790,7 @@ class RapportTjanst:
                 tak_sub=t_sub,
                 vatten_sub=v_sub,
                 mark_sub=m_sub,
+                osaker_sub=o_sub,
                 geo=geo_sub,
                 la=la,
                 titel=vis_titel,
@@ -2799,6 +2828,7 @@ class RapportTjanst:
                     dr, dt, dv, dm, dgeo = _beskar_lager(
                         raster, tak, vatten_mask, ktx["terrang"], la, det_box
                     )
+                    do_sub = _beskar_osaker_data(osak, (h, b), la, det_box)
                     det_rubrik = (
                         f"Detaljkarta: största vattendjup {scenarionamn(sc_kontext)} förslaget"
                         if r.amne == "skyfall" and k.typ == "scenario"
@@ -2814,6 +2844,7 @@ class RapportTjanst:
                         tak_sub=dt,
                         vatten_sub=dv,
                         mark_sub=dm,
+                        osaker_sub=do_sub,
                         geo=dgeo,
                         la=la,
                         titel=det_rubrik,
@@ -3350,6 +3381,109 @@ def _projektpolygon_ring(fragor: Any, korning_id: str) -> list[tuple[float, floa
     if not ring or len(ring) < 3:
         return None
     return [(float(p[0]), float(p[1])) for p in ring]
+
+
+def _sammanfatta_osaker_data_i_korning(
+    utmapp: Path,
+    fragor: Any,
+    korning_id: str,
+    res: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Sammanfattar förekomst av osäker höjddata (`osaker_data.tif` / härlett `osaker_data`-lager).
+
+    Returnerar `None` när inga celler har klass 1 eller 2; annars dict med cellantal, andel och
+    en tydlig svensk osäkerhetsnotis till rapportens antaganden och sammanfattning.
+    """
+    from testsvit.k1_io import las_geotiff
+
+    saknar_k2 = 0
+    paverkad_k1 = 0
+    totalt = 0
+    tifs = sorted(utmapp.rglob("osaker_data.tif")) if utmapp.is_dir() else []
+    for fil in tifs:
+        try:
+            arr, _ = las_geotiff(fil)
+        except Exception:  # noqa: BLE001
+            continue
+        u8 = np.where(np.isfinite(arr), np.clip(np.rint(arr), 0, 2), 0).astype(np.uint8)
+        saknar_k2 += int(np.count_nonzero(u8 >= 2))
+        paverkad_k1 += int(np.count_nonzero(u8 == 1))
+        totalt += int(u8.size)
+
+    if saknar_k2 == 0 and paverkad_k1 == 0 and fragor is not None and hasattr(fragor, "lager_raster"):
+        for la in res.get("lager", ()):
+            if not isinstance(la, Mapping) or la.get("roll") != "osaker_data":
+                continue
+            try:
+                d = fragor.lager_raster(korning_id, str(la["id"]))
+            except Exception:  # noqa: BLE001
+                continue
+            arr = np.asarray(d["raster"])
+            u8 = np.where(np.isfinite(arr), np.clip(np.rint(arr), 0, 2), 0).astype(np.uint8)
+            k2 = int(np.count_nonzero(u8 >= 2))
+            k1 = int(np.count_nonzero(u8 == 1))
+            if k2 > 0 or k1 > 0:
+                saknar_k2 += k2
+                paverkad_k1 += k1
+                totalt += int(u8.size)
+
+    osaker_tot = saknar_k2 + paverkad_k1
+    if osaker_tot == 0:
+        return None
+    andel_pct = round(100.0 * osaker_tot / max(1, totalt), 2)
+    delar: list[str] = []
+    if saknar_k2 > 0:
+        delar.append(
+            f"{saknar_k2} celler saknar höjddata (klass 2, markerat med rött streckat raster; "
+            "inga höjder har gissats)"
+        )
+    if paverkad_k1 > 0:
+        delar.append(
+            f"{paverkad_k1} celler ligger inom påverkansradie från höjdlucka (klass 1, "
+            "ljusrött raster)"
+        )
+    notis = (
+        f"Osäker höjddata (osaker_data, {andel_pct:.1f} % av analyserade celler): "
+        + " och ".join(delar)
+        + ". Resultat i dessa delar ska kontrolleras mot kompletterande höjddata."
+    )
+    return {
+        "har_osaker_data": True,
+        "saknar_hojd_celler": saknar_k2,
+        "paverkad_av_lucka_celler": paverkad_k1,
+        "totalt_celler": totalt,
+        "osaker_andel_pct": andel_pct,
+        "notis": notis,
+    }
+
+
+def _beskar_osaker_data(
+    osak: NDArray[np.uint8] | None,
+    form: tuple[int, int],
+    la: Mapping[str, Any],
+    utsnitt: Sequence[float] | None,
+) -> NDArray[np.uint8] | None:
+    """Beskär och nedsamplar `osaker_data`-mask exakt som `_beskar_lager`."""
+    if osak is None or osak.shape != form:
+        return None
+    u = la["utbredning"]
+    px = float(la["pixelstorlek_m"])
+    ox_m, oy_m = float(u["x_min"]), float(u["y_max"])
+    hojd_c, bredd_c = form
+    c0, c1, r0, r1 = 0, bredd_c, 0, hojd_c
+    if utsnitt is not None and len(utsnitt) == 4:
+        x0, y0, x1, y1 = (float(v) for v in utsnitt)
+        c0 = max(0, int(math.floor((x0 - ox_m) / px)))
+        c1 = min(bredd_c, int(math.ceil((x1 - ox_m) / px)))
+        r0 = max(0, int(math.floor((oy_m - y1) / px)))
+        r1 = min(hojd_c, int(math.ceil((oy_m - y0) / px)))
+        if c1 <= c0 or r1 <= r0:
+            c0, c1, r0, r1 = 0, bredd_c, 0, hojd_c
+    sub = osak[r0:r1, c0:c1]
+    faktor = max(1, math.ceil(max(sub.shape) / 1400))
+    if faktor > 1:
+        sub = sub[::faktor, ::faktor]
+    return sub if bool(np.any(sub > 0)) else None
 
 
 def _beskar_lager(

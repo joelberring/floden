@@ -497,10 +497,12 @@ def berakna_sektion(
 
     vatten_djup_fore_m: list[float | None] = []
     vatten_yta_fore_m: list[float | None] = []
+    har_terrang_fore = bool(terrang_fore_rutor)
     for i in range(antal):
         d_raw = float(djup_fore_raw[i])
         m_raw = float(mark_fore_raw[i])
-        if tak_fore_mask[i] or not math.isfinite(d_raw):
+        saknar_mark = har_terrang_fore and not math.isfinite(m_raw)
+        if tak_fore_mask[i] or not math.isfinite(d_raw) or saknar_mark:
             vatten_djup_fore_m.append(None)
             vatten_yta_fore_m.append(None)
         else:
@@ -513,6 +515,7 @@ def berakna_sektion(
 
     vatten_djup_efter_m: list[float | None] = []
     vatten_yta_efter_m: list[float | None] = []
+    har_terrang_efter = bool(terrang_efter_rutor or terrang_fore_rutor)
     for i in range(antal):
         d_raw = float(djup_efter_raw[i])
         m_raw = (
@@ -520,7 +523,8 @@ def berakna_sektion(
             if math.isfinite(float(mark_efter_raw[i]))
             else float(mark_fore_raw[i])
         )
-        if not djup_efter_rutor or tak_efter_mask[i] or not math.isfinite(d_raw):
+        saknar_mark = har_terrang_efter and not math.isfinite(m_raw)
+        if not djup_efter_rutor or tak_efter_mask[i] or not math.isfinite(d_raw) or saknar_mark:
             vatten_djup_efter_m.append(None)
             vatten_yta_efter_m.append(None)
         else:

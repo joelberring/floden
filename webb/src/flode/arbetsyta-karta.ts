@@ -15,16 +15,13 @@ import { esc } from "../sidor.ts";
 import { formatera } from "../tal.ts";
 import type { ProjektVy } from "../types.ts";
 import {
-  OSAKER_DATA_KLASS2_FARG,
   OSAKER_DATA_LAGER_ID,
   hittaOsakerDataLager,
-  osakerDataAvlasningText,
   osakerDataTeckenHtml,
   sankaKortHtml,
   sankaUrl,
   vektorScenario,
   vektorTeckenHtml,
-  type AvlasningVardeMedOsaker,
   type SankaSvar,
   type VektorSlag,
   type VektorSvar,
@@ -32,6 +29,7 @@ import {
 import {
   formateraKartcentrumEtikett,
   lagerPost,
+  osakerLagerSynligtIArbetslage,
   renderaAvlasningElement,
   skapaTangentbordsAvlasning,
   underlagEtikettForAmne,
@@ -446,8 +444,9 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
       }
     }
     if (fasadTand) html += deps.fasadForklaringHtml("skillnad", Boolean(skill));
-    const osakerTeckenLager =
-      lage !== "3d" && lage !== "redigera" ? hittaOsakerDataLager(r?.lager, tl) : null;
+    const osakerTeckenLager = osakerLagerSynligtIArbetslage(lage, ctx.hamtaVisaVattenUnder())
+      ? hittaOsakerDataLager(r?.lager, tl)
+      : null;
     const osakerTeckenPa =
       Boolean(osakerTeckenLager) && (kartLager.hamta(OSAKER_DATA_LAGER_ID)?.synlig ?? true);
     if (osakerTeckenPa && osakerTeckenLager) {
@@ -491,42 +490,6 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
       punktEtikett: centrumAktiv ? centrumEtikett : null,
       tomText: centrumAktiv ? "Inget beräknat kartvärde i denna punkt" : null,
     });
-    if (senasteAvl && vyNu) {
-      const varden = senasteAvl.varden as AvlasningVardeMedOsaker[];
-      const aktuellaIds = new Set(
-        (lage === "nulage" || lage === "redigera" || vyNu.lage_idag
-          ? [vyNu.fore_lager]
-          : [vyNu.fore_lager, vyNu.efter_lager, vyNu.skillnad_lager]
-        ).filter((x): x is string => Boolean(x)),
-      );
-      const aktivaRader = varden.filter((v) => v.inom && aktuellaIds.has(v.lager_id));
-      const klass2 = aktivaRader.find(
-        (v) => v.osaker_klass === 2 || (senasteAvl?.roll === "osaker_data" && v.varde !== null && Math.round(v.varde) >= 2),
-      );
-      const klass1 = !klass2
-        ? aktivaRader.find(
-            (v) => v.osaker_klass === 1 || (senasteAvl?.roll === "osaker_data" && v.varde !== null && Math.round(v.varde) === 1),
-          )
-        : undefined;
-      const osakText = klass2
-        ? osakerDataAvlasningText(2, klass2.osaker_text)
-        : klass1
-          ? osakerDataAvlasningText(1, klass1.osaker_text)
-          : null;
-      if (osakText) {
-        if (klass2) {
-          avlEl.innerHTML = avlEl.innerHTML
-            .replaceAll("<strong>inget värde</strong>", `<strong style="color:${OSAKER_DATA_KLASS2_FARG}">${esc(osakText)}</strong>`)
-            .replaceAll("<strong>torr mark (0 cm)</strong>", `<strong style="color:${OSAKER_DATA_KLASS2_FARG}">${esc(osakText)}</strong>`);
-          if (!avlEl.innerHTML.includes(esc(osakText))) {
-            avlEl.innerHTML += `<span class="ar-avl-osaker" style="color:${OSAKER_DATA_KLASS2_FARG}"><strong>${esc(osakText)}</strong></span>`;
-          }
-        } else {
-          avlEl.innerHTML += `<span class="ar-avl-osaker" style="color:${OSAKER_DATA_KLASS2_FARG}">${esc(osakText)}</span>`;
-        }
-        avlEl.hidden = false;
-      }
-    }
   };
 
   const planeraAvlasning = (e: number | null, n: number | null, kallaLage: "pekare" | "centrum" = "pekare"): void => {
@@ -879,8 +842,11 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
                 ]
               : rasterAv("res:visad", visad, true, rasterOpacitet, ekoOverrideUrl ?? tidStegUrl ?? troskelBildUrl);
 
-    // Rött osäkerhetsraster (`osaker_data`) läggs automatiskt påslaget ovanpå analyslagret när det finns.
-    const osakerVisad = lage !== "3d" && lage !== "redigera" ? hittaOsakerDataLager(r?.lager, visad) : null;
+    // Rött osäkerhetsraster (`osaker_data`) läggs automatiskt påslaget ovanpå analyslagret när det finns
+    // (inklusive i redigera-läge när underlag är aktiverat).
+    const osakerVisad = osakerLagerSynligtIArbetslage(lage, visaVattenUnder)
+      ? hittaOsakerDataLager(r?.lager, visad)
+      : null;
     const osakBef = kartLager.hamta(OSAKER_DATA_LAGER_ID);
     const harOsakerFore = Boolean(osakBef?.data?.finns);
     const harOsakerNu = Boolean(osakerVisad);

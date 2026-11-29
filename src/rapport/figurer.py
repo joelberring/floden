@@ -51,6 +51,8 @@ FARG_MARK_FYLL: Final[tuple[int, int, int]] = (0xE3, 0xE1, 0xD8)  # #E3E1D8 mark
 FARG_VATTEN_FORE: Final[tuple[int, int, int]] = (0xCF, 0xD1, 0xC9)  # #CFD1C9 nuläge, ljusgrått
 FARG_VATTEN_EFTER: Final[tuple[int, int, int]] = (0x00, 0x83, 0x6C)  # #00836C alternativ
 FARG_VATTEN_EFTER_LINJE: Final[tuple[int, int, int]] = (0x00, 0x5A, 0x4A)  # #005A4A vattenyta efter
+FARG_OSAKER_KLASS2: Final[tuple[int, int, int]] = (0xC6, 0x28, 0x28)  # #C62828 saknar höjddata
+FARG_OSAKER_KLASS1: Final[tuple[int, int, int]] = (0xE5, 0x73, 0x73)  # #E57373 påverkad av lucka
 
 _SKALSTOCK_VAL_M: Final[tuple[int, ...]] = (
     2,
@@ -1142,6 +1144,48 @@ def _sanera_fot_kalla(kalla: str | None, befintlig_fot: str) -> str:
     return " · ".join(delar)
 
 
+def _rita_osaker_data_overlagg(
+    karta_img: Image.Image,
+    osaker_data_mask: NDArray[Any],
+    vis_w: int,
+    vis_h: int,
+) -> tuple[Image.Image, bool, bool]:
+    """Lägger deterministiskt rött streckat osäkerhetsraster (`#c62828` klass 2 / `#e57373` klass 1)
+    ovanpå kartytan. Returnerar `(ny_bild, har_klass1, har_klass2)`."""
+    raw = np.asarray(osaker_data_mask)
+    if raw.ndim != 2:
+        raise FigurFel(f"osaker_data_mask måste vara 2D, fick {raw.ndim}D.")
+    klasser = np.where(np.isfinite(raw), np.clip(np.rint(raw), 0, 2), 0).astype(np.uint8)
+    har_k1 = bool(np.any(klasser == 1))
+    har_k2 = bool(np.any(klasser >= 2))
+    if not (har_k1 or har_k2):
+        return karta_img, False, False
+    skalad = np.asarray(
+        Image.fromarray(klasser, mode="L").resize(
+            (vis_w, vis_h), resample=Image.Resampling.NEAREST
+        ),
+        dtype=np.uint8,
+    )
+    over = np.zeros((vis_h, vis_w, 4), dtype=np.uint8)
+    k1 = skalad == 1
+    if bool(np.any(k1)):
+        over[k1, 0] = FARG_OSAKER_KLASS1[0]
+        over[k1, 1] = FARG_OSAKER_KLASS1[1]
+        over[k1, 2] = FARG_OSAKER_KLASS1[2]
+        over[k1, 3] = 135
+    k2 = skalad >= 2
+    if bool(np.any(k2)):
+        rr, cc = np.indices((vis_h, vis_w))
+        streck = ((rr + cc) % 6) < 2
+        over[k2, 0] = FARG_OSAKER_KLASS2[0]
+        over[k2, 1] = FARG_OSAKER_KLASS2[1]
+        over[k2, 2] = FARG_OSAKER_KLASS2[2]
+        over[k2 & streck, 3] = 210
+        over[k2 & (~streck), 3] = 110
+    komp = Image.alpha_composite(karta_img.convert("RGBA"), Image.fromarray(over, mode="RGBA"))
+    return komp.convert("RGB"), har_k1, har_k2
+
+
 def rendera_kartfigur(
     raster: NDArray[np.floating[Any]],
     stil: str | FigurStil,
@@ -1152,6 +1196,7 @@ def rendera_kartfigur(
     geo: GeoTransformInfo | None = None,
     byggnad_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
     vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    osaker_data_mask: NDArray[np.integer[Any]] | NDArray[np.floating[Any]] | None = None,
     byggnader_3011: Sequence[Mapping[str, Any]] | None = None,
     projektpolygon_3011: Sequence[Sequence[float]] | None = None,
     baskarta_linjer_3011: Sequence[Sequence[Sequence[float]]] | None = None,
@@ -1225,6 +1270,18 @@ def rendera_kartfigur(
         )
     if byggnader_3011 and geo is not None:
         karta_img = _rita_byggnader_3011(karta_img, byggnader_3011, geo, vis_w, vis_h)
+    har_osaker_k1 = False
+    har_osaker_k2 = False
+    if osaker_data_mask is not None:
+        omask = np.asarray(osaker_data_mask)
+        if omask.shape != (karta_h, karta_w):
+            raise FigurFel(
+                f"osaker_data_mask har form {omask.shape}, "
+                f"men rastret har form {(karta_h, karta_w)}."
+            )
+        karta_img, har_osaker_k1, har_osaker_k2 = _rita_osaker_data_overlagg(
+            karta_img, omask, vis_w, vis_h
+        )
     if projektpolygon_3011 is not None and geo is not None:
         karta_img = _rita_projektpolygon(karta_img, projektpolygon_3011, geo, vis_w, vis_h)
     antal_markorer = 0
@@ -1276,6 +1333,10 @@ def rendera_kartfigur(
         extra_poster.append(("flodesvag", "Flödesväg"))
     if antal_markorer > 0:
         extra_poster.append(("markor", "Djupaste lågpunkt (P1–P3)"))
+    if har_osaker_k2:
+        extra_poster.append(("osaker_klass2", "Saknar höjddata / osäker cell"))
+    if har_osaker_k1:
+        extra_poster.append(("osaker_klass1", "Påverkad av närliggande höjdlucka"))
 
     # Layoutdimensioner
     marg_x = 26
@@ -1482,6 +1543,27 @@ def rendera_kartfigur(
             cx = x + swatch_w // 2
             cy = (sy0 + sy1) // 2
             rit.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=FARG_MARKOR)
+        elif typ == "osaker_klass2":
+            rit.rectangle(
+                [x, sy0, x + swatch_w, sy1],
+                fill=(0xF4, 0xCC, 0xCC),
+                outline=FARG_OSAKER_KLASS2,
+                width=1,
+            )
+            for dx_s in range(-swatch_h, swatch_w + 1, 5):
+                x0_l = max(x + 1, x + dx_s)
+                y0_l = sy0 + 1 + max(0, (x + 1) - (x + dx_s))
+                x1_l = min(x + swatch_w - 1, x + dx_s + swatch_h)
+                y1_l = sy1 - 1 - max(0, (x + dx_s + swatch_h) - (x + swatch_w - 1))
+                if x0_l <= x1_l and y0_l <= y1_l:
+                    rit.line([(x0_l, y0_l), (x1_l, y1_l)], fill=FARG_OSAKER_KLASS2, width=1)
+        elif typ == "osaker_klass1":
+            rit.rectangle(
+                [x, sy0, x + swatch_w, sy1],
+                fill=FARG_OSAKER_KLASS1,
+                outline=FARG_OSAKER_KLASS2,
+                width=1,
+            )
         else:
             rit.rectangle(
                 [x, sy0, x + swatch_w, sy1],
@@ -1557,6 +1639,7 @@ def spara_kartfigur(
     geo: GeoTransformInfo | None = None,
     byggnad_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
     vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    osaker_data_mask: NDArray[np.integer[Any]] | NDArray[np.floating[Any]] | None = None,
     byggnader_3011: Sequence[Mapping[str, Any]] | None = None,
     projektpolygon_3011: Sequence[Sequence[float]] | None = None,
     baskarta_linjer_3011: Sequence[Sequence[Sequence[float]]] | None = None,
@@ -1581,6 +1664,7 @@ def spara_kartfigur(
         geo=geo,
         byggnad_mask=byggnad_mask,
         vatten_mask=vatten_mask,
+        osaker_data_mask=osaker_data_mask,
         byggnader_3011=byggnader_3011,
         projektpolygon_3011=projektpolygon_3011,
         baskarta_linjer_3011=baskarta_linjer_3011,
@@ -1857,6 +1941,8 @@ def rita_sektionsfigur(
                 tak_y = max(float(plot_y0 + 3), _py(tak_z))
             else:
                 tak_y = float(plot_y0 + 6)
+            bas_y = min(float(plot_y1), max(float(plot_y0 + 4), bas_y))
+            tak_y = min(tak_y, max(float(plot_y0 + 3), bas_y - 2.0))
             if ar_ny:
                 har_bygg_ny = True
                 fyll_b = (0xE8, 0xC6, 0xBC)
@@ -2051,6 +2137,7 @@ def rendera_skyfall_troskelkarta(
     geo: GeoTransformInfo | None = None,
     byggnad_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
     vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    osaker_data_mask: NDArray[np.integer[Any]] | NDArray[np.floating[Any]] | None = None,
     byggnader_3011: Sequence[Mapping[str, Any]] | None = None,
     projektpolygon_3011: Sequence[Sequence[float]] | None = None,
     baskarta_linjer_3011: Sequence[Sequence[Sequence[float]]] | None = None,
@@ -2079,6 +2166,7 @@ def rendera_skyfall_troskelkarta(
         geo=geo,
         byggnad_mask=byggnad_mask,
         vatten_mask=vatten_mask,
+        osaker_data_mask=osaker_data_mask,
         byggnader_3011=byggnader_3011,
         projektpolygon_3011=projektpolygon_3011,
         baskarta_linjer_3011=baskarta_linjer_3011,
@@ -2106,6 +2194,8 @@ __all__ = [
     "FARG_KARTYTA",
     "FARG_LINJE",
     "FARG_MARKOR",
+    "FARG_OSAKER_KLASS1",
+    "FARG_OSAKER_KLASS2",
     "FARG_POLYGON",
     "FARG_TEXT",
     "FARG_TEXT_SEK",

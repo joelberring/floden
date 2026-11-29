@@ -161,6 +161,7 @@ def _rendera_karta_med_vatten(
     utsnitt: tuple[float, float, float, float] | None = None,
     max_px: int = 900,
     rubrik: str | None = None,
+    osaker_data: NDArray[np.uint8] | NDArray[np.integer[Any]] | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """Samma kartrendering som `floden_mcp.karta.rendera_karta`, med permanent vattenyta (`markslag == 8`)."""
     from rapport.figurer import berakna_skalstock_m, figurstil_for_lager, rendera_kartfigur
@@ -183,6 +184,11 @@ def _rendera_karta_med_vatten(
     sub = raster[r0:r1, c0:c1]
     tak_sub = None if tak is None else tak[r0:r1, c0:c1]
     vatten_sub = vatten_mask[r0:r1, c0:c1]
+    osak_sub = (
+        None
+        if osaker_data is None or osaker_data.shape != raster.shape
+        else osaker_data[r0:r1, c0:c1]
+    )
 
     faktor = max(1, math.ceil(max(sub.shape) / _MAX_KARTA_RASTER_PX))
     sub_vis = sub[::faktor, ::faktor] if faktor > 1 else sub
@@ -192,6 +198,11 @@ def _rendera_karta_med_vatten(
         else (tak_sub[::faktor, ::faktor] if faktor > 1 else tak_sub)
     )
     vatten_vis = vatten_sub[::faktor, ::faktor] if faktor > 1 else vatten_sub
+    osak_vis = (
+        None
+        if osak_sub is None
+        else (osak_sub[::faktor, ::faktor] if faktor > 1 else osak_sub)
+    )
     px_bild = px * faktor
 
     h_c, b_c = sub_vis.shape
@@ -245,6 +256,7 @@ def _rendera_karta_med_vatten(
         geo=geo,
         byggnad_mask=tak_vis,
         vatten_mask=vatten_vis if bool(np.any(vatten_vis)) else None,
+        osaker_data_mask=osak_vis if (osak_vis is not None and bool(np.any(osak_vis > 0))) else None,
         byggnader_3011=byggnader,
         anmarkning=anmarkning,
         kalla=f"Floden {kodversion} · Ritad ur körningens GeoTIFF",
@@ -1060,6 +1072,7 @@ class FlodenTjanst:
             "lager_id": la["id"],
             "typ": self._typtext(la),
             "scenario": la["scenario"],
+            "antal_celler_i_omradet": st["antal_celler_i_omradet"],
             "antal_celler_med_varde": st["antal_celler_med_varde"],
             "antal_celler_tak_uteslutna": st["antal_celler_tak_uteslutna"],
             "cellstorlek_m": st["cellstorlek_m"],
@@ -1379,6 +1392,7 @@ class FlodenTjanst:
                 utsnitt=omr,
                 max_px=max(300, min(int(max_px), 2000)),
                 rubrik=rubrik,
+                osaker_data=data.get("osaker_data"),
             )
         else:
             png, meta = rendera_karta(
@@ -1392,6 +1406,7 @@ class FlodenTjanst:
                 utsnitt=omr,
                 max_px=max(300, min(int(max_px), 2000)),
                 rubrik=rubrik,
+                osaker_data=data.get("osaker_data"),
             )
         sha = hashlib.sha256(png).hexdigest()
         mapp = self.mcp_mapp / "kartor"
