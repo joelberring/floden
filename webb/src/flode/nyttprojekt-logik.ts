@@ -257,6 +257,70 @@ export function rutnatsVridning(gransen: Rektangel3011): { lng: number; lat: num
   return Math.abs(grader) < 0.5 ? null : { lng, lat, grader };
 }
 
+export type GeografiLagring = "lokal" | "s3";
+
+/** Additiva fält från `GET /api/geografier` för S3-stadsgeografi och tilläggslager. */
+export interface GeografiMedStadsinfo extends GeografiPost {
+  lagring?: GeografiLagring;
+  antal_rutor?: number | null;
+  tillaggslager?: string[];
+}
+
+const TILLAGGSLAGER_ETIKETTER: Readonly<Record<string, string>> = {
+  nmd: "NMD",
+  vmi: "VMI",
+  skyddad_natur: "Skyddad natur",
+  artfynd: "Artfynd",
+  vader_luft: "Luft",
+  trafik: "Trafik",
+};
+
+/** C5-etiketter på svenska för geografins förberäknade lager och tilläggslager. */
+export function tillaggslagerEtiketter(lager?: ReadonlyArray<string> | null): string[] {
+  if (!lager || lager.length === 0) return [];
+  const har = new Set(lager);
+  const ut: string[] = [];
+  if (har.has("horisont") && har.has("sankgraf_k2")) ut.push("Förberäknad horisont & sänkgraf");
+  else if (har.has("horisont")) ut.push("Förberäknad horisont");
+  else if (har.has("sankgraf_k2")) ut.push("Förberäknad sänkgraf");
+  for (const l of lager) {
+    if (l === "horisont" || l === "sankgraf_k2") continue;
+    const etikett = TILLAGGSLAGER_ETIKETTER[l] ?? l;
+    if (!ut.includes(etikett)) ut.push(etikett);
+  }
+  return ut;
+}
+
+/** Sammanhängande C5-etikettrad för en geografi (t.ex. `S3-stadsgeografi · 100 rutor · Förberäknad horisont & sänkgraf · NMD · VMI · Luft · Trafik`). */
+export function geografiEtiketterText(
+  g: Pick<GeografiMedStadsinfo, "lagring" | "antal_rutor" | "tillaggslager">,
+): string | null {
+  const delar: string[] = [];
+  if (g.lagring === "s3") delar.push("S3-stadsgeografi");
+  else if (g.lagring === "lokal") delar.push("Lokal geografi");
+  if (typeof g.antal_rutor === "number" && Number.isFinite(g.antal_rutor) && g.antal_rutor > 0) {
+    const r = Math.round(g.antal_rutor);
+    delar.push(`${formatera(r, 0)} ${r === 1 ? "ruta" : "rutor"}`);
+  }
+  delar.push(...tillaggslagerEtiketter(g.tillaggslager));
+  return delar.length > 0 ? delar.join(" · ") : null;
+}
+
+/** Kort etikett i geografiväljaren (`<option>`). */
+export function geografiValEtikett(
+  g: Pick<GeografiMedStadsinfo, "namn" | "version" | "lagring" | "antal_rutor">,
+): string {
+  const extra: string[] = [g.version];
+  if (g.lagring === "s3") {
+    extra.push(
+      typeof g.antal_rutor === "number" && Number.isFinite(g.antal_rutor) && g.antal_rutor > 0
+        ? `S3 · ${formatera(Math.round(g.antal_rutor), 0)} ${Math.round(g.antal_rutor) === 1 ? "ruta" : "rutor"}`
+        : "S3",
+    );
+  }
+  return `${g.namn} (${extra.join(", ")})`;
+}
+
 /** En rad om varför rutorna ser vridna ut på en nordupp-karta långt från mittmeridianen, eller null. */
 export function vridningText(gransen: Rektangel3011): string | null {
   const v = rutnatsVridning(gransen);

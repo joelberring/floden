@@ -243,7 +243,53 @@ def las_manifest(geo_rot: Path, ref: str, *, verifiera: bool = True) -> tuple[di
     else:
         manifest_status(d)
     if verifiera:
-        for namn, lager in d.get("lager", {}).items():
+        from geografi.rutindex import LAGRING_S3, ar_s3_geografi, las_rutindex_for_manifest
+
+        lager_obj = d.get("lager", {})
+        if not isinstance(lager_obj, Mapping):
+            raise GeografiFel(f"Manifestet för {ref} saknar giltigt 'lager'-objekt.")
+        s3_geo = ar_s3_geografi(d)
+        k1_rutindex_sha: str | None = None
+        if s3_geo:
+            _, rut_idx = las_rutindex_for_manifest(geo_rot, d, verifiera_sha256=True)
+            k1_post = lager_obj.get("k1_rutnat")
+            if isinstance(k1_post, Mapping):
+                k1_sha_raw = k1_post.get("rutindex_sha256")
+                k1_rutindex_sha = str(k1_sha_raw).strip().lower() if isinstance(k1_sha_raw, str) else None
+                antal_raw = k1_post.get("antal_rutor")
+                if antal_raw is not None and (
+                    isinstance(antal_raw, bool)
+                    or not isinstance(antal_raw, int)
+                    or antal_raw != len(rut_idx.rutor)
+                ):
+                    raise GeografiFel(
+                        f"Lagret 'k1_rutnat' i {ref} anger antal_rutor={antal_raw!r}, "
+                        f"men rutindex.json har {len(rut_idx.rutor)} rutor."
+                    )
+                rutor_raw = k1_post.get("rutor")
+                if rutor_raw is not None and (
+                    not isinstance(rutor_raw, list) or set(rutor_raw) != set(rut_idx.rutor)
+                ):
+                    raise GeografiFel(
+                        f"Lagret 'k1_rutnat' i {ref} har rutlista som inte stämmer med rutindex.json."
+                    )
+
+        for namn, lager in lager_obj.items():
+            if not isinstance(lager, Mapping):
+                raise GeografiFel(f"Lagret '{namn}' i {ref} är ogiltigt.")
+            if s3_geo and (
+                namn == "k1_rutnat" or str(lager.get("lagring", "")).strip().lower() == LAGRING_S3
+            ):
+                lag_ri_sha = lager.get("rutindex_sha256")
+                if (
+                    k1_rutindex_sha is not None
+                    and isinstance(lag_ri_sha, str)
+                    and lag_ri_sha.strip().lower() != k1_rutindex_sha
+                ):
+                    raise GeografiFel(
+                        f"Lagret '{namn}' i {ref} har rutindex_sha256 som inte stämmer med k1_rutnat."
+                    )
+                continue
             mapp = lager_mapp(geo_rot, lager["sha256"])
             if trad_hash(trad_filer(mapp)) != lager["sha256"]:
                 raise GeografiFel(f"Lagret '{namn}' i {ref} har ändrats efter mappningen (sha256 stämmer inte).")

@@ -4,8 +4,8 @@ import { test } from "node:test";
 import type { GeografiPost } from "../types.ts";
 import { tolkaFlodeAdress, NYTT_PROJEKT_ADRESS } from "./adress.ts";
 import {
-  arealText, avgransningsYta, formularFel, omslutande, placering, placeringText, polygonFel, polygonYta, punkterPolygon, rektangelPolygon,
-  sjalvkorsning, skapaBegaran, ytaInomRektangel,
+  arealText, avgransningsYta, formularFel, geografiEtiketterText, geografiValEtikett, omslutande, placering, placeringText, polygonFel, polygonYta, punkterPolygon, rektangelPolygon,
+  sjalvkorsning, skapaBegaran, tillaggslagerEtiketter, ytaInomRektangel,
   rutnatsVridning,
   vridningText,
 } from "./nyttprojekt-logik.ts";
@@ -127,4 +127,26 @@ test("rutnätets lutning förklaras långt från mittmeridianen men inte nära d
   // Stockholm ligger vid mittmeridianen: ingen förklaring behövs.
   assert.equal(rutnatsVridning([150000, 6580000, 152000, 6581000]), null);
   assert.equal(vridningText([150000, 6580000, 152000, 6581000]), null);
+});
+
+test("C5-etiketter visar S3-stadsgeografi, antal rutor och tilläggslager tydligt", () => {
+  assert.equal(
+    geografiEtiketterText({
+      lagring: "s3",
+      antal_rutor: 100,
+      tillaggslager: ["horisont", "sankgraf_k2", "nmd", "vmi", "vader_luft", "trafik"],
+    }),
+    "S3-stadsgeografi · 100 rutor · Förberäknad horisont & sänkgraf · NMD · VMI · Luft · Trafik",
+  );
+  assert.equal(
+    geografiValEtikett({ namn: "Göteborg – Centrum", version: "v1", lagring: "s3", antal_rutor: 100 }),
+    "Göteborg – Centrum (v1, S3 · 100 rutor)",
+  );
+  assert.equal(
+    geografiValEtikett({ namn: "Göteborg test", version: "v1", lagring: "lokal", antal_rutor: 4 }),
+    "Göteborg test (v1)",
+  );
+  assert.deepEqual(tillaggslagerEtiketter(["horisont", "skyddad_natur"]), ["Förberäknad horisont", "Skyddad natur"]);
+  assert.deepEqual(tillaggslagerEtiketter(["sankgraf_k2"]), ["Förberäknad sänkgraf"]);
+  assert.equal(geografiEtiketterText({}), null);
 });

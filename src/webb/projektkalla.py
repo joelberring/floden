@@ -188,9 +188,20 @@ def _fel(text: str, status: int) -> FlodenWebbFel:
 
 
 def bygg_geografikalla(
-    projekt_id: str, mapp: Path, *, geomapp: Path | None, fragor: FragaTjanst
+    projekt_id: str,
+    mapp: Path,
+    *,
+    geomapp: Path | None,
+    fragor: FragaTjanst,
+    lagring: Any | None = None,
+    cache_rot: Path | None = None,
 ) -> Projektkalla:
     """Läser ett projekt i en geografi och bygger dess mallar.
+
+    För S3-stadsgeografier (`lager.k1_rutnat.lagring == "s3"`) säkerställs projektets
+    berörda rutor on-demand via `s3_rutkalla.sakerstall_rutor_lokalt` (återskapas
+    automatiskt ur S3 om den lokala LRU-cachen tidigare rensat en ruta), och förberäknad
+    `horisont` samt `sankgraf_k2` registreras direkt för live-K21.
 
     Fel: 409 om geografin saknas eller har ändrats sedan projektet skapades (projektet är låst till manifestets
     sha256), eller om projektets frågefiler inte går att läsa; 404 om projektet saknar frågor att rita mot."""
@@ -220,10 +231,45 @@ def bygg_geografikalla(
     rektangel: Rektangel = (avgr[0], avgr[1], avgr[2], avgr[3])
     polygon = avgr_mod.fran_projekt(projekt)
     form: BaseGeometry = polygon if polygon is not None else box(*rektangel)
-    try:
-        k1 = lager_mapp(geomapp, str(manifest["lager"]["k1_rutnat"]["sha256"]))
-    except (GeografiFel, KeyError, TypeError) as exc:
-        raise _fel(f"Geografin {ref} saknar sitt K1-rutnät: {exc}", 409) from exc
+    from geografi.rutindex import ar_s3_geografi
+
+    if ar_s3_geografi(manifest):
+        from geografi.s3_rutkalla import sakerstall_rutor_lokalt
+
+        mal_bbox = rektangel
+        v_raw = projekt.get("vatten_ruta_3011")
+        if isinstance(v_raw, list | tuple) and len(v_raw) == 4:
+            try:
+                vx0, vy0, vx1, vy1 = (float(c) for c in v_raw)
+                if vx1 > vx0 and vy1 > vy0:
+                    mal_bbox = (
+                        min(rektangel[0], vx0),
+                        min(rektangel[1], vy0),
+                        max(rektangel[2], vx1),
+                        max(rektangel[3], vy1),
+                    )
+            except (TypeError, ValueError):
+                pass
+        try:
+            vy = sakerstall_rutor_lokalt(
+                geomapp,
+                manifest,
+                mal_bbox,
+                buffert_m=0.0,
+                lager=("k1", "sankgraf_k2", "horisont"),
+                lagring=lagring,
+                cache_rot=cache_rot,
+                vy_rot=mapp / "_s3_vy",
+                registrera_forberaknade=True,
+            )
+            k1 = vy.k1_rot
+        except GeografiFel as exc:
+            raise _fel(f"Geografin {ref} kunde inte hämta sina S3-rutor: {exc}", 409) from exc
+    else:
+        try:
+            k1 = lager_mapp(geomapp, str(manifest["lager"]["k1_rutnat"]["sha256"]))
+        except (GeografiFel, KeyError, TypeError) as exc:
+            raise _fel(f"Geografin {ref} saknar sitt K1-rutnät: {exc}", 409) from exc
 
     ref_for = {f.resolve(): r for r, f in fragor._fragefiler().items()}  # noqa: SLF001 - samma paket
     pid_slug = str(projekt.get("projekt_id") or mapp.name)
