@@ -17,6 +17,23 @@ Gäller för alla AI-agenter och människor som arbetar i projektet. Vid konflik
    skriva varför i `docs/BESLUT.md`. Andra agenter bygger mot kontrakten parallellt.
 6. **Små steg som går att visa.** Varje arbetspass ska sluta med något som går att köra och titta på
    (en bild, en tabell, ett test som går igenom).
+7. **En sanningskälla (`A17`).** Git-repots `docs/` är enda sanningskälla för arkitektur, kontrakt, beslut,
+   validering och drift (`docs/ARKITEKTUR.md`, `docs/DATAKONTRAKT.md`, `docs/BESLUT.md`, `docs/VALIDERING.md`,
+   `docs/DRIFT.md`). Drive är arkiv; Claude-projektet pekar på repot via `docs/CLAUDE-PROJEKT-PEKARE.md`.
+
+## Teknisk granskning – tvåhandsprincip (`A12`)
+
+För att undvika cirkelbevis där kod, tester och granskning kommer från samma agent gäller alltid:
+
+- **Oberoende granskare utan arbetslogg:** Teknisk granskning av kod, valideringspaket och rapporter ska göras
+  av en modell från en **annan modellfamilj/leverantör** än författaren, **utan tillgång till författarens
+  körlogg eller arbetsmapp** (granskaren får bara de versionerade artefakterna: kod/diff, K37-JSON, mätdata och text).
+- **Mänskliga stickprov:** Maskingranskning kompletteras alltid med mänskliga stickprov av Joel innan underlag
+  delas externt eller ligger till grund för metodstatus.
+- **Obligatoriskt granskningshuvud:** Varje granskningsrapport och valideringsunderlag anger uttryckligen
+  `Författare`, `Granskare` och `Stickprov (människa)` (se `docs/VALIDERING.md`).
+- **Förbud mot procentbetyg:** Sammanfattande procentbetyg som *"GODKÄND (100 %)"* är förbjudna. Redovisa
+  i stället uppmätta värden mot förhandsbestämda gränser (`A13`) samt avvikelser, saknade data och begränsningar.
 
 ## Data och säkerhet
 
@@ -43,12 +60,15 @@ Gäller för alla AI-agenter och människor som arbetar i projektet. Vid konflik
 
 ## Stoppvillkor – fråga en människa (Joel) innan du går vidare
 
+Samtliga öppna beslut som bara Joel kan ta samlas i [`docs/VANTAR-PA-JOEL.md`](docs/VANTAR-PA-JOEL.md) (`A19`).
+Påbörja inte arbete som beror på en öppen punkt där utan Joels klartecken. Stanna dessutom alltid om:
+
 - Ett kontrakt i `docs/DATAKONTRAKT.md` behöver ändras på ett sätt som bryter mot andra uppdrag.
-- Ett beslut i `docs/BESLUT.md` verkar fel.
+- Ett beslut i `docs/BESLUT.md` verkar fel eller en metod föreslås flyttas `skiss → rapport` i `data/mcp/metodstatus.toml`.
 - Du behöver data som inte finns i öppna källor eller i den lokala datamappen.
 - Ett resultat avviker från facit mer än gränserna i `docs/VALIDERING.md` och du inte hittar orsaken på
   rimlig tid.
-- Något kräver kostnad (molnmaskiner, betaldata) eller kontakt med en extern part.
+- Något kräver kostnad (molnmaskiner, betaldata), radering av fjärrgrenar (`docs/GRENSTADNING.md`) eller kontakt med en extern part.
 - Matematiska frågor som hör till forskningspartens del (`tasks/T03`, `docs/MATEMATIK.md`): formulera frågan och lämna den, gissa inte fram teori.
 
 ## När ett arbetspass är klart
