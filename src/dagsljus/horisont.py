@@ -302,6 +302,174 @@ def _trunkering_ruta(
     return np.asarray(tr_y[:, None] | tr_x[None, :], dtype=np.bool_)
 
 
+_CUDA_HORISONT_ALLA_KALLKOD = r"""
+extern "C" __global__
+void floden_horisont_alla_f32(
+    const float* __restrict__ z,
+    int ny,
+    int nx,
+    int r_a,
+    int c_a,
+    int fh,
+    int fw,
+    int antal_k,
+    const int* __restrict__ offsets,
+    const int* __restrict__ di,
+    const int* __restrict__ dj,
+    const float* __restrict__ w,
+    float* __restrict__ ut_rad
+) {
+    int c_loc = blockIdx.x * blockDim.x + threadIdx.x;
+    int r_loc = blockIdx.y * blockDim.y + threadIdx.y;
+    int k_dir = blockIdx.z;
+    if (c_loc >= fw || r_loc >= fh || k_dir >= antal_k) {
+        return;
+    }
+
+    int r = r_a + r_loc;
+    int c = c_a + c_loc;
+    float zb = z[(long long)r * (long long)nx + (long long)c];
+    long long ut_idx = (
+        ((long long)k_dir * (long long)fh + (long long)r_loc) * (long long)fw + (long long)c_loc
+    );
+    if (isnan(zb)) {
+        ut_rad[ut_idx] = zb;
+        return;
+    }
+
+    int s0 = offsets[k_dir];
+    int s1 = offsets[k_dir + 1];
+    float best = 0.0f;
+    for (int s = s0; s < s1; ++s) {
+        int rr = r + di[s];
+        int cc = c + dj[s];
+        if ((unsigned int)rr < (unsigned int)ny && (unsigned int)cc < (unsigned int)nx) {
+            float zs = z[(long long)rr * (long long)nx + (long long)cc];
+            if (isnan(zs)) {
+                best = zs;
+                break;
+            }
+            float v = (zs - zb) * w[s];
+            if (v > best) {
+                best = v;
+            }
+        }
+    }
+    ut_rad[ut_idx] = atanf(best);
+}
+"""
+_CUDA_HORISONT_KARNA_CACHE: dict[int, Any] = {}
+
+
+def _hamta_cuda_horisont_karna(xp: Any) -> Any | None:
+    """Returnerar kompilerad CuPy RawKernel för horisontberäkning om `xp` stöder det."""
+    raw_kernel = getattr(xp, "RawKernel", None)
+    if raw_kernel is None:
+        return None
+    nyckel = id(xp)
+    karna = _CUDA_HORISONT_KARNA_CACHE.get(nyckel)
+    if karna is None:
+        karna = raw_kernel(_CUDA_HORISONT_ALLA_KALLKOD, "floden_horisont_alla_f32")
+        _CUDA_HORISONT_KARNA_CACHE[nyckel] = karna
+    return karna
+
+
+def horisont_alla_riktningar_pa_enhet(
+    falt: Hojdfalt,
+    z_xp: Any,
+    phi_rad_alla: NDArray[np.float64] | list[float] | tuple[float, ...],
+    max_avstand_m: float,
+    *,
+    fonster: tuple[int, int, int, int] | None = None,
+    dtyp: type[np.float32] | type[np.float64] = np.float32,
+    xp: Any,
+) -> NDArray[np.float32]:
+    """Beräknar horisontvinklar för alla azimutriktningar `K` på GPU med minimerad Python-overhead.
+
+    På CuPy/CUDA används en fuserad `RawKernel` (`floden_horisont_alla_f32`) som kör samtliga
+    `K` riktningar och alla strålsteg i en enda GPU-start och överför hela kuben `(K, fh, fw)`
+    tillbaka till CPU i en överföring (ger samma resultat som `horisont_riktning_ruta_pa_enhet`
+    och `horisont_riktning_ruta`). Om `xp` inte stöder `RawKernel` (eller `dtyp != np.float32`)
+    faller funktionen deterministiskt tillbaka till `horisont_riktning_ruta_pa_enhet`.
+    """
+    _validera_avstand(max_avstand_m)
+    phi_arr = np.asarray(phi_rad_alla, dtype=np.float64).ravel()
+    antal_k = int(phi_arr.size)
+    if antal_k == 0:
+        raise HorisontFel("phi_rad_alla måste innehålla minst en azimutriktning.")
+
+    ny, nx = falt.z_m.shape
+    r_a, r_b, c_a, c_b = fonster if fonster is not None else (0, ny, 0, nx)
+    if not (0 <= r_a < r_b <= ny and 0 <= c_a < c_b <= nx):
+        raise HorisontFel(f"Ogiltigt fönster {fonster} för fält {ny}x{nx}.")
+    fh = r_b - r_a
+    fw = c_b - c_a
+
+    karna = _hamta_cuda_horisont_karna(xp) if dtyp is np.float32 else None
+    if karna is not None:
+        rmax_c = max_avstand_m / falt.cell_m
+        offsets_l: list[int] = [0]
+        di_delar: list[NDArray[np.int32]] = []
+        dj_delar: list[NDArray[np.int32]] = []
+        w_delar: list[NDArray[np.float32]] = []
+        for phi in phi_arr:
+            dj_k, di_k, t_k = stralsekvens(float(phi), rmax_c)
+            di_delar.append(np.asarray(di_k, dtype=np.int32))
+            dj_delar.append(np.asarray(dj_k, dtype=np.int32))
+            w_delar.append((1.0 / (t_k * falt.cell_m)).astype(np.float32))
+            offsets_l.append(offsets_l[-1] + int(di_k.size))
+
+        offsets_np = np.asarray(offsets_l, dtype=np.int32)
+        di_np = np.concatenate(di_delar) if di_delar else np.empty(0, dtype=np.int32)
+        dj_np = np.concatenate(dj_delar) if dj_delar else np.empty(0, dtype=np.int32)
+        w_np = np.concatenate(w_delar) if w_delar else np.empty(0, dtype=np.float32)
+
+        z_c = xp.ascontiguousarray(z_xp, dtype=xp.float32)
+        offsets_xp = xp.asarray(offsets_np, dtype=xp.int32)
+        di_xp = xp.asarray(di_np, dtype=xp.int32)
+        dj_xp = xp.asarray(dj_np, dtype=xp.int32)
+        w_xp = xp.asarray(w_np, dtype=xp.float32)
+        ut_xp = xp.empty((antal_k, fh, fw), dtype=xp.float32)
+
+        block = (16, 16, 1)
+        grid = ((fw + 15) // 16, (fh + 15) // 16, antal_k)
+        karna(
+            grid,
+            block,
+            (
+                z_c,
+                np.int32(ny),
+                np.int32(nx),
+                np.int32(r_a),
+                np.int32(c_a),
+                np.int32(fh),
+                np.int32(fw),
+                np.int32(antal_k),
+                offsets_xp,
+                di_xp,
+                dj_xp,
+                w_xp,
+                ut_xp,
+            ),
+        )
+        synkronisera(xp)
+        return np.ascontiguousarray(till_numpy(ut_xp), dtype=np.float32)
+
+    h_rad = np.zeros((antal_k, fh, fw), dtype=np.float32)
+    for idx_k, phi in enumerate(phi_arr):
+        h_k, _ = horisont_riktning_ruta_pa_enhet(
+            falt,
+            z_xp,
+            float(phi),
+            max_avstand_m,
+            fonster=fonster,
+            dtyp=dtyp,
+            xp=xp,
+        )
+        h_rad[idx_k] = h_k
+    return h_rad
+
+
 def horisont_riktning_ruta_pa_enhet(
     falt: Hojdfalt,
     z_xp: Any,

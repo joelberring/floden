@@ -224,8 +224,8 @@ def berakna_horisont_for_ruta(
     from dagsljus.floden_losare import _dsm_sha256, _k1_dsm_sha256_for_ruta
     from dagsljus.horisont import (
         HORISONT_PROFIL_FIL,
+        horisont_alla_riktningar_pa_enhet,
         horisont_riktning_ruta,
-        horisont_riktning_ruta_pa_enhet,
         riktningar_rad,
         skriv_horisont_profil,
     )
@@ -269,26 +269,23 @@ def berakna_horisont_for_ruta(
             else None
         )
         try:
-            for idx_k, phi in enumerate(phi_rad_alla):
-                h_k, _ = horisont_riktning_ruta_pa_enhet(
-                    mosaik.falt,
-                    z_xp,
-                    float(phi),
+            h_rad = horisont_alla_riktningar_pa_enhet(
+                mosaik.falt,
+                z_xp,
+                phi_rad_alla,
+                radie_m,
+                fonster=mosaik.fonster,
+                xp=xp,
+            )
+            if z0_xp is not None and mosaik.falt_utan_standard is not None:
+                h0_rad = horisont_alla_riktningar_pa_enhet(
+                    mosaik.falt_utan_standard,
+                    z0_xp,
+                    phi_rad_alla,
                     radie_m,
                     fonster=mosaik.fonster,
                     xp=xp,
                 )
-                h_rad[idx_k] = h_k
-                if z0_xp is not None and mosaik.falt_utan_standard is not None and h0_rad is not None:
-                    h0_k, _ = horisont_riktning_ruta_pa_enhet(
-                        mosaik.falt_utan_standard,
-                        z0_xp,
-                        float(phi),
-                        radie_m,
-                        fonster=mosaik.fonster,
-                        xp=xp,
-                    )
-                    h0_rad[idx_k] = h0_k
         finally:
             del z_xp, z0_xp
     else:
