@@ -4,6 +4,9 @@ import { test } from "node:test";
 import {
   arDirektMm,
   effektivRegntyp,
+  FORLUST_PROFILER,
+  forlustValFranServer,
+  lasForlustVal,
   lasRegnVal,
   medRegnForval,
   regnEtikett,
@@ -11,12 +14,16 @@ import {
   regnSignaturFranKorningar,
   regnValFranServer,
   regnValHtml,
+  STANDARD_FORLUSTVAL,
   STANDARD_REGNVAL,
+  tillForlustParam,
   tillRegnParam,
   tolkaRegnTal,
   valdRegnText,
+  valideraForlustVal,
   valideraRegnVal,
 } from "./regnval.ts";
+import { flodesBreddKlass, vektorTillKarta } from "./analyslager.ts";
 
 test("snabbval ger exakta parametrar enligt backend-kontraktet", () => {
   assert.equal(tillRegnParam(STANDARD_REGNVAL), null);
@@ -171,4 +178,118 @@ test("tolkaRegnTal, regnSignatur, lasRegnVal och regnValHtml fungerar determinis
   const extremDynHtml = regnValHtml({ ...STANDARD_REGNVAL, forval: "extrem", berakningstyp: "dynamisk" }, null, null, null, false);
   assert.match(extremDynHtml, /data-regn-regntyp="cds"[^>]*disabled/);
   assert.match(extremDynHtml, /CDS-regn kräver återkomsttid/);
+});
+
+test("Etapp 1B: källangivna förlustförval, saklig graf-upplysning och flödesvägarnas bredd_klass", () => {
+  assert.deepEqual(
+    FORLUST_PROFILER.map((p) => p.id),
+    ["konservativ", "p110_schablon", "smhi_lik", "eget"],
+  );
+  const p110 = { ...STANDARD_FORLUSTVAL, profil: "p110_schablon" as const };
+  const smhi = { ...STANDARD_FORLUSTVAL, profil: "smhi_lik" as const };
+  const eget2d = {
+    ...STANDARD_FORLUSTVAL,
+    profil: "eget" as const,
+    infiltrationAktiv: true,
+    jordart: "sand" as const,
+    initial_mm: 5,
+  };
+
+  assert.deepEqual(tillForlustParam(STANDARD_FORLUSTVAL, null, "2d"), {
+    avtappning_mm_h: null,
+    forlust_profil: null,
+    infiltration: null,
+  });
+  assert.deepEqual(tillForlustParam(p110, 99, "2d"), {
+    avtappning_mm_h: null,
+    forlust_profil: "p110_schablon",
+    infiltration: null,
+  });
+  assert.deepEqual(tillForlustParam(smhi, null, "graf"), {
+    avtappning_mm_h: null,
+    forlust_profil: "smhi_lik",
+    infiltration: null,
+  });
+  assert.deepEqual(tillForlustParam(eget2d, 12, "2d"), {
+    avtappning_mm_h: 12,
+    forlust_profil: "eget",
+    infiltration: { jordart: "sand", initial_mm: 5, hog_markfukt: false, tjale: false },
+  });
+  assert.equal(valideraForlustVal(eget2d, "2d"), null);
+  assert.ok(valideraForlustVal({ ...eget2d, initial_mm: -1 }, "2d"));
+  assert.ok(valideraForlustVal({ ...eget2d, initial_mm: 150 }, "2d"));
+
+  // Signaturer för konservativ är 100 % oförändrade, medan P110 / SMHI-lik rundturar via serverns KorningPost
+  assert.equal(
+    regnSignatur(STANDARD_REGNVAL, null, "2d"),
+    regnSignatur(STANDARD_REGNVAL, null, "2d", STANDARD_FORLUSTVAL),
+  );
+  const sigP110 = regnSignatur(STANDARD_REGNVAL, null, "2d", p110);
+  assert.notEqual(sigP110, regnSignatur(STANDARD_REGNVAL, null, "2d"));
+  assert.equal(
+    regnSignaturFranKorningar([
+      {
+        mall: "vatten",
+        status: { status: "klar" },
+        vyer: [],
+        skyfall_metod: "2d",
+        avtappning_mm_h: 20,
+        forlust_profil: "p110_schablon",
+        infiltration: { jordart: "moran", initial_mm: 2, hog_markfukt: false, tjale: false },
+        regn: {
+          aterkomsttid_ar: 100,
+          varaktighet_min: 60,
+          klimatfaktor: 1.25,
+          regn_mm: 68,
+          berakningstyp: "dynamisk",
+          regntyp: "block",
+          kalla: "stockholm",
+          ar_standard: true,
+          skyfall_metod: "2d",
+        },
+      },
+    ]),
+    sigP110,
+  );
+  assert.equal(forlustValFranServer({ forlust_profil: "smhi_lik" }).profil, "smhi_lik");
+  assert.equal(lasForlustVal({ profil: "p110_schablon" }).profil, "p110_schablon");
+  assert.deepEqual(lasForlustVal(null), STANDARD_FORLUSTVAL);
+
+  // Graf-upplysning + förlustförval i HTML
+  const htmlGraf = regnValHtml(STANDARD_REGNVAL, null, null, null, false, "graf", p110);
+  assert.match(
+    htmlGraf,
+    /Statisk sänkgraf visar stående vatten i sänkor och tunna rinnlinjer — välj 2D för strömmande bredd, hastighet och fara\./,
+  );
+  assert.match(htmlGraf, /data-forlust-profil="p110_schablon"[^>]*aria-pressed="true"/);
+  assert.match(htmlGraf, /Svenskt Vatten P110/);
+  assert.match(valdRegnText(STANDARD_REGNVAL, null, null, "2d", p110), /P110 schablon/);
+
+  const htmlEget2d = regnValHtml(STANDARD_REGNVAL, null, 12, null, false, "2d", eget2d);
+  assert.match(htmlEget2d, /data-forlust-kryss="infiltrationAktiv"[^>]*checked/);
+  assert.match(htmlEget2d, /data-forlust-falt="jordart"/);
+
+  // Flödesvägarnas deterministiska bredd_klass (1, 2, 3)
+  assert.equal(flodesBreddKlass(undefined, 800), 1);
+  assert.equal(flodesBreddKlass(undefined, 2500), 2);
+  assert.equal(flodesBreddKlass(undefined, 10000), 2);
+  assert.equal(flodesBreddKlass(undefined, 10001), 3);
+  const karta = vektorTillKarta({
+    slag: "flodesvagar",
+    scenario: "fore",
+    korning_id: "k-1",
+    meta: { antal_totalt: 2, visade: 2 },
+    features: [
+      {
+        geometry: { type: "LineString", coordinates: [[150000, 6580000], [150010, 6580000]] },
+        properties: { tillrinning_m2: 12000, bredd_klass: 3, ordning: 3, langd_m: 10, lutning: 0.01 },
+      },
+      {
+        geometry: { type: "LineString", coordinates: [[150010, 6580000], [150020, 6580000]] },
+        properties: { tillrinning_m2: 900, bredd_klass: 1, ordning: 1, langd_m: 10, lutning: 0.02 },
+      },
+    ],
+  });
+  assert.equal(karta.fc.features[0]?.properties?.bredd_klass, 3);
+  assert.equal(karta.fc.features[1]?.properties?.bredd_klass, 1);
 });

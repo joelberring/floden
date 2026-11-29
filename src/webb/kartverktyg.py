@@ -149,6 +149,76 @@ _STANDARD_SKYFALL_FOKUS_MARGINAL_M = 100.0
 _GILTIGA_SKYFALL_METODER = frozenset({"graf", "2d"})
 _TVAD_EJ_STODDA_NYCKLAR = ("persistens_faktor", "idf_kalla", "idf_klimatfaktor")
 
+FORLUST_PROFIL_KONSERVATIV = "konservativ"
+FORLUST_PROFIL_P110 = "p110_schablon"
+FORLUST_PROFIL_SMHI = "smhi_lik"
+FORLUST_PROFIL_EGET = "eget"
+GILTIGA_FORLUST_PROFILER = frozenset(
+    {
+        FORLUST_PROFIL_KONSERVATIV,
+        FORLUST_PROFIL_P110,
+        FORLUST_PROFIL_SMHI,
+        FORLUST_PROFIL_EGET,
+    }
+)
+_INFILTRATION_NYCKLAR = frozenset({"jordart", "initial_mm", "hog_markfukt", "tjale"})
+
+FORLUST_PROFILER: dict[str, dict[str, Any]] = {
+    FORLUST_PROFIL_KONSERVATIV: {
+        "id": FORLUST_PROFIL_KONSERVATIV,
+        "namn": "Konservativ (förval)",
+        "kalla": (
+            "Floden standard: 0 mm/h ledningsavdrag och 0 mm markinfiltration "
+            "(fullt ledningsnät, vattenmättad mark)."
+        ),
+        "avtappning_mm_h_graf": None,
+        "avtappning_mm_h_2d": None,
+        "infiltration_2d": None,
+    },
+    FORLUST_PROFIL_P110: {
+        "id": FORLUST_PROFIL_P110,
+        "namn": "Svenskt Vatten P110 (schablon)",
+        "kalla": (
+            "Svenskt Vatten P110 (2016) & Rawls m.fl. (1983): 20 mm/h ledningskapacitet "
+            "(schablon 10-årsledning) + Green–Ampt markinfiltration per K1-markslag "
+            "(morän, 2 mm initial ytmagasinering; gräs/skog/grus infiltrerar, hårdgjort/tak = 0)."
+        ),
+        "avtappning_mm_h_graf": 20.0,
+        "avtappning_mm_h_2d": 20.0,
+        "infiltration_2d": {
+            "jordart": "moran",
+            "initial_mm": 2.0,
+            "hog_markfukt": False,
+            "tjale": False,
+        },
+    },
+    FORLUST_PROFIL_SMHI: {
+        "id": FORLUST_PROFIL_SMHI,
+        "namn": "SMHI-lik jämförelseprofil",
+        "kalla": (
+            "Jämförelseprofil mot SMHI:s nationella skyfallskartering (2026): "
+            "18 mm initialt/ledningsavdrag på hårdgjord yta + Green–Ampt markinfiltration "
+            "på genomsläpplig mark (morän)."
+        ),
+        "avtappning_mm_h_graf": 18.0,
+        "avtappning_mm_h_2d": 0.0,
+        "infiltration_2d": {
+            "jordart": "moran",
+            "initial_mm": 18.0,
+            "hog_markfukt": False,
+            "tjale": False,
+        },
+    },
+    FORLUST_PROFIL_EGET: {
+        "id": FORLUST_PROFIL_EGET,
+        "namn": "Eget",
+        "kalla": "Användarangiven avtappning (mm/h) och valfri markinfiltration (Green–Ampt).",
+        "avtappning_mm_h_graf": None,
+        "avtappning_mm_h_2d": None,
+        "infiltration_2d": None,
+    },
+}
+
 _LOSARE_MED_AVTAPPNING = frozenset({"vatten.statisk_fyllning", "vatten.dynamik", "vatten.2d"})
 _LOSARE_MED_REGN = frozenset({"vatten.statisk_fyllning", "vatten.dynamik", "vatten.2d"})
 _LOSARE_MED_SOL = frozenset(
@@ -256,6 +326,82 @@ def _avtappning(v: Any) -> float | None:
     if float(v) < 0.0:
         raise _fel("Avtappningen får inte vara negativ.", 400)
     return float(v)
+
+
+def _forlust_profil(v: Any) -> str | None:
+    """Validerar valfri förlustprofil (`konservativ`, `p110_schablon`, `smhi_lik`, `eget`)."""
+    if v is None or v == "":
+        return None
+    if not isinstance(v, str) or v not in GILTIGA_FORLUST_PROFILER:
+        tillatna = "', '".join(sorted(GILTIGA_FORLUST_PROFILER))
+        raise _fel(f"Ogiltig forlust_profil: {v!r}. Ange '{tillatna}'.", 400)
+    return v
+
+
+def _infiltration(v: Any) -> dict[str, Any] | None:
+    """Validerar valfri Green–Ampt-infiltration (`{jordart, initial_mm, hog_markfukt?, tjale?}`)."""
+    if v is None:
+        return None
+    if not isinstance(v, Mapping):
+        raise _fel("Fältet 'infiltration' måste vara ett JSON-objekt.", 400)
+    okanda = sorted(str(k) for k in v if k not in _INFILTRATION_NYCKLAR)
+    if okanda:
+        raise _fel(f"Okända infiltrationsparametrar: {', '.join(okanda)}.", 400)
+    if "jordart" not in v or "initial_mm" not in v:
+        raise _fel("Fältet 'infiltration' kräver 'jordart' och 'initial_mm'.", 400)
+    from mark_forluster.parametrar import ForlustFel, normalisera_jordart
+
+    try:
+        jord = normalisera_jordart(v["jordart"])
+    except ForlustFel as exc:
+        raise _fel(f"Ogiltig infiltration.jordart: {exc}", 400) from exc
+    raa_init = v["initial_mm"]
+    if isinstance(raa_init, bool) or not isinstance(raa_init, int | float) or not math.isfinite(float(raa_init)):
+        raise _fel(f"infiltration.initial_mm måste vara ett ändligt tal (mm), fick {raa_init!r}.", 400)
+    init_mm = float(raa_init)
+    if init_mm < 0.0 or init_mm > 100.0:
+        raise _fel(f"infiltration.initial_mm måste ligga i [0, 100] mm, fick {init_mm:g}.", 400)
+    hog = v.get("hog_markfukt", False)
+    tjale = v.get("tjale", False)
+    if not isinstance(hog, bool) or not isinstance(tjale, bool):
+        raise _fel("infiltration.hog_markfukt och tjale måste vara sant eller falskt.", 400)
+    return {
+        "jordart": jord,
+        "initial_mm": init_mm,
+        "hog_markfukt": hog,
+        "tjale": tjale,
+    }
+
+
+def _los_forluster(
+    losare: str,
+    avtappning_mm_h: float | None,
+    forlust_profil: str | None,
+    infiltration: Mapping[str, Any] | None,
+) -> tuple[float | None, dict[str, Any] | None]:
+    """Översätter förlustprofil + ev. egna värden till `(avtappning_mm_h, infiltration)` för `losare`.
+
+    - `konservativ` ger `(None, None)` (oförändrat förval: 0 mm/h, ingen infiltration).
+    - `p110_schablon` ger 20 mm/h (och Green–Ampt morän + 2 mm initial i `vatten.2d`).
+    - `smhi_lik` ger 18 mm initialt + Green–Ampt i `vatten.2d` (och 18 mm/h avdrag i graf-lösare).
+    - `eget` (eller `None`) använder anroparens `avtappning_mm_h` och (för `vatten.2d`) `infiltration`.
+    """
+    if losare not in _LOSARE_MED_AVTAPPNING:
+        return None, None
+    if forlust_profil is None or forlust_profil == FORLUST_PROFIL_EGET:
+        return avtappning_mm_h, (dict(infiltration) if (infiltration is not None and losare == "vatten.2d") else None)
+    if forlust_profil == FORLUST_PROFIL_KONSERVATIV:
+        return None, None
+    spec = FORLUST_PROFILER[forlust_profil]
+    if losare == "vatten.2d":
+        avt_def = spec["avtappning_mm_h_2d"]
+        eff_avt = avtappning_mm_h if avtappning_mm_h is not None else avt_def
+        inf_spec = spec["infiltration_2d"]
+        eff_inf = dict(infiltration) if infiltration is not None else (dict(inf_spec) if inf_spec is not None else None)
+        return eff_avt, eff_inf
+    avt_def_g = spec["avtappning_mm_h_graf"]
+    eff_avt_g = avtappning_mm_h if avtappning_mm_h is not None else avt_def_g
+    return eff_avt_g, None
 
 
 def _regn(v: Any) -> dict[str, Any] | None:
@@ -1999,6 +2145,8 @@ class KartverktygTjanst:
         regn: Mapping[str, Any] | None = None,
         sol: Mapping[str, Any] | None = None,
         skyfall_metod: str = "graf",
+        forlust_profil: str | None = None,
+        infiltration: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Skriver K9 (per bas) och K20 (per mall) för ett sparat scenario. Returnerar poster.
 
@@ -2044,6 +2192,7 @@ class KartverktygTjanst:
                 m, fil, k9_fil, fraga_id, d["namn"], analyser,
                 avtappning_mm_h=avtappning_mm_h, parametrar_over=parametrar_over, regn=regn, sol=sol,
                 skyfall_metod=skyfall_metod, vatten_fokus=vatten_fokus, ekologi_fokus=ekologi_fokus,
+                forlust_profil=forlust_profil, infiltration=infiltration,
             )
             skriv_atomiskt_text(fil, json.dumps(innehall, indent=2, ensure_ascii=False) + "\n")
             ref = self._ref_for(fil)
@@ -2139,6 +2288,8 @@ class KartverktygTjanst:
         skyfall_metod: str = "graf",
         vatten_fokus: Sequence[float] | None = None,
         ekologi_fokus: Sequence[float] | None = None,
+        forlust_profil: str | None = None,
+        infiltration: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         bas = self._rel(fil, m.bas)
         valda, synt_vsc = self._valj_med_vsc(m, analyser, sol, ["fore", "ritat"])
@@ -2178,9 +2329,20 @@ class KartverktygTjanst:
                     post["parametrar"].pop("regntyp", None)
                 post["parametrar"]["rannsten_1d"] = "auto"
                 post["parametrar"].setdefault("anvand_rust", None)
-            if avtappning_mm_h is not None and losare in _LOSARE_MED_AVTAPPNING:
-                post["parametrar"]["avtappning_mm_h"] = float(avtappning_mm_h)
-            _tillampa_regn(losare, post["parametrar"], regn, avtappning_mm_h=avtappning_mm_h)
+            eff_avt, eff_inf = _los_forluster(losare, avtappning_mm_h, forlust_profil, infiltration)
+            if eff_avt is not None and losare in _LOSARE_MED_AVTAPPNING:
+                post["parametrar"]["avtappning_mm_h"] = float(eff_avt)
+            if eff_inf is not None and losare == "vatten.2d":
+                post["parametrar"]["infiltration"] = dict(eff_inf)
+            _tillampa_regn(losare, post["parametrar"], regn, avtappning_mm_h=eff_avt)
+            if (
+                losare == "vatten.statisk_fyllning"
+                and eff_avt is not None
+                and eff_avt > 0.0
+                and "idf" not in post["parametrar"]
+                and "varaktighet_min" not in post["parametrar"]
+            ):
+                post["parametrar"]["varaktighet_min"] = 60.0
             _tillampa_sol(losare, post["parametrar"], sol)
             if a.fokus is not None:
                 post["fokus"] = list(a.fokus)
@@ -2266,6 +2428,8 @@ class KartverktygTjanst:
         regn: Mapping[str, Any] | None = None,
         sol: Mapping[str, Any] | None = None,
         skyfall_metod: str | None = None,
+        forlust_profil: str | None = None,
+        infiltration: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Planen för att räkna före och efter: vad som räknas om, radie och uppskattad tid."""
         poster = self._skriv_fragor(
@@ -2276,6 +2440,8 @@ class KartverktygTjanst:
             regn=_regn(regn),
             sol=_sol(sol),
             skyfall_metod=_skyfall_metod(skyfall_metod),
+            forlust_profil=_forlust_profil(forlust_profil),
+            infiltration=_infiltration(infiltration),
         )
         return {"slug": namn_slug, "fragor": self._planposter(poster)}
 
@@ -2319,20 +2485,28 @@ class KartverktygTjanst:
         regn: Mapping[str, Any] | None = None,
         sol: Mapping[str, Any] | None = None,
         skyfall_metod: str | None = None,
+        forlust_profil: str | None = None,
+        infiltration: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Startar körningen. `avtappning_mm_h` (valfri) gäller vattnets analyser i körningen;
         utan den gäller standard 0 mm/h (ledningsnätet antas fullt). `regn` (valfri) styr
         regnparametrarna för skyfallslösarna; `sol` (valfri) styr dagsljusparametrarna;
-        `skyfall_metod` (`"graf"` eller `"2d"`, standard `"graf"`) väljer skyfallsmetod."""
+        `skyfall_metod` (`"graf"` eller `"2d"`, standard `"graf"`) väljer skyfallsmetod;
+        `forlust_profil` och `infiltration` styr källangivna förlustförval."""
         metod = _skyfall_metod(skyfall_metod)
+        profil = _forlust_profil(forlust_profil)
+        inf_val = _infiltration(infiltration)
+        avt_val = _avtappning(avtappning_mm_h)
         poster = self._skriv_fragor(
             projekt,
             namn_slug,
             valda,
-            avtappning_mm_h=_avtappning(avtappning_mm_h),
+            avtappning_mm_h=avt_val,
             regn=_regn(regn),
             sol=_sol(sol),
             skyfall_metod=metod,
+            forlust_profil=profil,
+            infiltration=inf_val,
         )
         d = self._las(projekt, namn_slug)
         korningar: dict[str, Any] = dict(d.get("korningar", {}))
@@ -2346,6 +2520,9 @@ class KartverktygTjanst:
             }
             if p["mall"] == "vatten":
                 post_k["skyfall_metod"] = metod
+                post_k["forlust_profil"] = profil or (
+                    FORLUST_PROFIL_EGET if (avt_val is not None or inf_val is not None) else FORLUST_PROFIL_KONSERVATIV
+                )
             korningar[p["mall"]] = post_k
             ut.append({**p, "korning": svar})
         d["korningar"] = korningar
@@ -2380,6 +2557,8 @@ class KartverktygTjanst:
         skyfall_metod: str = "graf",
         vatten_fokus: Sequence[float] | None = None,
         ekologi_fokus: Sequence[float] | None = None,
+        forlust_profil: str | None = None,
+        infiltration: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """K20 för läget idag: ett enda scenario (`fore`, projektets befintliga läge), inga jämförelser."""
         bas = self._rel(fil, m.bas)
@@ -2416,9 +2595,20 @@ class KartverktygTjanst:
                     post["parametrar"].pop("regntyp", None)
                 post["parametrar"]["rannsten_1d"] = "auto"
                 post["parametrar"].setdefault("anvand_rust", None)
-            if avtappning_mm_h is not None and losare in _LOSARE_MED_AVTAPPNING:
-                post["parametrar"]["avtappning_mm_h"] = float(avtappning_mm_h)
-            _tillampa_regn(losare, post["parametrar"], regn, avtappning_mm_h=avtappning_mm_h)
+            eff_avt, eff_inf = _los_forluster(losare, avtappning_mm_h, forlust_profil, infiltration)
+            if eff_avt is not None and losare in _LOSARE_MED_AVTAPPNING:
+                post["parametrar"]["avtappning_mm_h"] = float(eff_avt)
+            if eff_inf is not None and losare == "vatten.2d":
+                post["parametrar"]["infiltration"] = dict(eff_inf)
+            _tillampa_regn(losare, post["parametrar"], regn, avtappning_mm_h=eff_avt)
+            if (
+                losare == "vatten.statisk_fyllning"
+                and eff_avt is not None
+                and eff_avt > 0.0
+                and "idf" not in post["parametrar"]
+                and "varaktighet_min" not in post["parametrar"]
+            ):
+                post["parametrar"]["varaktighet_min"] = 60.0
             _tillampa_sol(losare, post["parametrar"], sol)
             if a.fokus is not None:
                 post["fokus"] = list(a.fokus)
@@ -2450,6 +2640,8 @@ class KartverktygTjanst:
         regn: Mapping[str, Any] | None = None,
         sol: Mapping[str, Any] | None = None,
         skyfall_metod: str = "graf",
+        forlust_profil: str | None = None,
+        infiltration: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Skriver en K20 per mall (bara `fore`) för de valda analyserna. Returnerar poster som `_skriv_fragor`."""
         kalla = self.kalla(projekt)
@@ -2476,6 +2668,7 @@ class KartverktygTjanst:
             innehall = self._lage_k20(
                 mallar[kort], fil, fraga_id, analyser, avtappning_mm_h, regn, sol, skyfall_metod,
                 vatten_fokus=vatten_fokus, ekologi_fokus=ekologi_fokus,
+                forlust_profil=forlust_profil, infiltration=infiltration,
             )
             skriv_atomiskt_text(fil, json.dumps(innehall, indent=2, ensure_ascii=False) + "\n")
             poster.append(
@@ -2496,6 +2689,8 @@ class KartverktygTjanst:
         regn: Mapping[str, Any] | None = None,
         sol: Mapping[str, Any] | None = None,
         skyfall_metod: str | None = None,
+        forlust_profil: str | None = None,
+        infiltration: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Planen för läget idag (bara `fore`): jobb, vad som finns i cachen och uppskattad tid."""
         poster = self._skriv_lage_fragor(
@@ -2505,6 +2700,8 @@ class KartverktygTjanst:
             _regn(regn),
             _sol(sol),
             _skyfall_metod(skyfall_metod),
+            _forlust_profil(forlust_profil),
+            _infiltration(infiltration),
         )
         fragor = self._planposter(poster)
         tider = [f["uppskattad_tid_s"] for f in fragor]
@@ -2524,18 +2721,25 @@ class KartverktygTjanst:
         regn: Mapping[str, Any] | None = None,
         sol: Mapping[str, Any] | None = None,
         skyfall_metod: str | None = None,
+        forlust_profil: str | None = None,
+        infiltration: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Startar körningen av läget idag och sparar den som projektets egen (`projekt_id` på körningen,
         och `<projekt>/lage-idag.json` pekar ut den senaste per mall). Samma körkö, samma cache och
         samma roll (utredare) som övriga körningar; en pågående körning av samma fråga återanvänds."""
         metod = _skyfall_metod(skyfall_metod)
+        profil = _forlust_profil(forlust_profil)
+        inf_val = _infiltration(infiltration)
+        avt_val = _avtappning(avtappning_mm_h)
         poster = self._skriv_lage_fragor(
             projekt,
             valda,
-            _avtappning(avtappning_mm_h),
+            avt_val,
             _regn(regn),
             _sol(sol),
             metod,
+            profil,
+            inf_val,
         )
         d = self._las_lage(projekt)
         korningar: dict[str, Any] = dict(d.get("korningar", {}))
@@ -2550,6 +2754,9 @@ class KartverktygTjanst:
             }
             if p["mall"] == "vatten":
                 post_k["skyfall_metod"] = metod
+                post_k["forlust_profil"] = profil or (
+                    FORLUST_PROFIL_EGET if (avt_val is not None or inf_val is not None) else FORLUST_PROFIL_KONSERVATIV
+                )
             korningar[p["mall"]] = post_k
             ut.append({**p, "korning": svar})
         fil = self._lage_fil(projekt)
@@ -2773,6 +2980,25 @@ class KartverktygTjanst:
         }
         return regn_info, avtappning_mm_h
 
+    def _forlust_info_fran_resultat(
+        self,
+        korning_id: str,
+        sparad_profil: Any,
+        avt_mm_h: float | None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Läser förlustprofil och faktisk infiltration ur körningens `run.json`."""
+        manifest = self._forsta_jobb_manifest(korning_id, _LOSARE_MED_REGN)
+        job_par = manifest.get("parametrar", {}) if isinstance(manifest, Mapping) else {}
+        raw_inf = job_par.get("infiltration")
+        inf: dict[str, Any] | None = dict(raw_inf) if isinstance(raw_inf, Mapping) and raw_inf else None
+        if isinstance(sparad_profil, str) and sparad_profil in GILTIGA_FORLUST_PROFILER:
+            profil = sparad_profil
+        elif inf is not None or (avt_mm_h is not None and avt_mm_h > 0.0):
+            profil = FORLUST_PROFIL_EGET
+        else:
+            profil = FORLUST_PROFIL_KONSERVATIV
+        return profil, inf
+
     def _sol_info_fran_resultat(
         self,
         mallar: Mapping[str, Mall],
@@ -2892,6 +3118,12 @@ class KartverktygTjanst:
                     else ("graf" if kort == "vatten" else None)
                 ),
                 "avtappning_mm_h": None,
+                "forlust_profil": (
+                    k.get("forlust_profil")
+                    if k.get("forlust_profil") in GILTIGA_FORLUST_PROFILER
+                    else (FORLUST_PROFIL_KONSERVATIV if kort == "vatten" else None)
+                ),
+                "infiltration": None,
                 "sol": None,
             }
             if st["status"] == "klar":
@@ -2906,6 +3138,12 @@ class KartverktygTjanst:
                     if regn_info is not None and regn_info.get("skyfall_metod") in _GILTIGA_SKYFALL_METODER:
                         post["skyfall_metod"] = regn_info["skyfall_metod"]
                     post["avtappning_mm_h"] = avt_mm_h
+                    if kort == "vatten" or regn_info is not None:
+                        fp, inf_info = self._forlust_info_fran_resultat(
+                            k["korning_id"], k.get("forlust_profil"), avt_mm_h
+                        )
+                        post["forlust_profil"] = fp
+                        post["infiltration"] = inf_info
                     regn_text = self._regn_text_fran_resultat(res)
                     if regn_text is None and regn_info and regn_info.get("regn_mm") is not None:
                         regn_text = f"{float(regn_info['regn_mm']):g} mm"
@@ -3119,6 +3357,12 @@ class KartverktygTjanst:
                     else ("graf" if kort == "vatten" else None)
                 ),
                 "avtappning_mm_h": None,
+                "forlust_profil": (
+                    k.get("forlust_profil")
+                    if k.get("forlust_profil") in GILTIGA_FORLUST_PROFILER
+                    else (FORLUST_PROFIL_KONSERVATIV if kort == "vatten" else None)
+                ),
+                "infiltration": None,
                 "sol": None,
             }
             if st["status"] == "klar":
@@ -3133,6 +3377,12 @@ class KartverktygTjanst:
                     if regn_info is not None and regn_info.get("skyfall_metod") in _GILTIGA_SKYFALL_METODER:
                         post["skyfall_metod"] = regn_info["skyfall_metod"]
                     post["avtappning_mm_h"] = avt_mm_h
+                    if kort == "vatten" or regn_info is not None:
+                        fp, inf_info = self._forlust_info_fran_resultat(
+                            k["korning_id"], k.get("forlust_profil"), avt_mm_h
+                        )
+                        post["forlust_profil"] = fp
+                        post["infiltration"] = inf_info
                     regn_text = self._regn_text_fran_resultat(res)
                     if regn_text is None and regn_info and regn_info.get("regn_mm") is not None:
                         regn_text = f"{float(regn_info['regn_mm']):g} mm"

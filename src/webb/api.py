@@ -164,6 +164,12 @@ from webb.rendering import (
     sankgraf_flodesvagar_till_geojson,
     sankgraf_noder_till_geojson,
 )
+from webb.resultatlager import (
+    VATTEN_MASK_LAGEN,
+    VATTEN_MIN_DJUP_STANDARD_M,
+    VATTEN_TROSKEL_MAX_M,
+    VATTEN_TROSKEL_MIN_M,
+)
 from webb.subproc_kor import cgroup_minne_grans_mb, disk_ledig_gb, process_rss_mb
 from webb.vy3d import Vy3dTjanst
 
@@ -2624,6 +2630,74 @@ class FlodenApiApp:
 
         return kor_gyf_analys(self.kartverktyg, self.projekt, tolka_json_kropp(kropp_bytes))
 
+    def _validera_troskel_query(
+        self, query: Mapping[str, Sequence[str]]
+    ) -> tuple[str | None, str, str, float, str]:
+        """Validerar parametrar till `GET /api/analys/troskel` och `/bild` (inkl. projekt-IDOR)."""
+        raw_proj = (query.get("projekt") or [""])[0].strip()
+        projekt = raw_proj or None
+        korning_id = (query.get("korning_id") or [""])[0].strip()
+        if not korning_id:
+            raise FlodenWebbFel("Obligatorisk parameter 'korning_id' saknas.", status_kod=400)
+        raw_scen = (query.get("scenario") or ["fore"])[0].strip() or "fore"
+        if raw_scen not in ("fore", "efter"):
+            raise FlodenWebbFel(
+                f"Parametern 'scenario' måste vara 'fore' eller 'efter', fick {raw_scen!r}.",
+                status_kod=400,
+            )
+        raw_min = (query.get("min_djup_m") or [""])[0].strip()
+        if raw_min == "":
+            min_djup_m = VATTEN_MIN_DJUP_STANDARD_M
+        else:
+            try:
+                min_djup_m = float(raw_min)
+            except ValueError as exc:
+                raise FlodenWebbFel(
+                    f"Parametern 'min_djup_m' måste vara ett tal, fick {raw_min!r}.",
+                    status_kod=400,
+                ) from exc
+            if (
+                not math.isfinite(min_djup_m)
+                or min_djup_m < VATTEN_TROSKEL_MIN_M
+                or min_djup_m > VATTEN_TROSKEL_MAX_M
+            ):
+                raise FlodenWebbFel(
+                    f"Parametern 'min_djup_m' måste ligga mellan {VATTEN_TROSKEL_MIN_M:g} "
+                    f"och {VATTEN_TROSKEL_MAX_M:g} m, fick {raw_min!r}.",
+                    status_kod=400,
+                )
+        mask_lage = (query.get("mask_lage") or ["klasser"])[0].strip() or "klasser"
+        if mask_lage not in VATTEN_MASK_LAGEN:
+            giltiga = "', '".join(sorted(VATTEN_MASK_LAGEN))
+            raise FlodenWebbFel(
+                f"Parametern 'mask_lage' måste vara '{giltiga}', fick {mask_lage!r}.",
+                status_kod=400,
+            )
+        if projekt is not None and self.projekt_for_korning(korning_id) != projekt:
+            raise FlodenWebbFel(f"Okänd körning '{korning_id}'.", status_kod=404)
+        return projekt, korning_id, raw_scen, min_djup_m, mask_lage
+
+    def hamta_troskel_analys(self, query: Mapping[str, Sequence[str]]) -> dict[str, Any]:
+        """`GET /api/analys/troskel`: deterministisk översvämningsyta och mask-URL."""
+        projekt, korning_id, scenario, min_djup_m, mask_lage = self._validera_troskel_query(query)
+        return self.fragor.troskel_analys(
+            korning_id,
+            scenario=scenario,
+            min_djup_m=min_djup_m,
+            mask_lage=mask_lage,
+            projekt=projekt,
+        )
+
+    def hamta_troskel_bild(self, query: Mapping[str, Sequence[str]]) -> bytes:
+        """`GET /api/analys/troskel/bild`: cachad transparent PNG för tröskelläget."""
+        _, korning_id, scenario, min_djup_m, mask_lage = self._validera_troskel_query(query)
+        return self.fragor.troskel_bild_png(
+            korning_id,
+            scenario=scenario,
+            min_djup_m=min_djup_m,
+            mask_lage=mask_lage,
+        )
+
     def hamta_varmestress_analys(self, query: Mapping[str, list[str]]) -> dict[str, Any]:
         """Skrivlös `GET /api/analys/varmestress`: UTCI/T_mrt (U15, skiss) för `lasare`+."""
         from webb.gyf_utci import kor_varmestress_analys, tolka_query_payload
@@ -3535,6 +3609,34 @@ class FlodenApiApp:
         stats = _raster_statistik(dyn.max_djup_m, omrade.geo)
         titel = str(payload.get("titel") or f"Skyfallsrapport – {omrade.fall.namn}")
 
+        raw_troskel = payload.get("skyfall_troskel_m")
+        if raw_troskel is None and isinstance(payload.get("installningar"), Mapping):
+            raw_troskel = payload["installningar"].get("skyfall_troskel_m")
+        skyfall_troskel_m: float | None = None
+        if raw_troskel is not None:
+            if (
+                isinstance(raw_troskel, bool)
+                or not isinstance(raw_troskel, int | float)
+                or not math.isfinite(float(raw_troskel))
+            ):
+                raise FlodenWebbFel("Fältet 'skyfall_troskel_m' ska vara ett ändligt tal.")
+            t_val = float(raw_troskel)
+            if t_val < VATTEN_TROSKEL_MIN_M or t_val > VATTEN_TROSKEL_MAX_M:
+                raise FlodenWebbFel(
+                    f"Fältet 'skyfall_troskel_m' ska ligga mellan {VATTEN_TROSKEL_MIN_M:g} "
+                    f"och {VATTEN_TROSKEL_MAX_M:g} m (fick {t_val:g})."
+                )
+            skyfall_troskel_m = round(t_val, 3)
+
+        manifest_par: dict[str, Any] = {
+            "omrade_id": omrade.omrade_id,
+            "rapporttyp": kanonisk_typ,
+            "format": fmt,
+            "epsg": EPSG_INTERN,
+        }
+        if skyfall_troskel_m is not None:
+            manifest_par["skyfall_troskel_m"] = skyfall_troskel_m
+
         manifest = skapa_manifest(
             modul="webb_rapport",
             indata=[
@@ -3544,12 +3646,7 @@ class FlodenApiApp:
                     sha256=omrade.bas_recept_sha256,
                 )
             ],
-            parametrar={
-                "omrade_id": omrade.omrade_id,
-                "rapporttyp": kanonisk_typ,
-                "format": fmt,
-                "epsg": EPSG_INTERN,
-            },
+            parametrar=manifest_par,
             utdata=[],
             matvarden={
                 "max_djup_m": round(stats["max_djup_m"], 4),
@@ -4134,13 +4231,35 @@ class FlodenApiApp:
             regn_l = kropp_l.get("regn")
             sol_l = kropp_l.get("sol")
             metod_l = kropp_l.get("skyfall_metod")
+            forlust_l = kropp_l.get("forlust_profil")
+            inf_l = kropp_l.get("infiltration")
             if verb == "POST" and rest == ["lage-idag", "plan"]:
                 return _json_svar(
-                    200, kv.planera_lage_idag(projekt, valda_l, avt_l, regn_l, sol_l, metod_l)
+                    200,
+                    kv.planera_lage_idag(
+                        projekt,
+                        valda_l,
+                        avt_l,
+                        regn_l,
+                        sol_l,
+                        metod_l,
+                        forlust_profil=forlust_l,
+                        infiltration=inf_l,
+                    ),
                 )
             if verb == "POST" and rest == ["lage-idag", "kor"]:
                 return _json_svar(
-                    202, kv.kor_lage_idag(projekt, valda_l, avt_l, regn_l, sol_l, metod_l)
+                    202,
+                    kv.kor_lage_idag(
+                        projekt,
+                        valda_l,
+                        avt_l,
+                        regn_l,
+                        sol_l,
+                        metod_l,
+                        forlust_profil=forlust_l,
+                        infiltration=inf_l,
+                    ),
                 )
             if verb == "GET" and rest == ["lage-idag", "status"]:
                 return _json_svar(200, kv.status_lage_idag(projekt))
@@ -4167,10 +4286,38 @@ class FlodenApiApp:
             regn = kropp_d.get("regn")
             sol = kropp_d.get("sol")
             metod_d = kropp_d.get("skyfall_metod")
+            forlust_d = kropp_d.get("forlust_profil")
+            inf_d = kropp_d.get("infiltration")
             if verb == "POST" and tail == ["plan"]:
-                return _json_svar(200, kv.planera(projekt, namn, valda, avt, regn, sol, metod_d))
+                return _json_svar(
+                    200,
+                    kv.planera(
+                        projekt,
+                        namn,
+                        valda,
+                        avt,
+                        regn,
+                        sol,
+                        metod_d,
+                        forlust_profil=forlust_d,
+                        infiltration=inf_d,
+                    ),
+                )
             if verb == "POST" and tail == ["kor"]:
-                return _json_svar(202, kv.kor(projekt, namn, valda, avt, regn, sol, metod_d))
+                return _json_svar(
+                    202,
+                    kv.kor(
+                        projekt,
+                        namn,
+                        valda,
+                        avt,
+                        regn,
+                        sol,
+                        metod_d,
+                        forlust_profil=forlust_d,
+                        infiltration=inf_d,
+                    ),
+                )
             if verb == "GET" and tail == ["status"]:
                 return _json_svar(200, kv.status(projekt, namn))
         return _json_svar(404, {"fel": f"Okänd endpoint: {verb} {sokvag}", "status": 404})
@@ -4593,6 +4740,15 @@ class FlodenApiApp:
             if verb == "POST" and ren_sokvag == "/api/analys/gyf":
                 return _json_svar(200, self.kor_gyf_analys(kropp))
 
+            if verb == "GET" and ren_sokvag == "/api/analys/troskel":
+                return _json_svar(200, self.hamta_troskel_analys(query))
+
+            if verb == "GET" and ren_sokvag == "/api/analys/troskel/bild":
+                png = self.hamta_troskel_bild(query)
+                status_t, huvud_t, ut_t = _binart_svar(200, png, "image/png")
+                huvud_t["Cache-Control"] = "private, max-age=300"
+                return status_t, huvud_t, ut_t
+
             if verb == "GET" and ren_sokvag == "/api/analys/varmestress":
                 return _json_svar(200, self.hamta_varmestress_analys(query))
 
@@ -4913,6 +5069,27 @@ class FlodenApiApp:
                         return _utan_cors(
                             _json_svar(404, {"fel": f"Okänd körning '{kid}'.", "status": 404})
                         )
+        ren_troskel = req.sokvag.rstrip("/") or "/"
+        if (
+            self.konto.aktiv
+            and verb == "GET"
+            and ren_troskel in ("/api/analys/troskel", "/api/analys/troskel/bild")
+        ):
+            konto_id = kontroll.inloggad.konto_id if kontroll.inloggad is not None else None
+            raw_proj_q = (req.query.get("projekt") or [""])[0].strip()
+            if raw_proj_q:
+                kontroll_p = self.konto.kraver_projektbehorighet(req, raw_proj_q, minst="lasare")
+                if not kontroll_p.tillaten:
+                    assert kontroll_p.svar is not None
+                    return kontroll_p.svar
+            raw_kid_q = (req.query.get("korning_id") or [""])[0].strip()
+            if raw_kid_q and (
+                not self.konto_far_se_korning(konto_id, raw_kid_q)
+                or (raw_proj_q and self.projekt_for_korning(raw_kid_q) != raw_proj_q)
+            ):
+                return _utan_cors(
+                    _json_svar(404, {"fel": f"Okänd körning '{raw_kid_q}'.", "status": 404})
+                )
         analys_projekt = self._projekt_for_analys(verb, req.sokvag, kropp_in, req.query)
         if analys_projekt is not None and self.konto.aktiv:
             ren_analys = req.sokvag.rstrip("/") or "/"

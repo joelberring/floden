@@ -81,6 +81,19 @@ _VATTEN_ETIKETTER: dict[float, str] = {
 _SKILLNAD_MINSKNING = "#2b5d8c"
 _SKILLNAD_OKNING = "#b4462b"
 
+VATTEN_MIN_DJUP_STANDARD_M = 0.02
+"""Standardgräns (m) för synligt vatten i djupkartor (2 cm)."""
+VATTEN_TROSKEL_MIN_M = 0.02
+"""Lägsta tillåtna vattendjupströskel (m) för tröskelläget."""
+VATTEN_TROSKEL_MAX_M = 5.0
+"""Högsta tillåtna vattendjupströskel (m) för tröskelläget."""
+VATTEN_MASK_LAGEN = frozenset({"klasser", "varningsmask"})
+"""Tillåtna visningslägen för tröskelfiltrerat vattenlager."""
+VATTEN_VARNINGSMASK_FARG = "#b4462b"
+"""Färgblindhetssäker högkonstrast-varningston för `mask_lage == 'varningsmask'`."""
+VATTEN_VARNINGSMASK_ALFA = 191
+"""Opacitet (~75 %) för `mask_lage == 'varningsmask'` så grundkartan syns under."""
+
 MASKADE_ROLLER = frozenset(
     {
         "soltimmar",
@@ -431,12 +444,41 @@ def _sekventiell(
     return ut
 
 
-def _vatten(v: NDArray[np.float32]) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
+def _validera_vatten_troskel(min_djup_m: float, mask_lage: str) -> tuple[float, str]:
+    if mask_lage not in VATTEN_MASK_LAGEN:
+        raise LagerFel(
+            f"Ogiltigt mask_lage {mask_lage!r}: ange 'klasser' eller 'varningsmask'."
+        )
+    if (
+        isinstance(min_djup_m, bool)
+        or not isinstance(min_djup_m, int | float)
+        or not math.isfinite(float(min_djup_m))
+        or float(min_djup_m) < VATTEN_TROSKEL_MIN_M - 1e-9
+        or float(min_djup_m) > VATTEN_TROSKEL_MAX_M + 1e-9
+    ):
+        raise LagerFel(
+            "min_djup_m måste vara ett ändligt tal i "
+            f"[{VATTEN_TROSKEL_MIN_M:g}, {VATTEN_TROSKEL_MAX_M:g}] m, fick {min_djup_m!r}."
+        )
+    return float(min_djup_m), mask_lage
+
+
+def _vatten(
+    v: NDArray[np.float32],
+    *,
+    min_djup_m: float = VATTEN_MIN_DJUP_STANDARD_M,
+    mask_lage: str = "klasser",
+) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
+    eff_min, eff_lage = _validera_vatten_troskel(min_djup_m, mask_lage)
     rgb = np.zeros((*v.shape, 3), dtype=np.uint8)
     ok = np.isfinite(v)
-    synlig = ok & (v >= _VATTEN_KLASSER[0][0])
+    synlig = ok & (v >= np.float32(eff_min))
+    if eff_lage == "varningsmask":
+        rgb[synlig] = _hex(VATTEN_VARNINGSMASK_FARG).astype(np.uint8)
+        return rgb, synlig
+    rgb[synlig] = _hex(_VATTEN_KLASSER[0][1]).astype(np.uint8)
     for gräns, hexfarg in _VATTEN_KLASSER:
-        rgb[ok & (v >= gräns)] = _hex(hexfarg).astype(np.uint8)
+        rgb[synlig & (v >= np.float32(gräns))] = _hex(hexfarg).astype(np.uint8)
     return rgb, synlig
 
 
@@ -511,15 +553,26 @@ def rita_png(
     troskel: float = 0.0,
     dold: NDArray[np.bool_] | None = None,
     max_pixlar: int | None = None,
+    min_djup_m: float = VATTEN_MIN_DJUP_STANDARD_M,
+    mask_lage: str = "klasser",
 ) -> tuple[bytes, int, int, int]:
     """Ritar rastret som transparent RGBA-PNG. Returnerar (png, bredd, hojd, nedsamplingsfaktor).
 
     `lo`/`hi` är den gemensamma skalan (samma för före och efter, annars går de inte att jämföra);
     för `skillnad` är `hi` största absolutvärdet. Saknade värden är genomskinliga, och celler i
-    `dold` (t.ex. byggnadernas tak, som inte är mark) likaså.
+    `dold` (t.ex. byggnadernas tak, som inte är mark) likaså. För `farg == 'vatten'` styr
+    `min_djup_m` och `mask_lage` (`'klasser'` eller `'varningsmask'`) tröskelfiltreringen.
     """
     b = rita_bild(
-        raster, farg, lo=lo, hi=hi, troskel=troskel, dold=dold, max_pixlar=max_pixlar
+        raster,
+        farg,
+        lo=lo,
+        hi=hi,
+        troskel=troskel,
+        dold=dold,
+        max_pixlar=max_pixlar,
+        min_djup_m=min_djup_m,
+        mask_lage=mask_lage,
     )
     return b.png, b.bredd_px, b.hojd_px, b.faktor
 
@@ -533,6 +586,8 @@ def rita_bild(
     troskel: float = 0.0,
     dold: NDArray[np.bool_] | None = None,
     max_pixlar: int | None = None,
+    min_djup_m: float = VATTEN_MIN_DJUP_STANDARD_M,
+    mask_lage: str = "klasser",
 ) -> Bild:
     """Som `rita_png` men även med de synliga cellernas utsträckning (för att zooma till dem)."""
     if raster.ndim != 2:
@@ -557,7 +612,7 @@ def rita_bild(
 
     ok = np.isfinite(v)
     if farg == "vatten":
-        rgb, synlig = _vatten(v)
+        rgb, synlig = _vatten(v, min_djup_m=min_djup_m, mask_lage=mask_lage)
     elif farg == "skillnad":
         rgb, synlig = _skillnad(v, hi, troskel)
     elif farg == "klass":
@@ -591,7 +646,12 @@ def rita_bild(
 
     rgba = np.empty((bild_h, bild_b, 4), dtype=np.uint8)
     rgba[..., :3] = rgb
-    rgba[..., 3] = np.where(synlig, 255, 0).astype(np.uint8)
+    synlig_alfa = (
+        VATTEN_VARNINGSMASK_ALFA
+        if (farg == "vatten" and mask_lage == "varningsmask")
+        else 255
+    )
+    rgba[..., 3] = np.where(synlig, synlig_alfa, 0).astype(np.uint8)
     del rgb, synlig, ok
     if nedskalad:
         del v
@@ -666,15 +726,60 @@ def tak_mask(
     return ut
 
 
-def teckenforklaring(farg: str, lo: float, hi: float, troskel: float = 0.0) -> dict[str, Any]:
+def teckenforklaring(
+    farg: str,
+    lo: float,
+    hi: float,
+    troskel: float = 0.0,
+    *,
+    min_djup_m: float = VATTEN_MIN_DJUP_STANDARD_M,
+    mask_lage: str = "klasser",
+) -> dict[str, Any]:
     """Färgstopp för klientens teckenförklaring."""
     if farg == "vatten":
+        eff_min, eff_lage = _validera_vatten_troskel(min_djup_m, mask_lage)
+        if eff_lage == "varningsmask":
+            m_txt = f"{eff_min:.2f}".replace(".", ",")
+            return {
+                "typ": "klasser",
+                "klasser": [
+                    {
+                        "fran": round(eff_min, 3),
+                        "farg": VATTEN_VARNINGSMASK_FARG,
+                        "etikett": f"≥ {m_txt} m · varningsmask",
+                    }
+                ],
+                "min_djup_m": round(eff_min, 3),
+                "mask_lage": "varningsmask",
+            }
+        if abs(eff_min - VATTEN_MIN_DJUP_STANDARD_M) <= 1e-9:
+            return {
+                "typ": "klasser",
+                "klasser": [
+                    {"fran": g, "farg": f, "etikett": _VATTEN_ETIKETTER[g]}
+                    for g, f in _VATTEN_KLASSER
+                ],
+            }
+        klasser: list[dict[str, Any]] = []
+        n_kl = len(_VATTEN_KLASSER)
+        for idx, (g, f) in enumerate(_VATTEN_KLASSER):
+            nasta = _VATTEN_KLASSER[idx + 1][0] if idx + 1 < n_kl else None
+            if nasta is not None and eff_min >= nasta - 1e-9:
+                continue
+            if eff_min > g + 1e-9:
+                m_lo = f"{eff_min:.2f}".replace(".", ",")
+                if nasta is not None:
+                    m_hi = f"{nasta:.2f}".replace(".", ",")
+                    etikett = f"{m_lo}–{m_hi} m"
+                else:
+                    etikett = f"≥ {m_lo} m"
+                klasser.append({"fran": round(eff_min, 3), "farg": f, "etikett": etikett})
+            else:
+                klasser.append({"fran": g, "farg": f, "etikett": _VATTEN_ETIKETTER[g]})
         return {
             "typ": "klasser",
-            "klasser": [
-                {"fran": g, "farg": f, "etikett": _VATTEN_ETIKETTER[g]}
-                for g, f in _VATTEN_KLASSER
-            ],
+            "klasser": klasser,
+            "min_djup_m": round(eff_min, 3),
         }
     if farg == "skillnad":
         return {
@@ -719,12 +824,31 @@ def skillnad_mosaik(fore: Mosaik, efter: Mosaik) -> Mosaik | None:
     )
 
 
-def fara_mosaik(max_djup: Mosaik, hastighet: Mosaik) -> Mosaik | None:
-    """Deterministisk härledd riskroll `fara = max_djup * hastighet` (m²/s), cell för cell.
+def fara_mosaik(
+    max_djup: Mosaik,
+    hastighet: Mosaik,
+    *,
+    fara: Mosaik | None = None,
+) -> Mosaik | None:
+    """Returnerar sann tidssammanfallande `fara` (`max_t(h(t)·v(t))`, m²/s) från 2D-lösarens
+    `fara.tif` när den finns.
 
-    Bevarar `NaN` exakt där antingen `max_djup` eller `hastighet` saknas (icke-ändligt värde).
-    Returnerar `None` om lagren inte ligger på samma rutnät.
+    Faller enbart tillbaka på övre gränsen `max_djup * hastighet` (cell för cell med bevarat `NaN`)
+    när `fara` saknas (t.ex. äldre körningar utan `fara.tif`). Returnerar `None` om lagren inte
+    ligger på samma rutnät.
     """
+    if fara is not None:
+        if (
+            fara.raster.shape != max_djup.raster.shape
+            or fara.utbredning != max_djup.utbredning
+            or abs(fara.pixelstorlek_m - max_djup.pixelstorlek_m) > 1e-9
+        ):
+            return None
+        return Mosaik(
+            np.asarray(fara.raster, dtype=np.float32),
+            fara.utbredning,
+            fara.pixelstorlek_m,
+        )
     if (
         max_djup.raster.shape != hastighet.raster.shape
         or max_djup.utbredning != hastighet.utbredning

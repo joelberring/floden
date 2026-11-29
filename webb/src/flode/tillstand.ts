@@ -9,11 +9,14 @@ import type { KorningPost, ProjektInfo, ScenarioPost } from "../karta/kartapi.ts
 import type { RitlagerDok } from "../karta/ritlager.ts";
 import type { ProjektVy } from "../types.ts";
 import {
+  lasForlustVal,
   lasRegnVal,
   regnSignatur,
   regnSignaturFranKorningar,
+  STANDARD_FORLUSTVAL,
   STANDARD_REGNVAL,
   STANDARD_SKYFALL_METOD,
+  type ForlustVal,
   type RegnVal,
   type SkyfallMetod,
 } from "./regnval.ts";
@@ -24,6 +27,11 @@ import {
   STANDARD_SOLVAL,
   type SolVal,
 } from "./solval.ts";
+import {
+  lasTroskelVal,
+  STANDARD_TROSKELVAL,
+  type TroskelVal,
+} from "./troskelval.ts";
 
 export type Skede = "skiss" | "planunderlag";
 export const MOTTAGARE: ReadonlyArray<{ id: string; namn: string }> = [
@@ -74,6 +82,10 @@ export interface FlodeTillstand {
   regn: RegnVal;
   /** Vald skyfallsmetod (`"graf"` = sänkgraf standard, `"2d"` = fördjupad 2D lokal tröghet). */
   skyfallMetod: SkyfallMetod;
+  /** Vald förlustprofil (Konservativ, P110 schablon, SMHI-lik eller Eget). */
+  forlust: ForlustVal;
+  /** Vald visningströskel och riskkarta för skyfall (≥ 2–300 cm, klasser/varningsmask). */
+  troskel: TroskelVal;
   /** Vald solinställning (datum, brukstid, sammanhängande soltimmar, VSC). */
   sol: SolVal;
   /** Regn+avtappningssignatur för senaste klara körning av läget idag respektive förslag. */
@@ -100,6 +112,8 @@ interface Sparat {
   avtappning?: number | null;
   regn?: RegnVal;
   skyfallMetod?: SkyfallMetod;
+  forlust?: ForlustVal;
+  troskel?: TroskelVal;
   sol?: SolVal;
 }
 
@@ -124,6 +138,8 @@ export function tillstandFor(projekt: string): FlodeTillstand {
     avtappning: null,
     regn: { ...STANDARD_REGNVAL },
     skyfallMetod: STANDARD_SKYFALL_METOD,
+    forlust: { ...STANDARD_FORLUSTVAL },
+    troskel: { ...STANDARD_TROSKELVAL },
     sol: { ...STANDARD_SOLVAL },
     lageRegnSignatur: null,
     ritRegnSignatur: null,
@@ -143,6 +159,8 @@ export function tillstandFor(projekt: string): FlodeTillstand {
       t.avtappning = typeof s.avtappning === "number" && Number.isFinite(s.avtappning) && s.avtappning >= 0 ? s.avtappning : null;
       t.regn = lasRegnVal(s.regn);
       t.skyfallMetod = s.skyfallMetod === "2d" ? "2d" : STANDARD_SKYFALL_METOD;
+      t.forlust = lasForlustVal(s.forlust);
+      t.troskel = lasTroskelVal(s.troskel);
       t.sol = lasSolVal(s.sol);
     }
   } catch {
@@ -162,6 +180,8 @@ export function sparaTillstand(t: FlodeTillstand): void {
       avtappning: t.avtappning,
       regn: t.regn,
       skyfallMetod: t.skyfallMetod,
+      forlust: t.forlust,
+      troskel: t.troskel,
       sol: t.sol,
     };
     sessionStorage.setItem(NYCKEL + t.projekt, JSON.stringify(s));
@@ -322,12 +342,13 @@ export function bedomInstallningsStatus(
     | "ritRegnSignatur"
     | "lageSolSignatur"
     | "ritSolSignatur"
-  > & { skyfallMetod?: SkyfallMetod },
+  > & { skyfallMetod?: SkyfallMetod; forlust?: ForlustVal },
   amne: string,
   projektVyer?: readonly Pick<ProjektVy, "avsnitt">[] | null,
 ): InstallningsStatus {
   const skyfallMetod: SkyfallMetod = t.skyfallMetod === "2d" ? "2d" : "graf";
-  const regnSignNu = regnSignatur(t.regn, t.avtappning, skyfallMetod);
+  const forlust: ForlustVal = t.forlust ?? STANDARD_FORLUSTVAL;
+  const regnSignNu = regnSignatur(t.regn, t.avtappning, skyfallMetod, forlust);
   const solSignNu = solSignatur(t.sol);
   const harProjektVatten = (projektVyer ?? []).some((v) => v.avsnitt === "vatten");
   const harProjektSol = (projektVyer ?? []).some((v) => v.avsnitt === "dagsljus");
@@ -338,6 +359,7 @@ export function bedomInstallningsStatus(
 
   const arStandardRegn =
     skyfallMetod === "graf" &&
+    forlust.profil === "konservativ" &&
     t.regn.forval === "standard" &&
     t.regn.berakningstyp === "statisk" &&
     t.avtappning === null;
@@ -379,14 +401,15 @@ export function bedomInstallningsStatus(
   };
 }
 
-/** Spärr före körning: kräver minst en vald analys samt giltiga regn-, avtappnings- och solinställningar (B14). */
+/** Spärr före körning: kräver minst en vald analys samt giltiga regn-, avtappnings-, förlust- och solinställningar (B14). */
 export function kanStartaKorning(
   analyser: readonly string[],
   regnFel: string | null,
   avtappningFel: boolean,
   solFel: string | null,
+  forlustFel: string | null = null,
 ): boolean {
-  return analyser.length > 0 && !regnFel && !avtappningFel && !solFel;
+  return analyser.length > 0 && !regnFel && !avtappningFel && !solFel && !forlustFel;
 }
 
 /**

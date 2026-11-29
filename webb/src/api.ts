@@ -169,6 +169,7 @@ export interface RapportJobbKropp {
   scenario?: string;
   fragor?: string[];
   luft?: LuftRapportIndata;
+  skyfall_troskel_m?: number;
 }
 
 /** Bygger JSON-kroppen för `POST /api/projekt/<id>/rapporter` (bakåtkompatibel med äldre ämnen). */
@@ -185,6 +186,9 @@ export function byggRapportJobbKropp(
     ...(val.scenario && !val.luft ? { scenario: val.scenario } : {}),
     ...(val.fragor && val.fragor.length > 0 ? { fragor: val.fragor } : {}),
     ...(val.luft ? { luft: val.luft } : {}),
+    ...(amne === "skyfall" && typeof val.skyfall_troskel_m === "number" && Number.isFinite(val.skyfall_troskel_m)
+      ? { skyfall_troskel_m: val.skyfall_troskel_m }
+      : {}),
   };
 }
 
