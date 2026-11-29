@@ -9,7 +9,7 @@
  * Färgskalorna `PALETTER` och `VATTEN_KLASSER` ska vara desamma som i `src/webb/resultatlager.py`;
  * ett test i tests/webb jämför filerna.
  */
-import type { AnalysAntagande, LagerPost } from "../fragor-typer.ts";
+import type { AnalysAntagande, AvlasningVarde, LagerPost } from "../fragor-typer.ts";
 import type { AnalysVektor } from "../karta/kartmotor.ts";
 import { esc } from "../sidor.ts";
 import { swerefTillWgs84 } from "../sweref.ts";
@@ -143,7 +143,76 @@ export const ROLL_ETIKETTER: Record<string, { etikett: string; enhet: string; hj
     fil: "kansighet.tif",
     hjalp: "Adjungerad känslighet ∂R_eff/∂G: visar var åtgärder ger störst förbättring av konnektiviteten.",
   },
+  osaker_data: {
+    etikett: "Osäker data (saknar höjd)",
+    enhet: "klass",
+    fil: "osaker_data.tif",
+    hjalp: "Rött osäkerhetsraster: klass 2 (rödstreckad) saknar höjddata (inget beräknat värde); klass 1 (ljusröd) har giltigt värde men kan påverkas av närliggande höjdlucka.",
+  },
 };
+
+export const OSAKER_DATA_LAGER_ID = "osaker_data_overlagg";
+export const OSAKER_DATA_KLASS1_FARG = "#e57373";
+export const OSAKER_DATA_KLASS2_FARG = "#c62828";
+
+export interface AvlasningVardeMedOsaker extends AvlasningVarde {
+  osaker_klass?: number;
+  osaker_text?: string;
+}
+
+/** Hittar matchande `osaker_data`-överlägg för aktivt analyslager (null om 0 osäkra celler). */
+export function hittaOsakerDataLager(
+  lager: readonly LagerPost[] | undefined,
+  aktivt: LagerPost | null,
+): LagerPost | null {
+  if (!lager || !aktivt || aktivt.roll === "osaker_data") return null;
+  const kandidater = lager.filter(
+    (l) => l.roll === "osaker_data" && l.typ !== "skillnad" && l.analys === aktivt.analys,
+  );
+  if (kandidater.length === 0) return null;
+  const scMal = aktivt.typ === "skillnad" ? (aktivt.efter ?? aktivt.fore ?? aktivt.scenario) : aktivt.scenario;
+  return (
+    kandidater.find((l) => l.scenario === scMal) ??
+    (aktivt.fore ? kandidater.find((l) => l.scenario === aktivt.fore) : undefined) ??
+    kandidater[0] ??
+    null
+  );
+}
+
+/** Tydlig röd teckenförklaring för överlägget "Osäker data (rött raster)". */
+export function osakerDataTeckenHtml(_osakerLager?: LagerPost | null): string {
+  const streckStil =
+    `background:repeating-linear-gradient(-45deg,${OSAKER_DATA_KLASS2_FARG} 0 3px,rgba(198,40,40,0.43) 3px 6px);border:1px solid ${OSAKER_DATA_KLASS2_FARG}`;
+  const mjukStil = `background:rgba(229,115,115,0.53);border:1px solid ${OSAKER_DATA_KLASS1_FARG}`;
+  return (
+    `<span class="flode-kort-rubrik" style="color:${OSAKER_DATA_KLASS2_FARG}">Osäker data (rött raster)</span>` +
+    `<span class="flode-klasser">` +
+    `<span><i style="${streckStil}"></i>Saknar höjddata (inget beräknat värde)</span>` +
+    `<span><i style="${mjukStil}"></i>Påverkad av närliggande höjdlucka</span>` +
+    `</span>`
+  );
+}
+
+/** Kryssruta i vänsterpanelen för att slå på/av överlägget "Osäker data (rött raster)". */
+export function osakerDataKryssHtml(synlig: boolean): string {
+  return `<label class="ar-skikt-kryss ar-skikt-osaker-data" title="Visar rött streckat raster där höjddata saknas (NaN) eller påverkas av närliggande höjdlucka"><input type="checkbox" data-skikt-osaker-data="1"${synlig ? " checked" : ""} /><span style="color:${OSAKER_DATA_KLASS2_FARG};font-weight:600">Osäker data (rött raster)</span></label>`;
+}
+
+/** Avläsningstext för en pekarpunkt med osäkerhetsklass 1 eller 2 (null för säker cell). */
+export function osakerDataAvlasningText(osakerKlass: unknown, osakerText?: unknown): string | null {
+  if (typeof osakerKlass !== "number" || !Number.isFinite(osakerKlass)) return null;
+  if (osakerKlass >= 2) {
+    return typeof osakerText === "string" && osakerText.trim()
+      ? osakerText.trim()
+      : "Saknar höjddata (osäker cell)";
+  }
+  if (osakerKlass === 1) {
+    return typeof osakerText === "string" && osakerText.trim()
+      ? osakerText.trim()
+      : "Påverkad av närliggande höjdlucka";
+  }
+  return null;
+}
 
 /** Etikett och enhet för en roll, med reserv från kända svenska etiketter om servern utelämnat texten. */
 export function rollEtikett(roll: string, etikett?: string, enhet?: string): { etikett: string; enhet: string } {

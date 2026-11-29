@@ -198,8 +198,11 @@ def test_kvalitetsgrind_stoppar_nan_hal_i_dagsljusbuffert_med_rutenamn_och_bbox(
         kor_roktest=True,
     )
 
-    assert res.godkand is False
-    assert res.terrang.godkand is False
+    # Partiell lucka (42/400 = 10,5 % i buffert med > 0 giltiga celler) blockerar inte staden
+    # utan rapporteras med exakt rutenamn, antal hålceller, EPSG:3011-bbox och osakra_rutor.
+    assert res.godkand is True
+    assert res.terrang.godkand is True
+    assert res.osakra_rutor == (r_buff.namn,)
     assert res.terrang.karna_rutor == (r_karna.namn,)
     assert res.terrang.dagsljusbuffert_rutor == (r_buff.namn,)
     assert r_langt.namn not in res.terrang.kontrollerade_rutor
@@ -214,10 +217,33 @@ def test_kvalitetsgrind_stoppar_nan_hal_i_dagsljusbuffert_med_rutenamn_och_bbox(
     assert fynd.terrang_nan_celler == 42
     # Exakt EPSG:3011-bbox för rader 2..8, kol 4..11 vid x_min=150100, y_max=6580100, dx=5 m
     assert fynd.hal_bbox_3011 == pytest.approx((150120.0, 6580060.0, 150155.0, 6580090.0))
-    assert r_buff.namn in res.fel[0]
-    assert "42" in res.fel[0]
-    assert res.roktest.kord is False
-    assert res.roktest.orsak == "hoppad_pga_terrangfel"
+    assert any(r_buff.namn in w and "42" in w for w in res.varningar)
+
+    # Katastrofal lucka (100 % NaN / 0 giltiga celler i buffert) stoppar fortsatt publicering hårt!
+    for filnamn in ("terrang.tif", "mark.tif"):
+        arr, geo = las_geotiff(buff_mapp / filnamn)
+        arr_f = np.full_like(np.asarray(arr, dtype=np.float32), np.nan)
+        skriv_geotiff(
+            buff_mapp / filnamn,
+            arr_f,
+            x_min=geo.x_min,
+            y_max=geo.y_max,
+            pixelstorlek=geo.pixelstorlek_x,
+        )
+    res_kat = kor_kvalitetsgrind(
+        k1_rot,
+        karna_3011=karna,
+        dagsljus_buffert_m=150.0,
+        hojd_max_m=15.0,
+        h_min_grader=5.0,
+        dagsljus_cell_m=5.0,
+        kor_roktest=True,
+    )
+    assert res_kat.godkand is False
+    assert res_kat.terrang.godkand is False
+    assert r_buff.namn in res_kat.fel[0]
+    assert res_kat.roktest.kord is False
+    assert res_kat.roktest.orsak == "hoppad_pga_terrangfel"
 
 
 def test_kvalitetsgrind_godkand_med_och_utan_roktest_laget_idag(tmp_path: Path) -> None:

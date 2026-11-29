@@ -42,12 +42,13 @@ def _mosaik(v: list[list[float]], x: float = 100.0) -> Mosaik:
 
 def test_varje_roll_har_en_skala_som_finns() -> None:
     for roll, farg in SKALA_FOR_ROLL.items():
-        assert farg in (*PALETTER, "vatten", "klass"), roll
+        assert farg in (*PALETTER, "vatten", "klass", "osaker_data"), roll
     assert farg_for_roll("max_djup") == "vatten"
     assert farg_for_roll("soltimmar") == "sekventiell"
     assert farg_for_roll("hastighet") == "hastighet"
     assert farg_for_roll("ankomsttid") == "tid"
     assert farg_for_roll("stromtathet") == "stromtathet"
+    assert farg_for_roll("osaker_data") == "osaker_data"
     assert farg_for_roll("max_djup", skillnad=True) == "skillnad"
 
 

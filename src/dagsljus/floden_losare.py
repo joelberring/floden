@@ -54,6 +54,7 @@ from dagsljus.matt import (
 )
 from dagsljus.ruta import (
     Mosaik,
+    NanPolicy,
     RutaFel,
     bygg_mosaik,
     fonster_koordinater,
@@ -73,6 +74,7 @@ _GEMENSAMMA = {
     "omsampling",
     "vegetation",
     "enhet",
+    "nan_policy",
 }
 STANDARD_K = 64
 """Standard för azimutriktningar (horisont, SVF, VSC). Soltimmar har högre standard, se nedan."""
@@ -113,7 +115,7 @@ def _gemensamma(p: Mapping[str, Any], standard_k: int = STANDARD_K) -> dict[str,
     enhet = p.get("enhet", "cpu")
     if enhet not in ("cpu", "cuda", "auto"):
         raise LosarFel(f"enhet måste vara 'cpu', 'cuda' eller 'auto', fick {enhet!r}.")
-    return {
+    ut: dict[str, Any] = {
         "azimutriktningar": _heltal(p, "azimutriktningar", standard_k, minst=8),
         "hojd_max_m": _tal(p, "hojd_max_m", 60.0, over=0.0),
         "h_min_grader": h_min,
@@ -122,6 +124,12 @@ def _gemensamma(p: Mapping[str, Any], standard_k: int = STANDARD_K) -> dict[str,
         "vegetation": veg,
         "enhet": enhet,
     }
+    if "nan_policy" in p:
+        nan_policy = p["nan_policy"]
+        if nan_policy not in ("maskera", "fel"):
+            raise LosarFel(f"nan_policy måste vara 'maskera' eller 'fel', fick {nan_policy!r}.")
+        ut["nan_policy"] = nan_policy
+    return ut
 
 
 def _kontrollera_okanda(p: Mapping[str, Any], tillatna: set[str], namn: str) -> None:
@@ -165,15 +173,29 @@ def _mosaik(k: LosarKontext) -> Mosaik:
     except RutaFel as exc:
         raise LosarFel(str(exc)) from exc
     kontrollera_dagsljus_celler(hojd * bredd, antal_rutor, max_celler)
+    nan_policy: NanPolicy = (
+        "fel" if k.parametrar.get("nan_policy") == "fel" else "maskera"
+    )
     try:
-        mosaik = bygg_mosaik(
-            k.ruta.mapp,
-            grannar,
-            cell_m,
-            k.parametrar["omsampling"],
-            vegetation=bool(k.parametrar["vegetation"]),
-            radie_m=klipp_radie_m,
-        )
+        if nan_policy == "maskera":
+            mosaik = bygg_mosaik(
+                k.ruta.mapp,
+                grannar,
+                cell_m,
+                k.parametrar["omsampling"],
+                vegetation=bool(k.parametrar["vegetation"]),
+                radie_m=klipp_radie_m,
+            )
+        else:
+            mosaik = bygg_mosaik(
+                k.ruta.mapp,
+                grannar,
+                cell_m,
+                k.parametrar["omsampling"],
+                vegetation=bool(k.parametrar["vegetation"]),
+                radie_m=klipp_radie_m,
+                nan_policy=nan_policy,
+            )
     except RutaFel as exc:
         raise LosarFel(str(exc)) from exc
     kontrollera_dagsljus_celler(int(mosaik.falt.z_m.size), antal_rutor, max_celler)
@@ -326,6 +348,68 @@ def _skriv_standardflagga(
     _skriv_raster(k.utmapp / "standardhojd.tif", ark, m)
     antal = int(np.count_nonzero(ark))
     return antal, _standard_varning(m, antal, int(ark.size), "celler")
+
+
+def _skriv_osaker_data(
+    k: LosarKontext,
+    m: Mosaik,
+) -> tuple[dict[str, str], dict[str, Any], list[str]]:
+    """Skriver `osaker_data.tif` (uint8: 0=säker, 1=påverkad av höjdlucka, 2=saknar höjddata)
+    när minst en cell är osäker (> 0), och returnerar `(filer, matvarden, varningar)`."""
+    from testsvit.k1_io import skriv_geotiff
+
+    r0, r1, c0, c1 = m.fonster
+    tot_celler = int((r1 - r0) * (c1 - c0))
+    osak = m.osaker_data
+    if osak is None:
+        osak = np.zeros((r1 - r0, c1 - c0), dtype=np.uint8)
+        if m.egen_nan_mask is not None and m.egen_nan_mask.any():
+            osak[m.egen_nan_mask] = np.uint8(2)
+
+    saknar_hojd = int(np.count_nonzero(osak == 2))
+    paverkad = int(np.count_nonzero(osak == 1))
+    osaker_tot = saknar_hojd + paverkad
+    osaker_andel_pct = round(100.0 * osaker_tot / tot_celler, 2) if tot_celler > 0 else 0.0
+
+    matvarden: dict[str, Any] = {
+        "saknar_hojd_celler": saknar_hojd,
+        "paverkad_av_lucka_celler": paverkad,
+        "osaker_andel_pct": osaker_andel_pct,
+    }
+    if m.buffert_nan_antal > 0:
+        matvarden["buffert_nan_celler"] = int(m.buffert_nan_antal)
+
+    filer: dict[str, str] = {}
+    varningar: list[str] = []
+    if osaker_tot > 0:
+        x_min, y_max = fonster_koordinater(m)
+        skriv_geotiff(
+            k.utmapp / "osaker_data.tif",
+            np.asarray(osak, dtype=np.uint8),
+            x_min=x_min,
+            y_max=y_max,
+            pixelstorlek=m.falt.cell_m,
+        )
+        filer["osaker_data"] = "osaker_data.tif"
+        if saknar_hojd > 0:
+            egen_pct = 100.0 * saknar_hojd / max(1, tot_celler)
+            varningar.append(
+                f"{saknar_hojd} celler ({egen_pct:.1f} %) i den egna rutan saknar höjddata (NaN); "
+                "inga höjder gissas och utdata lämnas som NaN (klass 2 i osaker_data.tif)."
+            )
+        if paverkad > 0:
+            pav_pct = 100.0 * paverkad / max(1, tot_celler)
+            buff_del = (
+                f", varav {m.buffert_nan_antal} NaN-celler i yttre grannbuffert"
+                if m.buffert_nan_antal > 0
+                else ""
+            )
+            varningar.append(
+                f"{paverkad} celler ({pav_pct:.1f} %) har beräknat värde men ligger inom "
+                f"påverkansradien från en höjdlucka (NaN{buff_del}); skuggan kan underskattas "
+                "(klass 1 i osaker_data.tif)."
+            )
+    return filer, matvarden, varningar
 
 
 class _DagsljusLosare(Analyslosare):
@@ -578,80 +662,153 @@ def _hamta_forberaknad_horisont(
     dsm0_sha: str,
     antal: int,
     radie: float,
-) -> tuple[NDArray[np.float32], NDArray[np.float32] | None] | None:
-    """Läser förberäknad horisontkub ur `lager.horisont` när K1-SHA256 och DSM matchar."""
+) -> tuple[NDArray[np.float32], NDArray[np.float32] | None, bool] | None:
+    """Läser förberäknad horisontkub ur `lager.horisont` när K1-SHA256 matchar.
+
+    Returnerar `(h_rad, h0_rad, genvag_utan_yttre_grannar)` eller `None`:
+    - Exakt träff: `fonster`, `dsm_sha`, `dsm0_sha` och alla rutor i `k1_rutor_sha256` matchar
+      (`genvag_utan_yttre_grannar=False`).
+    - Horisont-genväg (nuläge på S3-stadsgeografi utan nedladdade yttre grannrutor):
+      när alla lokalt närvarande rutor (minst den egna rutan) finns i `k1_rutor_sha256` med
+      exakt matchande K1-DSM-SHA256 och rutans georeferens/dimensioner stämmer, återanvänds
+      `horisont.npz` direkt utan att yttre grannrutor behöver laddas ned
+      (`genvag_utan_yttre_grannar=True`).
+    """
+    from dagsljus.horisont import HORISONT_PROFIL_FIL
+
     assert kontext.ruta is not None
+    egen_id = kontext.ruta.ruta_id
     r0, r1, c0, c1 = m.fonster
     forvantad_form = (antal, r1 - r0, c1 - c0)
     veg = bool(kontext.parametrar["vegetation"])
     oms = str(kontext.parametrar["omsampling"])
     rutor_alla = (kontext.ruta, *kontext.grannar)
+    egen_x_min, egen_y_max = fonster_koordinater(m)
     aktuella_rutor_sha: dict[str, dict[str, str]] | None = None
 
-    for hor_dir in _kandidat_horisont_mappar(Path(kontext.ruta.mapp)):
-        meta_fil = hor_dir / HORISONT_META_FIL
-        if not meta_fil.is_file():
-            continue
-        try:
-            meta = json.loads(meta_fil.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(meta, Mapping) or meta.get("kontrakt") != KONTRAKT_HORISONT_LAGER:
-            continue
+    def _matcha_och_las(
+        hor_dir: Path,
+        rut_post: Mapping[str, Any],
+        rel_fil: str,
+        *,
+        param_meta: Mapping[str, Any],
+    ) -> tuple[NDArray[np.float32], NDArray[np.float32] | None, bool] | None:
+        nonlocal aktuella_rutor_sha
         try:
             if (
-                int(meta["azimutriktningar"]) != antal
-                or abs(float(meta["max_avstand_m"]) - radie) > 1e-6
-                or abs(float(meta["cellstorlek_m"]) - m.falt.cell_m) > 1e-9
-                or str(meta.get("omsampling", "medel")) != oms
-                or bool(meta.get("vegetation", False)) != veg
+                int(param_meta["azimutriktningar"]) != antal
+                or abs(float(param_meta["max_avstand_m"]) - radie) > 1e-6
+                or abs(float(param_meta["cellstorlek_m"]) - m.falt.cell_m) > 1e-9
+                or str(param_meta.get("omsampling", "medel")) != oms
+                or bool(param_meta.get("vegetation", False)) != veg
             ):
-                continue
+                return None
         except (KeyError, TypeError, ValueError):
-            continue
-
-        rutor_meta = meta.get("rutor")
-        if not isinstance(rutor_meta, Mapping):
-            continue
-        rut_post = rutor_meta.get(kontext.ruta.ruta_id)
-        if not isinstance(rut_post, Mapping):
-            continue
-        fonster_meta = rut_post.get("fonster")
-        if not isinstance(fonster_meta, list) or tuple(int(x) for x in fonster_meta) != m.fonster:
-            continue
-        if (
-            rut_post.get("dsm_sha256") != dsm_sha
-            or str(rut_post.get("dsm0_sha256") or "") != dsm0_sha
-        ):
-            continue
+            return None
 
         forv_k1_sha = rut_post.get("k1_rutor_sha256")
         if not isinstance(forv_k1_sha, Mapping) or not forv_k1_sha:
-            continue
+            return None
         if aktuella_rutor_sha is None:
             aktuella_rutor_sha = {
                 r.ruta_id: _k1_dsm_sha256_for_ruta(Path(r.mapp), vegetation=veg)
                 for r in rutor_alla
             }
-        if aktuella_rutor_sha != dict(forv_k1_sha):
-            continue
 
-        rel_fil = rut_post.get("fil")
-        if not isinstance(rel_fil, str) or not rel_fil or ".." in rel_fil:
-            continue
+        exakt_rutor = aktuella_rutor_sha == dict(forv_k1_sha)
+        fonster_meta = rut_post.get("fonster")
+        exakt_match = (
+            exakt_rutor
+            and isinstance(fonster_meta, list)
+            and tuple(int(x) for x in fonster_meta) == m.fonster
+            and rut_post.get("dsm_sha256") == dsm_sha
+            and str(rut_post.get("dsm0_sha256") or "") == dsm0_sha
+        )
+        genvag_match = False
+        if not exakt_match:
+            # Horisont-genväg: varje lokalt närvarande ruta (inkl. den egna rutan) måste
+            # matcha sin förberäknade K1-DSM-SHA256 exakt, och rutans koordinater ska stämma.
+            if egen_id not in forv_k1_sha:
+                return None
+            if not set(aktuella_rutor_sha).issubset(forv_k1_sha):
+                return None
+            if any(
+                aktuella_rutor_sha[rid] != forv_k1_sha[rid]
+                for rid in aktuella_rutor_sha
+            ):
+                return None
+            if "x_min_m" in rut_post and "y_max_m" in rut_post:
+                try:
+                    if (
+                        abs(float(rut_post["x_min_m"]) - egen_x_min) > 1e-6
+                        or abs(float(rut_post["y_max_m"]) - egen_y_max) > 1e-6
+                    ):
+                        return None
+                except (TypeError, ValueError):
+                    return None
+            genvag_match = not exakt_rutor
+
+        if not rel_fil or ".." in rel_fil:
+            return None
         try:
             profil_fil = (hor_dir / rel_fil).resolve()
             if not profil_fil.is_relative_to(hor_dir.resolve()) or not profil_fil.is_file():
-                continue
+                return None
             h_rad, h0_rad = las_horisont_profil(profil_fil)
         except (OSError, HorisontFel):
-            continue
+            return None
 
         if h_rad.shape != forvantad_form:
-            continue
-        if (m.falt_utan_standard is None) != (h0_rad is None):
-            continue
-        return h_rad, h0_rad
+            return None
+        if exakt_match:
+            if (m.falt_utan_standard is None) != (h0_rad is None):
+                return None
+        else:
+            # I horisont-genväg utan yttre grannar kan en yttre granne ha haft standardhöjd
+            # (h0_rad is not None även om egen ruta saknar standardhöjd), vilket är tillåtet;
+            # däremot får standardhöjd i lokal ruta aldrig tappas bort.
+            if m.falt_utan_standard is not None and h0_rad is None:
+                return None
+        return h_rad, h0_rad, genvag_match
+
+    for hor_dir in _kandidat_horisont_mappar(Path(kontext.ruta.mapp)):
+        meta_fil = hor_dir / HORISONT_META_FIL
+        if meta_fil.is_file():
+            try:
+                meta = json.loads(meta_fil.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = None
+            if isinstance(meta, Mapping) and meta.get("kontrakt") == KONTRAKT_HORISONT_LAGER:
+                rutor_meta = meta.get("rutor")
+                if isinstance(rutor_meta, Mapping):
+                    rut_post = rutor_meta.get(kontext.ruta.ruta_id)
+                    if isinstance(rut_post, Mapping) and isinstance(rut_post.get("fil"), str):
+                        traff = _matcha_och_las(
+                            hor_dir,
+                            rut_post,
+                            str(rut_post["fil"]),
+                            param_meta=meta,
+                        )
+                        if traff is not None:
+                            return traff
+
+        # Stöd även fristående per-ruta katalog `<hor_dir>/<rut_id>/horisont.json` + `horisont.npz`
+        # (t.ex. direkt ur on-demand S3-rutströmning utan sammanslagen horisont_meta.json).
+        rut_json_fil = hor_dir / kontext.ruta.ruta_id / "horisont.json"
+        if rut_json_fil.is_file():
+            try:
+                rut_json = json.loads(rut_json_fil.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(rut_json, Mapping):
+                traff = _matcha_och_las(
+                    hor_dir,
+                    rut_json,
+                    f"{kontext.ruta.ruta_id}/{HORISONT_PROFIL_FIL}",
+                    param_meta=rut_json,
+                )
+                if traff is not None:
+                    return traff
     return None
 
 
@@ -1071,7 +1228,7 @@ def _berakna_horisont_kub(
             andrade_celler=andrade_ex,
         )
 
-    # 1b. Förberäknat horisontlager (A20): 0 omräkning när K1-SHA256 och DSM matchar exakt.
+    # 1b. Förberäknat horisontlager (A20 + horisont-genväg): 0 omräkning när K1-SHA256 matchar.
     if not ar_andrad_fran_bas:
         forb = _hamta_forberaknad_horisont(
             kontext,
@@ -1082,35 +1239,44 @@ def _berakna_horisont_kub(
             radie=radie,
         )
         if forb is not None:
-            h_forb, h0_forb = forb
-            trunk_forb = _berakna_trunk(m.falt, antal, radie, m.fonster, aktiva_riktningar)
-            alla_rikt = frozenset(range(antal))
-            _spara_horisont_i_cache(
-                primar_nyckel,
-                recept_nyckel,
-                grid_nyckel,
-                _HorisontCachePost(
-                    dsm_sha256=dsm_sha,
-                    falt=m.falt,
-                    fonster=m.fonster,
-                    antal_riktningar=antal,
-                    max_avstand_m=radie,
-                    h_rad=h_forb,
-                    trunk=trunk_forb,
-                    trunk_riktningar=behov,
-                    giltiga_riktningar=alla_rikt,
-                    falt_utan_standard=m.falt_utan_standard,
-                    h0_rad=h0_forb,
-                ),
-                ar_andrad_fran_bas=False,
+            h_forb, h0_forb, genvag_utan_grannar = forb
+            trunk_forb = (
+                np.zeros((r1 - r0, c1 - c0), dtype=np.int32)
+                if genvag_utan_grannar
+                else _berakna_trunk(m.falt, antal, radie, m.fonster, aktiva_riktningar)
             )
+            alla_rikt = frozenset(range(antal))
+            if not genvag_utan_grannar:
+                _spara_horisont_i_cache(
+                    primar_nyckel,
+                    recept_nyckel,
+                    grid_nyckel,
+                    _HorisontCachePost(
+                        dsm_sha256=dsm_sha,
+                        falt=m.falt,
+                        fonster=m.fonster,
+                        antal_riktningar=antal,
+                        max_avstand_m=radie,
+                        h_rad=h_forb,
+                        trunk=trunk_forb,
+                        trunk_riktningar=behov,
+                        giltiga_riktningar=alla_rikt,
+                        falt_utan_standard=m.falt_utan_standard,
+                        h0_rad=h0_forb,
+                    ),
+                    ar_andrad_fran_bas=False,
+                )
             return _HorisontKubResultat(
                 h_rad=h_forb,
                 h0_rad=h0_forb,
                 trunk=trunk_forb,
                 berakningsplats=plats,
                 inkrementell=True,
-                inkrementell_orsak="forberaknad_geografi",
+                inkrementell_orsak=(
+                    "forberaknad_horisont_genvag"
+                    if genvag_utan_grannar
+                    else "forberaknad_geografi"
+                ),
                 andrade_celler=0,
             )
 
@@ -1304,12 +1470,14 @@ class Horisont(_DagsljusLosare):
             None if std_riktn is None else std_riktn > 0,
             trunk.shape,
         )
+        osak_filer, osak_mat, osak_var = _skriv_osaker_data(kontext, m)
         return LosarUtdata(
             filer={
                 "horisont": "horisont.npy",
                 "horisont_meta": "horisont.json",
                 "trunkering": "trunkering.tif",
                 "standardhojd": "standardhojd.tif",
+                **osak_filer,
             },
             matvarden={
                 "horisont_max_grader": float(lagr.max()) / 100.0,
@@ -1320,9 +1488,13 @@ class Horisont(_DagsljusLosare):
                 "inkrementell": kub.inkrementell,
                 "inkrementell_orsak": kub.inkrementell_orsak,
                 "andrade_celler": kub.andrade_celler,
+                **osak_mat,
             },
             varningar=tuple(
-                _gemensamma_varningar(kontext, m) + _trunk_varning(trunk, antal) + std_var
+                _gemensamma_varningar(kontext, m)
+                + _trunk_varning(trunk, antal)
+                + std_var
+                + osak_var
             ),
         )
 
@@ -1347,28 +1519,39 @@ class SvfMark(_DagsljusLosare):
             for i in range(antal):
                 summa0 += np.sin(kub.h0_rad[i].astype(np.float64)) ** 2
             flagga = (1.0 - summa0 / antal) != svf
+        if m.egen_nan_mask is not None and m.egen_nan_mask.any():
+            svf[m.egen_nan_mask] = np.nan
+            if flagga is not None:
+                flagga = flagga & ~m.egen_nan_mask
         trunk = kub.trunk
         _skriv_raster(kontext.utmapp / "svf.tif", svf, m)
         _skriv_raster(kontext.utmapp / "trunkering.tif", trunk / antal, m)
         n_std, std_var = _skriv_standardflagga(kontext, m, flagga, svf.shape)
+        osak_filer, osak_mat, osak_var = _skriv_osaker_data(kontext, m)
+        giltiga_svf = svf[np.isfinite(svf)]
         return LosarUtdata(
             filer={
                 "svf": "svf.tif",
                 "trunkering": "trunkering.tif",
                 "standardhojd": "standardhojd.tif",
+                **osak_filer,
             },
             matvarden={
-                "svf_medel": float(svf.mean()),
-                "svf_min": float(svf.min()),
+                "svf_medel": float(giltiga_svf.mean()),
+                "svf_min": float(giltiga_svf.min()),
                 "celler": int(svf.size),
                 "celler_standardhojd": n_std,
                 "berakningsplats": kub.berakningsplats,
                 "inkrementell": kub.inkrementell,
                 "inkrementell_orsak": kub.inkrementell_orsak,
                 "andrade_celler": kub.andrade_celler,
+                **osak_mat,
             },
             varningar=tuple(
-                _gemensamma_varningar(kontext, m) + _trunk_varning(trunk, antal) + std_var
+                _gemensamma_varningar(kontext, m)
+                + _trunk_varning(trunk, antal)
+                + std_var
+                + osak_var
             ),
         )
 
@@ -1485,28 +1668,40 @@ class SoltimmarMark(_DagsljusLosare):
                 if ack0 is not None:
                     ack0.mata(i, None)
         trunk = kub.trunk
-        timmar = ack.timmar()
+        timmar = np.array(ack.timmar(), dtype=np.float64, copy=True)
+        flagga = None if ack0 is None else ack0.timmar() != timmar
+        if m.egen_nan_mask is not None and m.egen_nan_mask.any():
+            timmar[m.egen_nan_mask] = np.nan
+            if flagga is not None:
+                flagga = flagga & ~m.egen_nan_mask
         _skriv_raster(kontext.utmapp / "soltimmar.tif", timmar, m)
         _skriv_raster(kontext.utmapp / "trunkering.tif", trunk / antal, m)
-        flagga = None if ack0 is None else ack0.timmar() != timmar
         n_std, std_var = _skriv_standardflagga(kontext, m, flagga, timmar.shape)
-        var = _gemensamma_varningar(kontext, m) + _trunk_varning(trunk, antal) + std_var
+        osak_filer, osak_mat, osak_var = _skriv_osaker_data(kontext, m)
+        var = (
+            _gemensamma_varningar(kontext, m)
+            + _trunk_varning(trunk, antal)
+            + std_var
+            + osak_var
+        )
         if antal < 128:
             var.append(
                 f"azimutriktningar={antal}: soltimmar nära skuggkanter kan avvika flera tiondels "
                 "timmar (uppmätt på syntetiskt block, docs/DAGSLJUS.md); använd >= 180 för "
                 "skuggstudier"
             )
+        giltiga_t = timmar[np.isfinite(timmar)]
         return LosarUtdata(
             filer={
                 "soltimmar": "soltimmar.tif",
                 "trunkering": "trunkering.tif",
                 "standardhojd": "standardhojd.tif",
+                **osak_filer,
             },
             matvarden={
-                "soltimmar_medel_h": float(timmar.mean()),
-                "soltimmar_min_h": float(timmar.min()),
-                "soltimmar_max_h": float(timmar.max()),
+                "soltimmar_medel_h": float(giltiga_t.mean()),
+                "soltimmar_min_h": float(giltiga_t.min()),
+                "soltimmar_max_h": float(giltiga_t.max()),
                 "datum": len(datum),
                 "start_timme": start_h,
                 "slut_timme": slut_h,
@@ -1517,6 +1712,7 @@ class SoltimmarMark(_DagsljusLosare):
                 "inkrementell": kub.inkrementell,
                 "inkrementell_orsak": kub.inkrementell_orsak,
                 "andrade_celler": kub.andrade_celler,
+                **osak_mat,
             },
             varningar=tuple(var),
         )
@@ -1586,25 +1782,38 @@ class SammanhangandeSoltimmarMark(_DagsljusLosare):
             return summa / len(dag_langder)
 
         samman = _medel_sammanhangande(ack.synlighet())
-        _skriv_raster(kontext.utmapp / "sammanhangande_soltimmar.tif", samman, m)
-        _skriv_raster(kontext.utmapp / "trunkering.tif", pas.trunk / antal, m)
         flagga = (
             None
             if pas.standard_riktningar is None
             else _medel_sammanhangande(ack0.synlighet()) != samman
         )
+        if m.egen_nan_mask is not None and m.egen_nan_mask.any():
+            samman = np.array(samman, dtype=np.float64, copy=True)
+            samman[m.egen_nan_mask] = np.nan
+            if flagga is not None:
+                flagga = flagga & ~m.egen_nan_mask
+        _skriv_raster(kontext.utmapp / "sammanhangande_soltimmar.tif", samman, m)
+        _skriv_raster(kontext.utmapp / "trunkering.tif", pas.trunk / antal, m)
         n_std, std_var = _skriv_standardflagga(kontext, m, flagga, samman.shape)
-        var = _gemensamma_varningar(kontext, m) + _trunk_varning(pas.trunk, antal) + std_var
+        osak_filer, osak_mat, osak_var = _skriv_osaker_data(kontext, m)
+        var = (
+            _gemensamma_varningar(kontext, m)
+            + _trunk_varning(pas.trunk, antal)
+            + std_var
+            + osak_var
+        )
+        giltiga_s = samman[np.isfinite(samman)]
         return LosarUtdata(
             filer={
                 "sammanhangande_soltimmar": "sammanhangande_soltimmar.tif",
                 "trunkering": "trunkering.tif",
                 "standardhojd": "standardhojd.tif",
+                **osak_filer,
             },
             matvarden={
-                "sammanhangande_medel_h": float(samman.mean()),
-                "sammanhangande_min_h": float(samman.min()),
-                "sammanhangande_max_h": float(samman.max()),
+                "sammanhangande_medel_h": float(giltiga_s.mean()),
+                "sammanhangande_min_h": float(giltiga_s.min()),
+                "sammanhangande_max_h": float(giltiga_s.max()),
                 "datum": len(datum),
                 "start_timme": start_h,
                 "slut_timme": slut_h,
@@ -1612,6 +1821,7 @@ class SammanhangandeSoltimmarMark(_DagsljusLosare):
                 "lon_grader": lon,
                 "celler_standardhojd": n_std,
                 "berakningsplats": pas.berakningsplats,
+                **osak_mat,
             },
             varningar=tuple(var),
         )
@@ -1742,21 +1952,34 @@ class SkuggmaskKlockslag(_DagsljusLosare):
             else np.any(ack0.synlighet().astype(np.uint8) != mask, axis=0)
         )
         n_std, std_var = _skriv_standardflagga(kontext, m, flagga, form)
-        var = _gemensamma_varningar(kontext, m) + _trunk_varning(pas.trunk, antal) + std_var
+        osak_filer, osak_mat, osak_var = _skriv_osaker_data(kontext, m)
+        var = (
+            _gemensamma_varningar(kontext, m)
+            + _trunk_varning(pas.trunk, antal)
+            + std_var
+            + osak_var
+        )
+        giltig_andel = (
+            float(mask[:, ~m.egen_nan_mask].mean())
+            if m.egen_nan_mask is not None and m.egen_nan_mask.any()
+            else float(mask.mean())
+        )
         return LosarUtdata(
             filer={
                 "skuggmask": "skuggmask.npy",
                 "skuggmask_meta": "skuggmask.json",
                 "trunkering": "trunkering.tif",
                 "standardhojd": "standardhojd.tif",
+                **osak_filer,
             },
             matvarden={
-                "solandel_medel": float(mask.mean()),
+                "solandel_medel": giltig_andel,
                 "antal_klockslag": len(klockslag),
                 "lat_grader": lat,
                 "lon_grader": lon,
                 "celler_standardhojd": n_std,
                 "berakningsplats": pas.berakningsplats,
+                **osak_mat,
             },
             varningar=tuple(var),
         )

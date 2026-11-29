@@ -64,6 +64,15 @@ Göteborgs Stad (Kretslopp och vatten): 'Dagvatten- och skyfallsutredning: Dokto
 (2021-09-23, rev. 2022-10-19) och 'Guldhedsgatan – Dagvatten- och skyfalls-PM för del av Guldheden 754:4' \
 (2021-12-15)."""
 
+[omraden.centrum-5km]
+namn = "Centrala Göteborg (5 × 5 km)"
+beskrivning = "Centrala Göteborg 5 × 5 km (täcker Haga, Lindholmen, Guldheden, Nordstan, Korsvägen och Majorna, EPSG:3007)"
+bbox = [145000.0, 6395500.0, 150000.0, 6400500.0]
+motivering = """\
+Sammanhängande 5 × 5 km stadsprov över centrala Göteborg som täcker samtliga tre \
+referensområden (Haga, Lindholmen/Karlastaden och Guldheden/Chalmers) samt Nordstan, \
+Korsvägen och östra Majorna för återupptagbar S3-stadsgeografi med K1 v2, Rust sänkgraf och GPU-horisont."""
+
 # --- Geografier (floden geografi mappa <id>) -----------------------------------------------------
 # En geografi är ett mappat område med giltig kärna och buffert (docs/DATAKONTRAKT.md, kontrakt K46).
 # Kärnan är ett av testområdena ovan. Bufferten tar kärnans skyfall (hela tillrinningsområdet uppströms,
@@ -83,6 +92,12 @@ max_buffert_m = 1500.0
 [geografier.goteborg-guldheden]
 namn = "Göteborg, jämförelseområde (Guldheden)"
 omrade = "guldheden"
+tillrinning_cell_m = 2.0
+max_buffert_m = 1500.0
+
+[geografier.goteborg-centrum]
+namn = "Göteborg – Centrum (5×5 km, S3)"
+omrade = "centrum-5km"
 tillrinning_cell_m = 2.0
 max_buffert_m = 1500.0
 

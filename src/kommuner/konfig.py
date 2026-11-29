@@ -486,10 +486,9 @@ def tolka_kommun(data: Mapping[str, Any], fil: Path = Path(".")) -> KommunKonfig
         if not (e0 < e1 and n0 < n1):
             raise KommunKonfigFel(f"{var}: 'bbox' har min större än eller lika med max.")
         sida = max(e1 - e0, n1 - n0)
-        if not 50.0 <= sida <= 2000.0:
+        if not 50.0 <= sida <= 50000.0:
             raise KommunKonfigFel(
-                f"{var}: längsta sidan är {sida:g} m. Provområden är 50-2000 m "
-                "(etapp 3 siktar på 300-500 m)."
+                f"{var}: längsta sidan är {sida:g} m. Områden i kommunfilen tillåter 50-50000 m."
             )
         omraden[str(oid)] = Testomrade(
             id=str(oid),

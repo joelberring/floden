@@ -13,6 +13,7 @@ from numpy.typing import NDArray
 from dagsljus.horisont import Hojdfalt
 
 Omsampling = Literal["medel", "max", "punkt"]
+NanPolicy = Literal["maskera", "fel"]
 _TOL = 1e-6
 
 
@@ -35,6 +36,17 @@ class Mosaik:
     standard_byggnader: frozenset[str] = frozenset()  # byggnad_id i hela mosaiken
     standard_byggnader_egen_ruta: int = 0  # av dem: byggnader i den egna rutans register
     vegetation: bool = False
+    # Boolesk mask (egen rutas form) över celler som saknar höjddata (NaN/nodata) i den egna rutan.
+    # Dagsljus gissar aldrig höjd på dessa celler: de maskeras som ej skymmande under raycasting
+    # och återställs strikt till NaN i alla utdataraster.
+    egen_nan_mask: NDArray[np.bool_] | None = None
+    # Antal NaN-/nodata-celler i mosaikens yttre grannbuffert (inom radie_m om angiven).
+    buffert_nan_antal: int = 0
+    # Osäkerhetsklass per cell i den egna rutan (uint8):
+    #   0 = säker markdata (ingen egen NaN, ingen höjdlucka inom påverkansradien)
+    #   1 = giltigt värde, men höjdlucka (NaN) finns inom påverkansradien (kan minska skugga)
+    #   2 = cellen själv saknar höjddata (egen_nan_mask == True, utdatavärde = NaN)
+    osaker_data: NDArray[np.uint8] | None = None
 
 
 def omsampla(z: NDArray[np.float64], faktor: int, metod: Omsampling) -> NDArray[np.float64]:
@@ -73,14 +85,25 @@ class _Tile:
     standard_ids: frozenset[str]
 
 
-def _finit(z: NDArray[Any], sokvag: Path) -> NDArray[np.float64]:
+def _finit(
+    z: NDArray[Any],
+    sokvag: Path,
+    *,
+    nan_policy: NanPolicy = "maskera",
+) -> NDArray[np.float64]:
+    if nan_policy not in ("maskera", "fel"):
+        raise RutaFel(f"Ogiltig nan_policy {nan_policy!r}; förväntade 'maskera' eller 'fel'.")
     z64 = np.asarray(z, dtype=np.float64)
-    ej = int(z64.size - np.count_nonzero(np.isfinite(z64)))
+    giltig = np.isfinite(z64)
+    ej = int(z64.size - np.count_nonzero(giltig))
     if ej:
-        raise RutaFel(
-            f"{sokvag} har {ej} celler som inte är ändliga tal (NaN/nodata). Dagsljus gissar inte "
-            "höjd för dem; fyll dem i markmodellen."
-        )
+        if nan_policy == "fel":
+            raise RutaFel(
+                f"{sokvag} har {ej} celler som inte är ändliga tal (NaN/nodata). Dagsljus gissar "
+                "inte höjd för dem; fyll dem i markmodellen."
+            )
+        # Normalisera alla icke-ändliga värden (±Inf/NaN) till strikt NaN utan att gissa höjder.
+        z64 = np.where(giltig, z64, np.nan)
     return z64
 
 
@@ -101,6 +124,7 @@ def _lasa_tile(
     vegetation: bool,
     *,
     klipp_bbox: tuple[float, float, float, float] | None = None,
+    nan_policy: NanPolicy = "maskera",
 ) -> _Tile:
     """Ytmodellen (DSM) för en K1 v2-ruta ur `karna.geometri.las_ytmodell`.
 
@@ -141,9 +165,9 @@ def _lasa_tile(
     if abs(geo.pixelstorlek_x - geo.pixelstorlek_y) > _TOL:
         raise RutaFel(f"{sokvag}: icke-kvadratiska celler stöds inte.")
     return _Tile(
-        _finit(z, sokvag),
+        _finit(z, sokvag, nan_policy=nan_policy),
         geo,
-        None if z_utan is None else _finit(z_utan, sokvag),
+        None if z_utan is None else _finit(z_utan, sokvag, nan_policy=nan_policy),
         standard,
     )
 
@@ -352,30 +376,48 @@ def bygg_mosaik(
     *,
     vegetation: bool = False,
     radie_m: float | None = None,
+    nan_policy: NanPolicy = "maskera",
 ) -> Mosaik:
     """Sammanfogar `egen` (skrivs sist, så den vinner i överlapp) och `grannar` till ett fält
     med cellstorleken `cell_m`. Rutor som inte ligger på samma cellraster, och rutor som inte är
     K1 v2, ger fel.
+
+    När `nan_policy="maskera"` (standard) tillåts partiella `NaN`-luckor i rutorna så länge den
+    egna rutan har minst en giltig cell (100 % `NaN` i den egna rutan ger alltid `RutaFel`).
+    Höjder gissas aldrig: `NaN`-celler maskeras som icke-skymmande (`min_giltig_z - 1000.0`)
+    enbart i raycasting-fältet, dokumenteras i `egen_nan_mask`, `buffert_nan_antal` och
+    `osaker_data` (klass 0/1/2), och återställs strikt till `NaN` i utdatarastren.
+    Med `nan_policy="fel"` kastas `RutaFel` vid minsta `NaN`-cell i någon ruta.
 
     När `radie_m` anges beskärs mosaiken till `[egen ± ceil(radie_m / cell_m)]` skuret mot
     befintliga rutor, vilket ger bitidentisk horisontfysik men kapar onödiga yttre rutdelar.
     Varje enskild `_Tile` läses en i taget och frigörs omedelbart efter att dess omsamplade
     värden kopierats in i mosaiken, så toppminnet vid flerrutsbygge hålls nere.
     """
+    if nan_policy not in ("maskera", "fel"):
+        raise RutaFel(f"Ogiltig nan_policy {nan_policy!r}; förväntade 'maskera' eller 'fel'.")
     faktor, x0, y1, bredd, hojd, fonster, placeringar = _planera_mosaik(
         egen, grannar, cell_m, radie_m=radie_m
     )
     z = np.full((hojd, bredd), np.nan)
+    tackt = np.zeros((hojd, bredd), dtype=np.bool_)
     z_utan: NDArray[np.float64] | None = None
     alla_standard: set[str] = set()
     egen_standard_antal = 0
 
     for pl in placeringar:
-        t = (
-            _lasa_tile(pl.mapp, vegetation, klipp_bbox=pl.klipp_bbox)
-            if pl.klippt
-            else _lasa_tile(pl.mapp, vegetation)
-        )
+        if nan_policy == "maskera":
+            t = (
+                _lasa_tile(pl.mapp, vegetation, klipp_bbox=pl.klipp_bbox)
+                if pl.klippt
+                else _lasa_tile(pl.mapp, vegetation)
+            )
+        else:
+            t = (
+                _lasa_tile(pl.mapp, vegetation, klipp_bbox=pl.klipp_bbox, nan_policy=nan_policy)
+                if pl.klippt
+                else _lasa_tile(pl.mapp, vegetation, nan_policy=nan_policy)
+            )
         z_del = (
             t.z[
                 pl.src_r0 * faktor : pl.src_r1 * faktor,
@@ -403,6 +445,7 @@ def bygg_mosaik(
         elif z_utan is not None:
             z_utan[pl.dst_r0 : pl.dst_r1, pl.dst_c0 : pl.dst_c1] = zc
         z[pl.dst_r0 : pl.dst_r1, pl.dst_c0 : pl.dst_c1] = zc
+        tackt[pl.dst_r0 : pl.dst_r1, pl.dst_c0 : pl.dst_c1] = True
         if t.standard_ids:
             alla_standard.update(t.standard_ids)
         if pl.ar_egen:
@@ -410,28 +453,59 @@ def bygg_mosaik(
         # Frigör tile-arrayerna direkt så max en tile + mosaiken lever i RAM samtidigt.
         del z_del, zc, t
 
-    saknas = ~np.isfinite(z)
-    antal_saknas_totalt = int(saknas.sum())
+    r0_e, r1_e, c0_e, c1_e = fonster
+    egen_nan_mask = np.ascontiguousarray(~np.isfinite(z[r0_e:r1_e, c0_e:c1_e]), dtype=np.bool_)
+    if egen_nan_mask.size == 0 or bool(egen_nan_mask.all()):
+        raise RutaFel(
+            f"{egen / 'terrang.tif'} har 100 % NaN/nodata ({egen_nan_mask.size} av "
+            f"{egen_nan_mask.size} celler saknar giltig höjddata). Dagsljus gissar inte höjd "
+            "och kräver minst en giltig markcell i den egna rutan."
+        )
+
+    alla_saknas = ~np.isfinite(z)
+    saknas_utanfor_rutor = alla_saknas & ~tackt
+    tile_nan = alla_saknas & tackt
+    egen_box = np.zeros((hojd, bredd), dtype=np.bool_)
+    egen_box[r0_e:r1_e, c0_e:c1_e] = True
+    buffert_nan_mask = tile_nan & ~egen_box
+
+    def _rakna_inom_radie(mask: NDArray[np.bool_]) -> int:
+        tot = int(np.count_nonzero(mask))
+        if not tot or radie_m is None:
+            return tot
+        rader = np.arange(hojd, dtype=np.float64)
+        kols = np.arange(bredd, dtype=np.float64)
+        dy = np.maximum(0.0, np.maximum(r0_e - (rader + 1.0), rader - r1_e)) * cell_m
+        dx = np.maximum(0.0, np.maximum(c0_e - (kols + 1.0), kols - c1_e)) * cell_m
+        sr, sc = np.nonzero(mask)
+        # Räkna bara celler inom påverkansradien (hörnceller bortom radie_m
+        # kan aldrig träffas av någon stråle från den egna rutan).
+        return int(np.count_nonzero(dx[sc] ** 2 + dy[sr] ** 2 <= radie_m * radie_m))
+
+    antal_saknas = _rakna_inom_radie(saknas_utanfor_rutor)
+    buffert_nan_antal = _rakna_inom_radie(buffert_nan_mask)
+
+    osaker_data = np.zeros(egen_nan_mask.shape, dtype=np.uint8)
+    if bool(tile_nan.any()):
+        from scipy import ndimage
+
+        eff_radie_m = (
+            float(radie_m) if radie_m is not None else float(math.hypot(hojd, bredd) * cell_m)
+        )
+        avst_m = np.asarray(ndimage.distance_transform_edt(~tile_nan), dtype=np.float64) * cell_m
+        avst_egen_m = avst_m[r0_e:r1_e, c0_e:c1_e]
+        paverkad = (~egen_nan_mask) & (avst_egen_m <= eff_radie_m)
+        osaker_data[paverkad] = np.uint8(1)
+        osaker_data[egen_nan_mask] = np.uint8(2)
+        del avst_m, avst_egen_m, paverkad
+
     spann = float(np.nanmax(z) - np.nanmin(z))
-    antal_saknas = 0
-    if antal_saknas_totalt:
-        if radie_m is not None:
-            r0_e, r1_e, c0_e, c1_e = fonster
-            rader = np.arange(hojd, dtype=np.float64)
-            kols = np.arange(bredd, dtype=np.float64)
-            dy = np.maximum(0.0, np.maximum(r0_e - (rader + 1.0), rader - r1_e)) * cell_m
-            dx = np.maximum(0.0, np.maximum(c0_e - (kols + 1.0), kols - c1_e)) * cell_m
-            sr, sc = np.nonzero(saknas)
-            # Räkna bara saknade celler inom påverkansradien (hörnceller bortom radie_m
-            # kan aldrig träffas av någon stråle från den egna rutan).
-            antal_saknas = int(np.count_nonzero(dx[sc] ** 2 + dy[sr] ** 2 <= radie_m * radie_m))
-        else:
-            antal_saknas = antal_saknas_totalt
+    if bool(alla_saknas.any()):
         under = float(np.nanmin(z)) - 1000.0  # under allt: ger inga hinder, redovisas
-        z[saknas] = under
+        z[alla_saknas] = under
         if z_utan is not None:
             z_utan[~np.isfinite(z_utan)] = under
-    del saknas
+    del alla_saknas, saknas_utanfor_rutor, tile_nan, egen_box, buffert_nan_mask, tackt
     return Mosaik(
         Hojdfalt(z, cell_m, x0, y1),
         fonster,
@@ -441,6 +515,9 @@ def bygg_mosaik(
         frozenset(alla_standard),
         egen_standard_antal,
         vegetation,
+        egen_nan_mask=egen_nan_mask,
+        buffert_nan_antal=buffert_nan_antal,
+        osaker_data=osaker_data,
     )
 
 
