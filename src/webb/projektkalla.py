@@ -193,6 +193,7 @@ def bygg_geografikalla(
     *,
     geomapp: Path | None,
     fragor: FragaTjanst,
+    konfig: Mapping[str, Any] | None = None,
     lagring: Any | None = None,
     cache_rot: Path | None = None,
 ) -> Projektkalla:
@@ -234,7 +235,8 @@ def bygg_geografikalla(
     from geografi.rutindex import ar_s3_geografi
 
     if ar_s3_geografi(manifest):
-        from geografi.s3_rutkalla import sakerstall_rutor_lokalt
+        from geografi.s3_rutkalla import dagsljus_k1_grannradie_m, sakerstall_rutor_lokalt
+        from kommuner.projekt import _las_lokal_konfig_fallback
 
         mal_bbox = rektangel
         v_raw = projekt.get("vatten_ruta_3011")
@@ -250,16 +252,23 @@ def bygg_geografikalla(
                     )
             except (TypeError, ValueError):
                 pass
+        eff_konfig = (
+            konfig
+            if konfig is not None
+            else (_las_lokal_konfig_fallback(getattr(fragor, "rot", None)) if lagring is None else {})
+        )
         try:
             vy = sakerstall_rutor_lokalt(
                 geomapp,
                 manifest,
                 mal_bbox,
                 buffert_m=0.0,
+                k1_grannradie_m=dagsljus_k1_grannradie_m(manifest),
                 lager=("k1", "sankgraf_k2", "horisont"),
                 lagring=lagring,
                 cache_rot=cache_rot,
                 vy_rot=mapp / "_s3_vy",
+                konfig=eff_konfig,
                 registrera_forberaknade=True,
             )
             k1 = vy.k1_rot

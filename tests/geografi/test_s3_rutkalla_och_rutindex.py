@@ -67,7 +67,9 @@ from geografi.rutindex import (
 from geografi.s3_rutkalla import (
     K38RutKallaNekad,
     S3RutKallaFel,
+    dagsljus_k1_grannradie_m,
     sakerstall_rutor_lokalt,
+    vanta_pa_cache_stadning,
 )
 from geografi.s3_sync import (
     HORISONT_MANIFEST_FIL,
@@ -738,6 +740,10 @@ def test_s3_rutkalla_parallell_kappkorning_och_lru_stadning(
         res = list(pool.map(_kor, range(4)))
     assert all(r == ("mm_1000_1000", "mm_1000_500", "mm_500_1000", "mm_500_500") for r in res)
 
+    # Notera befintlig temporär s3_vy-mapp med hårdlänkar till de gamla rutorna (1.5).
+    gammal_vy_k1 = next((cache_rot / "s3_vy" / "goteborg").iterdir())
+    assert (gammal_vy_k1 / "k1" / "mm_500_500" / "mark.tif").is_file()
+
     # Lägg in en gammal oanvänd fil i cachen och sätt extremt lågt max-tak -> triggar automatisk LRU-städning
     gammal_fil = cache_rot / "s3_geo" / "goteborg" / "mm_0_0" / "k1" / "mark.tif"
     gammal_fil.parent.mkdir(parents=True, exist_ok=True)
@@ -745,15 +751,416 @@ def test_s3_rutkalla_parallell_kappkorning_och_lru_stadning(
     os.utime(gammal_fil, (1_600_000_000.0, 1_600_000_000.0))
 
     monkeypatch.setenv("FLODEN_LOKAL_CACHE_MAX_GB", "0.000001")
-    sakerstall_rutor_lokalt(
+    vy_ny = sakerstall_rutor_lokalt(
         setup["geo_rot"],
         setup["manifest"],
         (2050.0, 2050.0, 2150.0, 2150.0),
         lager=("k1",),
         lagring=setup["bucket"],
         cache_rot=cache_rot,
+        synkron_stadning=True,
     )
     assert not gammal_fil.exists()
+    # 1.5: temporära s3_vy-hårdlänkar för utrensade rutor tas bort så riktiga ext4-block frigörs,
+    # medan den nyss byggda vyn bevaras intakt!
+    assert not gammal_vy_k1.exists()
+    assert (vy_ny.k1_rot / "mm_2000_2000" / "mark.tif").is_file()
+
+    # 1.5: verifiera också icke-blockerande asynkron daemon-städning (default synkron_stadning=False)
+    gammal_fil2 = cache_rot / "s3_geo" / "goteborg" / "mm_0_500" / "k1" / "mark.tif"
+    gammal_fil2.parent.mkdir(parents=True, exist_ok=True)
+    gammal_fil2.write_bytes(b"0" * 4096)
+    os.utime(gammal_fil2, (1_600_000_000.0, 1_600_000_000.0))
+    sakerstall_rutor_lokalt(
+        setup["geo_rot"],
+        setup["manifest"],
+        (50.0, 2050.0, 150.0, 2150.0),
+        lager=("k1",),
+        lagring=setup["bucket"],
+        cache_rot=cache_rot,
+    )
+    assert vanta_pa_cache_stadning(timeout_s=5.0) is True
+    assert not gammal_fil2.exists()
+
+
+def test_s3_rutkalla_euklidiska_20_grannar_och_horisont_form_dimensioner(tmp_path: Path) -> None:
+    """P0-2 + P2-1: k1_grannradie_m=687,22 m hämtar exakt 1 kärnruta + 20 Euklidiska grannar för K1
+    (utesluter de 4 diagonalhörnen på 707,11 m), men bara 1 kärnruta för sankgraf_k2 & horisont;
+    horisont_meta.json["form"] är alltid [K, H, W] och aldrig axelnamnssträngar."""
+    setup = _bygg_25_rutors_s3_stadsgeografi(
+        tmp_path, forberakna_rutor={"mm_1000_1000", "mm_500_1000", "mm_1500_1000"}
+    )
+    # P2-1: simulera mappa.py:411 som skriver axelnamnssträngarna ["riktning", "rad", "kolumn"] i horisont.json
+    hor_json_nyckel = horisont_s3_nyckel("goteborg", "mm_1000_1000", "horisont.json")
+    hor_json_fil = setup["bucket"].rot / hor_json_nyckel
+    hj = json.loads(hor_json_fil.read_text(encoding="utf-8"))
+    hj["form"] = ["riktning", "rad", "kolumn"]
+    hj.pop("form_dimensioner", None)
+    hor_json_fil.write_text(json.dumps(hj, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    # Uppdatera horisont_manifest.json + rutindex.json SHA-256 så den ändrade horisont.json är giltig
+    hor_man_nyckel = horisont_s3_nyckel("goteborg", "mm_1000_1000", HORISONT_MANIFEST_FIL)
+    hor_man_fil = setup["bucket"].rot / hor_man_nyckel
+    hm = json.loads(hor_man_fil.read_text(encoding="utf-8"))
+    ny_hj_sha = sha256_fil(hor_json_fil).lower()
+    for p in hm["filer"]:
+        if p["fil"] == "horisont.json":
+            p["sha256"] = ny_hj_sha
+            p["storlek_byte"] = int(hor_json_fil.stat().st_size)
+    hor_man_fil.write_text(json.dumps(hm, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    ny_hor_trad_sha = trad_hash(sorted((p["fil"], p["sha256"]) for p in hm["filer"]))
+    ri_data = json.loads(setup["rutindex_fil"].read_text(encoding="utf-8"))
+    ri_data["rutor"]["mm_1000_1000"]["horisont_sha256"] = ny_hor_trad_sha
+    setup["rutindex_fil"].write_text(json.dumps(ri_data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    ny_ri_sha = sha256_fil(setup["rutindex_fil"]).lower()
+    setup["manifest"]["lager"]["k1_rutnat"]["rutindex_sha256"] = ny_ri_sha
+    setup["manifest"]["lager"]["k1_rutnat"]["sha256"] = ny_ri_sha
+
+    spion = _RaknandeLagring(setup["bucket"])
+    radie = dagsljus_k1_grannradie_m(setup["manifest"])
+    assert 687.0 < radie < 688.0
+
+    vy = sakerstall_rutor_lokalt(
+        setup["geo_rot"],
+        setup["manifest"],
+        (1150.0, 1150.0, 1350.0, 1350.0),  # helt inuti mittrutan mm_1000_1000
+        buffert_m=0.0,
+        k1_grannradie_m=radie,
+        lager=("k1", "sankgraf_k2", "horisont"),
+        lagring=spion,
+        cache_rot=tmp_path / "cache_20",
+    )
+    # Exakt 1 kärnruta + 20 Euklidiska grannar = 21 K1-rutor; de 4 diagonalhörnen (707,11 m) utesluts!
+    assert len(vy.rutor_k1) == 21
+    for horn in ("mm_0_0", "mm_0_2000", "mm_2000_0", "mm_2000_2000"):
+        assert horn not in vy.rutor_k1
+    # sankgraf_k2 och horisont hämtas ENBART för den 1 kärnrutan (0 slöseri på grannrutor!)
+    assert vy.rutor_sankgraf == ("mm_1000_1000",)
+    assert vy.rutor_horisont == ("mm_1000_1000",)
+    sg_rutor_dl = {n.split("/")[2] for n in spion.nedladdade if "/sankgraf_k2/" in n}
+    hor_rutor_dl = {n.split("/")[2] for n in spion.nedladdade if "/horisont/" in n}
+    assert sg_rutor_dl == {"mm_1000_1000"}
+    assert hor_rutor_dl == {"mm_1000_1000"}
+
+    # P2-1: horisont_meta.json["rutor"]["mm_1000_1000"]["form"] ska vara [8, 10, 10], ALDRIG axelnamnssträngar!
+    assert vy.horisont_rot is not None
+    hmeta = json.loads((vy.horisont_rot / "horisont_meta.json").read_text(encoding="utf-8"))
+    assert hmeta["rutor"]["mm_1000_1000"]["form"] == [8, 10, 10]
+
+
+def test_s3_k9_och_vsc_fysik_0_fantom_solvinster_och_exakt_vsc(tmp_path: Path) -> None:
+    """P0-2 fysiktest: med Euklidisk k1_grannradie_m får K9-förslag 0 fantom-solvinster
+    och VSC-fasad ger exakt facit även när ett högt skuggande torn står i södra grannrutan."""
+    from dagsljus.floden_losare import (
+        SoltimmarMark,
+        VscFasad,
+        rensa_horisont_cache,
+    )
+    from karna.analyslosare import LosarKontext
+    from karna.resultatcache import ResultatCache
+    from karna.rutscenario import ScenarioSpec, materialisera_scenario
+    from karna.scenario import Andring, Planscenario, skriv_scenario
+    from testsvit.k1_io import las_geotiff
+
+    geo_rot = tmp_path / "geo"
+    bucket = LokalLagring(tmp_path / "s3_bucket")
+    bygge = tmp_path / "_bygge"
+    kommun = "goteborg"
+
+    # Bygg 2 angränsande 100×100 m K1 v2-rutor (5 m cell = 20×20 px):
+    # - Kärnruta mm_500_500 ([500..600]×[500..600]): platt gård + ett 10 m bostadshus i norra delen.
+    # - Södra grannrutan mm_500_400 ([500..600]×[400..500]): ett högt 50 m skuggtorn rakt söder om huset!
+    def _bygg_ruta(mapp: Path, rid: str, x0: float, y0: float, byggnader: tuple[ByggnadsPost, ...]) -> Path:
+        mapp.mkdir(parents=True, exist_ok=True)
+        dx = 5.0
+        n = 20
+        y_max = y0 + 100.0
+        mark = np.full((n, n), 10.0, dtype=np.float32)
+        terr = mark.copy()
+        osak = np.full((n, n), 0.05, dtype=np.float32)
+        slag = np.full((n, n), 4, dtype=np.uint8)
+        for b in byggnader:
+            xs = [p[0] for p in b.polygon]
+            ys = [p[1] for p in b.polygon]
+            c0 = max(0, int((min(xs) - x0) / dx))
+            c1 = min(n, int((max(xs) - x0) / dx))
+            r0 = max(0, int((y_max - max(ys)) / dx))
+            r1 = min(n, int((y_max - min(ys)) / dx))
+            mark[r0:r1, c0:c1] = float(b.takhojd_rh2000)
+            slag[r0:r1, c0:c1] = 9
+        skriv_geotiff(mapp / "mark.tif", mark, x_min=x0, y_max=y_max, pixelstorlek=dx)
+        skriv_geotiff(mapp / "terrang.tif", terr, x_min=x0, y_max=y_max, pixelstorlek=dx)
+        skriv_geotiff(mapp / "osakerhet.tif", osak, x_min=x0, y_max=y_max, pixelstorlek=dx)
+        skriv_geotiff(mapp / "markslag.tif", slag, x_min=x0, y_max=y_max, pixelstorlek=dx)
+        skriv_byggnader_gpkg(mapp / "byggnader.gpkg", byggnader, (x0, y0, x0 + 100.0, y_max))
+        (mapp / "recept.json").write_text(
+            json.dumps({"kontrakt": "K1/v2", "k1_version": 2, "ruta_id": rid, "epsg": 3011, "upplosning_m": dx}) + "\n",
+            encoding="utf-8",
+        )
+        return mapp
+
+    hus_karna = ByggnadsPost(
+        byggnad_id="hus-karna",
+        polygon=((530.0, 560.0), (570.0, 560.0), (570.0, 580.0), (530.0, 580.0)),
+        takhojd_rh2000=20.0,
+        markhojd_rh2000=10.0,
+        hojd_m=10.0,
+        kalla="test",
+        hojdkalla="kalla_tak",
+        osakerhet_hojd_m=0.1,
+    )
+    torn_soder = ByggnadsPost(
+        byggnad_id="torn-soder",
+        polygon=((510.0, 460.0), (590.0, 460.0), (590.0, 495.0), (510.0, 495.0)),
+        takhojd_rh2000=60.0,
+        markhojd_rh2000=10.0,
+        hojd_m=50.0,
+        kalla="test",
+        hojdkalla="kalla_tak",
+        osakerhet_hojd_m=0.1,
+    )
+    k1_karna = _bygg_ruta(bygge / "k1" / "mm_500_500", "mm_500_500", 500.0, 500.0, (hus_karna,))
+    k1_granne = _bygg_ruta(bygge / "k1" / "mm_500_400", "mm_500_400", 500.0, 400.0, (torn_soder,))
+
+    # Förberäkna horisont för kärnrutan MED södra grannrutan (som stadsbatch.py gör i Fas 2).
+    radie_m = 60.0 / float(np.tan(np.radians(5.0)))
+    mosaik_ref = bygg_mosaik(k1_karna, (k1_granne,), 5.0, "medel", vegetation=False, radie_m=radie_m)
+    r0, r1, c0, c1 = mosaik_ref.fonster
+    antal_k = 36
+    h_rad = np.zeros((antal_k, r1 - r0, c1 - c0), dtype=np.float32)
+    for idx_k, phi in enumerate(riktningar_rad(antal_k)):
+        h_k, _ = horisont_riktning_ruta(mosaik_ref.falt, float(phi), radie_m, fonster=mosaik_ref.fonster)
+        h_rad[idx_k] = h_k
+    hor_dir = bygge / "hor" / "mm_500_500"
+    hor_dir.mkdir(parents=True, exist_ok=True)
+    skriv_horisont_profil(hor_dir / HORISONT_PROFIL_FIL, h_rad)
+    x_min_m, y_max_m = fonster_koordinater(mosaik_ref)
+    (hor_dir / "horisont.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": "dagsljus-horisont/v1",
+                "azimutriktningar": antal_k,
+                "x_min_m": x_min_m,
+                "y_max_m": y_max_m,
+                "cellstorlek_m": 5.0,
+                "omsampling": "medel",
+                "vegetation": False,
+                "epsg": 3011,
+                "max_avstand_m": radie_m,
+                "fonster": list(mosaik_ref.fonster),
+                "form": ["riktning", "rad", "kolumn"],
+                "form_dimensioner": [int(s) for s in h_rad.shape],
+                "dsm_sha256": _dsm_sha256(mosaik_ref.falt),
+                "dsm0_sha256": "",
+                "har_standardhojd": False,
+                "k1_rutor_sha256": {
+                    "mm_500_500": _k1_dsm_sha256_for_ruta(k1_karna, vegetation=False),
+                    "mm_500_400": _k1_dsm_sha256_for_ruta(k1_granne, vegetation=False),
+                },
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    k1_karna_sha = _ladda_upp_rutdel(
+        bucket, kommun=kommun, rut_id="mm_500_500", delnamn="k1", lokal_mapp=k1_karna,
+        kontrakt=K1_MANIFEST_KONTRAKT, manifest_fil=K1_MANIFEST_FIL, nyckel_fn=k1_s3_nyckel,
+    )
+    k1_granne_sha = _ladda_upp_rutdel(
+        bucket, kommun=kommun, rut_id="mm_500_400", delnamn="k1", lokal_mapp=k1_granne,
+        kontrakt=K1_MANIFEST_KONTRAKT, manifest_fil=K1_MANIFEST_FIL, nyckel_fn=k1_s3_nyckel,
+    )
+    hor_sha = _ladda_upp_rutdel(
+        bucket, kommun=kommun, rut_id="mm_500_500", delnamn="horisont", lokal_mapp=hor_dir,
+        kontrakt=HORISONT_MANIFEST_KONTRAKT, manifest_fil=HORISONT_MANIFEST_FIL, nyckel_fn=horisont_s3_nyckel,
+    )
+
+    idx = RutIndex(
+        kommun=kommun,
+        rutstorlek_m=100.0,
+        rutor={
+            "mm_500_500": RutPost("mm_500_500", (500.0, 500.0, 600.0, 600.0), k1_karna_sha, horisont_sha256=hor_sha),
+            "mm_500_400": RutPost("mm_500_400", (500.0, 400.0, 600.0, 500.0), k1_granne_sha),
+        },
+    )
+    vmapp = versionsmapp(geo_rot, "goteborg-fysik", "v1")
+    vmapp.mkdir(parents=True, exist_ok=True)
+    _, ri_sha = skriv_rutindex(vmapp / RUTINDEX_FILNAMN, idx)
+    manifest: dict[str, Any] = {
+        "kontrakt": KONTRAKT_GEOGRAFI,
+        "id": "goteborg-fysik",
+        "version": "v1",
+        "status": STATUS_PUBLICERAD,
+        "namn": "Fysiktest S3",
+        "kommun": kommun,
+        "oppen_for_mcp": True,
+        "karna_3011": [500.0, 500.0, 600.0, 600.0],
+        "gransen_3011": [500.0, 400.0, 600.0, 600.0],
+        "parametrar": {"hojd_max_m": 60.0, "h_min_grader": 5.0, "dagsljus_cellstorlek_m": 5.0},
+        "kallor": {"hojd": {"kalla": "filpaket", "licens": "CC0-1.0"}, "byggnader": {"kalla": "filpaket", "licens": "CC0-1.0", "stangd": False}},
+        "lager": {"k1_rutnat": {"lagring": "s3", "kommun": kommun, "rutindex_fil": RUTINDEX_FILNAMN, "rutindex_sha256": ri_sha, "sha256": ri_sha, "antal_rutor": 2, "rutor": ["mm_500_400", "mm_500_500"]}},
+    }
+    skriv_manifest(geo_rot, manifest)
+
+    rensa_forberaknad_horisont()
+    rensa_horisont_cache()
+    try:
+        # 1. Materialisera S3-vy med k1_grannradie_m -> kärnruta + södra granntornet lokalt!
+        vy = sakerstall_rutor_lokalt(
+            geo_rot,
+            manifest,
+            (520.0, 520.0, 580.0, 580.0),
+            buffert_m=0.0,
+            k1_grannradie_m=dagsljus_k1_grannradie_m(manifest),
+            lager=("k1", "horisont"),
+            lagring=bucket,
+            cache_rot=tmp_path / "cache_fysik",
+            vy_rot=tmp_path / "proj" / "_s3_vy",
+            registrera_forberaknade=True,
+        )
+        assert vy.rutor_k1 == ("mm_500_400", "mm_500_500")
+        assert vy.rutor_horisont == ("mm_500_500",)
+
+        rutor_vy = las_bas(vy.k1_rot)
+        egen_vy = next(r for r in rutor_vy if r.ruta_id == "mm_500_500")
+        grannar_vy = tuple(r for r in rutor_vy if r.ruta_id != "mm_500_500")
+        rcache = ResultatCache(tmp_path / "k9_cache")
+        scen_bas = materialisera_scenario(ScenarioSpec(id="bas", bas=vy.k1_rot), rcache)
+
+        sol_losare = SoltimmarMark()
+        sol_par = sol_losare.validera_parametrar(
+            {"datum": ["2026-03-20"], "steg_min": 15, "azimutriktningar": antal_k, "cellstorlek_m": 5.0, "hojd_max_m": 60.0, "h_min_grader": 5.0}
+        )
+        ut_bas = tmp_path / "ut_bas"
+        ut_bas.mkdir(parents=True, exist_ok=True)
+        sol_losare.kor(
+            LosarKontext(
+                utmapp=ut_bas,
+                scenario=scen_bas,
+                parametrar=sol_par,
+                indata={},
+                beroenden={},
+                ruta=egen_vy,
+                grannar=grannar_vy,
+            )
+        )
+        sol_bas, _ = las_geotiff(ut_bas / "soltimmar.tif")
+
+        # 2. K9-förslag: lägg till ett litet nytt 10 m skjul i kärnrutan -> 0 fantom-solvinster!
+        k9_scen = Planscenario(
+            scenario_id="nytt-skjul",
+            bas_recept=(sha256_fil(egen_vy.mapp / "recept.json"),),
+            andringar=(
+                Andring(
+                    andring_id="skjul-1",
+                    typ="byggnad_ny",
+                    geometri={"type": "Polygon", "coordinates": [[[515.0, 515.0], [525.0, 515.0], [525.0, 525.0], [515.0, 525.0], [515.0, 515.0]]]},
+                    egenskaper={"hojd_m": 10.0, "namn": "Skjul"},
+                ),
+            ),
+        )
+        k9_fil = tmp_path / "nytt_skjul.json"
+        skriv_scenario(k9_scen, k9_fil)
+        scen_k9 = materialisera_scenario(ScenarioSpec(id="nytt-skjul", bas=vy.k1_rot, k9=(k9_fil,)), rcache)
+        egen_k9 = next(r for r in scen_k9.rutor if r.ruta_id == "mm_500_500")
+        grannar_k9 = tuple(r for r in scen_k9.rutor if r.ruta_id != "mm_500_500")
+
+        ut_k9 = tmp_path / "ut_k9"
+        ut_k9.mkdir(parents=True, exist_ok=True)
+        sol_losare.kor(
+            LosarKontext(
+                utmapp=ut_k9,
+                scenario=scen_k9,
+                parametrar=sol_par,
+                indata={},
+                beroenden={},
+                ruta=egen_k9,
+                grannar=grannar_k9,
+            )
+        )
+        sol_k9, _ = las_geotiff(ut_k9 / "soltimmar.tif")
+        # Bevisa 0 fantom-solvinster: att lägga till en byggnad får ALDRIG öka soltimmarna!
+        giltiga = np.isfinite(sol_bas) & np.isfinite(sol_k9)
+        assert float(np.max(sol_k9[giltiga] - sol_bas[giltiga])) <= 1e-4
+
+        # Jämför också K9-soltimmarna mot fullt lokalt facit (båda rutorna direkt utan S3)
+        scen_k9_ref = materialisera_scenario(ScenarioSpec(id="ref-skjul", bas=bygge / "k1", k9=(k9_fil,)), rcache)
+        egen_k9_ref = next(r for r in scen_k9_ref.rutor if r.ruta_id == "mm_500_500")
+        grannar_k9_ref = tuple(r for r in scen_k9_ref.rutor if r.ruta_id != "mm_500_500")
+        ut_k9_ref = tmp_path / "ut_k9_ref"
+        ut_k9_ref.mkdir(parents=True, exist_ok=True)
+        sol_losare.kor(
+            LosarKontext(
+                utmapp=ut_k9_ref,
+                scenario=scen_k9_ref,
+                parametrar=sol_par,
+                indata={},
+                beroenden={},
+                ruta=egen_k9_ref,
+                grannar=grannar_k9_ref,
+            )
+        )
+        sol_k9_ref, _ = las_geotiff(ut_k9_ref / "soltimmar.tif")
+        assert float(np.max(np.abs(sol_k9[giltiga] - sol_k9_ref[giltiga]))) < 1e-5
+
+        # 3. VSC-fasad med grannrutan vs full lokalt facit (och bevis att avsaknad av granne ger stort VSC-fel!)
+        vsc_losare = VscFasad()
+        vsc_par = vsc_losare.validera_parametrar(
+            {"azimutriktningar": antal_k, "cellstorlek_m": 5.0, "hojd_max_m": 60.0, "h_min_grader": 5.0, "fasad_steg_m": 10.0, "vaningshojd_m": 5.0}
+        )
+        ut_vsc_s3 = tmp_path / "ut_vsc_s3"
+        ut_vsc_s3.mkdir(parents=True, exist_ok=True)
+        res_vsc_s3 = vsc_losare.kor(
+            LosarKontext(
+                utmapp=ut_vsc_s3,
+                scenario=scen_bas,
+                parametrar=vsc_par,
+                indata={},
+                beroenden={},
+                ruta=egen_vy,
+                grannar=grannar_vy,
+            )
+        )
+        scen_ref = materialisera_scenario(ScenarioSpec(id="ref-bas", bas=bygge / "k1"), rcache)
+        egen_ref = next(r for r in scen_ref.rutor if r.ruta_id == "mm_500_500")
+        grannar_ref = tuple(r for r in scen_ref.rutor if r.ruta_id != "mm_500_500")
+        ut_vsc_ref = tmp_path / "ut_vsc_ref"
+        ut_vsc_ref.mkdir(parents=True, exist_ok=True)
+        res_vsc_ref = vsc_losare.kor(
+            LosarKontext(
+                utmapp=ut_vsc_ref,
+                scenario=scen_ref,
+                parametrar=vsc_par,
+                indata={},
+                beroenden={},
+                ruta=egen_ref,
+                grannar=grannar_ref,
+            )
+        )
+        # Exakt match mot fullt lokalt facit!
+        assert abs(float(res_vsc_s3.matvarden["vsc_min_procent"]) - float(res_vsc_ref.matvarden["vsc_min_procent"])) < 1e-6
+        assert abs(float(res_vsc_s3.matvarden["vsc_medel_procent"]) - float(res_vsc_ref.matvarden["vsc_medel_procent"])) < 1e-6
+
+        # Och utan grannrutan (som före P0-2-fixen) hade söderfasaden fått kraftigt felaktigt högre VSC!
+        ut_vsc_utan = tmp_path / "ut_vsc_utan"
+        ut_vsc_utan.mkdir(parents=True, exist_ok=True)
+        res_vsc_utan = vsc_losare.kor(
+            LosarKontext(
+                utmapp=ut_vsc_utan,
+                scenario=scen_bas,
+                parametrar=vsc_par,
+                indata={},
+                beroenden={},
+                ruta=egen_vy,
+                grannar=(),
+            )
+        )
+        assert float(res_vsc_utan.matvarden["vsc_min_procent"]) - float(res_vsc_s3.matvarden["vsc_min_procent"]) > 5.0
+    finally:
+        rensa_forberaknad_horisont()
+        rensa_horisont_cache()
 
 
 # ---------------------------------------------------------------------------- 4. End-to-end projekt + webb
@@ -792,7 +1199,15 @@ def test_skapa_projekt_och_bygg_geografikalla_med_s3_och_forberakningar(
         )
         assert res.nytt is True
         forv_4 = {"mm_500_500", "mm_1000_500", "mm_500_1000", "mm_1000_1000"}
-        assert {n.split("/")[2] for n in spion.nedladdade} == forv_4
+        # P0-2: sankgraf_k2 och horisont hämtas ENBART för de 4 kärnrutorna, medan k1 även hämtar
+        # de Euklidiska dagsljusgrannarna inom ~687,22 m (mm_2000_2000 på 707,11 m utesluts!).
+        sg_dl = {n.split("/")[2] for n in spion.nedladdade if "/sankgraf_k2/" in n}
+        hor_dl = {n.split("/")[2] for n in spion.nedladdade if "/horisont/" in n}
+        k1_dl = {n.split("/")[2] for n in spion.nedladdade if "/k1/" in n}
+        assert sg_dl == forv_4
+        assert hor_dl == forv_4
+        assert forv_4 < k1_dl
+        assert "mm_2000_2000" not in k1_dl
         assert (res.mapp / "fragor" / "skyfall.toml").is_file()
         assert (res.mapp / "fragor" / "dagsljus.toml").is_file()
 
@@ -819,22 +1234,40 @@ def test_skapa_projekt_och_bygg_geografikalla_med_s3_och_forberakningar(
         assert set(kalla.mallar) >= {"vatten", "dagsljus"}
         assert {r.ruta_id for r in kalla.mallar["dagsljus"].rutor} == forv_4
 
-        # 3. Verifiera att live-K21 direkt återanvänder förberäknad sankgraf_k2 och horisont!
+        # 3. Verifiera att live-K21 direkt återanvänder förberäknad sankgraf_k2 (inkl. K10 _kor_sankgraf utan KeyError)
+        #    och horisont, samt 1.4-återupptäckt av _s3_vy/sankgraf_k2 efter omstart!
+        from vatten.losare import _kor_sankgraf
+
         k1_vy_rot = res.mapp / "_s3_vy" / "k1"
         sg_traff = _hitta_forberaknad_sankgraf_k2(k1_filer(k1_vy_rot / "mm_500_500"), None)
         assert sg_traff is not None
+        sg_meta_post = sg_traff[1]
+        assert isinstance(sg_meta_post["antal_noder"], int)
+        assert isinstance(sg_meta_post["antal_lovnoder"], int)
+        assert isinstance(sg_meta_post["max_sankvolym_m3"], float)
+
+        # Simulera serveromstart (rensa registrerade sänkgrafsmappar): _s3_vy/sankgraf_k2 hittas ändå!
+        rensa_forberaknad_sankgraf()
+        k10_res = _kor_sankgraf(
+            k1_filer(k1_vy_rot / "mm_500_500"),
+            {"persistens_faktor": None},
+            tmp_path / "k10_ut",
+        )
+        assert k10_res["forberaknad_ateranvand"] is True
+        assert k10_res["antal_noder"] == sg_meta_post["antal_noder"]
+        assert k10_res["antal_lovnoder"] == sg_meta_post["antal_lovnoder"]
 
         rutor_vy = las_bas(k1_vy_rot)
         egen = next(r for r in rutor_vy if r.ruta_id == "mm_500_500")
-        grannar = tuple(r for r in rutor_vy if r.ruta_id != "mm_500_500")
-        mosaik = bygg_mosaik(egen.mapp, tuple(g.mapp for g in grannar), 50.0, "medel", vegetation=False, radie_m=100.0)
+        grannar_4 = tuple(r for r in rutor_vy if r.ruta_id in forv_4 and r.ruta_id != "mm_500_500")
+        mosaik = bygg_mosaik(egen.mapp, tuple(g.mapp for g in grannar_4), 50.0, "medel", vegetation=False, radie_m=100.0)
 
         class _FakeKontext:
             ruta = egen
             parametrar: dict[str, Any] = {"vegetation": False, "omsampling": "medel"}
 
             def __init__(self) -> None:
-                self.grannar = grannar
+                self.grannar = grannar_4
 
         hor_traff = _hamta_forberaknad_horisont(
             _FakeKontext(),  # type: ignore[arg-type]
@@ -858,7 +1291,9 @@ def test_skapa_projekt_och_bygg_geografikalla_med_s3_och_forberakningar(
             lagring=spion,
             cache_rot=cache_rot,
         )
-        assert {n.split("/")[2] for n in spion.nedladdade} == forv_4
+        assert {n.split("/")[2] for n in spion.nedladdade if "/sankgraf_k2/" in n} == forv_4
+        assert {n.split("/")[2] for n in spion.nedladdade if "/horisont/" in n} == forv_4
+        assert forv_4 < {n.split("/")[2] for n in spion.nedladdade if "/k1/" in n}
         assert {r.ruta_id for r in kalla_ater.mallar["vatten"].rutor} == forv_4
     finally:
         rensa_forberaknad_horisont()

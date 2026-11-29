@@ -880,6 +880,9 @@ class KartverktygTjanst:
         kraver_registerid: bool = False,
         forberaknad_lager: ForberaknadKommunLager | None = None,
         max_2d_celler: int = STANDARD_MAX_2D_CELLER,
+        konfig: Mapping[str, Any] | None = None,
+        lagring: Any | None = None,
+        cache_rot: Path | None = None,
     ) -> None:
         if isinstance(max_2d_celler, bool) or not isinstance(max_2d_celler, int) or max_2d_celler < 1:
             raise ValueError(f"max_2d_celler måste vara ett heltal >= 1, fick {max_2d_celler!r}.")
@@ -890,6 +893,9 @@ class KartverktygTjanst:
         """Med inloggning på nås projekt i en geografi bara med registrets id (rollerna hänger på det)."""
         self.forberaknad_lager = forberaknad_lager
         self.max_2d_celler = max_2d_celler
+        self.konfig = konfig
+        self.lagring = lagring
+        self.cache_rot = cache_rot
         self.mapp = mapp
         self.datamappar = list(datamappar)
         self.tillat_loopback = tillat_loopback
@@ -981,7 +987,15 @@ class KartverktygTjanst:
         stampel = stampel_for(mapp)
         k = self._kallor.get(projekt)
         if k is None or k.stampel != stampel or k.mapp != mapp:
-            k = bygg_geografikalla(projekt, mapp, geomapp=self.geomapp, fragor=self.fragor)
+            k = bygg_geografikalla(
+                projekt,
+                mapp,
+                geomapp=self.geomapp,
+                fragor=self.fragor,
+                konfig=self.konfig,
+                lagring=self.lagring,
+                cache_rot=self.cache_rot,
+            )
             self._kallor[projekt] = k
             self._byggnader.pop(projekt, None)
         return k

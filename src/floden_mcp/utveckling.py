@@ -1008,7 +1008,7 @@ def registrera_utvecklingsverktyg(
         ] = False,
         vmi_lan: Annotated[
             str | None,
-            Field(description="Valfritt: VMI-länskatalog på Naturvårdsverket (t.ex. 'O_Goteborg_Bohus')."),
+            Field(description="Valfritt: VMI-länskatalog på Naturvårdsverket (t.ex. 'O_VastraGotaland')."),
         ] = None,
         hamta_artfynd: Annotated[
             bool,
@@ -1072,19 +1072,24 @@ def registrera_utvecklingsverktyg(
             )
 
         # K38 fail-closed: både basgeografin, dess oppenhet.toml och dess kommun måste vara verifierat öppna.
+        from floden_mcp.oppenhet import KANDA_OPPNA_LICENSER
+
         kallor_ra = bas_manifest.get("kallor")
         kallor: Mapping[str, Any] = kallor_ra if isinstance(kallor_ra, Mapping) else {}
         bygg_kalla = kallor.get("byggnader")
         par_ra = bas_manifest.get("parametrar")
         parametrar: Mapping[str, Any] = par_ra if isinstance(par_ra, Mapping) else {}
-        oppenhet_stangd = False
+        oppenhet_stangd = True
         oppenhet_fil = geo_rot / geo_id / bas_ver / "oppenhet.toml"
-        if oppenhet_fil.is_file():
+        if oppenhet_fil.is_file() and not oppenhet_fil.is_symlink():
             try:
                 import tomllib as _tomllib
 
                 opp_data = _tomllib.loads(oppenhet_fil.read_text(encoding="utf-8"))
-                oppenhet_stangd = opp_data.get("oppen") is not True
+                opp_lic = str(opp_data.get("licens", "")).strip()
+                oppenhet_stangd = not (
+                    opp_data.get("oppen") is True and opp_lic in KANDA_OPPNA_LICENSER
+                )
             except (OSError, ValueError):
                 oppenhet_stangd = True
         stangd_bas = (
@@ -1158,6 +1163,90 @@ def registrera_utvecklingsverktyg(
             "varningar_totalt": varn_sam["varningar_totalt"],
             "varningar_sammanfattning": varn_sam["varningar_sammanfattning"],
             "logg": loggradder[-50:],
+        }
+
+    @utv(
+        "utv_geografi_hamta_s3",
+        "Superadmin-utvecklingsverktyg: hämtar och registrerar en öppen Colab-byggd S3-stadsgeografi "
+        "(manifest.json, rutindex.json, oppenhet.toml och extra _lager/<sha>/) från objektlagringen "
+        "till serverns geo-rot med K38 fail-closed och full SHA-256-verifiering.",
+    )
+    def utv_geografi_hamta_s3(
+        ref: Annotated[
+            str,
+            Field(description="Geografireferens att hämta från S3 på formen <id>@vN, t.ex. 'goteborg-centrum@v1'."),
+        ],
+        kommun: Annotated[
+            str,
+            Field(description="Verifierat öppen kommun under geografi/<kommun>/, t.ex. 'goteborg'."),
+        ],
+        skriv_over: Annotated[
+            bool,
+            Field(description="Skriv över om versionen redan finns lokalt i geo-roten (förval: false)."),
+        ] = False,
+        publicera: Annotated[
+            bool,
+            Field(description="Sätt status.json till 'publicerad' och arkivera äldre versioner (förval: true)."),
+        ] = True,
+        modell: Modell = None,
+        roll: Roll = None,
+    ) -> dict[str, Any]:
+        _krav_superadmin()
+        from gemensamt.objektlagring import ObjektLagringFel
+        from geografi.modell import GeografiFel, tolka_ref
+        from geografi.s3_hamta import K38HamtaNekad, hamta_stadsgeografi_fran_s3
+        from geografi.s3_sync import K38SyncNekad, S3SyncFel, _validera_segment_strikt
+
+        try:
+            geo_id, version = tolka_ref(ref.strip(), tillat_utkast=False)
+        except GeografiFel as exc:
+            raise ToolError(f"{redigera_text(str(exc))} {_FEL_PREFIX}fel_indata") from exc
+
+        try:
+            ren_kommun = _validera_segment_strikt(kommun, "kommun")
+        except K38SyncNekad as exc:
+            raise ToolError(
+                f"Nekad (K38): ogiltig/icke-öppen kommun för S3-hämtning. {_FEL_PREFIX}nekad_oppenhet"
+            ) from exc
+        except S3SyncFel as exc:
+            raise ToolError(f"{redigera_text(str(exc))} {_FEL_PREFIX}fel_indata") from exc
+
+        if not _ar_oppen_kommun(ren_kommun):
+            raise ToolError(
+                f"Nekad (K38): kommunen '{ren_kommun}' är inte verifierat öppna data och får "
+                f"inte hämtas från S3 via MCP. {_FEL_PREFIX}nekad_oppenhet"
+            )
+
+        _, lagring = _bygg_lagring()
+        geo_rot = tjanst.app.projekt_skapa.geomapp
+        try:
+            res = hamta_stadsgeografi_fran_s3(
+                geo_id,
+                version,
+                kommun=ren_kommun,
+                geo_rot=geo_rot,
+                lagring=lagring,
+                skriv_over=bool(skriv_over),
+                publicera=bool(publicera),
+            )
+        except K38HamtaNekad as exc:
+            raise ToolError(f"{redigera_text(str(exc))} {_FEL_PREFIX}nekad_oppenhet") from exc
+        except (GeografiFel, ObjektLagringFel) as exc:
+            raise ToolError(f"{redigera_text(str(exc))} {_FEL_PREFIX}geografi_fel") from exc
+
+        return {
+            "ref": res.ref,
+            "geografi_id": res.geografi_id,
+            "version": res.version,
+            "kommun": res.kommun,
+            "manifest_sha256": res.manifest_sha256,
+            "rutindex_sha256": res.rutindex_sha256,
+            "status": res.status,
+            "antal_rutor": res.antal_rutor,
+            "hamtade_lager": list(res.hamtade_lager),
+            "cache_traffade_lager": list(res.cache_traffade_lager),
+            "arkiverade_versioner": list(res.arkiverade_versioner),
+            "oppen_for_mcp": res.oppen_for_mcp,
         }
 
     # ------------------------------------------------------------------ 3. lagring och lokal diskstädning

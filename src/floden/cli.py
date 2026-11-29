@@ -2148,7 +2148,7 @@ def _registrera_geografi_och_projekt_tillagg(subparsers: Any) -> None:
         komp.add_argument(
             "--vmi-lan",
             default=None,
-            help="VMI-länskatalog på Naturvårdsverket (t.ex. O_Goteborg_Bohus).",
+            help="VMI-länskatalog på Naturvårdsverket (t.ex. O_VastraGotaland).",
         )
         komp.add_argument(
             "--hamta-vader-luft",
@@ -2195,6 +2195,212 @@ def _registrera_geografi_och_projekt_tillagg(subparsers: Any) -> None:
             help="Bekräfta att villkoren för nya tilläggslager är kontrollerade (K38).",
         )
         komp.add_argument(
+            "--json",
+            action="store_true",
+            help="Skriv ut resultatet som JSON.",
+        )
+
+        hs3 = geo_sub.add_parser(
+            "hamta-s3",
+            help="Hämta och registrera en Colab-byggd S3-stadsgeografi från objektlagringen.",
+            description=(
+                "Hämtar manifest.json, rutindex.json, oppenhet.toml och extra _lager/<sha>/ "
+                "för en öppen S3-stadsgeografi (K38 fail-closed + SHA-256) och registrerar den "
+                "i lokal geo-rot."
+            ),
+        )
+        hs3.add_argument(
+            "ref",
+            metavar="id@vN",
+            help="Geografireferens att hämta från S3, t.ex. goteborg-centrum@v1.",
+        )
+        hs3.add_argument(
+            "--kommun",
+            required=True,
+            help="Kommun-id under S3-prefixet geografi/<kommun>/ (t.ex. goteborg).",
+        )
+        hs3.add_argument(
+            "--georot",
+            default=STANDARD_GEOROT,
+            help=f"Lokal rotmapp för geografier (standard: {STANDARD_GEOROT}).",
+        )
+        hs3.add_argument(
+            "--skriv-over",
+            action="store_true",
+            help="Skriv över om versionen redan finns lokalt i --georot.",
+        )
+        hs3.add_argument(
+            "--ej-publicera",
+            action="store_true",
+            help="Sätt inte status.json till 'publicerad' och arkivera inte äldre versioner.",
+        )
+        hs3.add_argument(
+            "--json",
+            action="store_true",
+            help="Skriv ut resultatet som JSON.",
+        )
+
+        fbs = geo_sub.add_parser(
+            "forberakna-stad",
+            help=(
+                "Bygg och ladda upp återupptagbar S3-stadsgeografi "
+                "(K1 v2 + Rust sankgraf_k2 + GPU/CPU horisont)."
+            ),
+            description=(
+                "Kör 2-fas stadsgeografi-byggaren (`geografi.stadsbatch.kor_stadsbatch`) för en "
+                "verifierat öppen kommun (K38 fail-closed): Fas 1 bygger K1 v2 + inbränd NMD + "
+                "Rust sankgraf_k2, Fas 2 bygger GPU/CPU horisont och Fas 3 publicerar "
+                "rutindex.json, manifest.json, oppenhet.toml och öppna tilläggslager till S3."
+            ),
+        )
+        fbs.add_argument(
+            "--kommun",
+            required=True,
+            help="Öppen kommun i data/kommuner/<id>.toml (t.ex. goteborg).",
+        )
+        fbs.add_argument(
+            "--omrade",
+            default=None,
+            help="Områdesnamn ur kommunfilen [omraden.<namn>] (t.ex. centrum-5km).",
+        )
+        fbs.add_argument(
+            "--omrade-fil",
+            default=None,
+            help="Valfri GeoJSON/GeoPackage-fil som definierar området i stället för [omraden].",
+        )
+        fbs.add_argument(
+            "--geografi-id",
+            default=None,
+            help="Geografi-id (standard: <kommun>-centrum).",
+        )
+        fbs.add_argument(
+            "--version",
+            default="v1",
+            help="Versionsnummer på formen v1, v2, ... (standard: v1).",
+        )
+        fbs.add_argument(
+            "--georot",
+            "--geo-rot",
+            dest="georot",
+            default=STANDARD_GEOROT,
+            help=(
+                "Lokal geo-rot för manifest.json, rutindex.json och _filcache "
+                f"(standard: {STANDARD_GEOROT})."
+            ),
+        )
+        fbs.add_argument(
+            "--fas",
+            choices=("alla", "fas1", "fas2", "k1"),
+            default="alla",
+            help=(
+                "Vilka faser som körs: 'alla' (K1 + sankgraf + horisont), 'fas1' (K1 + sankgraf), "
+                "'fas2' (horisont på befintliga K1-rutor) eller 'k1' (endast K1)."
+            ),
+        )
+        fbs.add_argument(
+            "--enhet",
+            choices=("auto", "cuda", "cpu"),
+            default="auto",
+            help="Beräkningsenhet för horisont (standard: auto).",
+        )
+        fbs.add_argument(
+            "--max-rutor",
+            type=int,
+            default=None,
+            help="Begränsa antal 500 m-rutor (t.ex. rökprov).",
+        )
+        fbs.add_argument(
+            "--tvinga-omrakning",
+            action="store_true",
+            help="Räkna om rutor även om SHA-256 redan matchar i S3.",
+        )
+        fbs.add_argument(
+            "--torrkor",
+            action="store_true",
+            help="Lista rutor och parametrar utan att bygga eller ladda upp.",
+        )
+        fbs.add_argument(
+            "--rutstorlek-m",
+            type=float,
+            default=500.0,
+            help="Rutstorlek i meter (standard: 500).",
+        )
+        fbs.add_argument(
+            "--upplosning-m",
+            type=float,
+            default=None,
+            help="Valfri K1-upplösning i meter (standard: kommunfilens värde).",
+        )
+        fbs.add_argument(
+            "--azimutriktningar",
+            type=int,
+            default=None,
+            help="Antal azimutriktningar K för horisont (standard: kommunfilens värde).",
+        )
+        fbs.add_argument(
+            "--hojd-max-m",
+            type=float,
+            default=None,
+            help="Max hinderhöjd i meter för dagsljusets påverkansradie.",
+        )
+        fbs.add_argument(
+            "--h-min-grader",
+            type=float,
+            default=None,
+            help="Minsta solhöjd i grader för dagsljusets påverkansradie.",
+        )
+        fbs.add_argument(
+            "--nmd-fil",
+            default=None,
+            help="Valfri lokal NMD-GeoTIFF för inbränning i markslag.tif och lager.nmd.",
+        )
+        fbs.add_argument(
+            "--vmi-fil",
+            default=None,
+            help="Valfri lokal VMI-fil (.gpkg/.shp) för lager.vmi.",
+        )
+        fbs.add_argument(
+            "--vmi-lan",
+            default=None,
+            help="Valfri VMI-länskatalog på Naturvårdsverket (t.ex. O_VastraGotaland).",
+        )
+        fbs.add_argument(
+            "--trafik-fil",
+            default=None,
+            help="Valfri öppen trafikfil (.csv/.gpkg) för lager.trafik.",
+        )
+        fbs.add_argument(
+            "--trafik-fran-baskarta",
+            action="store_true",
+            help="Bygg klickbara väglänkar utan påhittat ÅDT ur baskartans gator.gpkg.",
+        )
+        fbs.add_argument(
+            "--hamta-vader-luft",
+            action="store_true",
+            help="Hämta SMHI + urban bakgrundsluft i Fas 3.",
+        )
+        fbs.add_argument(
+            "--hamta-skyddad-natur",
+            action="store_true",
+            help="Hämta Naturvårdsverket WFS + Skogsstyrelsen + VMI i Fas 3.",
+        )
+        fbs.add_argument(
+            "--k1-kalla-rot",
+            default=None,
+            help="Valfri lokal katalog med förberedda K1-rutor att utgå ifrån.",
+        )
+        fbs.add_argument(
+            "--lagring",
+            choices=("s3", "lokal"),
+            default="s3",
+            help="Objektlagringstyp (standard: s3; använd 'lokal' med --utdata för lokalt test).",
+        )
+        fbs.add_argument(
+            "--utdata",
+            default=None,
+            help="Lokal bucket-mapp när --lagring lokal används.",
+        )
+        fbs.add_argument(
             "--json",
             action="store_true",
             help="Skriv ut resultatet som JSON.",
@@ -2375,6 +2581,138 @@ def _kor_geografi_komplettera_kommando(args: argparse.Namespace) -> int:
     print(f"Arkiverade tidigare versioner: {ark_text}")
     for varning in res.varningar:
         print(f"Varning: {varning}")
+    return 0
+
+
+def _kor_geografi_hamta_s3_kommando(args: argparse.Namespace) -> int:
+    """Tunt CLI-steg för `floden geografi hamta-s3 <id@vN> --kommun <kommun>`."""
+    from geografi.modell import GeografiFel, tolka_ref
+    from geografi.s3_hamta import hamta_stadsgeografi_fran_s3
+    from lantmateriet.nycklar import _lokal_konfig_och_rot
+
+    try:
+        geo_id, version = tolka_ref(str(args.ref).strip(), tillat_utkast=False)
+        geo_rot = _los_cli_rot(args.georot)
+        konfig, _ = _lokal_konfig_och_rot()
+        res = hamta_stadsgeografi_fran_s3(
+            geo_id,
+            version,
+            kommun=str(args.kommun).strip(),
+            geo_rot=geo_rot,
+            konfig=konfig,
+            skriv_over=bool(args.skriv_over),
+            publicera=not bool(args.ej_publicera),
+        )
+    except (GeografiFel, ValueError, OSError) as exc:
+        print(f"Fel vid hämtning av S3-stadsgeografi: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(res.till_dict(), indent=2, ensure_ascii=False))
+        return 0
+
+    print(f"Hämtad S3-stadsgeografi: {res.ref} (kommun: {res.kommun}, status: {res.status})")
+    print(f"Antal rutor i rutindex: {res.antal_rutor} (SHA-256: {res.rutindex_sha256[:12]})")
+    print(f"Manifestfil: {res.manifest_fil} (SHA-256: {res.manifest_sha256[:12]})")
+    if res.hamtade_lager:
+        print(f"Hämtade tilläggslager: {', '.join(res.hamtade_lager)}")
+    if res.cache_traffade_lager:
+        print(f"Återanvända lokala tilläggslager: {', '.join(res.cache_traffade_lager)}")
+    if res.arkiverade_versioner:
+        print(f"Arkiverade tidigare versioner: {', '.join(res.arkiverade_versioner)}")
+    return 0
+
+
+def _kor_geografi_forberakna_stad_kommando(args: argparse.Namespace) -> int:
+    """Tunt CLI-steg för `floden geografi forberakna-stad` → `stadsbatch.kor_stadsbatch`."""
+    from dataclasses import fields as dataclass_fields
+    from dataclasses import replace
+
+    from gemensamt.objektlagring import (
+        LokalLagring,
+        ObjektLagring,
+        ObjektLagringFel,
+        las_lagring_konfig,
+        skapa_lagring,
+    )
+    from geografi.modell import GeografiFel
+    from geografi.stadsbatch import StadsbatchKonfig, kor_stadsbatch
+    from lantmateriet.nycklar import _lokal_konfig_och_rot
+
+    try:
+        geo_rot = _los_cli_rot(args.georot)
+        konfig, konfig_rot = _lokal_konfig_och_rot()
+        kommun_id = str(args.kommun).strip()
+        geografi_id = str(args.geografi_id).strip() if args.geografi_id else f"{kommun_id}-centrum"
+
+        fas = str(args.fas)
+        bygg_sankgraf = fas in ("alla", "fas1")
+        bygg_horisont = fas in ("alla", "fas2")
+
+        objektlagring: ObjektLagring
+        if args.lagring == "lokal":
+            utdata_rot = Path(args.utdata) if args.utdata else (geo_rot / "_lokal_s3")
+            objektlagring = LokalLagring(utdata_rot)
+        else:
+            lk = las_lagring_konfig(konfig)
+            if lk.typ != "s3":
+                lk = replace(lk, typ="s3")
+            objektlagring = skapa_lagring(lk)
+
+        sb_kwargs: dict[str, Any] = {
+            "kommun_id": kommun_id,
+            "geografi_id": geografi_id,
+            "omrade_namn": args.omrade,
+            "version": str(args.version).strip(),
+            "geo_rot": geo_rot,
+            "enhet": args.enhet,
+            "rutstorlek_m": float(args.rutstorlek_m),
+            "upplosning_m": args.upplosning_m,
+            "azimutriktningar": args.azimutriktningar,
+            "hojd_max_m": args.hojd_max_m,
+            "h_min_grader": args.h_min_grader,
+            "bygg_sankgraf": bygg_sankgraf,
+            "bygg_horisont": bygg_horisont,
+            "torrkor": bool(args.torrkor),
+            "max_rutor": args.max_rutor,
+            "k1_kalla_rot": Path(args.k1_kalla_rot) if args.k1_kalla_rot else None,
+            "nmd_fil": Path(args.nmd_fil) if args.nmd_fil else None,
+            "vmi_fil": Path(args.vmi_fil) if args.vmi_fil else None,
+            "vmi_lan": args.vmi_lan,
+            "trafik_fil": Path(args.trafik_fil) if args.trafik_fil else None,
+            "trafik_fran_baskarta": bool(args.trafik_fran_baskarta),
+            "hamta_vader_luft": bool(args.hamta_vader_luft),
+            "hamta_skyddad_natur": bool(args.hamta_skyddad_natur),
+            "omrade_fil": Path(args.omrade_fil) if args.omrade_fil else None,
+            "kommun_rot": konfig_rot,
+        }
+        tillgangliga_falt = {f.name for f in dataclass_fields(StadsbatchKonfig)}
+        if "tvinga_omrakning" in tillgangliga_falt:
+            sb_kwargs["tvinga_omrakning"] = bool(args.tvinga_omrakning)
+
+        sb_konfig = StadsbatchKonfig(**sb_kwargs)
+        res = kor_stadsbatch(
+            sb_konfig,
+            objektlagring=objektlagring,
+            skriv=(lambda _rad: None) if args.json else print,
+        )
+    except (GeografiFel, ObjektLagringFel, ValueError, OSError) as exc:
+        print(f"Fel vid stadsförberäkning: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(res.till_dict(), indent=2, ensure_ascii=False))
+        return 0
+
+    print(
+        f"Stadsgeografi {res.ref} ({res.kommun}, {res.berakningsplats}): "
+        f"{res.antal_rutor} rutor "
+        f"(K1 {res.k1_byggda}/{res.k1_hoppade}, "
+        f"sänkgraf {res.sankgraf_byggda}/{res.sankgraf_hoppade}, "
+        f"horisont {res.horisont_byggda}/{res.horisont_hoppade})."
+    )
+    if res.manifest_fil is not None:
+        print(f"Manifest: {res.manifest_fil} (SHA-256: {res.manifest_sha256})")
     return 0
 
 
@@ -2563,10 +2901,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         from demovarld.cli import kor as kor_demo
 
         return kor_demo(args)
-    if args.kommando == "geografi" and getattr(args, "geografi_kommando", None) == "publicera":
-        return _kor_geografi_publicera_kommando(args)
-    if args.kommando == "geografi" and getattr(args, "geografi_kommando", None) == "komplettera":
-        return _kor_geografi_komplettera_kommando(args)
+    if args.kommando == "geografi":
+        geo_cmd = getattr(args, "geografi_kommando", None)
+        if geo_cmd == "publicera":
+            return _kor_geografi_publicera_kommando(args)
+        if geo_cmd == "komplettera":
+            return _kor_geografi_komplettera_kommando(args)
+        if geo_cmd == "hamta-s3":
+            return _kor_geografi_hamta_s3_kommando(args)
+        if geo_cmd == "forberakna-stad":
+            return _kor_geografi_forberakna_stad_kommando(args)
     if args.kommando == "projekt" and getattr(args, "projekt_kommando", None) == "flytta":
         return _kor_projekt_flytta_kommando(args)
     if args.kommando in ("projekt", "geografi"):

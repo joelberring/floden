@@ -140,18 +140,16 @@ def _validera_rutindex_filnamn(namn: str) -> str:
     return namn
 
 
-def _kontrollera_bas_publicerad(ref: str, manifest: Mapping[str, Any]) -> None:
+def _kontrollera_bas_publicerad(geo_rot: Path, ref: str, manifest: Mapping[str, Any]) -> None:
     """Verifierar att basgeografin är publicerad och inte har underkänd kvalitetsgrind."""
+    from kommuner.projekt import ar_geografi_grind_underkand
+
     if manifest_status(manifest) == STATUS_UTKAST:
         raise GeografiFel(
             f"Geografin {ref} har status 'utkast' och kan inte kompletteras. "
             "Publicera geografin (floden geografi publicera) först."
         )
-    grind = manifest.get("kvalitetsgrind")
-    flaggor = manifest.get("flaggor")
-    if (isinstance(grind, Mapping) and grind.get("godkand") is False) or (
-        isinstance(flaggor, Mapping) and flaggor.get("kvalitetsgrind_godkand") is False
-    ):
+    if ar_geografi_grind_underkand(geo_rot, manifest):
         raise GeografiFel(
             f"Geografin {ref} har underkänd kvalitetsgrind och kan inte kompletteras. "
             "Åtgärda grundgeografin och publicera en godkänd version först."
@@ -171,15 +169,24 @@ def _bedom_k38_oppenhet(
 
     Returnerar `(oppen_for_mcp, spdx_licens, anledning)`.
     """
-    bas_oppen = bool(bas_manifest.get("oppen_for_mcp")) and not stangd_baskarta
+    bas_oppen = bas_manifest.get("oppen_for_mcp") is True and not stangd_baskarta
     bas_opp_fil = _las_oppenhet_fil(bas_dir)
-    if bas_opp_fil is not None and not bas_opp_fil[0]:
-        bas_oppen = False
-
     stangda_orsaker: list[str] = []
+    if bas_opp_fil is None:
+        # P2-2 fail-closed: saknad oppenhet.toml på disk får ALDRIG tolkas som öppen!
+        bas_oppen = False
+        stangda_orsaker.append("basgeografin saknar oppenhet.toml")
+    elif not bas_opp_fil[0]:
+        bas_oppen = False
+    else:
+        bas_lic_norm = _normalisera_spdx(bas_opp_fil[1]) if bas_opp_fil[1] else None
+        if bas_lic_norm not in _KANDA_OPPNA_LICENSER:
+            bas_oppen = False
+            stangda_orsaker.append("basgeografins oppenhet.toml saknar känd öppen licens")
+
     if stangd_baskarta:
         stangda_orsaker.append("grundgeografin bygger på en lokal/stängd baskarta")
-    elif not bas_oppen:
+    elif not bas_oppen and not stangda_orsaker:
         stangda_orsaker.append("basgeografin är stängd för MCP")
 
     oppna_licenser: list[str] = []
@@ -370,7 +377,7 @@ def komplettera_geografi(
 
     # Läs basmanifestet utan att hasha om hela K1/horisont-trädet (stöder både lokal och S3!).
     bas_manifest, bas_manifest_sha = las_manifest(grot, bas_ref, verifiera=False)
-    _kontrollera_bas_publicerad(bas_ref, bas_manifest)
+    _kontrollera_bas_publicerad(grot, bas_ref, bas_manifest)
 
     bas_lager_ra = bas_manifest.get("lager")
     if not isinstance(bas_lager_ra, Mapping):
@@ -384,17 +391,21 @@ def komplettera_geografi(
     rutindex_src: Path | None = None
     rutindex_namn: str | None = None
     if ar_s3:
-        raw_rfil = k1_info.get("rutindex_fil")
-        if isinstance(raw_rfil, str) and raw_rfil.strip():
-            rutindex_namn = _validera_rutindex_filnamn(raw_rfil.strip())
-            kand_ri = bas_dir / rutindex_namn
-            if kand_ri.is_file():
-                forv_sha = k1_info.get("rutindex_sha256")
-                if isinstance(forv_sha, str) and forv_sha and sha256_fil(kand_ri) != forv_sha:
-                    raise GeografiFel(
-                        f"Rutindex '{rutindex_namn}' i {bas_ref} har ändrad sha256."
-                    )
-                rutindex_src = kand_ri
+        raw_rfil = k1_info.get("rutindex_fil") or "rutindex.json"
+        if not isinstance(raw_rfil, str) or not raw_rfil.strip():
+            raise GeografiFel(f"S3-geografin {bas_ref} saknar giltigt rutindex_fil i manifestet.")
+        rutindex_namn = _validera_rutindex_filnamn(raw_rfil.strip())
+        kand_ri = bas_dir / rutindex_namn
+        if kand_ri.is_symlink() or not kand_ri.is_file():
+            raise GeografiFel(
+                f"S3-geografin {bas_ref} saknar rutindexfilen '{rutindex_namn}' i versionsmappen."
+            )
+        forv_sha = k1_info.get("rutindex_sha256")
+        if isinstance(forv_sha, str) and forv_sha and sha256_fil(kand_ri).lower() != forv_sha.lower():
+            raise GeografiFel(
+                f"Rutindex '{rutindex_namn}' i {bas_ref} har ändrad sha256."
+            )
+        rutindex_src = kand_ri
     else:
         # Snabb O(1)-kontroll att K1-mappen finns utan att räkna om eller läsa rasterdata.
         lager_mapp(grot, str(k1_info["sha256"]))
@@ -444,6 +455,19 @@ def komplettera_geografi(
         (isinstance(bygg_kalla, Mapping) and bygg_kalla.get("stangd"))
         or parametrar.get("byggnadskalla") == "lokal_fil"
     )
+    bas_opp_info = _las_oppenhet_fil(bas_dir)
+    bas_verifierat_oppen = (
+        bas_manifest.get("oppen_for_mcp") is True
+        and not stangd_baskarta
+        and bas_opp_info is not None
+        and bas_opp_info[0] is True
+        and bas_opp_info[1] is not None
+        and _normalisera_spdx(bas_opp_info[1]) in _KANDA_OPPNA_LICENSER
+    )
+    # 100 % kända öppna offentliga API-källor (NV WFS/VMI, Skogsstyrelsen, SMHI, Trafikverket NVDB,
+    # SLU SOS publika fynd) bevarar verifierad öppenhet på redan öppen basgeografi utan oavsiktlig
+    # K38-nedgradering; lokala filer kräver alltid explicit villkor_kontrollerade=True.
+    eff_villkor_oppna_api = bool(villkor_kontrollerade or bas_verifierat_oppen)
 
     eff_konfig: Mapping[str, Any] = konfig if konfig is not None else {}
     eff_konfig_fil = konfig_fil if konfig_fil is not None else (_REPO_ROT / "config.toml")
@@ -511,6 +535,7 @@ def komplettera_geografi(
 
         # 2. Markunderlag: nmd, vmi, tradpunkter
         if nmd_fil is not None or eff_vmi_fil is not None or trad_fil is not None:
+            bara_oppen_vmi_zip = nmd_fil is None and vmi_fil is None and trad_fil is None and vmi_zip_sha is not None
             mark_lager, mark_kallor, mark_varn = bygg_markunderlag(
                 grot,
                 bygge,
@@ -518,7 +543,7 @@ def komplettera_geografi(
                 nmd_fil=nmd_fil,
                 vmi_fil=eff_vmi_fil,
                 troskel_m=nmd_troskel_m,
-                villkor_kontrollerade=villkor_kontrollerade,
+                villkor_kontrollerade=(eff_villkor_oppna_api if bara_oppen_vmi_zip else villkor_kontrollerade),
                 trad_fil=trad_fil,
                 trad_natverk=(trad_natverk or STANDARD_TRAD_NATVERK),
             )
@@ -551,12 +576,32 @@ def komplettera_geografi(
                 kand_k1_gator = grot / "_lager" / str(k1_info["sha256"]) / "gator.gpkg"
                 if kand_k1_gator.is_file():
                     gator_k1_fil = kand_k1_gator
+            if gator_k1_fil is None and isinstance(nya_lager.get("gator"), Mapping):
+                g_sha = nya_lager["gator"].get("sha256")
+                if isinstance(g_sha, str) and g_sha:
+                    kand_g_lager = grot / "_lager" / g_sha / "gator.gpkg"
+                    if kand_g_lager.is_file():
+                        gator_k1_fil = kand_g_lager
             if gator_k1_fil is None and isinstance(nya_lager.get("radata"), Mapping):
                 ra_sha = nya_lager["radata"].get("sha256")
                 if isinstance(ra_sha, str) and ra_sha:
-                    kand_ra_gator = grot / "_lager" / ra_sha / "kommun" / "gator.gpkg"
-                    if kand_ra_gator.is_file():
-                        gator_k1_fil = kand_ra_gator
+                    for rel_kand in ("kommun/gator.gpkg", "gator.gpkg"):
+                        kand_ra_gator = grot / "_lager" / ra_sha / rel_kand
+                        if kand_ra_gator.is_file():
+                            gator_k1_fil = kand_ra_gator
+                            break
+            if gator_k1_fil is None:
+                for l_namn, l_post in sorted(nya_lager.items()):
+                    if l_namn in ("k1_rutnat", "radata", "gator") or not isinstance(l_post, Mapping):
+                        continue
+                    if l_post.get("lagring") == "s3":
+                        continue
+                    l_sha = l_post.get("sha256")
+                    if isinstance(l_sha, str) and l_sha:
+                        kand_extra = grot / "_lager" / l_sha / "gator.gpkg"
+                        if kand_extra.is_file():
+                            gator_k1_fil = kand_extra
+                            break
 
             if hamta_trafikverket:
                 tv_nyckel, tv_nyckel_varn = _hamta_api_nyckel(
@@ -621,8 +666,14 @@ def komplettera_geografi(
                     har_trafik_underlag = True
                     skriv(f"Trafikfil ({tf_path.name}): {len(trafik_lankar)} väglänkar inlästa.")
                 except (DataInlasningFel, OSError) as exc:
+                    gator_tips = (
+                        " (gator.gpkg saknas i geografin för gatumatchning utan koordinater; "
+                        "använd GeoPackage/CSV med koordinater eller --hamta-trafikverket)"
+                        if (tf_path.suffix.lower() == ".csv" and gator_k1_fil is None and not trafik_lankar)
+                        else ""
+                    )
                     raise GeografiFel(
-                        f"Trafikfilen '{tf_path.name}' kunde inte läsas: {exc}"
+                        f"Trafikfilen '{tf_path.name}' kunde inte läsas: {exc}{gator_tips}"
                     ) from exc
 
             if not trafik_lankar and (
@@ -644,12 +695,17 @@ def komplettera_geografi(
                     )
                 elif trafik_fran_baskarta:
                     _lagg_till_varning(
-                        "trafik_fran_baskarta begärdes men gator.gpkg saknas i geografin; inget trafiklager byggdes."
+                        "trafik_fran_baskarta begärdes men gator.gpkg saknas i geografin "
+                        "(varken i k1_rutnat, lager.gator/_lager eller radata); inget trafiklager byggdes."
                     )
 
             if har_trafik_underlag:
                 t_kalla_text = " + ".join(dict.fromkeys(trafik_kallor_delar)) or "Trafikunderlag"
                 t_licens = _strangaste_licens(trafik_licenser) if trafik_licenser else "CC0-1.0"
+                trafik_villkor = (
+                    (eff_villkor_oppna_api if trafik_fil is None else villkor_kontrollerade)
+                    and not stangd_baskarta
+                )
                 t_lager, t_kalla, t_varn = bygg_trafik_lager(
                     grot,
                     bygge,
@@ -657,7 +713,7 @@ def komplettera_geografi(
                     lankar=trafik_lankar,
                     kalla_beskrivning=t_kalla_text,
                     licens=t_licens,
-                    villkor_kontrollerade=villkor_kontrollerade and not stangd_baskarta,
+                    villkor_kontrollerade=trafik_villkor,
                     buffert_m=buffert_m,
                 )
                 nya_lager["trafik"] = t_lager
@@ -750,7 +806,9 @@ def komplettera_geografi(
                         utci_sommar=vader_paket.utci_sommar,
                         bakgrund_luft=bakgrund_res,
                         vader_timserie_csv=vader_paket.vader_timserie_csv,
-                        villkor_kontrollerade=villkor_kontrollerade,
+                        villkor_kontrollerade=(
+                            eff_villkor_oppna_api if luft_bakgrund_fil is None else villkor_kontrollerade
+                        ),
                         station_avstand_km=vader_paket.station_avstand_km,
                         ar=vader_paket.ar,
                         period=vader_paket.period,
@@ -838,7 +896,7 @@ def komplettera_geografi(
                 vmi_sammanfattning=vmi_sam,
                 buffert_m=1000.0,
                 kallor_sha256=sn_kallor_sha,
-                villkor_kontrollerade=villkor_kontrollerade,
+                villkor_kontrollerade=(eff_villkor_oppna_api if vmi_fil is None else villkor_kontrollerade),
             )
             nya_lager["skyddad_natur"] = sn_lager
             nya_kallor["skyddad_natur"] = sn_kalla
@@ -880,7 +938,7 @@ def komplettera_geografi(
                         bygge,
                         karna,
                         resultat=art_res,
-                        villkor_kontrollerade=villkor_kontrollerade,
+                        villkor_kontrollerade=eff_villkor_oppna_api,
                     )
                     nya_lager["artfynd_publika"] = art_lager
                     nya_kallor["artfynd_publika"] = art_kalla
@@ -913,6 +971,13 @@ def komplettera_geografi(
             andrade_lager=andrade_lager,
             stangd_baskarta=stangd_baskarta,
         )
+        if ar_s3 and not ny_oppen:
+            raise GeografiFel(
+                f"Nekad (K38): S3-stadsgeografin {bas_ref} kräver oppen_for_mcp=true för rutströmning "
+                f"och kan inte kompletteras till en stängd S3-version ({ny_anledning}). "
+                "Kontrollera villkoren för tillagda filer och ange --villkor-kontrollerade "
+                "(och säkerställ giltig oppenhet.toml på basgeografin)."
+            )
 
         # Skriv ny oföränderlig version v(N+1) utan att någonsin röra vN:s manifest.json.
         nytt_manifest["version"] = mal_version

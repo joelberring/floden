@@ -105,6 +105,19 @@ def _kandidat_sankgraf_mappar(mark_fil: Path) -> list[Path]:
     except OSError:
         return kandidater
 
+    # Upptäck syskonmapp i S3-rutvy (`<vy_rot>/k1/<rut_id>` -> `<vy_rot>/sankgraf_k2`).
+    if rut_mapp.parent.name == "k1":
+        vy_rot = rut_mapp.parent.parent
+        sg_syskon = vy_rot / "sankgraf_k2"
+        if not sg_syskon.is_symlink() and sg_syskon.is_dir():
+            try:
+                sg_res = sg_syskon.resolve()
+                if sg_res.is_relative_to(vy_rot.resolve()) and sg_res not in sedda:
+                    sedda.add(sg_res)
+                    kandidater.append(sg_res)
+            except OSError:
+                pass
+
     if rut_mapp.parent.parent.name == "_lager":
         k1_sha = rut_mapp.parent.name
         geo_rot = rut_mapp.parent.parent.parent
