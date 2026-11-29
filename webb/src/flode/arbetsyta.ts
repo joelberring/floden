@@ -174,12 +174,24 @@ import {
   regnValHtml,
   tolkaRegnTal,
   valdRegnText,
+  valideraForlustVal,
   valideraRegnVal,
   type Berakningstyp,
   type EgetRegnLage,
+  type ForlustProfilId,
+  type JordartId,
   type RegnForvalId,
   type RegnTyp,
 } from "./regnval.ts";
+import {
+  arTroskelAktiv,
+  tolkaTroskelCm,
+  troskelAnalysUrl,
+  troskelMinDjupM,
+  troskelPanelHtml,
+  valideraTroskelVal,
+  type TroskelAnalysSvar,
+} from "./troskelval.ts";
 import { teckenHtml } from "./resultat.ts";
 import {
   avlasningVidIndex,
@@ -211,6 +223,7 @@ import {
   type TidsspelareTillstand,
 } from "./tidsspelare.ts";
 import {
+  aktuellForlust,
   aterladdaSparadeVyer,
   bedomInstallningsStatus,
   forslagKropp,
@@ -364,7 +377,7 @@ export const OSAKERHET_KNAPP_ID = "rs-osakerhet";
 
 /** Delegerad klickselektor i arbetsytan (Steg 2). */
 export const ARBETSYTA_KLICK_SELEKTOR =
-  "[data-lage],[data-amne],[data-kalla],[data-vy],[data-lager-val],[data-eko-lager],[data-vektor-knapp],[data-regn-forval],[data-regn-eget],[data-skyfall-metod],[data-regn-berakningstyp],[data-regn-regntyp],[data-sol-lage],[data-sol-datum],[data-sol-brukstid],[data-grundkarta],[data-grundkarta-vaxla],[data-dock-flik],[data-sektion-handling],[data-tid-handling],[data-hv],[data-friyta-roll],[data-v],[data-mark-delta],[data-cad-lage],[data-ekologi-checklista-export],#ar-luft-skiss-kor,#rs-osakerhet,#ar-kor-nulage,#ar-tom-kor-nulage,#ar-kor-forslag,#ar-kor-alla,#ar-rita-forslag,#ar-skikt-vaxla,#ar-tecken-vaxla,#ar-sanka-stang,#ar-panel-vaxla,#ar-mat-knapp,#ar-sektion-knapp,#ar-las-centrum,#ar-redigera-3d-knapp,#ar-redigera-3d-stang,#ar-riv-knapp,#ar-in,#ar-ut,#ar-anpassa,#ar-spara";
+  "[data-lage],[data-amne],[data-kalla],[data-vy],[data-lager-val],[data-eko-lager],[data-vektor-knapp],[data-regn-forval],[data-regn-eget],[data-skyfall-metod],[data-regn-berakningstyp],[data-regn-regntyp],[data-forlust-profil],[data-troskel-cm],[data-troskel-lage],[data-sol-lage],[data-sol-datum],[data-sol-brukstid],[data-grundkarta],[data-grundkarta-vaxla],[data-dock-flik],[data-sektion-handling],[data-tid-handling],[data-hv],[data-friyta-roll],[data-v],[data-mark-delta],[data-cad-lage],[data-ekologi-checklista-export],#ar-luft-skiss-kor,#rs-osakerhet,#ar-kor-nulage,#ar-tom-kor-nulage,#ar-kor-forslag,#ar-kor-alla,#ar-rita-forslag,#ar-skikt-vaxla,#ar-tecken-vaxla,#ar-sanka-stang,#ar-panel-vaxla,#ar-mat-knapp,#ar-sektion-knapp,#ar-las-centrum,#ar-redigera-3d-knapp,#ar-redigera-3d-stang,#ar-riv-knapp,#ar-in,#ar-ut,#ar-anpassa,#ar-spara";
 
 /** Mappar ett analys-id (`"vatten.skyfall"`, `"dagsljus.sol"`, …) eller mallnamn till arbetsytans ämne. */
 export function amneForAnalysId(analysId: string, mall?: string | null): ResultatAmne | null {
@@ -602,6 +615,7 @@ export function kanStartaKorningForAnalyser(
   regnFel: string | null,
   avtappningFel: boolean,
   solFel: string | null,
+  forlustFel: string | null = null,
 ): boolean {
   if (analyser.length === 0) return false;
   const harVatten = analyser.some((id) => amneForAnalysId(id) === "vatten");
@@ -611,6 +625,7 @@ export function kanStartaKorningForAnalyser(
     harVatten ? regnFel : null,
     harVatten ? avtappningFel : false,
     harSol ? solFel : null,
+    harVatten ? forlustFel : null,
   );
 }
 
@@ -1108,7 +1123,20 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   let skiktHopfalld = typeof window !== "undefined" && window.innerWidth <= 860;
   let avtappningFel = false;
   let regnFel: string | null = valideraRegnVal(t.regn);
+  let forlustFel: string | null = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
   let solFel: string | null = valideraSolVal(t.sol);
+
+  // Tröskelläge för översvämmade ytor (Etapp 1C): serverberäknade m² och cachad PNG-mask
+  let troskelEgetText = String(t.troskel.minDjupCm);
+  let troskelFel: string | null = valideraTroskelVal(t.troskel);
+  let troskelSvar: TroskelAnalysSvar | null = null;
+  let troskelEfterSvar: TroskelAnalysSvar | null = null;
+  let troskelLaddar = false;
+  let troskelApiFel: string | null = null;
+  let senasteTroskelNyckel: string | null = null;
+  let troskelCtrl: AbortController | null = null;
+  let troskelSeq = 0;
+  const troskelCache = new Map<string, TroskelAnalysSvar>();
 
   // Vektorlager, osäkerhet och avläsning
   const vektorPa = new Set<VektorSlag>();
@@ -1328,6 +1356,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         <div class="ar-kor-block" id="ar-kor-block"></div>
 
         <div id="ar-analys-del">
+          <div id="ar-troskel-plats" hidden></div>
           <div id="ar-innehall" class="flode-panelinnehall"><p class="flode-dampad">Hämtar underlag …</p></div>
           <div id="ar-ekologi-skrivbord-plats" class="ar-ekologi-skrivbord-plats" hidden></div>
           <div id="ar-gyf-utci-plats" class="ar-gyf-utci-plats" hidden></div>
@@ -1716,8 +1745,9 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     const regnPlats = el("ar-regn-plats");
     const visaRegn = amne === "vatten" || lage === "redigera";
     regnPlats.hidden = !visaRegn;
+    const forlustNu = aktuellForlust(t);
     regnPlats.innerHTML = visaRegn
-      ? regnValHtml(t.regn, info?.regn_forval, t.avtappning, regnFel, avtappningFel, t.skyfallMetod)
+      ? regnValHtml(t.regn, info?.regn_forval, t.avtappning, regnFel, avtappningFel, t.skyfallMetod, forlustNu, forlustFel)
       : "";
 
     const pagar = arPagaende(t);
@@ -1752,7 +1782,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
             ? vyerFor("lage").length > 0 || vyerFor("ritat").length > 0 || vyerFor("projekt").length > 0
             : false;
     const visatRegn = korAmne === "vatten" ? korningRegnRad() : null;
-    const valtRegn = korAmne === "vatten" ? valdRegnText(t.regn, info?.regn_forval, t.avtappning, t.skyfallMetod) : null;
+    const valtRegn = korAmne === "vatten" ? valdRegnText(t.regn, info?.regn_forval, t.avtappning, t.skyfallMetod, forlustNu) : null;
     const aktivVarning =
       arEkologiUtanNmd && lage !== "redigera"
         ? EKOLOGI_UTAN_NMD_TEXT
@@ -1771,8 +1801,8 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
             : harEgetAmne
               ? null
               : null;
-    const kanKoraAktivt = !pagar && kanStartaKorningForAnalyser(malAnalyser, regnFel, avtappningFel, solFel);
-    const kanKoraAlla = !pagar && kanStartaKorningForAnalyser(forvaldaAnalyser(), regnFel, avtappningFel, solFel);
+    const kanKoraAktivt = !pagar && kanStartaKorningForAnalyser(malAnalyser, regnFel, avtappningFel, solFel, forlustFel);
+    const kanKoraAlla = !pagar && kanStartaKorningForAnalyser(forvaldaAnalyser(), regnFel, avtappningFel, solFel, forlustFel);
 
     let knappar = "";
     let allaMal: "nulage" | "forslag" = "nulage";
@@ -1835,7 +1865,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     if (visaTomKort) {
       const tomBeskrivning =
         amne === "vatten"
-          ? `Kör en skyfallsberäkning för projektets befintliga läge med <strong>${esc(valdRegnText(t.regn, info?.regn_forval, t.avtappning, t.skyfallMetod))}</strong> så visas vattendjup och flödesvägar direkt på kartan.`
+          ? `Kör en skyfallsberäkning för projektets befintliga läge med <strong>${esc(valdRegnText(t.regn, info?.regn_forval, t.avtappning, t.skyfallMetod, forlustNu))}</strong> så visas vattendjup och flödesvägar direkt på kartan.`
           : amne === "dagsljus"
             ? "Kör en nulägesberäkning för projektets befintliga läge så visas soltimmar och skuggning direkt på kartan."
             : amne === "ekologi"
@@ -2050,6 +2080,165 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     </div>`;
   };
 
+  // ---------- Tröskelläge (Etapp 1C: serverberäknade m² och cachad PNG-mask) ----------
+  avbryt.push(() => troskelCtrl?.abort());
+
+  const aktivtTroskelMal = (): { korningId: string; scenario: "fore" | "efter"; scenarioEtikett: string } | null => {
+    if (amne !== "vatten" || !vy || !r || lage === "3d" || lage === "redigera" || lage === "skillnad") {
+      return null;
+    }
+    const scenario: "fore" | "efter" = lage === "efter" && harEfter() ? "efter" : "fore";
+    const lp = lagerPost(r, scenario === "efter" ? vy.efter_lager : vy.fore_lager);
+    if (!lp || lp.roll !== "max_djup" || lp.typ === "skillnad") return null;
+    return {
+      korningId: vy.korning_id,
+      scenario,
+      scenarioEtikett: scenario === "efter" ? "Efter" : "Nuläge",
+    };
+  };
+
+  const troskelCacheNyckel = (korningId: string, scenario: "fore" | "efter"): string =>
+    `${projekt}|${korningId}|${scenario}|${troskelMinDjupM(t.troskel)}|${t.troskel.maskLage}`;
+
+  const matcharAktivTroskel = (svar: TroskelAnalysSvar | null, scenario: "fore" | "efter"): boolean => {
+    if (!svar || !vy) return false;
+    return (
+      svar.korning_id === vy.korning_id &&
+      svar.scenario === scenario &&
+      Math.abs(svar.min_djup_m - troskelMinDjupM(t.troskel)) < 1e-6 &&
+      svar.mask_lage === t.troskel.maskLage
+    );
+  };
+
+  const ritaTroskelPanel = (): void => {
+    const plats = el("ar-troskel-plats");
+    const mal = aktivtTroskelMal();
+    if (!mal) {
+      plats.hidden = true;
+      plats.innerHTML = "";
+      return;
+    }
+    const aktivtFokus = document.activeElement instanceof HTMLInputElement && document.activeElement.id === "ar-troskel-eget";
+    const selStart = aktivtFokus ? (document.activeElement as HTMLInputElement).selectionStart : null;
+    const selEnd = aktivtFokus ? (document.activeElement as HTMLInputElement).selectionEnd : null;
+    plats.hidden = false;
+    plats.innerHTML = troskelPanelHtml({
+      val: t.troskel,
+      egetText: troskelEgetText,
+      fel: troskelFel,
+      svar: matcharAktivTroskel(troskelSvar, mal.scenario) ? troskelSvar : null,
+      laddar: troskelLaddar,
+      apiFel: troskelApiFel,
+      scenarioEtikett: mal.scenarioEtikett,
+    });
+    if (aktivtFokus) {
+      const inp = plats.querySelector<HTMLInputElement>("#ar-troskel-eget");
+      if (inp) {
+        inp.focus();
+        if (selStart !== null && selEnd !== null) inp.setSelectionRange(selStart, selEnd);
+      }
+    }
+  };
+
+  const laddaTroskel = async (): Promise<void> => {
+    const mal = aktivtTroskelMal();
+    if (!mal || troskelFel !== null) {
+      troskelCtrl?.abort();
+      troskelCtrl = null;
+      senasteTroskelNyckel = null;
+      troskelSvar = null;
+      troskelEfterSvar = null;
+      troskelLaddar = false;
+      troskelApiFel = null;
+      ritaTroskelPanel();
+      return;
+    }
+    const nyckel = troskelCacheNyckel(mal.korningId, mal.scenario);
+    const skaHamtaEfter = lage === "svep" && harEfter() && arTroskelAktiv(t.troskel);
+    const efterNyckel = skaHamtaEfter ? troskelCacheNyckel(mal.korningId, "efter") : null;
+    const cachad = troskelCache.get(nyckel) ?? null;
+    const cachadEfter = efterNyckel ? (troskelCache.get(efterNyckel) ?? null) : null;
+    if (cachad && (!skaHamtaEfter || cachadEfter)) {
+      senasteTroskelNyckel = nyckel;
+      troskelSvar = cachad;
+      troskelEfterSvar = cachadEfter;
+      troskelLaddar = false;
+      troskelApiFel = null;
+      ritaTroskelPanel();
+      return;
+    }
+    if (senasteTroskelNyckel === nyckel && troskelLaddar && (!skaHamtaEfter || cachadEfter)) {
+      return;
+    }
+    troskelCtrl?.abort();
+    const ctrl = new AbortController();
+    troskelCtrl = ctrl;
+    senasteTroskelNyckel = nyckel;
+    troskelLaddar = true;
+    troskelApiFel = null;
+    const nr = ++troskelSeq;
+    ritaTroskelPanel();
+    const minDjupM = troskelMinDjupM(t.troskel);
+    try {
+      const [huvudSvar, extraEfter] = await Promise.all([
+        cachad
+          ? Promise.resolve(cachad)
+          : lasJson<TroskelAnalysSvar>(
+              troskelAnalysUrl({
+                projekt,
+                korningId: mal.korningId,
+                scenario: mal.scenario,
+                minDjupM,
+                maskLage: t.troskel.maskLage,
+              }),
+              { signal: ctrl.signal },
+            ),
+        skaHamtaEfter && efterNyckel
+          ? cachadEfter
+            ? Promise.resolve(cachadEfter)
+            : lasJson<TroskelAnalysSvar>(
+                troskelAnalysUrl({
+                  projekt,
+                  korningId: mal.korningId,
+                  scenario: "efter",
+                  minDjupM,
+                  maskLage: t.troskel.maskLage,
+                }),
+                { signal: ctrl.signal },
+              ).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (avslutad || nr !== troskelSeq || ctrl.signal.aborted) return;
+      troskelCache.set(nyckel, huvudSvar);
+      if (efterNyckel && extraEfter) troskelCache.set(efterNyckel, extraEfter);
+      troskelSvar = huvudSvar;
+      troskelEfterSvar = extraEfter;
+      troskelLaddar = false;
+      troskelApiFel = null;
+      ritaTroskelPanel();
+      synkaKarta();
+    } catch (e) {
+      if (avslutad || nr !== troskelSeq || ctrl.signal.aborted) return;
+      troskelLaddar = false;
+      troskelSvar = null;
+      troskelEfterSvar = null;
+      troskelApiFel = e instanceof Error ? e.message : String(e);
+      ritaTroskelPanel();
+    }
+  };
+
+  const planeraTroskelEget = fordrojd(() => {
+    const res = tolkaTroskelCm(troskelEgetText);
+    troskelFel = res.fel;
+    if (res.cm !== null && res.cm !== t.troskel.minDjupCm) {
+      t.troskel = { ...t.troskel, minDjupCm: res.cm };
+      sparaTillstand(t);
+      synkaKarta();
+    } else {
+      ritaTroskelPanel();
+    }
+  }, 260);
+
   // ---------- Teckenförklaring (kompakt, minimerbar, alltid med 1-radig regnetikett) ----------
   const ritaTecken = (): void => {
     const tecken = el("ar-tecken");
@@ -2099,7 +2288,18 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
               : tl.etikett;
         const takKryss = lage !== "3d" && lage !== "redigera" && tl.tak_maskat ? `<label class="flode-kryss"><input type="checkbox" id="ar-visa-tak" ${visaTak ? "checked" : ""}/> Visa värden även på tak</label>` : "";
         const osakFore = (amne === "vatten" || amne === "dagsljus") && osakPa.has(amne);
-        html += teckenHtml(tl, namn, osakFore) + takKryss;
+        const troskelScen: "fore" | "efter" = lage === "efter" && harEfter() ? "efter" : "fore";
+        const troskelAktiv =
+          amne === "vatten" &&
+          tl.roll === "max_djup" &&
+          tl.typ !== "skillnad" &&
+          lage !== "3d" &&
+          lage !== "redigera" &&
+          !visaTak &&
+          arTroskelAktiv(t.troskel) &&
+          matcharAktivTroskel(troskelSvar, troskelScen);
+        const tlVis = troskelAktiv && troskelSvar ? { ...tl, teckenforklaring: troskelSvar.teckenforklaring } : tl;
+        html += teckenHtml(tlVis, namn, osakFore) + takKryss;
       }
     }
     if (fasadTand) html += fasadForklaringHtml("skillnad", Boolean(skill));
@@ -2276,6 +2476,17 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       amne === "vatten" && tidsserie && tidTillstand.aktivtSteg !== null && lage !== "3d" && lage !== "skillnad"
         ? tidsserie.tidssteg[tidTillstand.aktivtSteg]?.png_url
         : undefined;
+    const troskelMalNu = aktivtTroskelMal();
+    const troskelCacheSvar =
+      troskelMalNu && arTroskelAktiv(t.troskel) && !visaTak && !tidStegUrl && troskelFel === null
+        ? (troskelCache.get(troskelCacheNyckel(troskelMalNu.korningId, troskelMalNu.scenario)) ?? null)
+        : null;
+    const troskelBildUrl = troskelCacheSvar?.bild_url;
+    const troskelEfterUrl =
+      delat && troskelMalNu && arTroskelAktiv(t.troskel) && !visaTak && !tidStegUrl && troskelFel === null
+        ? (troskelCache.get(troskelCacheNyckel(troskelMalNu.korningId, "efter"))?.bild_url ??
+          (matcharAktivTroskel(troskelEfterSvar, "efter") ? troskelEfterSvar?.bild_url : undefined))
+        : undefined;
     let ekoOverrideUrl: string | undefined;
     let ekoOverrideUtbredning: Utbredning | undefined;
     if (amne === "ekologi" && ekologi?.lager && lage !== "3d" && lage !== "redigera") {
@@ -2313,7 +2524,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
             ? [{ id: "res:visad", opacitet: rasterOpacitet, synlig: true, kalla: { slag: "bild", url: varmeVisad.png, utbredning: varmeVisad.utbredning, skarpa: true } }]
             : !visad && ekoOverrideUrl && ekoOverrideUtbredning
               ? [{ id: "res:visad", opacitet: rasterOpacitet, synlig: true, kalla: { slag: "bild", url: ekoOverrideUrl, utbredning: ekoOverrideUtbredning, skarpa: true } }]
-              : rasterAv("res:visad", visad, true, rasterOpacitet, ekoOverrideUrl ?? tidStegUrl);
+              : rasterAv("res:visad", visad, true, rasterOpacitet, ekoOverrideUrl ?? tidStegUrl ?? troskelBildUrl);
     bas.synka = () => a?.settLager([...basLagerListan, ...ovan]);
     bas.synka();
 
@@ -2353,7 +2564,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         b.onVyAndrad = () => b && a?.settVy(b.hamtaVy());
         b.onMarkor = planeraAvlasning;
       }
-      b.settLager([...basLagerListan, ...rasterAv("res:efter", efter, true, rasterOpacitet)]);
+      b.settLager([...basLagerListan, ...rasterAv("res:efter", efter, true, rasterOpacitet, troskelEfterUrl)]);
       b.settByggnadStil(bStil);
       b.settOverfall(overfall);
       b.settOverfallStil(overfallStil());
@@ -2380,10 +2591,12 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     ritaTecken();
     ritaVaxel();
     ritaRegnOchKor();
+    ritaTroskelPanel();
     ritaBottenDock();
     vy3d?.uppdatera?.();
     vy3dDock?.uppdatera?.();
     if (vektorPa.size > 0 || (lage === "redigera" && visaFlodeUnder)) void laddaVektorer();
+    void laddaTroskel();
   };
 
   const synkaTrafikKarta = (): void => {
@@ -3733,8 +3946,9 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
           ? forvaldaAnalyser()
           : aktivaAnalyser();
     regnFel = valideraRegnVal(t.regn);
+    forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
     solFel = valideraSolVal(t.sol);
-    if (!kanStartaKorningForAnalyser(analyser, regnFel, avtappningFel, solFel)) return;
+    if (!kanStartaKorningForAnalyser(analyser, regnFel, avtappningFel, solFel, forlustFel)) return;
     korAutoByt = "nulage";
     await startaLageIdag(t, analyser);
   };
@@ -3747,8 +3961,9 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
           ? forvaldaAnalyser()
           : aktivaAnalyser();
     regnFel = valideraRegnVal(t.regn);
+    forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
     solFel = valideraSolVal(t.sol);
-    if (!kanStartaKorningForAnalyser(analyser, regnFel, avtappningFel, solFel)) return;
+    if (!kanStartaKorningForAnalyser(analyser, regnFel, avtappningFel, solFel, forlustFel)) return;
     const ok = await sparaNu();
     if (!ok || !t.scenario || avslutad) {
       if (lage !== "redigera") stallLage("redigera");
@@ -4078,8 +4293,38 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     if (m.dataset.skyfallMetod) {
       t.skyfallMetod = m.dataset.skyfallMetod === "2d" ? "2d" : "graf";
       regnFel = valideraRegnVal(t.regn);
+      forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
       sparaTillstand(t);
       ritaRegnOchKor();
+      return;
+    }
+    if (m.dataset.forlustProfil) {
+      const profil = m.dataset.forlustProfil as ForlustProfilId;
+      t.forlust = { ...aktuellForlust(t), profil };
+      if (profil !== "eget") avtappningFel = false;
+      forlustFel = valideraForlustVal(t.forlust, t.skyfallMetod);
+      sparaTillstand(t);
+      ritaRegnOchKor();
+      return;
+    }
+    if (m.dataset.troskelCm) {
+      const cm = Number(m.dataset.troskelCm);
+      if (Number.isFinite(cm)) {
+        t.troskel = { ...t.troskel, minDjupCm: Math.round(cm) };
+        troskelEgetText = String(t.troskel.minDjupCm);
+        troskelFel = valideraTroskelVal(t.troskel);
+        sparaTillstand(t);
+        synkaKarta();
+      }
+      return;
+    }
+    if (m.dataset.troskelLage) {
+      t.troskel = {
+        ...t.troskel,
+        maskLage: m.dataset.troskelLage === "varningsmask" ? "varningsmask" : "klasser",
+      };
+      sparaTillstand(t);
+      synkaKarta();
       return;
     }
     if (m.dataset.regnBerakningstyp) {
@@ -4365,6 +4610,11 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       cadFel = null;
       return;
     }
+    if (s.dataset.troskelEget !== undefined) {
+      troskelEgetText = s.value;
+      planeraTroskelEget();
+      return;
+    }
     const slag = s.dataset.grans as VektorSlag | undefined;
     const g = slag ? GRANSER[slag] : undefined;
     if (slag && g) {
@@ -4526,6 +4776,51 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       ritaRegnOchKor();
       return;
     }
+    if (m.dataset.forlustKryss) {
+      const k = m.dataset.forlustKryss;
+      const checked = (m as HTMLInputElement).checked;
+      const nuF = aktuellForlust(t);
+      if (k === "infiltrationAktiv") t.forlust = { ...nuF, infiltrationAktiv: checked };
+      else if (k === "hog_markfukt") t.forlust = { ...nuF, hog_markfukt: checked };
+      else if (k === "tjale") t.forlust = { ...nuF, tjale: checked };
+      forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
+      sparaTillstand(t);
+      ritaRegnOchKor();
+      return;
+    }
+    if (m.dataset.forlustFalt) {
+      const k = m.dataset.forlustFalt;
+      const nuF = aktuellForlust(t);
+      if (k === "jordart") {
+        t.forlust = { ...nuF, jordart: m.value as JordartId };
+      } else if (k === "initial_mm") {
+        t.forlust = { ...nuF, initial_mm: tolkaRegnTal(m.value) };
+      }
+      forlustFel = valideraForlustVal(aktuellForlust(t), t.skyfallMetod);
+      if (!forlustFel) sparaTillstand(t);
+      ritaRegnOchKor();
+      return;
+    }
+    if (m.dataset.troskelRapport !== undefined) {
+      t.troskel = { ...t.troskel, taMedIRapport: (m as HTMLInputElement).checked };
+      sparaTillstand(t);
+      ritaTroskelPanel();
+      return;
+    }
+    if (m.dataset.troskelEget !== undefined) {
+      troskelEgetText = m.value;
+      const res = tolkaTroskelCm(m.value);
+      troskelFel = res.fel;
+      if (res.cm !== null) {
+        t.troskel = { ...t.troskel, minDjupCm: res.cm };
+        troskelEgetText = String(res.cm);
+        sparaTillstand(t);
+        synkaKarta();
+      } else {
+        ritaTroskelPanel();
+      }
+      return;
+    }
     if (m.dataset.regnFalt) {
       const k = m.dataset.regnFalt;
       if (k === "avtappning") {
@@ -4533,6 +4828,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         avtappningFel = !res.ok;
         if (res.ok) {
           t.avtappning = res.varde;
+          t.forlust = { ...aktuellForlust(t), profil: "eget" };
           sparaTillstand(t);
         }
       } else {

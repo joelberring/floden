@@ -901,12 +901,14 @@ export interface LuftRapportIndata {
   osakerhet_bakgrund_ug_m3?: number;
 }
 
-/** Valen som följer med när rapporten skapas (K48): körningen, förslaget, frågorna och ev. luftindata. */
+/** Valen som följer med när rapporten skapas (K48): körningen, förslaget, frågorna och ev. luftindata/risktröskel. */
 export interface RapportVal {
   korning_id?: string;
   scenario?: string;
   fragor?: string[];
   luft?: LuftRapportIndata;
+  /** Valfri skyfallströskel (meter, 0,02–5,00) för extra riskkarta i skyfallsrapporten. */
+  skyfall_troskel_m?: number | null;
 }
 
 export interface RapportJobb {
@@ -917,6 +919,7 @@ export interface RapportJobb {
   korning_id: string;
   bestallning_id: string;
   underlag?: RapportUnderlag | null;
+  skyfall_troskel_m?: number | null;
   status: "ko" | "kor" | "klar" | "fel";
   steg: string | null;
   steg_nr: number;

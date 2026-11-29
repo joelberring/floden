@@ -607,9 +607,24 @@ export class Kartmotor {
       source: ANALYS,
       filter: ["==", ["geometry-type"], "LineString"],
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#ffffff", "line-width": ["+", ["coalesce", ["get", "bredd"], 2], 2.5], "line-opacity": 0.8 },
+      paint: {
+        "line-color": "#ffffff",
+        "line-width": ["+", ["match", ["get", "bredd_klass"], 1, 2, 2, 4.5, 3, 7.5, ["coalesce", ["get", "bredd"], 2]], 2.5],
+        "line-opacity": 0.8,
+      },
     });
-    k.addLayer({ id: "analys-linje", type: "line", source: ANALYS, filter: ["==", ["geometry-type"], "LineString"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "farg"], "line-width": ["get", "bredd"], "line-opacity": 0.92 } });
+    k.addLayer({
+      id: "analys-linje",
+      type: "line",
+      source: ANALYS,
+      filter: ["==", ["geometry-type"], "LineString"],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": ["get", "farg"],
+        "line-width": ["match", ["get", "bredd_klass"], 1, 2, 2, 4.5, 3, 7.5, ["coalesce", ["get", "bredd"], 2]],
+        "line-opacity": 0.92,
+      },
+    });
     k.addLayer({
       id: "analys-linje-pil",
       type: "symbol",

@@ -837,11 +837,14 @@
   border-bottom: 1px solid var(--f-linje, #d9d9d9);
 }
 .ar-regn-chips button,
+.ar-forlust-chips button,
+.ar-troskel-chips button,
 .ar-lagerknappar button,
 .ar-mark-snabb button {
   border-radius: 0;
 }
-.ar-regn-eget {
+.ar-regn-eget,
+.ar-forlust-eget {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -853,6 +856,99 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+}
+.ar-forlust {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--f-linje, #d9d9d9);
+}
+.ar-forlust-kalla {
+  margin: 0;
+  line-height: 1.4;
+}
+.ar-forlust-inf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ar-forlust-inf-kryss {
+  font-size: 12px;
+}
+.ar-troskel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--f-linje, #d9d9d9);
+}
+.ar-troskel-aktiv {
+  font-family: var(--f-mono, "IBM Plex Mono", ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+.ar-troskel-rad {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ar-troskel-eget-falt {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 96px;
+  max-width: 124px;
+}
+.ar-troskel-eget-falt input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid var(--f-linje, #d9d9d9);
+  border-radius: 0;
+  background: var(--f-bakgrund, #ffffff);
+  color: var(--f-text, #1f2414);
+  font-family: var(--f-mono, "IBM Plex Mono", ui-monospace, monospace);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ar-troskel-lage {
+  flex: 1 1 auto;
+}
+.ar-troskel-resultat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--f-yta-dampad, #e2e7e3);
+  border-left: 3px solid var(--f-text, #1f2414);
+}
+.ar-troskel-nyckeltal {
+  margin: 0;
+  font-family: var(--f-mono, "IBM Plex Mono", ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--f-text, #1f2414);
+  font-variant-numeric: tabular-nums;
+}
+.ar-troskel-hela {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.ar-troskel-artefakt {
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  background: var(--f-bakgrund, #ffffff);
+  border-left: 3px solid #b4462b;
+  color: var(--f-text, #1f2414);
+  line-height: 1.4;
+}
+.ar-troskel-rapport,
+.ar-rp-troskel {
+  font-size: 12px;
 }
 .ar-kor-block {
   display: flex;
@@ -2529,6 +2625,9 @@
 .tid-knapp[aria-pressed="true"],
 .ar-linje-kontext button[aria-pressed="true"],
 .ar-vs-forval button[aria-pressed="true"],
+.ar-forlust-chips button[aria-pressed="true"],
+.ar-troskel-chips button[aria-pressed="true"],
+.ar-troskel-lage button[aria-pressed="true"],
 .ar-bl-trafik-chip[aria-pressed="true"] {
   background: var(--f-vald-yta, #ffffff);
   border-color: var(--f-vald-yta, #ffffff);

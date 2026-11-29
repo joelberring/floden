@@ -175,6 +175,26 @@ def sankor_geojson(
     }
 
 
+FLODESVAG_BREDD_KLASS_2_M2 = 2_500.0
+"""Gräns (m²) mellan breddklass 1 (500–2 500 m²) och 2 (2 500–10 000 m²)."""
+FLODESVAG_BREDD_KLASS_3_M2 = 10_000.0
+"""Gräns (m²) över vilken en flödesväg får breddklass 3 (> 10 000 m²)."""
+
+
+def flodesvag_bredd_klass(tillrinning_m2: float) -> int:
+    """Deterministisk breddklass för flödesvägar ur ackumulerad tillrinning (m²).
+
+    - `1`: 500–2 500 m² (mindre rännil / delstråk)
+    - `2`: 2 500–10 000 m² (större avrinningsstråk)
+    - `3`: > 10 000 m² (huvudstråk)
+    """
+    if tillrinning_m2 > FLODESVAG_BREDD_KLASS_3_M2:
+        return 3
+    if tillrinning_m2 >= FLODESVAG_BREDD_KLASS_2_M2:
+        return 2
+    return 1
+
+
 def flodesvagar_fran_strackor(
     vagar: Sequence[Stracka], min_yta_m2: float = STANDARD_MIN_YTA_M2
 ) -> dict[str, Any]:
@@ -187,6 +207,7 @@ def flodesvagar_fran_strackor(
             "properties": {
                 "flodesvag_id": int(v.id),
                 "tillrinning_m2": _avrunda(v.tillrinning_m2, 1),
+                "bredd_klass": flodesvag_bredd_klass(float(v.tillrinning_m2)),
                 "ordning": int(v.ordning),
                 "langd_m": _avrunda(v.langd_m, 1),
                 "lutning": _avrunda(v.lutning, 4),

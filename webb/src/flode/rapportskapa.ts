@@ -11,6 +11,7 @@ import type { KorningSlag, LuftRapportIndata, RapportAmne, RapportJobb, RapportV
 import { flodeAdress } from "./adress.ts";
 import type { FlodeFraga } from "./status.ts";
 import { MOTTAGARE, type Bestallning } from "./tillstand.ts";
+import { troskelMinDjupM, type TroskelVal } from "./troskelval.ts";
 
 /** Rapportämnet → frågornas ämnen i frågeurvalet (dagsljus och sol ligger under Dagsljus). */
 const FRAGEAMNE: Record<string, string> = { skyfall: "skyfall", dagsljus: "dagsljus", ekologi: "ekologi", luft: "luft" };
@@ -154,9 +155,16 @@ export function byggRapportValForSkapa(
   amne: RapportAmne | undefined,
   underlag: UnderlagVal,
   luftForm: LuftFormTillstand = TOMT_LUFT_FORM,
+  skyfallTroskelM: number | null = null,
 ): { ok: true; val: RapportVal } | { ok: false; fel: string } {
   if (!behoverLuftForm(amne, luftForm)) {
-    return { ok: true, val: { ...underlag.val } };
+    const val: RapportVal = {
+      ...underlag.val,
+      ...(amne?.id === "skyfall" && typeof skyfallTroskelM === "number" && Number.isFinite(skyfallTroskelM)
+        ? { skyfall_troskel_m: skyfallTroskelM }
+        : {}),
+    };
+    return { ok: true, val };
   }
   const res = byggLuftIndata(luftForm);
   if (!res.ok) return res;
@@ -370,6 +378,7 @@ export interface SkapaPanelIn {
   jobb: RapportJobb | null;
   fel: string | null;
   luftForm?: LuftFormTillstand;
+  skyfallTroskel?: TroskelVal;
 }
 
 export function skapaPanelHtml(i: SkapaPanelIn): string {
@@ -399,12 +408,20 @@ export function skapaPanelHtml(i: SkapaPanelIn): string {
         }
       </div>`
     : "";
+  const skyfallTroskelHtml =
+    amne?.id === "skyfall" && amne.kan_skapas && i.skyfallTroskel
+      ? `<label class="flode-kryss ar-rp-troskel">
+          <input type="checkbox" id="rp-skyfall-troskel"${i.skyfallTroskel.taMedIRapport ? " checked" : ""}${pagar ? " disabled" : ""} />
+          <span>Ta med riskkarta för vattendjup ≥ ${esc(formateraHogst(troskelMinDjupM(i.skyfallTroskel) * 100, 1))} cm i rapporten</span>
+        </label>`
+      : "";
   return `
     <section class="flode-skapa" aria-labelledby="rp-skapa-rubrik">
       <h2 id="rp-skapa-rubrik" class="flode-liten-rubrik">Skapa rapport</h2>
       <div role="group" aria-label="Ämne" class="flode-chips">${chips}</div>
       ${amne && !amne.kan_skapas && !i.underlag?.saknasKorning ? `<p class="flode-ruta varning" id="rp-forklaring">${esc(amne.forklaring ?? "")}</p>` : ""}
       ${i.underlag && i.projekt && amne?.mall ? underlagHtml(i.projekt, i.underlag) : ""}
+      ${skyfallTroskelHtml}
       ${luftFormHtml(amne, luftForm, pagar)}
       <fieldset class="flode-fieldset" ${pagar ? "disabled" : ""}>
         <legend>Skede</legend>

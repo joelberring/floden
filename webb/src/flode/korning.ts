@@ -2,12 +2,19 @@
  * Körningen av det ritade förslaget med de befintliga scenario-API:erna (`kor`, `status`). Lever i
  * modulen, inte i sidan, så att den fortsätter om man byter steg; sidorna prenumererar på läget.
  */
-import type { KorningPost, RegnParam, SkyfallMetod, SolParam } from "../karta/kartapi.ts";
+import type {
+  ForlustProfilId,
+  InfiltrationParam,
+  KorningPost,
+  RegnParam,
+  SkyfallMetod,
+  SolParam,
+} from "../karta/kartapi.ts";
 import { formatera } from "../tal.ts";
 import type { ProjektVy } from "../types.ts";
-import { regnSignaturFranKorningar, tillRegnParam } from "./regnval.ts";
+import { regnSignaturFranKorningar, tillForlustParam, tillRegnParam } from "./regnval.ts";
 import { solSignaturFranKorningar, tillSolParam } from "./solval.ts";
-import type { FlodeTillstand } from "./tillstand.ts";
+import { aktuellForlust, type FlodeTillstand } from "./tillstand.ts";
 
 export interface KorningApi {
   korScenario: (
@@ -18,6 +25,8 @@ export interface KorningApi {
     regn: RegnParam | null,
     sol: SolParam | null,
     skyfall_metod?: SkyfallMetod | null,
+    forlust_profil?: ForlustProfilId | null,
+    infiltration?: InfiltrationParam | null,
   ) => Promise<unknown>;
   korLageIdag: (
     projekt: string,
@@ -26,6 +35,8 @@ export interface KorningApi {
     regn: RegnParam | null,
     sol: SolParam | null,
     skyfall_metod?: SkyfallMetod | null,
+    forlust_profil?: ForlustProfilId | null,
+    infiltration?: InfiltrationParam | null,
   ) => Promise<unknown>;
   scenarioStatus: (projekt: string, slug: string) => Promise<{ korningar: KorningPost[] }>;
   lageIdagStatus: (projekt: string) => Promise<{ korningar: KorningPost[] }>;
@@ -302,16 +313,21 @@ export async function startaKorning(
   const mallar = mallarFranAnalyser(analyser);
   const harVatten = mallar.has("vatten");
   const harSol = mallar.has("dagsljus");
+  const fp = harVatten
+    ? tillForlustParam(aktuellForlust(t), t.avtappning, t.skyfallMetod)
+    : { avtappning_mm_h: null, forlust_profil: null, infiltration: null };
   let svar: unknown;
   try {
     svar = await kApi.korScenario(
       t.projekt,
       sc.slug,
       analyser,
-      harVatten ? t.avtappning : null,
+      fp.avtappning_mm_h,
       harVatten ? tillRegnParam(t.regn, t.skyfallMetod) : null,
       harSol ? tillSolParam(t.sol) : null,
       harVatten ? t.skyfallMetod : null,
+      fp.forlust_profil,
+      fp.infiltration,
     );
   } catch (e) {
     stoppaStartTimer(t.projekt);
@@ -349,15 +365,20 @@ export async function startaLageIdag(
   const mallar = mallarFranAnalyser(analyser);
   const harVatten = mallar.has("vatten");
   const harSol = mallar.has("dagsljus");
+  const fp = harVatten
+    ? tillForlustParam(aktuellForlust(t), t.avtappning, t.skyfallMetod)
+    : { avtappning_mm_h: null, forlust_profil: null, infiltration: null };
   let svar: unknown;
   try {
     svar = await kApi.korLageIdag(
       t.projekt,
       analyser,
-      harVatten ? t.avtappning : null,
+      fp.avtappning_mm_h,
       harVatten ? tillRegnParam(t.regn, t.skyfallMetod) : null,
       harSol ? tillSolParam(t.sol) : null,
       harVatten ? t.skyfallMetod : null,
+      fp.forlust_profil,
+      fp.infiltration,
     );
   } catch (e) {
     stoppaStartTimer(t.projekt);
