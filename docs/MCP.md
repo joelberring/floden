@@ -127,8 +127,8 @@ Skriptet `tools/mcp_provflode.py` är ett körbart exempel på hela flödet med 
 
 Servern (`floden webb --server asgi`, `docs/DRIFT.md`) monterar MCP:s Streamable HTTP på `/mcp` i samma process som webben. **`/mcp`
 är av när inloggningen är av och värden inte är loopback.** Med inloggning på krävs på varje anrop antingen en personlig
-**MCP-token** (`Authorization: Bearer fl_mcp_...`, `docs/KONTO.md` avsnitt 12) eller en session; Claude-appen använder OAuth
-(`docs/KONTO.md` avsnitt 13). Claude Code:
+**MCP-token** (`Authorization: Bearer fl_mcp_...`, `docs/KONTO.md` avsnitt 12) eller en session; OAuth för Claude-appen
+(`docs/KONTO.md` avsnitt 13) är parkerat och fungerar inte än (`PLAN.md`); Claude-appen kopplas tills vidare med en MCP-token. Claude Code:
 
 ```bash
 claude mcp add --transport http floden https://floden.berring.se/mcp --header "Authorization: Bearer <token>"
@@ -145,7 +145,7 @@ Med inloggning på (servern) kräver varje projektverktyg ett konto med en roll 
 | --- | --- |
 | `scenario_skapa`, `fraga_skapa`, `kor`, `bestallning_skapa`, `rapport_skapa`, `rapport_installningar`, `pastaende_lagg_till`, `rapport_exportera` | rollen **utredare** i projektet |
 | övriga projekt- och körningsverktyg | minst **lasare** |
-| `projekt_lista`, `korlogg_hamta`, `metoder_lista`, `fragekatalog_sok`, `session_deklarera` | ingen projektroll (listan och loggen visar bara kontots egna) |
+| `projekt_lista`, `korlogg_hamta`, `metoder_lista`, `hjalp`, `fragekatalog_sok`, `session_deklarera` | ingen projektroll (listan och loggen visar bara kontots egna); går med token-omfånget `lasare` |
 | `projekt_skapa` | ingen projektroll (projektet finns inte än): kräver inloggning och superadmin, eller organisationsadmin eller ägare i en organisation; kontot blir utredare (K48, `docs/KONTO.md`) |
 
 - Projektet är argumentet `projekt` (förval `demokvarteret`). Verktyg utan `projekt` (körningar, resultat, rapporter) gäller i dag
@@ -193,6 +193,7 @@ Alla verktyg tar valfritt `modell` och `roll` (deklaration som loggas). Alla sva
 | `jamfor` | skillnad före/efter (efter minus före), valfritt inom ett område |
 | `karta_bild` | PNG (MCP-bild) med fast kartografi: ramtext, nord, skala, förklaring, byggnader; mark med värde vit, tak och celler utan värde ljusgrå |
 | `metoder_lista` | lösare, version och valideringsstatus (`skiss` eller `rapport`) |
+| `hjalp` | hjälpen (samma som sidan *Hjälp* i webben, källa `data/hjalp/*.toml`, läses vid varje anrop): utan argument innehållsförteckning (`innehall`) och `metodstatus`; med `del` (`anvanda`, `teknik`, `begransningar`), `avsnitt` (id), `steg`, `amne` eller `sok` (fritext) hela texten för de avsnitt som matchar alla villkor. Inga träffar ger tom lista och förteckningen; ogiltig del, steg eller ämne ger fel. `FLODEN_HJALP_MAPP` pekar om mappen (tester) |
 | `scenario_skapa` | ritat hus (polygon eller rektangel + höjd) som K9-scenario; kontrolleras av kärnan (`bara_kontroll` sparar inte) |
 | `fraga_skapa` | ny K20-fråga, validerad av kärnan; sökvägar begränsade till demo-, kartverktygs- och cachemapparna |
 | `korplan` | vad som skulle räknas och vad som finns i cachen |

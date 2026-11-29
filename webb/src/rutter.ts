@@ -1,6 +1,6 @@
 /*
  * Adresserna i hash-routern, utan DOM så att de går att testa. Sidor utanför flödet: #/fragor (frågekatalogen) ·
- * #/om · #/matematik · #/forvaltning · #/nycklar · #/administration · #/prov/webgpu · #/arbetsbank/<omrade>.
+ * #/om · #/hjalp · #/matematik · #/forvaltning · #/nycklar · #/administration · #/prov/webgpu · #/arbetsbank/<omrade>.
  * Flödet (#/ och #/p/<projekt>/<steg>) tolkas av flode/adress.ts. Äldre adresser omdirigeras (`omdirigering`).
  */
 import { tolkaFlodeAdress } from "./flode/adress.ts";
@@ -22,6 +22,7 @@ export function tolkaHash(hash: string): Rutt {
   const sidor: Record<string, RuttSida> = {
     fragor: "fragor",
     om: "om",
+    hjalp: "hjalp", // Hjälp: #/hjalp, #/hjalp/<avsnitt>, #/hjalp?steg=<steg>
     matematik: "matematik", // Matematik och forskning (kontomenyn)
     forvaltning: "forvaltning",
     nycklar: "nycklar",
@@ -40,6 +41,7 @@ export const SIDTITLAR: Record<RuttSida, string> = {
   start: "Floden – se hur ett nytt hus påverkar sol och skyfall",
   fragor: "Frågekatalog – Floden",
   om: "Om Floden – Floden",
+  hjalp: "Hjälp – Floden",
   matematik: "Matematik och forskning – Floden",
   forvaltning: "Förvaltning – Floden",
   nycklar: "Nycklar – Floden",

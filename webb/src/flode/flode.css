@@ -649,3 +649,69 @@ body[data-sida="flode"] .sidhuvud {
   font-weight: 700;
 }
 .flode-konto-knapp:hover { background: #d5dcd7; }
+
+/* ---------- Hjälp (#/hjalp) och länken Hjälp i huvudet ---------- */
+.flode-hjalp-lank {
+  margin-left: auto; padding: 6px 10px; font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap;
+  min-height: 34px; box-sizing: border-box; display: inline-flex; align-items: center;
+}
+.flode-hjalp-lank:hover { background: var(--fl-yta-dampad); }
+.flode-hjalp-lank[aria-current="page"] { box-shadow: var(--f-vald-streck); }
+.flode-hjalp-lank + .flode-konto { margin-left: 0; }
+
+.hjalp-sida {
+  max-width: 1120px; margin: 0 auto; padding: 24px; box-sizing: border-box;
+  display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 40px; align-items: start;
+}
+.hjalp-toc { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; font-size: 13px; line-height: 1.4; }
+.hjalp-toc-rubrik, .hjalp-tips-rubrik { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--f-text-dampad); }
+.hjalp-toc-del { margin-bottom: 16px; }
+.hjalp-toc-delrubrik { display: block; font-weight: 600; text-decoration: none; margin-bottom: 4px; }
+.hjalp-toc ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.hjalp-toc li a { display: block; padding: 3px 0 3px 10px; border-left: 1px solid var(--f-linje); text-decoration: none; color: var(--f-text-dampad) !important; }
+.hjalp-toc li a:hover { color: var(--f-text) !important; border-left-color: var(--f-linje-stark); }
+.hjalp-innehall { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.hjalp-innehall h1:focus { outline: none; }
+.hjalp-ingress, .hjalp-text { margin: 0; max-width: 60ch; font-family: var(--f-font-lasning); font-size: 16px; line-height: 26px; }
+.hjalp-dampad { color: var(--f-text-dampad); font-size: 13px; font-family: var(--f-font); }
+.hjalp-status { margin: 0; max-width: 60ch; font-size: 13px; line-height: 1.5; padding: 10px 12px; background: var(--f-yta-dampad); }
+.hjalp-sok { display: flex; flex-direction: column; gap: 4px; max-width: 60ch; }
+.hjalp-sok label { font-size: 12px; font-weight: 600; color: var(--f-text-dampad); }
+.hjalp-sok input { font: inherit; font-size: 14px; padding: 8px 10px; min-height: var(--f-mal-yta, 44px); box-sizing: border-box; border: 1px solid var(--f-linje-stark); border-radius: 0; background: var(--f-yta); }
+.hjalp-sok p:empty { display: none; }
+.hjalp-del { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.hjalp-h2 { margin: 0; font-family: var(--f-font-rubrik); font-size: 24px; font-weight: 600; line-height: 30px; padding-bottom: 8px; border-bottom: 1px solid var(--f-linje-stark); }
+.hjalp-avsnitt { display: flex; flex-direction: column; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--f-linje); scroll-margin-top: 16px; }
+.hjalp-h3 { margin: 0; font-family: var(--f-font-rubrik); font-size: 19px; font-weight: 600; line-height: 24px; }
+.hjalp-ankare { text-decoration: none; }
+.hjalp-ankare:hover { text-decoration: underline; }
+.hjalp-etiketter { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.hjalp-etikett { font-size: 12px; padding: 2px 6px; background: var(--f-yta-dampad); color: var(--f-text-sekundar); }
+.hjalp-amne { border-left: 6px solid var(--f-linje); }
+.hjalp-amne[data-amne="vatten"] { border-left-color: var(--f-amne-vatten); }
+.hjalp-amne[data-amne="dagsljus"] { border-left-color: var(--f-amne-dagsljus); }
+.hjalp-amne[data-amne="mikroklimat"] { border-left-color: var(--f-amne-mikroklimat); }
+.hjalp-amne[data-amne="ekologi"] { border-left-color: var(--f-amne-ekologi); }
+.hjalp-amne[data-amne="luft"] { border-left-color: var(--f-amne-luft); }
+.hjalp-amne[data-amne="buller"] { border-left-color: var(--f-amne-buller); }
+.hjalp-lista { margin: 0; padding-left: 20px; max-width: 60ch; font-size: 14px; line-height: 1.55; display: flex; flex-direction: column; gap: 4px; }
+.hjalp-tips, .hjalp-forsteg { max-width: 60ch; padding: 12px 14px; background: var(--f-yta); border-left: 3px solid var(--f-linje-stark); }
+.hjalp-fraga { max-width: 60ch; border-top: 1px solid var(--f-linje-svag); padding: 8px 0; }
+.hjalp-fraga summary { cursor: pointer; font-weight: 600; font-size: 14px; line-height: 1.4; min-height: 24px; }
+.hjalp-fraga[open] summary { margin-bottom: 6px; }
+.hjalp-kallor { margin: 0; font-size: 12px; color: var(--f-text-dampad); overflow-wrap: anywhere; }
+.hjalp-sida code { font-family: var(--f-font-mono); font-size: 0.86em; overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .hjalp-sida { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
+  .hjalp-toc { position: static; max-height: none; order: 2; border-top: 1px solid var(--f-linje); padding-top: 12px; }
+  .hjalp-innehall { order: 1; }
+  .flode-hjalp-lank { min-height: var(--f-mal-yta, 44px); }
+}
+.hjalp-innehall h1.flode-h { font-family: var(--f-font-rubrik); font-size: 26px; line-height: 30px; font-weight: 400; margin: 0; }
+@media (max-width: 860px) { .hjalp-innehall h1.flode-h { font-size: 24px; } }
+/* Mobil i ett projekt: Hjälp står sist på stegradens rad, så att huvudet inte får en tredje rad. */
+@media (max-width: 860px) {
+  .flode-stegrad ~ .flode-hjalp-lank { order: 4; margin-left: 0; }
+  .flode-huvud:has(.flode-stegrad ~ .flode-hjalp-lank) .flode-stegrad { flex: 1 0 calc(100% - 72px); }
+  .flode-stegrad ~ .flode-hjalp-lank + .flode-konto { margin-left: auto; }
+}

@@ -1,0 +1,224 @@
+# Hjälpens del "Så fungerar Floden" (format och regler: data/hjalp/README.md).
+# Generera efter ändring: python tools/generera_hjalp.py
+
+[del]
+id = "teknik"
+rubrik = "Så fungerar Floden"
+uppdaterad = "2026-11-29"
+ingress = "Vad som händer bakom knapparna: hur geografin byggs, hur ett ritat förslag blir en beräkning, hur lösarna räknar och hur varje tal i en rapport kan spåras tillbaka till en körning. Delen riktar sig till dig som vill kunna lita på resultaten, eller ifrågasätta dem."
+
+[[avsnitt]]
+id = "teknik-grundprincip"
+rubrik = "Grundprincipen: Floden räknar, AI:n äger aldrig ett tal"
+text = [
+  "Alla djup, flöden, soltimmar och andra värden kommer ur deterministiska beräkningar i Floden. En språkmodell får ställa frågor, välja körningar och skriva text, men den får aldrig hitta på, uppskatta eller avrunda ett tal som visas för dig. Samma regel gäller i webben, i rapporterna och via MCP.",
+  "Varje tal har ett belägg: körningens id, resultatfilen och dess kontrollsumma (sha256), körmanifestet, platsen (en cell, en mottagare eller ett område), måttet och enheten. Med belägget kan vem som helst hämta samma värde igen och se att det inte ändrats.",
+  "Skillnader och statistik gäller mark. Byggnadernas tak undantas med en takmask, så ett nytt hus kan aldrig ge \"mer sol\" eller \"mindre vatten\" genom sitt eget tak.",
+]
+punkter = [
+  "Körlogg: varje MCP-anrop skrivs som en rad i en hashkedjad logg, så att det syns om något ändrats i efterhand.",
+  "Dataklasser: varje svar och projekt har en klass, `oppet`, `internt`, `skyddat` eller `personuppgifter`. En AI-klient får som förval bara `oppet`.",
+  "Metodstatus: alla metoder är klassade som skiss tills en människa beslutar något annat i `data/mcp/metodstatus.toml`. Se avsnittet om validering och delen \"Begränsningar just nu\".",
+]
+kallor = ["AGENTS.md", "docs/MCP.md", "docs/RAPPORTER.md", "src/floden_mcp/dataklass.py", "data/mcp/metodstatus.toml"]
+
+[[avsnitt]]
+id = "teknik-geografi"
+rubrik = "Geografi: kommun, mappning, kärna och buffert"
+steg = ["projekt"]
+text = [
+  "Ett projekt byggs alltid i en geografi, ett kartlagt område som delas av flera projekt. Geografin beskrivs i en kommunfil, `data/kommuner/<kommun>.toml`, med källor, licenser, kommunens koordinatsystem, testområden och beräkningsparametrar. En ny kommun läggs till med en ny fil, utan kodändring.",
+  "Mappningen (`floden geografi mappa <id>`, kräver superadmin) hämtar höjddata och byggnader, konverterar allt till SWEREF 99 18 00 vid inläsningen och bygger rutor för beräkningen. Använder kommunen ett annat koordinatsystem räknas skalfelet ut och skrivs i geografins manifest.",
+  "Geografin har en giltig kärna och en buffert runt den. Bufferten är den större av två krav: dagsljusets påverkansradie (högsta byggnadshöjd delad med tangens för 5 grader) och skyfallets tillrinningsområde uppströms kärnan. Räcker inte den största tillåtna bufferten för tillrinningen står det som en varning i manifestet.",
+  "En mappning blir först ett utkast (`<id>@utkast`). Den publiceras som en oföränderlig version (`<id>@v1`, `@v2` …) bara om kvalitetsgrinden godkänner den; föregående version arkiveras. Ett projekt låses till en version och dess manifest och kan flyttas till en ny version med `floden projekt flytta`, som visar skillnaden i läget idag.",
+]
+punkter = [
+  "Kvalitetsgrinden stoppar publicering om minst hälften av en kärnruta saknar höjd (NaN eller saknade värden) eller om en ruta i kärnan eller dagsljusbufferten saknar höjd helt. Mindre hål ger en varning och visas som osäker data. Grinden kör också ett röktest av läget idag för skyfall, himmelsexponering och sol.",
+  "Förberäkningar vid publicering: sänkgrafen och komprimerade horisontprofiler per ruta, så att projektens första beräkningar går fortare. Begreppen förklaras under Skyfall och Dagsljus.",
+  "Valfria tilläggslager: marktäcke (NMD), våtmarker (VMI), trafik, väder och luft, skyddad natur och publika artfynd. Skyddsklassade artfynd filtreras alltid bort vid hämtningen.",
+  "Rådata är alltid stängda för MCP. Det härledda är stängt tills villkoren för källorna kontrollerats, och geografier byggda på Stockholms 3D-baskarta är alltid stängda.",
+]
+kallor = ["docs/DATAKONTRAKT.md", "src/geografi/mappa.py", "src/geografi/kvalitetsgrind.py", "data/kommuner/stockholm.toml", "data/kommuner/goteborg.toml", "docs/KOM-IGANG.md"]
+
+[[avsnitt]]
+id = "teknik-rutor-kontrakt"
+rubrik = "Rutor, kontrakt och reproducerbarhet"
+text = [
+  "All intern beräkning sker i SWEREF 99 18 00 (`EPSG:3011`) med höjder i RH 2000. Området delas i rutor om 500 × 500 m med 25 m överlapp, namngivna efter sydvästra hörnet (`mm_<E>_<N>`). Formaten mellan modulerna är kontrakt med versionsnummer i `docs/DATAKONTRAKT.md`.",
+  "En ruta (kontrakt K1 v2) innehåller bland annat `mark.tif` (marken med byggnaderna inbrända som hinder), `terrang.tif` (marken utan byggnader), `markslag.tif` (hårdgjort, gräs, skog, vatten, byggnad med flera), `osakerhet.tif` (uppskattad höjdosäkerhet), `byggnader.gpkg` (byggnadsregister med höjd och höjdkälla), `brytlinjer.gpkg` (kantstenar, murar), `oppningar.gpkg` (portar, trummor) och `recept.json`.",
+  "Cellstorleken styrs av kommunfilen (`upplosning_m`). För Stockholm och Göteborg är den 1 m, eftersom Lantmäteriets laser med 1–2 punkter per m² inte bär en finare modell. Byggnader utan känd höjd får en standardhöjd som flaggas i manifestet och i resultaten.",
+  "Raster lagras som Cloud Optimized GeoTIFF (COG), vektorer som GeoPackage, och varje fil har en kontrollsumma (sha256). Geografins lager är innehållsadresserade: en mapp heter efter kontrollsumman av sitt innehåll, så två versioner med samma innehåll delar samma filer.",
+]
+punkter = [
+  "Körmanifest: varje körning skriver `run.json` (kontrakt K0) med kodversion, all indata med sha256, parametrar, utdata med sha256, mätvärden och varningar. Samma manifest ska ge samma resultat.",
+  "Recept och cache: härledd data (markmodell, sänkgraf, resultat) sparas som recept plus cache. Cachen kan raderas när som helst och byggs upp igen; rådata ändras aldrig.",
+  "Jobbnyckel: sha256 över lösarens namn och version, parametrarna, indatans kontrollsummor och de berörda rutornas innehåll. Samma nyckel betyder samma resultat, och ett jobb vars nyckel redan finns räknas inte om.",
+  "Tekniker som förekommer i äldre skisser, som JAX, Zarr och BLAKE3, används inte. GPU är inget krav: allt kan köras på CPU, och servern har ingen GPU. Valfria GPU-vägar (CuPy) finns för horisont, 2D och luft.",
+]
+kallor = ["docs/DATAKONTRAKT.md", "docs/ARKITEKTUR.md", "docs/BESLUT.md", "src/karna/korplan.py", "src/karna/resultatcache.py", "data/kommuner/stockholm.toml", "src/gemensamt/gpu.py"]
+
+[[avsnitt]]
+id = "teknik-forslag-scenarier"
+rubrik = "Projekt, förslag och scenarier"
+steg = ["karta"]
+text = [
+  "När du väljer Rita förslag i Karta & analys hamnar varje objekt i ett ritlager med en roll: byggnad, mark, hårdgjort, vegetation, vatten, brytlinje eller öppning. Det är rollen, inte utseendet, som avgör vad objektet blir i beräkningen. Stil, synlighet och låsning påverkar aldrig resultatet.",
+  "Servern översätter ritlagren till ett planscenario (kontrakt K9): basen plus en lista ändringar, med en nyckel som är kontrollsumman av innehållet. Samma översättning används av webben, MCP och en handskriven fil, så samma förslag ger alltid samma nyckel.",
+  "Scenariot tillämpas på rutorna. Ett nytt hus bränns in i `mark.tif` med platt tak på angiven höjd, markslaget ändras där du ritat hårdgjort eller vegetation, en brytlinje (till exempel en mur) blir en kant som vattnet inte passerar och en öppning sänker marken och klipper brytlinjer så att vattnet kommer igenom. Byggnader kan också importeras från CAD/BIM (GeoPackage, DXF, IFC, LandXML).",
+  "För dagsljus och sol räknas bara rutor inom påverkansradien om: en volym med höjden H kan bara skugga inom H delat med tangens för den lägsta solhöjd som räknas, plus en celldiagonal. Rutor längre bort får samma nyckel som förut och hämtas ur cachen. För skyfall finns ingen sådan radie, eftersom vatten kan rinna långt; lösaren räknar hela området, men sänkgrafen uppdateras lokalt kring de ändrade cellerna när det går.",
+]
+fragor = [
+  { f = "Varför räknas inte allt om när jag flyttar ett hus lite?", s = "Jobb vars indata inte ändrats har samma nyckel som förut och hämtas ur cachen. Det gäller till exempel solrutor utanför påverkansradien." },
+  { f = "Kan ett ritat lager med stängda data lämnas ut till en AI?", s = "Nej. Ett lager från en stängd källa gör förslaget och dess körningar stängda, och de lämnas inte ut via MCP." },
+]
+kallor = ["src/karna/ritlager.py", "src/karna/k9_till_k1.py", "src/karna/paverkan.py", "src/karna/inbyggda.py", "docs/KARNA.md", "webb/src/flode/arbetsyta-html.ts"]
+
+[[avsnitt]]
+id = "teknik-fragor-korning"
+rubrik = "Frågor, körplan och körning"
+steg = ["karta"]
+text = [
+  "En beräkning beskrivs som en fråga (kontrakt K20): vilka scenarier som ska räknas, vilka lösare med vilka parametrar och vilka jämförelser före och efter. Varje projekt har grundfrågor; knapparna Beräkna nuläge och Beräkna förslag kör dem. Lösarna (kontrakt K21) registreras i kärnan, och listan med version och metodstatus finns i MCP-verktyget `metoder_lista`.",
+  "Kärnan gör frågan till en körplan. Varje analys och scenario blir ett eller flera jobb: ett jobb för hela området om lösaren är global (skyfall), annars ett jobb per ruta. Före start görs en förhandsgranskning som uppskattar celler, minne och tid per jobb och nekar körningen i förväg om en gräns överskrids eller om minst hälften av en kärnruta saknar höjd. Via MCP visar `korplan` vad som skulle räknas och vad som redan finns i cachen.",
+  "Tunga beräkningar körs i en separat barnprocess med vakt på minne och tid, så att webbservern fortsätter svara även om ett jobb tar slut på minne. Varje jobb skrivs till cachen först när det är helt klart. Når körningen tidsgränsen ligger de klara jobben kvar, och nästa körning fortsätter där den slutade.",
+]
+punkter = [
+  "Tidsgräns per beräkning: 300 s på servern (`FLODEN_JOBB_MAX_TID_S`).",
+  "Minnesgräns per beräkning: 2 200 MB (`FLODEN_JOBB_MAX_RAM_MB`).",
+  "Högst två tunga beräkningar samtidigt på servern (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`; kodens förval utan inställning är fyra). Fler får vänta i en kort kö, och är kön full svarar servern att den är upptagen.",
+  "Sänkgrafen har ett celltak (`FLODEN_MAX_SANKGRAF_CELLER`) som ger ett tydligt fel i stället för att servern tar slut på minne. Välj då en mindre avgränsning.",
+  "En valfri bakgrundsarbetare för tunga körningar finns men är avstängd som förval.",
+]
+kallor = ["src/karna/korplan.py", "src/webb/subproc_kor.py", "src/webb/asgi.py", "docker-compose.prod.yml", "docs/DRIFT.md", "webb/src/flode/arbetsyta-hjalp.ts"]
+
+[[avsnitt]]
+id = "teknik-skyfall"
+rubrik = "Skyfall: sänkgraf, dynamik och 2D"
+amne = ["skyfall"]
+text = [
+  "En sänkgraf beskriver terrängens lågpunkter (sänkor) och de punkter där de rinner över till nästa sänka, ordnade som ett träd. Små sänkor som är grundare än ungefär två gånger höjdosäkerheten filtreras bort, så att brus i höjdmodellen inte blir vattensamlingar. Sänkgrafen är grunden för de två snabba metoderna.",
+  "Under Graf (snabb) finns Maxdjup (statisk), som fyller sänkorna med regnvolymen och låter överskottet rinna vidare (inget förlopp i tid), och Flöde i tid (dynamisk), som följer regnet händelse för händelse: lösaren hoppar mellan tidpunkter då en sänka blir full eller två slås ihop, i stället för att stega fram i små tidssteg. Den ger också ankomsttider. Den förutsätter att en full sänka bräddar direkt.",
+  "2D lokal tröghet (fördjupad) räknar vattnets rörelse på rutnätet (lokal tröghetsformulering efter Bates m.fl. och de Almeida m.fl.) och ger djup, hastighet och fara (djup gånger hastighet), med valfri koppling till rännstenar. En kärna i Rust används automatiskt när den finns. Metoden tar längre tid och är den som behövs vid breda, grunda flöden och höga hastigheter.",
+  "Regnet väljs som återkomsttid ur en IDF-källa (som förval Dahlström 2010 enligt Svenskt Vatten P110; för Stockholm finns också Stockholmsregn 2024, Tabell 7, med klimatfaktor 1,4 som förval för den källan), som CDS-regn med topp, som blockregn eller som en regnmängd i mm. Varje körning redovisar en volymbalans: regn = lagrat + utflöde + infiltration + avtappning.",
+]
+punkter = [
+  "Takvatten: regn på tak förs till marken längs fasaderna. Okänd takform räknas som brutet tak eller sadeltak, med hälften till var långsida. Stuprörens lägen är okända, så vattnet sprids jämnt längs takfoten.",
+  "Avtappning till ledningsnät anges i mm/h och är 0 som förval, alltså ledningsnätet antas fullt. Värdet och källan visas alltid under Antaganden. I 2D kan markinfiltration per markslag läggas till.",
+  "Slutsänkor: en gård som helt omges av byggnader blir en slutsänka där vattnet stannar. Den flaggas alltid, eftersom portar och brunnar inte finns i markmodellen.",
+  "Rimlighetsvakter: ett hastighetstak på 15 m/s och kontroll av ogiltiga värden stoppar ett orimligt resultat med plats och värde. Djup över 2 m utanför vattenytor och mark under −1 m (till exempel byggschakt) flaggas som möjliga artefakter.",
+  "Visa osäkerhet: intervallet [min; max] kommer ur två extremkörningar för läget idag. Lagret Känsliga överfall visar platser där höjdosäkerheten kan få vattnet att välja ett annat utlopp (en bifurkation); det är en tumregel, ingen garanti.",
+]
+kallor = ["docs/VATTEN.md", "docs/MATEMATIK.md", "src/vatten/rimlighet.py", "src/sankgraf/takvatten.py", "src/sankgraf/bifurkation.py", "src/dynamik/intervall.py", "webb/src/flode/regnval.ts", "docs/DATA.md", "src/gemensamt/regn.py"]
+
+[[avsnitt]]
+id = "teknik-dagsljus"
+rubrik = "Dagsljus och sol"
+amne = ["dagsljus"]
+text = [
+  "Dagsljus och sol räknas på en ytmodell där terrängen och byggnaderna med platta tak på takhöjden bildar ett höjdfält. Rutorna måste vara av den nyare typen med byggnadsregister (K1 v2); äldre rutor med fast hinderhöjd vägras.",
+  "En horisontprofil anger, för varje punkt och ett antal riktningar runt om, hur högt upp hindren når (horisontvinkeln). Soltimmar räknas genom att jämföra solens höjd, ur solpositionen för datum och klockslag, med horisonten i solens riktning: solen syns när den står högre än horisonten. Förvalet är 180 riktningar.",
+]
+punkter = [
+  "Soltimmar på mark och fasad, längsta sammanhängande soltid och skuggmask vid valda klockslag.",
+  "SVF (sky view factor, himmelsexponering): hur stor del av himlen en horisontell yta ser, från 0 (ingen himmel) till 1 (fri himmel).",
+  "VSC (vertical sky component): hur stor andel av ljuset från en mulen himmel (CIE) som når en punkt på fasaden, mätt på det sätt som BRE anger och redovisat i procent.",
+  "Påverkansradien är högsta byggnadshöjd delad med tangens för lägsta solhöjd som räknas, som förval 60 m och 5 grader. Låg vintersol under den gränsen ingår inte; välj en lägre gräns om det spelar roll.",
+  "Förenklingar: platta tak, lodräta väggar utan utsprång, vegetation av som förval, ingen reflektion och ingen dagsljusfaktor i rum.",
+  "Ett valideringsverktyg (`tools/validera_radiance.py`) skriver geometrin som en Radiance-scen (`.rad`) för jämförelse mot `rtrace`. Den skarpa jämförelsen är inte gjord.",
+]
+kallor = ["docs/DAGSLJUS.md", "src/dagsljus/floden_losare.py", "src/karna/paverkan.py", "tools/validera_radiance.py", "docs/VALIDERING.md", "docs/BESLUT.md"]
+
+[[avsnitt]]
+id = "teknik-ekologi"
+rubrik = "Ekologi och grönytefaktor"
+amne = ["ekologi"]
+text = [
+  "Ekologiläget visar hur ett förslag ändrar möjligheten för ett habitatnätverk att hänga ihop, till exempel barrskogs- eller ädellövsamband med signalarter. Nätverken i `data/ekologi/natverk/` har källa och sida för varje parameter, och det som saknas i källan är märkt som antagande.",
+  "Marken läses ur Naturvårdsverkets marktäckedata (NMD, 10 m-celler) i kärnan och en buffert på några kilometer. Byggnader, även ritade hus, läggs ovanpå. Varje markklass får ett motstånd mot spridning; motståndet är ändligt, så ingen klass är en total barriär som förval. Saknar geografin NMD-underlag går konnektiviteten inte att beräkna.",
+  "Konnektiviteten räknas med kretsteori: landskapet behandlas som ett elektriskt nät där motståndet är hur svårt det är att passera. Strömtätheten visar var spridningen trängs ihop, alltså flaskhalsar. Måtten PC och ECA sammanfattar hur mycket habitat som är nåbart; skillnaden ECA efter minus före visar förslagets påverkan. Intervallet är lägsta och högsta värde mellan källornas scenarier.",
+  "Grönytefaktorn (GYF) räknas ur rutornas markslag, ritade ytor som grönt tak eller växtbädd och kommunala viktprofiler i `data/gyf/profiler.toml`. Alla profiler är märkta skiss.",
+]
+kallor = ["docs/EKOLOGI.md", "docs/GYF.md", "docs/MATEMATIK.md", "src/ekologi/gyf.py", "data/gyf/profiler.toml"]
+
+[[avsnitt]]
+id = "teknik-luft-mikroklimat"
+rubrik = "Luft och termiskt mikroklimat"
+amne = ["luft", "mikroklimat"]
+text = [
+  "Vinden räknas i 3D med en lattice Boltzmann-modell med stora virvlar (LBM-LES, D3Q19), en gång per vindriktning. Spridningen av utsläpp räknas som ett linjärt problem på det sparade medelfältet, och årsstatistiken fås genom att vikta resultaten med väderdata (vindros ur SMHI). Lösarna är `luft.vindkomfort`, `luft.halt` och `luft.mkn`, där den sista ger ett intervall för PM10 mot miljökvalitetsnormen ur en given timserie och en uttryckligt angiven bakgrundshalt.",
+  "I Karta & analys startas luften med Kör luftskiss. En full vindberäkning tar lång tid på CPU, och vind och halt är inte jämförda mot vindtunnel eller mätstationer.",
+  "Värmestress redovisas som medelstrålningstemperatur, Tmrt (hur varmt strålningen från sol, himmel och omgivande ytor gör det för en människa), och UTCI (en upplevd temperatur ur lufttemperatur, fukt, vind och strålning). Himmelsexponering och skugga tas ur dagsljusmotorn och vädret ur SMHI-värden för platsen, som förval en värmebölja (percentil 95 eller 99). Modellen saknar riktad himmel och värmetröghet i mark och fasader.",
+]
+kallor = ["docs/LUFT.md", "docs/MIKROKLIMAT.md", "data/mcp/metodstatus.toml", "src/webb/gyf_utci.py", "webb/src/flode/luftflik.ts", "webb/src/flode/gyf-utci.ts"]
+
+[[avsnitt]]
+id = "teknik-buller"
+rubrik = "Buller: Nord2000 och skisslösaren"
+amne = ["buller"]
+text = [
+  "Bullret räknas med Flodens egen implementation av Nord2000: ljudets väg från källa till mottagare med hänsyn till mark, terräng, skärmar och väderberoende böjning av ljudet, summerat över väderklasser. Vägtrafikens utsläpp följer Nord2000 Road. Lösaren `buller.nord2000` körs på samma rutor och scenarier som övriga ämnen.",
+  "Trafikuppgifterna (årsdygnstrafik, hastighet, andel tung trafik) anges alltid uttryckligen, från geografins trafiklager, Trafikverkets vägdata eller egna värden. Floden hittar aldrig på trafik.",
+  "Implementationen är inte konform med Nord2000 (`nord2000_konform = False`). Därför går buller bara att köra i skissläge, med en varning som inte kan döljas, och bullerrapporter är spärrade, även som skissunderlag. Testfallen får inte användas för att välja mellan olika läsningar av metodtexten; avvikelserna redovisas i stället. Se delen \"Begränsningar just nu\".",
+]
+kallor = ["docs/buller/KONTRAKT.md", "docs/MATEMATIK.md", "src/buller/losare_k21.py", "webb/src/flode/bullerflik.ts", "docs/RAPPORTER.md", "docs/BESLUT.md"]
+
+[[avsnitt]]
+id = "teknik-rapportkedjan"
+rubrik = "Rapportkedjan: belägg, kontroll och export"
+steg = ["rapport"]
+text = [
+  "En rapport börjar valfritt med en beställning (kontrakt K30): syfte, skede, mottagarens roll och ämnen. Beställningen väljer vilka frågor ur frågekatalogen som tas med och hur ingressen skrivs. Bara skedet skiss kan köras; ett publicerbart planunderlag (nivå 2) är inte byggt.",
+  "Rapporten är en lista påståenden (kontrakt K32) som var och en besvarar en fråga och är bunden till belägg ur körningarna. Tal skrivs bara som platshållare, `{{matt:<adress>}}`, som Floden fyller i med svensk sifferform. En siffra utanför en platshållare vägras. Varje fråga får en status och ett trafikljus som anger om den behöver fördjupas.",
+  "Före export körs en kontroll: varje belägg hämtas på nytt och ska ge samma värde och samma kontrollsummor, kartorna ritas om ur körningen, före och efter ska ha samma antaganden och texten får inte bedöma krav i ett skissunderlag. Ett enda fel stoppar exporten. Rapporten exporteras som Word och PDF, med en separat Teknisk bilaga med belägg, körlogg, manifest, kontroll och påståendenas lydelse.",
+  "Om du kryssar i Låt en språkmodell skriva löptexten skriver en modell hos Anthropic den löpande texten, med din egen nyckel. Bara underlag i klassen `oppet` skickas, aldrig projektnamn, diarienummer, handläggare eller syfte. Modellen får inte skriva siffror, varje stycke ska peka ut sina påståenden och en annan modell granskar. Texten sparas i rapporten, så exporten anropar aldrig modellen. Utan valet gör Floden inga anrop till en språkmodell.",
+]
+kallor = ["docs/RAPPORTER.md", "src/rapport/pastaende.py", "src/rapport/kontroll.py", "src/rapport/resonemang.py", "src/rapport/aiklient.py", "webb/src/flode/rapportskapa.ts", "webb/src/flode/rapport.ts"]
+
+[[avsnitt]]
+id = "teknik-mcp"
+rubrik = "MCP-servern"
+steg = ["mcp"]
+text = [
+  "Med MCP (`floden mcp`) kan en AI-klient styra Floden: läsa projektet, rita ett hus som scenario, se körplanen, köra, läsa resultat och bygga en rapport. Det är samma kärna som webben använder; MCP-lagret räknar ingenting själv. På servern nås MCP under `/mcp` med en personlig MCP-token (Nycklar > MCP-token). Inloggning från Claude-appen (OAuth) finns i koden men fungerar inte än; se delen \"Begränsningar just nu\".",
+  "Behörigheten prövas i två led. Projektrollen avgör vad du får göra i ett projekt: skrivande verktyg (till exempel `scenario_skapa`, `kor`, `rapport_skapa`, `rapport_exportera`) kräver rollen utredare, övriga minst läsare. Tokenens omfång (`lasare`, `utredare` eller `superadmin`, förval `utredare`) begränsar dessutom vad en token kan användas till.",
+]
+punkter = [
+  "Spärr för data som inte är öppna: före varje anrop och efter svaret kontrolleras att alla körningar bygger på öppna källor. Annars lämnas inget ut.",
+  "Inget verktyg läser eller skriver API-nycklar, och konton administreras inte via MCP. Bara utvecklingsläget (nedan) kan sätta roller i öppna projekt.",
+  "Körlogg: varje anrop loggas med klient, deklarerad modell och roll, verktyg, kontrollsummor för indata och svar och utfall, men aldrig argumentvärdena. Raderna är hashkedjade och `korlogg_hamta` verifierar kedjan.",
+  "Du väljer själv modell i din klient; den deklareras med `session_deklarera` och står i körloggen.",
+  "`hjalp` lämnar ut den här hjälpen till AI-klienten, läst ur `data/hjalp/` vid varje anrop. Utan argument ger verktyget en innehållsförteckning; med `del`, `avsnitt`, `steg`, `amne` eller `sok` ger det texten. Verktyget kräver ingen projektroll.",
+  "Ett utvecklingsläge för drift (`utv_*`-verktyg) är avstängt som förval och kräver superadmin.",
+]
+kallor = ["docs/MCP.md", "src/floden_mcp/server.py", "src/floden_mcp/korlogg.py", "src/konto/mcptoken.py", "docs/DRIFT.md", "src/floden_mcp/utveckling.py", "PLAN.md"]
+
+[[avsnitt]]
+id = "teknik-server-drift"
+rubrik = "Servern och driften"
+text = [
+  "Floden körs på en liten virtuell server hos Hetzner. Programmet levereras som en Docker-avbildning som byggs automatiskt när testerna gått igenom, och servern hämtar nya versioner med en kontrollerad timer. En webbserver (Caddy) står framför och sköter HTTPS; själva appen har ingen port utåt. Webbklienten, API:t, kontona och MCP körs i samma process, och beräkningarna i separata barnprocesser.",
+  "Resultat och cache ligger på serverns disk och städas automatiskt. Objektlagring (S3) hos Hetzner kan användas för förberäknade rutor och säkerhetskopior. Kontodatabasen är det enda som inte går att räkna om; den kopieras varje timme med integritetskontroll och kontrollsumma, och äldre kopior roteras.",
+  "Servern startar inte utan inloggning. Inloggning sker i dag med Google; Microsoft Entra ID och annan OIDC-inloggning är förberedd men inte aktiverad. Nya konton kommer in via inbjudan, och roller i projekt ges uttryckligen, med undantag för det påhittade demokvarteret. Dina egna API-nycklar (till exempel Lantmäteriet och Anthropic) lagras krypterade och visas aldrig igen.",
+  "Data som inte är öppna, som Stockholms 3D-baskarta, ligger i serverns lokala datamapp och aldrig i git, loggar eller MCP-svar. Ledningsdata används inte på servern och skickas aldrig till en extern AI-tjänst.",
+]
+kallor = ["docs/DRIFT.md", "docs/ARKITEKTUR-DRIFT.md", "docs/KONTO.md", "docker-compose.prod.yml", "deploy/start.sh", "deploy/floden-konto-backup.service", "docs/BESLUT.md"]
+
+[[avsnitt]]
+id = "teknik-licenser"
+rubrik = "Licenser och öppenhet"
+text = [
+  "Källkoden är öppen. Kärnan är licensierad under GPL v3, och repot som helhet under `GPL-3.0-or-later AND MIT`. Luftdelen (`src/luft/`) är MIT och får inte importera GPL-kod; ett test kontrollerar paketgränserna.",
+  "2D-lösaren bygger på samma formulering som Deltares SFINCS (GPL v3), med källhänvisning, och SFINCS kan användas som extern referens när programmet finns installerat. Delar av konto- och driftkoden är lyfta från ett annat öppet projekt under MIT med källhänvisning.",
+  "Testfallens facit för buller ligger inte i det publika repot, eftersom rapporterna är upphovsrättsligt skyddade; de importeras lokalt.",
+]
+kallor = ["LICENSE", "src/luft/LICENSE", "pyproject.toml", "src/tvad/sfincs_io.py", "tests/gemensamt/test_paketgranser.py", "docs/BESLUT.md"]
+
+[[avsnitt]]
+id = "teknik-validering"
+rubrik = "Validering: skiss eller rapport"
+text = [
+  "Varje ändring som kan påverka resultat körs mot testsviten (`floden testsvit`). Den har syntetiska fall med känt svar för skyfall, standardiserade jämförelsefall och analytiska facit för 2D, egna grupper för dagsljus, ekologi och luft samt bullrets referensfall. Krav som volymfel och att samma manifest ger samma kontrollsummor är fasta; gränserna för jämförelser mot andra verktyg bestäms av en människa i förväg och får inte ändras för att ett test ska gå igenom.",
+  "Granskning följer en tvåhandsprincip: koden och valideringsunderlaget granskas av en modell från en annan leverantör, utan tillgång till författarens arbetslogg, och kompletteras med stickprov av en människa. Procentbetyg som \"godkänd 100 %\" används inte; i stället redovisas uppmätta värden mot förhandsbestämda gränser.",
+  "Skiss betyder att metoden duger för att utforska och jämföra alternativ. Rapport betyder att en människa efter fackgranskning beslutat att metoden får ligga till grund för en formell rapport. I dag är alla metoder skiss. Mätresultaten står i `docs/VALIDERING.md`, `docs/OM-FLODEN.md` och `STATUS.md`; delen \"Begränsningar just nu\" sammanfattar vad det innebär.",
+]
+kallor = ["docs/VALIDERING.md", "AGENTS.md", "data/mcp/metodstatus.toml", "docs/OM-FLODEN.md", "STATUS.md", "testsvit"]

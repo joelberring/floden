@@ -3,11 +3,12 @@
  * projekt) och kontoknappen. Alla vyer använder det: flödets steg, projektlistan och sidorna
  * utanför flödet (Frågekatalog, Om Floden, Matematik, Nycklar, Administration, Förvaltning,
  * WebGPU-provet). Kontomenyn har Nycklar (inloggade), Administration (admin), Förvaltning (med
- * kontodata) och länkar till Frågekatalog, Om Floden och Matematik och forskning.
+ * kontodata) och länkar till Frågekatalog, Hjälp, Om Floden och Matematik och forskning. Länken Hjälp
+ * står också direkt i huvudet och leder till hjälpen för steget man står i (`hjalpAdress`).
  */
 import { adminTillaten, forvaltningSynlig, kontoLage } from "../konto.ts";
 import { esc } from "../sidor.ts";
-import { installningarAdress, stegradHtml, type Steg } from "./adress.ts";
+import { huvudSteg, installningarAdress, stegradHtml, type Steg } from "./adress.ts";
 
 let avlyssnaUtanfor: (() => void) | null = null;
 const namnCache = new Map<string, string>();
@@ -22,11 +23,12 @@ function kontoInitial(): string {
 }
 
 /** Sidor utanför flödet som visas som "Floden / <namn>" i huvudet och markeras i kontomenyn. */
-export type SkalSida = "fragor" | "om" | "matematik" | "nycklar" | "administration" | "forvaltning" | "prov" | "arbetsbank";
+export type SkalSida = "fragor" | "om" | "hjalp" | "matematik" | "nycklar" | "administration" | "forvaltning" | "prov" | "arbetsbank";
 
 export const SKALSIDOR: Record<SkalSida, string> = {
   fragor: "Frågekatalog",
   om: "Om Floden",
+  hjalp: "Hjälp",
   matematik: "Matematik och forskning",
   nycklar: "Nycklar",
   administration: "Administration",
@@ -58,11 +60,30 @@ export function kontoMenyHtml(sida: SkalSida | null = null): string {
         ${adminTillaten(l) ? rad("administration", "#/administration") : ""}
         ${forvaltningSynlig(l) ? rad("forvaltning", "#/forvaltning") : ""}
         ${rad("fragor", "#/fragor")}
+        ${rad("hjalp", "#/hjalp")}
         ${rad("om", "#/om")}
         ${rad("matematik", "#/matematik")}
         ${ut}
       </ul>
     </div>`;
+}
+
+/**
+ * Adressen för Hjälp i huvudet: i ett projekt med steget man står i (`#/hjalp?steg=karta`), så att
+ * hjälpsidan visar avsnitten för steget först; på projektets inställningar `steg=installningar` och i
+ * projektlistan `steg=projekt`. På sidor utanför flödet leder den till hela hjälpen.
+ */
+export function hjalpAdress(projekt: string | null, aktivt: Steg | null, sida: SkalSida | null = null): string {
+  if (sida) return "#/hjalp";
+  if (!projekt) return "#/hjalp?steg=projekt"; // projektlistan
+  const steg = huvudSteg(aktivt) ?? "installningar";
+  return `#/hjalp?steg=${steg}`;
+}
+
+/** Länken Hjälp till vänster om kontoknappen. */
+export function hjalpLankHtml(projekt: string | null, aktivt: Steg | null, sida: SkalSida | null = null): string {
+  const har = sida === "hjalp";
+  return `<a class="flode-hjalp-lank" href="${hjalpAdress(projekt, aktivt, sida)}"${har ? ' aria-current="page"' : ""} title="Hjälp: hur Floden används, hur det fungerar och begränsningarna just nu">Hjälp</a>`;
 }
 
 /**
@@ -76,6 +97,7 @@ export function flodeHuvudHtml(projekt: string | null, aktivt: Steg | null, sida
       <a class="flode-ordmarke" href="#/">Floden${namn ? ` <span class="flode-ordmarke-projekt">/ ${esc(namn)}</span>` : ""}</a>
       ${projekt ? stegradHtml(projekt, aktivt) : ""}
       ${projekt ? `<a class="flode-steg flode-installningar${aktivt === null && !sida ? " aktivt" : ""}" href="${installningarAdress(projekt)}"${aktivt === null && !sida ? ' aria-current="page"' : ""}>Inställningar</a>` : ""}
+      ${hjalpLankHtml(projekt, aktivt, sida)}
       ${kontoMenyHtml(sida)}
     </div>`;
 }
