@@ -246,3 +246,103 @@ def test_ekologi_faltlager_import_strip_pii_crs_storlek_och_sha256(tmp_path: Pat
     )
     with pytest.raises(GeografiFel, match="koordinatsystem"):
         importera_ekologi_faltlager(proj, "utan_crs.gpkg", utan_crs.read_bytes())
+
+
+def test_bygg_artfynd_publika_lager_sekundar_osl_sparr_avvisar_ogiltig_osakerhet_och_koordinat(
+    tmp_path: Path,
+) -> None:
+    """Andra försvarslinjen i `bygg_artfynd_publika_lager` avvisar negativ, >=5000 m och icke-ändlig osäkerhet/koord."""
+    from data_inlasning.artdatabanken import ArtfyndResultat, ArtSammanfattning, PubliktArtfynd
+
+    geo_rot = tmp_path / "geo"
+    bygge = tmp_path / "bygge"
+
+    ok_fynd = PubliktArtfynd(
+        taxon_id=1,
+        svenskt_namn="Ekoxe",
+        vetenskapligt_namn="Lucanus cervus",
+        rodlistekategori="NT",
+        fridlyst=True,
+        fyndar=2024,
+        osakerhet_m=25.0,
+        e_m=-209_700.0,
+        n_m=6_413_700.0,
+    )
+    neg_osak = PubliktArtfynd(
+        taxon_id=2,
+        svenskt_namn="Negativ",
+        vetenskapligt_namn="Negativus",
+        rodlistekategori="VU",
+        fridlyst=False,
+        fyndar=2024,
+        osakerhet_m=-1.0,
+        e_m=-209_650.0,
+        n_m=6_413_650.0,
+    )
+    stor_osak = PubliktArtfynd(
+        taxon_id=3,
+        svenskt_namn="Diffuserad",
+        vetenskapligt_namn="Diffusus",
+        rodlistekategori="EN",
+        fridlyst=False,
+        fyndar=2024,
+        osakerhet_m=5000.0,
+        e_m=-209_600.0,
+        n_m=6_413_600.0,
+    )
+    nan_osak = PubliktArtfynd(
+        taxon_id=4,
+        svenskt_namn="NaN-osak",
+        vetenskapligt_namn="Nanosak",
+        rodlistekategori="CR",
+        fridlyst=False,
+        fyndar=2024,
+        osakerhet_m=float("nan"),
+        e_m=-209_550.0,
+        n_m=6_413_550.0,
+    )
+    nan_koord = PubliktArtfynd(
+        taxon_id=5,
+        svenskt_namn="NaN-koord",
+        vetenskapligt_namn="Nankoord",
+        rodlistekategori="NT",
+        fridlyst=False,
+        fyndar=2024,
+        osakerhet_m=10.0,
+        e_m=float("nan"),
+        n_m=6_413_550.0,
+    )
+
+    art_res = ArtfyndResultat(
+        karna_3011=KARNA_3011,
+        buffert_m=1000.0,
+        start_ar=2016,
+        slut_ar=2026,
+        fynd=(ok_fynd, neg_osak, stor_osak, nan_osak, nan_koord),
+        artlista=(
+            ArtSammanfattning(
+                taxon_id=1,
+                svenskt_namn="Ekoxe",
+                vetenskapligt_namn="Lucanus cervus",
+                rodlistekategori="NT",
+                fridlyst=True,
+                antal_fynd=1,
+                senaste_fyndar=2024,
+                minsta_avstand_m=0.0,
+            ),
+        ),
+        antal_skyddsklassade_filtrerade=2,
+        antal_bortfiltrerade_ej_prioriterade=0,
+        kalla_sha256="a" * 64,
+    )
+
+    lg_art, _, _ = bygg_artfynd_publika_lager(
+        geo_rot, bygge, KARNA_3011, resultat=art_res, villkor_kontrollerade=True
+    )
+    assert lg_art["antal_publika_fynd"] == 1
+    assert lg_art["antal_skyddsklassade_filtrerade"] == 6
+
+    art_mapp = lager_mapp(geo_rot, lg_art["sha256"])
+    fc = json.loads((art_mapp / PUBLIKA_FYND_FIL).read_text(encoding="utf-8"))
+    assert len(fc["features"]) == 1
+    assert fc["features"][0]["properties"]["svenskt_namn"] == "Ekoxe"

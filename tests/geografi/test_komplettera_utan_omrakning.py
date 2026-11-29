@@ -806,3 +806,228 @@ def test_mcp_utv_geografi_komplettera_trippellas_och_k38(
             assert data_ok["oppen_for_mcp"] is True
     finally:
         app.stang()
+
+
+def test_komplettera_goteborg_centrum_s3_med_trafikverket_och_artfynd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S3-stadsgeografi med Göteborgs 5x5 km + 1,5 km buffert kompletteras med Trafikverket (kvadträd) och
+    Artdatabanken (flersidig/delad) utan omräkning av K1/sänkgraf/horisont/rutindex och utan OSL-/nyckelläckage."""
+    import xml.etree.ElementTree as ET
+    from collections.abc import Mapping
+
+    from shapely.geometry import Point as ShpPoint
+    from shapely.geometry import Polygon
+    from shapely.geometry import box as shp_box
+
+    from gemensamt.koordinater import EPSG_INTERN, EPSG_LANTMATERIET, transformera
+
+    geo_rot = tmp_path / "geo"
+    geo_id = "goteborg-centrum"
+    karna = [-212461.09, 6411565.29, -207461.09, 6416565.29]
+    extent = [-213961.09, 6410065.29, -205961.09, 6418065.29]
+
+    # Bygg S3-basgeografi med Göteborgs verkliga 5x5 km kärna + 1.5 km buffert
+    rid = "mm_-212461_6411565"
+    ri_obj = {
+        "kontrakt": "floden-rutindex/v1",
+        "kommun": "goteborg",
+        "epsg": 3011,
+        "rutstorlek_m": 500.0,
+        "s3_prefix": "geografi/goteborg/",
+        "rutor": {
+            rid: {
+                "bbox_3011": extent,
+                "k1_sha256": "a" * 64,
+                "sankgraf_k2_sha256": "b" * 64,
+                "horisont_sha256": "c" * 64,
+                "har_nan_i_karna": False,
+                "nan_andel_karna": 0.0,
+            }
+        },
+    }
+    vmapp = versionsmapp(geo_rot, geo_id, "v2")
+    vmapp.mkdir(parents=True, exist_ok=True)
+    ri_fil = vmapp / "rutindex.json"
+    ri_bytes = (json.dumps(ri_obj, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    ri_fil.write_bytes(ri_bytes)
+    ri_sha = sha256_fil(ri_fil)
+
+    m_v2: dict[str, Any] = {
+        "kontrakt": KONTRAKT_GEOGRAFI,
+        "id": geo_id,
+        "version": "v2",
+        "status": STATUS_PUBLICERAD,
+        "namn": "Göteborg centrum",
+        "kommun": "goteborg",
+        "koordinater": {"publicering_epsg": 3011, "intern_epsg": 3011},
+        "karna_3011": karna,
+        "gransen_3011": extent,
+        "buffert": {"vald_m": 1500.0, "tillrinning_nar_kanten": False},
+        "parametrar": {"upplosning_m": 1.0, "byggnadskalla": "filpaket", "villkor_kontrollerade": True},
+        "kvalitetsgrind": {"godkand": True, "k1_sha256": ri_sha, "fel": []},
+        "flaggor": {"kvalitetsgrind_godkand": True},
+        "kallor": {
+            "hojd": {"kalla": "filpaket", "licens": "CC0-1.0"},
+            "byggnader": {"kalla": "filpaket", "licens": "CC0-1.0", "stangd": False},
+        },
+        "lager": {
+            "k1_rutnat": {
+                "lagring": "s3",
+                "kommun": "goteborg",
+                "rutindex_fil": "rutindex.json",
+                "rutindex_sha256": ri_sha,
+                "sha256": ri_sha,
+                "antal_rutor": 1,
+                "rutor": [rid],
+            },
+            "sankgraf_k2": {"lagring": "s3", "sha256": "b" * 64, "k1_sha256": ri_sha, "rutor": [rid]},
+            "horisont": {"lagring": "s3", "sha256": "c" * 64, "k1_sha256": ri_sha, "rutor": [rid]},
+        },
+        "oppen_for_mcp": True,
+        "varningar": [],
+    }
+    skriv_oppenhet_toml(vmapp, oppen=True, licens="CC0-1.0", kalla="Test", anledning="Test")
+    _, _ = skriv_manifest(geo_rot, m_v2)
+
+    # Förbjud all omräkning av K1/sänkgraf/horisont
+    import dagsljus.horisont as hor_mod
+    import geografi.kvalitetsgrind as grind_mod
+    import geografi.mappa as mappa_mod
+    import vatten.blaytor as blaytor_mod
+
+    def _forbjudet(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("K1/sänkgraf/horisont får aldrig räknas om!")
+
+    monkeypatch.setattr(mappa_mod, "forberakna_geografi_lager", _forbjudet)
+    monkeypatch.setattr(mappa_mod, "forberakna_sankgraf_k2_lager", _forbjudet)
+    monkeypatch.setattr(mappa_mod, "forberakna_horisont_lager", _forbjudet)
+    monkeypatch.setattr(grind_mod, "kor_kvalitetsgrind", _forbjudet)
+    monkeypatch.setattr(blaytor_mod, "bygg_graf", _forbjudet)
+    monkeypatch.setattr(hor_mod, "horisont_riktning_ruta", _forbjudet)
+
+    # Mocka Trafikverket med liten gräns för att tvinga fram delrutor + gränsöverskridande länk
+    def _wkt(pts: list[tuple[float, float]]) -> str:
+        p3006 = [transformera(e, n, EPSG_INTERN, EPSG_LANTMATERIET) for e, n in pts]
+        return "LINESTRING (" + ", ".join(f"{e:.3f} {n:.3f}" for e, n in p3006) + ")"
+
+    tv_data = [
+        ("gbg_1", [(-213000.0, 6411000.0), (-212000.0, 6411000.0)], 11000),
+        ("gbg_2", [(-208000.0, 6411000.0), (-207000.0, 6411000.0)], 9500),
+        ("gbg_3", [(-210400.0, 6413000.0), (-209500.0, 6413000.0)], 14000),  # korsar mittlinjen
+    ]
+    tv_3006 = [
+        (LineString([transformera(e, n, EPSG_INTERN, EPSG_LANTMATERIET) for e, n in pts]), lid, pts, adt)
+        for lid, pts, adt in tv_data
+    ]
+
+    def fake_tv(_url: str, body: bytes, _headers: Mapping[str, str]) -> bytes:
+        rot = ET.fromstring(body.decode("utf-8"))
+        within = rot.find("QUERY/FILTER/WITHIN")
+        assert within is not None
+        p0_s, p1_s = within.attrib["value"].split(",")
+        e0_q, n0_q = (float(v) for v in p0_s.strip().split())
+        e1_q, n1_q = (float(v) for v in p1_s.strip().split())
+        qb = shp_box(e0_q, n0_q, e1_q, n1_q)
+        poster = [
+            {
+                "LinkId": lid,
+                "StreetName": f"Gata {lid}",
+                "AverageDailyTraffic": adt,
+                "Geometry": {"SWEREF99TM": _wkt(pts)},
+            }
+            for g, lid, pts, adt in tv_3006
+            if g.intersects(qb)
+        ]
+        return json.dumps({"RESPONSE": {"RESULT": [{"RoadData": poster}]}}).encode("utf-8")
+
+    # Mocka Artdatabanken med 1 publik och 1 skyddad post
+    art_poster = [
+        (
+            (-210000.0, 6414000.0),
+            {
+                "occurrence": {"occurrenceId": "gbg-pub-1"},
+                "taxon": {"id": 1001, "vernacularName": "Ekoxe", "scientificName": "Lucanus cervus", "redListCategory": "NT"},
+                "event": {"startDate": "2024-06-15"},
+                "location": {"e_m": -210000.0, "n_m": 6414000.0, "coordinateUncertaintyInMeters": 20, "accessLevel": "public"},
+            },
+        ),
+        (
+            (-209800.0, 6413900.0),
+            {
+                "occurrence": {"occurrenceId": "gbg-osl-1"},
+                "taxon": {"id": 1002, "vernacularName": "Kungsörn", "scientificName": "Aquila chrysaetos", "redListCategory": "NT"},
+                "event": {"startDate": "2024-06-16"},
+                "location": {"e_m": -209800.0, "n_m": 6413900.0, "coordinateUncertaintyInMeters": 100},
+                "isProtected": True,
+            },
+        ),
+    ]
+
+    def fake_sos(url: str, _headers: Mapping[str, str], kropp: bytes) -> bytes:
+        import urllib.parse
+
+        skip = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["skip"][0])
+        ring = json.loads(kropp.decode("utf-8"))["geographics"]["geometries"][0]["coordinates"][0]
+        poly = Polygon([transformera(lon, lat, 4326, EPSG_INTERN) for lon, lat in ring]).buffer(5.0)
+        traffar = [p for (e, n), p in art_poster if poly.contains(ShpPoint(e, n))]
+        return json.dumps({"totalCount": len(traffar), "records": traffar[skip : skip + 1]}).encode("utf-8")
+
+    tv_nyckel = "tv-hemlig-gbg-111"
+    art_nyckel = "art-hemlig-gbg-222"
+
+    res = komplettera_geografi(
+        geo_rot,
+        "goteborg-centrum@v2",
+        hamta_trafikverket=True,
+        trafikverket_nyckel=tv_nyckel,
+        trafikverket_hamtare=fake_tv,
+        hamta_artfynd=True,
+        artdatabanken_nyckel=art_nyckel,
+        artdatabanken_hamtare=fake_sos,
+        kommun=_kommun_goteborg(),
+        skriv=lambda _r: None,
+    )
+    assert res.ref == "goteborg-centrum@v3"
+    assert res.andrade_lager == ("artfynd_publika", "trafik")
+    assert res.oppen_for_mcp is True
+
+    m_v3, _ = las_manifest(geo_rot, res.ref, verifiera=False)
+    assert m_v3["lager"]["k1_rutnat"] == m_v2["lager"]["k1_rutnat"]
+    assert m_v3["lager"]["sankgraf_k2"] == m_v2["lager"]["sankgraf_k2"]
+    assert m_v3["lager"]["horisont"] == m_v2["lager"]["horisont"]
+    assert (versionsmapp(geo_rot, geo_id, "v3") / "rutindex.json").read_bytes() == ri_bytes
+    assert m_v3["lager"]["trafik"]["antal_lankar"] == 3
+    assert m_v3["lager"]["artfynd_publika"]["antal_publika_fynd"] == 1
+    assert m_v3["lager"]["artfynd_publika"]["antal_skyddsklassade_filtrerade"] == 1
+
+    # Verifiera att inga skyddsklassade koordinater/namn eller API-nycklar finns på disk
+    art_dir = geo_rot / "_lager" / m_v3["lager"]["artfynd_publika"]["sha256"]
+    disk_art = (art_dir / "artlista.json").read_text(encoding="utf-8") + (art_dir / "publika_fynd.geojson").read_text(encoding="utf-8")
+    assert "Kungsörn" not in disk_art
+    assert "-209800" not in disk_art
+    assert tv_nyckel not in json.dumps(m_v3)
+    assert art_nyckel not in json.dumps(m_v3)
+
+    # Felvägar läcker aldrig API-nycklar i varningar/GeografiFel (inkl. strippad nyckel)
+    def krasch_tv(*_a: Any, **_kw: Any) -> bytes:
+        raise RuntimeError(f"boom {tv_nyckel}")
+
+    def krasch_art(*_a: Any, **_kw: Any) -> bytes:
+        raise RuntimeError(f"boom {art_nyckel}")
+
+    with pytest.raises(GeografiFel) as exc_info:
+        komplettera_geografi(
+            geo_rot,
+            "goteborg-centrum@v2",
+            hamta_trafikverket=True,
+            trafikverket_nyckel=f" {tv_nyckel} ",
+            trafikverket_hamtare=krasch_tv,
+            hamta_artfynd=True,
+            artdatabanken_nyckel=f" {art_nyckel} ",
+            artdatabanken_hamtare=krasch_art,
+            kommun=_kommun_goteborg(),
+            skriv=lambda _r: None,
+        )
+    assert tv_nyckel not in str(exc_info.value)
+    assert art_nyckel not in str(exc_info.value)

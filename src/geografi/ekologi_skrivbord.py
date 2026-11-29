@@ -385,11 +385,18 @@ def bygg_artfynd_publika_lager(
         shutil.rmtree(mapp)
     mapp.mkdir(parents=True, exist_ok=True)
 
-    # Extra försvarslinje: avvisa ovillkorligt alla poster med osäkerhet >= 5000 m.
+    # Extra försvarslinje: avvisa ovillkorligt icke-ändliga koordinater samt osäkerhet < 0, >= 5000 m eller icke-ändlig.
     features: list[dict[str, Any]] = []
     extra_filtrerade = 0
     for f in resultat.fynd:
-        if f.osakerhet_m is not None and f.osakerhet_m >= MAX_TILLATEN_OSAKERHET_M:
+        if not (math.isfinite(f.e_m) and math.isfinite(f.n_m)):
+            extra_filtrerade += 1
+            continue
+        if f.osakerhet_m is not None and (
+            not math.isfinite(f.osakerhet_m)
+            or f.osakerhet_m < 0.0
+            or f.osakerhet_m >= MAX_TILLATEN_OSAKERHET_M
+        ):
             extra_filtrerade += 1
             continue
         features.append(f.som_geojson_feature())
