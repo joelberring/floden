@@ -274,6 +274,7 @@ def las_luft_halt_underlag(utmapp: Path | None) -> list[dict[str, Any]]:
                 "max_arsmedel_ug_m3": _andligt(mv.get("max_arsmedel_ug_m3")),
                 "antal_linjer": int(mv["antal_linjer"])
                 if isinstance(mv.get("antal_linjer"), int)
+                and not isinstance(mv.get("antal_linjer"), bool)
                 else None,
                 "varningar": [str(w) for w in dok.get("varningar", ())],
             }
@@ -306,6 +307,7 @@ def las_luft_vindkomfort_underlag(utmapp: Path | None) -> list[dict[str, Any]]:
                 "luftceller_rutnat": (
                     int(mv["luftceller_rutnat"])
                     if isinstance(mv.get("luftceller_rutnat"), int)
+                    and not isinstance(mv.get("luftceller_rutnat"), bool)
                     else None
                 ),
                 "varningar": [str(w) for w in dok.get("varningar", ())],

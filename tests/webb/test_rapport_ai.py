@@ -194,3 +194,41 @@ def test_ovantat_fel_i_skriv_resonemang_faller_tillbaka_till_mall_utan_nyckellac
     assert slut2["status"] == "klar" and slut2["kontroll"]["exporterad"], slut2
     assert slut2["ai"]["status"] == "mall"
     assert NYCKEL not in json.dumps(slut2)
+
+
+def test_avvisade_och_fel_fran_skriv_resonemang_rensas_fran_hemligheter(
+    v: Varld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    egen_nyckel = "egen-hemlig-nyckel-utan-sk-ant-prefix-9988"
+    h = {"Origin": "https://floden.test", **v.anna.csrf_headers()}
+    st, _, _ = v.anna.anrop(
+        "PUT",
+        "/konto/nycklar/anthropic",
+        headers=h,
+        kropp=json.dumps({"nyckel": egen_nyckel}).encode(),
+    )
+    assert st == 200
+    v.app.rapportjobb.ai_skicka = Leverantor()
+
+    def returnera_avvisad(*args: object, **kwargs: object) -> dict[str, object]:
+        return {
+            "status": "mall",
+            "kapitel": [],
+            "avvisade": {"resultat": f"fel med {egen_nyckel} och Bearer abc_secret_token"},
+            "fel": [f"fel med {egen_nyckel} och Bearer abc_secret_token"],
+            "skribent": SKRIBENT,
+            "granskare": GRANSKARE,
+            "tokens": {"in": 10, "ut": 5},
+        }
+
+    monkeypatch.setattr(v.app.rapportjobb.rt, "skriv_resonemang", returnera_avvisad)
+    s, d = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", KROPP)
+    assert s == 202
+    slut = v.vanta(v.anna, d)
+    assert slut["status"] == "klar" and slut["kontroll"]["exporterad"], slut
+    assert slut["ai"]["status"] == "mall"
+    hela = json.dumps(slut)
+    assert egen_nyckel not in hela
+    assert "abc_secret_token" not in hela
+    assert "resultat" in slut["ai"]["avvisade"]
+    assert slut["ai"]["orsak"] is not None

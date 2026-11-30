@@ -485,3 +485,29 @@ def test_luft_skiss_spara_och_referensflode_luft_underlag_for_halt_och_vindkomfo
         and len(sam["vindkomfort"]) == 1
         and sam["luft_skiss"] is not None
     )
+
+    # bool i antal_linjer eller luftceller_rutnat ska inte tolkas som int (=1)
+    (utmapp / "halt" / "fore" / "run.json").write_text(
+        json.dumps(
+            {
+                "losare": "luft.halt",
+                "parametrar": {"amne": "NOx"},
+                "matvarden": {"max_arsmedel_ug_m3": 18.4, "antal_linjer": True},
+                "varningar": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (utmapp / "vk" / "fore" / "run.json").write_text(
+        json.dumps(
+            {
+                "losare": "luft.vindkomfort",
+                "parametrar": {"kriterium": "nen8100"},
+                "matvarden": {"luftceller_rutnat": True},
+                "varningar": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert las_luft_halt_underlag(utmapp)[0]["antal_linjer"] is None
+    assert las_luft_vindkomfort_underlag(utmapp)[0]["luftceller_rutnat"] is None

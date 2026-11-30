@@ -798,6 +798,17 @@ class RapportTjanst:
             underlag = las_ekologi_skrivbord(manifest_fil, karna_3011=avgr)
         except (GeografiFel, OSError, ValueError):
             return
+        try:
+            if underlag.skyddad_natur_sha256 is None and skydd_mal.is_file() and not skydd_mal.is_symlink():
+                skydd_mal.unlink(missing_ok=True)
+            if (
+                (underlag.artfynd_sha256 is None or underlag.artlista is None)
+                and art_mal.is_file()
+                and not art_mal.is_symlink()
+            ):
+                art_mal.unlink(missing_ok=True)
+        except OSError:
+            return
         if underlag.skyddad_natur_sha256 is None and underlag.artfynd_sha256 is None:
             return
 

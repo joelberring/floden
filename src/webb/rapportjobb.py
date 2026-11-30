@@ -525,20 +525,25 @@ class RapportJobbTjanst:
                 f"oväntat fel vid AI-skrivning ({type(exc).__name__})", nyckel_rens
             )[:300]
             return ut
+        else:
+            ut.update(
+                status="skrivet" if svar["status"] == "skrivet" else "mall",
+                kapitel=list(svar["kapitel"]),
+                avvisade={
+                    k: _rensa_hemlighet(str(v), nyckel_rens)[:300]
+                    for k, v in svar["avvisade"].items()
+                },
+                skribent=svar["skribent"],
+                granskare=svar["granskare"],
+                tokens=svar["tokens"],
+            )
+            if svar["status"] != "skrivet":
+                fel = svar.get("fel") or list(svar["avvisade"].values())
+                orsak = "; ".join(_rensa_hemlighet(str(f), nyckel_rens) for f in fel[:3])[:300]
+                ut["orsak"] = orsak or "texten klarade inte kontrollen"
+            return ut
         finally:
             nyckel_rens = ""
-        ut.update(
-            status="skrivet" if svar["status"] == "skrivet" else "mall",
-            kapitel=list(svar["kapitel"]),
-            avvisade={k: str(v)[:300] for k, v in svar["avvisade"].items()},
-            skribent=svar["skribent"],
-            granskare=svar["granskare"],
-            tokens=svar["tokens"],
-        )
-        if svar["status"] != "skrivet":
-            fel = svar.get("fel") or list(svar["avvisade"].values())
-            ut["orsak"] = "; ".join(str(f) for f in fel[:3])[:300] or "texten klarade inte kontrollen"
-        return ut
 
     def stang(self, *, vanta: bool = True) -> None:
         """Stänger bakgrundsexekutorn rent vid serveravstängning (idempotent)."""

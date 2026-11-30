@@ -602,9 +602,50 @@ def test_hydrering_av_projektsparad_gyf_och_utci_i_rapportkedjan(tmp_path: Path)
     assert (utmapp / "gyf" / "fore" / "gyf.json").is_file()
     assert (utmapp / "gyf" / "nytt-hus" / "gyf.json").is_file()
     assert (utmapp / "utci" / "bas" / "utci.json").is_file()
+    assert not (utmapp / "utci" / "fore").exists()
     assert (utmapp / "utci" / "nytt-hus" / "utci.json").is_file()
 
     b_gyf = rt.kalla.hamta("gyf.nytt-hus.gyf", "k-hyd-1", {})
     assert b_gyf.varde == pytest.approx(float(gyf_efter["gyf"]))  # type: ignore[arg-type]
     b_utci = rt.kalla.hamta("utci.nytt-hus.utci_medel_c", "k-hyd-1", {})
     assert b_utci.varde == pytest.approx(float(utci_efter["statistik"]["utci_medel_c"]))  # type: ignore[index, arg-type]
+
+
+def test_hydrering_prioriterar_efterfragt_scenario_for_bas_och_undviker_dubblett(
+    tmp_path: Path,
+) -> None:
+    """Flerscenario-hydrering väljer `fore.json` från efterfrågat scenario före senaste och skapar ingen `fore`-dubblett."""
+    from webb.analys_lagring import (
+        FORMAT_GYF_RESULTAT,
+        hamta_scenariedokument_for_hydrering,
+        spara_gyf_resultat,
+    )
+    from webb.fel import FlodenWebbFel
+
+    pm = tmp_path / "proj"
+    pm.mkdir()
+    spara_gyf_resultat(
+        pm,
+        omrade_id="p",
+        scenario="scen-a",
+        fore_dok={"format": FORMAT_GYF_RESULTAT, "profil_id": "stockholm", "gyf": 0.3, "tomt_area_m2": 100.0},
+        efter_dok={"format": FORMAT_GYF_RESULTAT, "profil_id": "stockholm", "gyf": 0.5, "tomt_area_m2": 100.0},
+    )
+    spara_gyf_resultat(
+        pm,
+        omrade_id="p",
+        scenario="scen-b",
+        fore_dok={"format": FORMAT_GYF_RESULTAT, "profil_id": "goteborg", "gyf": 0.4, "tomt_area_m2": 100.0},
+        efter_dok={"format": FORMAT_GYF_RESULTAT, "profil_id": "goteborg", "gyf": 0.6, "tomt_area_m2": 100.0},
+    )
+
+    hyd = hamta_scenariedokument_for_hydrering(pm, "gyf", scenario={"fore": "bas", "efter": ["scen-a"]})
+    assert set(hyd.keys()) == {"bas", "scen-a"}
+    assert "fore" not in hyd
+    assert hyd["bas"]["profil_id"] == "stockholm"
+    assert hyd["scen-a"]["profil_id"] == "stockholm"
+
+    with pytest.raises(FlodenWebbFel):
+        hamta_scenariedokument_for_hydrering(pm, "gyf", scenario={"fore": "../escape"})
+    with pytest.raises(FlodenWebbFel):
+        hamta_scenariedokument_for_hydrering(pm, "gyf", scenario={"fore": "bas", "efter": ["../escape"]})

@@ -386,7 +386,9 @@ def test_ekologi_lage_idag_och_karna_klipp_samt_manifest_cache_uppdatering(
     pdf_txt = _norm(" ".join(sidor))
     assert "Skrivbordskontroll av skydd och naturvärden (skiss)" in pdf_txt
     assert _norm(OSL_VARNING) in pdf_txt
-    assert "641" not in pdf_txt and "skyddad_art_hemlig" not in pdf_txt
+    assert not re.search(r"\b641\d{4}(?:[.,]\d+)?\b", pdf_txt)
+    assert not re.search(r"\b-?21\d{4}(?:[.,]\d+)?\b", pdf_txt)
+    assert "skyddad_art_hemlig" not in pdf_txt
 
     # 2. las_ekologi_skrivbord klipper artfynd_publika till projektets kärna + buffert
     geo_rot = tmp_path / "geo"
@@ -454,6 +456,9 @@ def test_ekologi_lage_idag_och_karna_klipp_samt_manifest_cache_uppdatering(
     assert klippt.artlista["antal_unika_arter"] == 1
     assert klippt.artlista["antal_skyddsklassade_filtrerade"] == 3
     assert [a["svenskt_namn"] for a in klippt.artlista["arter"]] == ["Nära art"]
+    art_json = json.dumps(klippt.artlista, ensure_ascii=False)
+    for kord in ("1150", "2150", "2900"):
+        assert kord not in art_json
 
     # 3. _forbered_ekologi_skrivbord uppdaterar stale cache när manifest_sha256 ändras och kopierar aldrig publika_fynd.geojson
     utmapp_test = tmp_path / "ut_cache"
@@ -471,3 +476,25 @@ def test_ekologi_lage_idag_och_karna_klipp_samt_manifest_cache_uppdatering(
     assert uppd_art["manifest_sha256"] == sha1
     assert uppd_art["antal_publika_fynd"] == 1
     assert not (utmapp_test / "ekologi_skrivbord" / PUBLIKA_FYND_FIL).exists()
+
+    # 4. När geografin uppdateras utan artfynd_publika rensas inaktuell artlista.json bort
+    mf2, _ = skriv_manifest(
+        geo_rot,
+        {
+            "kontrakt": KONTRAKT_GEOGRAFI,
+            "id": "gbg-test",
+            "version": "v2",
+            "kommun": "goteborg",
+            "karna_3011": list(geo_karna),
+            "gransen_3011": [0.0, 0.0, 4000.0, 4000.0],
+            "lager": {},
+            "kallor": {},
+            "oppen_for_mcp": True,
+        },
+    )
+    m.rt._hitta_geografi_manifest_for_korning = lambda _kid, projekt=None: (mf2, proj_karna)  # type: ignore[method-assign]
+    try:
+        m.rt._forbered_ekologi_skrivbord("demo-ekologi", utmapp_test, projekt="gbg-proj")
+    finally:
+        del m.rt._hitta_geografi_manifest_for_korning  # type: ignore[misc]
+    assert not (utmapp_test / "ekologi_skrivbord" / ARTLISTA_FIL).exists()
