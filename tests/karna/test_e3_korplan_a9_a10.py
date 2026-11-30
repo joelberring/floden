@@ -749,3 +749,73 @@ def test_forhandsgranska_dagsljus_skiljer_mosaikbuffert_fran_malfonster_och_hori
     assert per_med["sol"].uppskattad_tid_s < 10.0
     assert per_med["svf"].uppskattad_tid_s < 10.0
     assert per_med["vsc"].uppskattad_tid_s == per_id["vsc"].uppskattad_tid_s
+
+
+def test_forhandsgranska_ekologi_byggnadsklyvning_och_dagsljus_fin_cellstorlek(
+    tmp_path: Path,
+) -> None:
+    """1) _ekologi_detaljer lägger på K1/K9-byggnader (markslag=2 -> NMD 51) så delade fläckar
+    fångas. 2) dagsljus.* klämmer inte upp uttrycklig cellstorlek_m < dx_base."""
+    # En sammanhängande NMD 111-skogsfläck (24x24 à 10 m) kluven i 4 delar av K1-byggnadskors
+    ms = np.full((40, 40), 5, dtype=np.uint8)  # hårdgjord mark utan habitat
+    ms[8:32, 19:21] = 2  # K1-byggnadsremsa vertikalt
+    ms[19:21, 8:32] = 2  # horisontellt -> 4 skilda 11x11 (12 100 m²) rutor > 5 000 m²
+    ruta = _skapa_k1_v2_ruta(tmp_path / "k1_eko_split", n=40, dx=10.0, markslag=ms)
+
+    nmd_fil = tmp_path / "nmd_hel.tif"
+    nmd_koder = np.full((40, 40), 42, dtype=np.uint8)
+    nmd_koder[8:32, 8:32] = 111  # 1 enda sammanhängande barrskogspatch i rå NMD
+    skriv_geotiff(
+        nmd_fil,
+        nmd_koder,
+        x_min=150_000.0,
+        y_max=6_580_000.0 + 400.0,
+        pixelstorlek=10.0,
+    )
+
+    cache_eko = ResultatCache(tmp_path / "cache_eko_split")
+    fraga_eko = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "eko-k1-split",
+            "scenarier": {"bas": {"bas": str(ruta)}},
+            "analyser": [
+                {
+                    "id": "eko",
+                    "losare": "ekologi.konnektivitet",
+                    "indata": {"nmd": str(nmd_fil)},
+                    "parametrar": {
+                        "natverk": "barrskog-nacka",
+                        "cellstorlek_m": 10.0,
+                        "max_flackar": 2,
+                    },
+                }
+            ],
+        },
+        tmp_path,
+    )
+    res_eko = forhandsgranska(planera(fraga_eko, cache_eko))
+    assert res_eko.godkand is False
+    assert res_eko.jobb[0].ekologi_flackar == 4
+    assert any("4 habitatfläckar" in h for h in res_eko.hinder)
+
+    # 2. Dagsljus med dx_base=1.0 och uttrycklig cellstorlek_m=0.5 ger 4x celler jämfört med 1.0 m
+    ruta_dag = _skapa_k1_v2_ruta(tmp_path / "k1_dag_fin", n=40, dx=1.0)
+    cache_dag = ResultatCache(tmp_path / "cache_dag_fin")
+    fraga_dag = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "dag-fin-cell",
+            "scenarier": {"bas": {"bas": str(ruta_dag)}},
+            "analyser": [
+                {
+                    "id": "svf_fin",
+                    "losare": "dagsljus.svf_mark",
+                    "parametrar": {"cellstorlek_m": 0.5, "azimutriktningar": 16},
+                }
+            ],
+        },
+        tmp_path,
+    )
+    res_dag = forhandsgranska(planera(fraga_dag, cache_dag))
+    assert res_dag.jobb[0].uppskattat_celler == 80 * 80

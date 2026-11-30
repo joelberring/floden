@@ -459,3 +459,32 @@ def test_tolka_json_tal_omkringliggande_text_med_klammrar_och_hojd_tokengrans(m:
 
     _skriv(m, r, BudgetKoll())
     assert sedda_max and all(t == rs.MAX_TOKEN_PER_ANROP and t >= 16_000 for t in sedda_max)
+
+
+def test_granskarprompt_och_lage_idag_uppdrag_speglar_underlag(m: Miljo) -> None:
+    """Granskaren får krav_och_utgangspunkter, forutsattning och saknat_underlag, och lage_idag
+    anpassar uppdragen så författaren inte uppmanas beskriva ett icke-existerande ritförslag."""
+    r = _full(m)
+    p_analys = next(p for p in rs.kapitelpastaenden(r)["analys"] if p.belagg)
+    stycke = Resonemangsstycke(p_analys.text, (p_analys.pastaende_id,))
+    sys_g, usr_g = rs.granskarprompt(r, "analys", [stycke])
+    assert "krav_och_utgangspunkter" in sys_g
+    assert "potentiell livsmiljö, okänd kvalitet" in rs._SYSTEM_SKRIBENT  # noqa: SLF001
+
+    g_json = json.loads(usr_g[usr_g.index("{") :])
+    assert g_json["stycken"][0]["nr"] == 1
+    assert "krav_och_utgangspunkter" in g_json and g_json["krav_och_utgangspunkter"]
+    assert g_json["enbart_lage_idag"] is False
+
+    # Simulera ren nulägesrapport (inga jämförelser) -> uppdraget får inte be om förslagets förändring
+    r_idag = r.med(
+        korningar=tuple({**k, "jamforelser": [], "scenarier": ["fore"]} for k in r.korningar)
+    )
+    _sys_s, usr_sam = rs.skribentprompt(r_idag, "sammanfattning")
+    assert "vad förslaget förändrar" not in usr_sam
+    assert "utan ritförslag" in usr_sam
+    _sys_a, usr_ana = rs.skribentprompt(r_idag, "analys")
+    assert "utan ritförslag" in usr_ana
+    _sys_g2, usr_g2 = rs.granskarprompt(r_idag, "sammanfattning", [stycke])
+    g2_json = json.loads(usr_g2[usr_g2.index("{") :])
+    assert g2_json["enbart_lage_idag"] is True

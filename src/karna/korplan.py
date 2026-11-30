@@ -685,14 +685,58 @@ def _ekologi_detaljer(
                             break
                         faktor += 1
                 if celler <= _MAX_EKOLOGI_FLACK_RASTER_CELLER:
-                    from karna.ekologi_losare import _omsampla
+                    from data_inlasning.nmd import NMD_BYGGNAD, NmdLager, lagg_hus_som_nmd51
+                    from ekologi.natverk import rensa_rivna_hus_i_nmd
+                    from karna.ekologi_losare import _omsampla, las_markslagskonfig
+                    from karna.geometri.mosaik import bygg_ytmosaik
 
                     klasser_eff = (
                         _omsampla(lager, cell_m)
                         if abs(cell_m - float(lager.cell_m)) > 1e-9
                         else lager.klasser
                     )
-                    profil = till_artprofil(nv, nv.scenario().scenario_id)
+                    klasskoder = p.get("biotop_klasskoder")
+                    biotop = isinstance(klasskoder, Mapping)
+                    hus_kod = (
+                        klasskoder.get("byggnad")
+                        if isinstance(klasskoder, Mapping)
+                        else NMD_BYGGNAD
+                    )
+                    if hus_kod is not None:
+                        try:
+                            konfig = las_markslagskonfig()
+                            mos = bygg_ytmosaik(
+                                [r.mapp for r in synliga_rutor], cell_m, omsampling="max"
+                            )
+                            slag, _ = konfig.oversatt(mos.markslag, None)
+                            hus_mask = slag == 2
+                            klasser_eff, _ = lagg_hus_som_nmd51(
+                                NmdLager(klasser_eff, lager.x_min_m, lager.y_max_m, cell_m),
+                                hus_mask,
+                                mos.x_min_m,
+                                mos.y_max_m,
+                                cell_m,
+                                int(hus_kod),
+                            )
+                            if not biotop:
+                                klasser_eff, _ = rensa_rivna_hus_i_nmd(
+                                    klasser_eff,
+                                    lager.x_min_m,
+                                    lager.y_max_m,
+                                    cell_m,
+                                    mos.markslag,
+                                    mos.x_min_m,
+                                    mos.y_max_m,
+                                    cell_m,
+                                    hus_kod=int(hus_kod),
+                                )
+                        except Exception:  # noqa: BLE001 - faller tillbaka om syntetisk K1-mosaik saknas
+                            pass
+                    profil = till_artprofil(
+                        nv,
+                        nv.scenario().scenario_id,
+                        klasskoder=dict(klasskoder) if isinstance(klasskoder, Mapping) else None,
+                    )
                     hab = extrahera_habitatflackar(
                         klasser_eff,
                         profil,
@@ -937,7 +981,7 @@ def forhandsgranska(
             bytes_per_cell = 600.0
             s_per_cell = 1.5e-4 * par_faktor
         elif losare.startswith("dagsljus.") and synliga_rutor:
-            cell_m = max(dx_base, float(j.parametrar.get("cellstorlek_m", 1.0)))
+            cell_m = max(1e-6, float(j.parametrar.get("cellstorlek_m", max(dx_base, 1.0))))
             if j.ruta is not None and j.radie_m is not None:
                 mx0 = max(ux0, j.ruta.x_min - j.radie_m)
                 my0 = max(uy0, j.ruta.y_min - j.radie_m)

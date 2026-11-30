@@ -786,16 +786,21 @@ def _registrera_typsnitt(dok: Dokument) -> tuple[str, str, str, str, str]:
 
 
 _UPPHOJT_TILL: Final[dict[str, str]] = dict(zip("⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "−0123456789", strict=True))
+_NEDSANKT_TILL: Final[dict[str, str]] = dict(zip("₀₁₂₃₄₅₆₇₈₉", "0123456789", strict=True))
 
 
 def _pdf_text(s: str, storlek: float = 9.5) -> str:
-    """Escapar för reportlab, gör upphöjda exponenter till <super> och smalt hårt mellanslag."""
+    """Escapar för reportlab, gör upphöjda/nedsänkta tecken till <super>/<sub>."""
     s = escape(s)
 
     def sup(m: re.Match[str]) -> str:
         return "<super>" + "".join(_UPPHOJT_TILL[c] for c in m.group(0)) + "</super>"
 
+    def sub(m: re.Match[str]) -> str:
+        return "<sub>" + "".join(_NEDSANKT_TILL[c] for c in m.group(0)) + "</sub>"
+
     s = re.sub("[⁻⁰¹⁴⁵⁶⁷⁸⁹][⁻⁰¹²³⁴⁵⁶⁷⁸⁹]*|(?<=10)[²³]", sup, s)
+    s = re.sub("[₀₁₂₃₄₅₆₇₈₉]+", sub, s)
     return s.replace(" ", f'<font size="{0.55 * storlek:.2f}">\u00a0</font>')
 
 

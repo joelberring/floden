@@ -358,7 +358,15 @@ def test_samlad_utesluten_luft_skippar_luft_skiss_och_1_doman_bestallning(
     )
     monkeypatch.setattr(m.rt, "_hitta_projektmapp_for_korning", lambda kid, projekt=None: pm)
 
-    # 1. samlad utan 'luft' ska INTE ta med luft_skiss-tabellen
+    # 1. samlad utan 'luft' ska INTE ta med luft_skiss-tabellen (även utan beställning och utan luft.mkn)
+    from rapport import korningsval as kv_mod
+
+    orig_korningar_for = kv_mod.korningar_for
+    monkeypatch.setattr(
+        kv_mod,
+        "korningar_for",
+        lambda rt, proj, amne: [] if amne == "luft" else orig_korningar_for(rt, proj, amne),
+    )
     valda_utan = korningar_for_samlad(m.rt, "demokvarteret", amnen=["skyfall", "ekologi"])
     r_utan = m.rt.skapa(
         projekt="demokvarteret",
@@ -369,10 +377,17 @@ def test_samlad_utesluten_luft_skippar_luft_skiss_och_1_doman_bestallning(
         mottagare=[gardens_mottagare()],
         ai_stod=False,
     )
+    assert r_utan.amnen == ("skyfall", "ekologi")
     assert aktiva_amnen(r_utan) == ("skyfall", "ekologi")
     txt_utan = dokumentets_text(bygg_dokument(r_utan, m.rt))
     assert "Kompletterande luft- och vindunderlag" not in txt_utan
     assert "luft_skiss" not in txt_utan
+    # Också efter serialisering via rapport.json (utan beställning och utan luft.mkn)
+    r_utan_laddad = m.rt.hamta(r_utan.rapport_id)
+    assert r_utan_laddad.amnen == ("skyfall", "ekologi")
+    assert "luft_skiss" not in dokumentets_text(bygg_dokument(r_utan_laddad, m.rt))
+    monkeypatch.undo()
+    monkeypatch.setattr(m.rt, "_hitta_projektmapp_for_korning", lambda kid, projekt=None: pm)
 
     # 2. samlad med 'luft' ska ta med luft_skiss-tabellen
     valda_med = korningar_for_samlad(m.rt, "demokvarteret", amnen=["skyfall", "luft"])
@@ -473,9 +488,48 @@ def test_samlad_utan_luft_mkn_inkluderar_sparad_luft_skiss_och_klarar_ai_kontrol
 
     pdf_fil = Path(m.rt.exportera(r.rapport_id, "pdf", av="test"))
     docx_fil = Path(m.rt.exportera(r.rapport_id, "word", av="test"))
-    for text in (_norm("\n".join(_text_pdf(pdf_fil)[1])), _norm(_text_docx(docx_fil))):
+    raw_pdf_text = "\n".join(_text_pdf(pdf_fil)[1])
+    assert "\x00" not in raw_pdf_text
+    assert "NO2" in raw_pdf_text or "NO 2" in raw_pdf_text
+    for text in (_norm(raw_pdf_text), _norm(_text_docx(docx_fil))):
         assert "Kompletterande luft- och vindunderlag (skiss)" in text
         assert "62,7" in text
         assert "38,9" in text
         assert "54,0" in text
         assert "NORD2000_KONFORM = False" in text
+
+
+def test_ek09_och_pdf_nedsankta_tecken(m: Miljo) -> None:
+    """EK-09 säger inte 'Förslaget är beräknat' på läget idag, och _pdf_text gör NO₂ -> <sub>."""
+    from rapport.referensflode_ekologi import EkologiKontekst
+    from rapport.referensflode_ekologi import pastaenden as eko_ps
+    from rapport.skissexport import _pdf_text
+
+    assert _pdf_text("Total NO₂ årsmedel och PM₁₀") == "Total NO<sub>2</sub> årsmedel och PM<sub>10</sub>"
+
+    k_idag = EkologiKontekst(
+        analys="ekologi",
+        fore="fore",
+        efter=(),
+        ruta=None,
+        signalarter=("talltita",),
+        natverk_namn="Barrskog",
+        kalla_kort="Stockholms stad",
+        d50_antagen=False,
+    )
+    ek09_idag = next(p for p in eko_ps(k_idag, ["EK-09"]) if p["fraga_id"] == "EK-09")
+    assert "Förslaget är beräknat" not in ek09_idag["text"]
+    assert "utan ritförslag" in ek09_idag["text"]
+
+    k_forslag = EkologiKontekst(
+        analys="ekologi",
+        fore="fore",
+        efter=(("efter", "jfr"),),
+        ruta=None,
+        signalarter=("talltita",),
+        natverk_namn="Barrskog",
+        kalla_kort="Stockholms stad",
+        d50_antagen=False,
+    )
+    ek09_forslag = next(p for p in eko_ps(k_forslag, ["EK-09"]) if p["fraga_id"] == "EK-09")
+    assert "Förslaget är beräknat ensamt mot nuläget" in ek09_forslag["text"]
