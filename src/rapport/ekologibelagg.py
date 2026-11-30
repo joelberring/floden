@@ -545,7 +545,7 @@ def _skrivbord_belagg(
         analys=analys_id,
         losare=EKOLOGI_LOSARE,
         scenarier=("skrivbord",),
-        mottagare="hela beräkningsområdet",
+        mottagare="plan- och buffertområde",
         namnare="plan- och buffertområde i verifierat skrivbordsunderlag (skiss)",
         matt=f"skrivbord:{lagertyp}:{matt}",
         storhet=storhet,
@@ -686,7 +686,7 @@ def skrivbord_pastaendeforslag(utmapp: Path) -> dict[str, dict[str, Any]]:
             "Skogsstyrelsens öppna register redovisar {{matt:ekoskrivbord.skyddad_natur.antal_skogliga_varden|enhet=nej}} "
             "skogliga naturvärdesobjekt inom bufferten, varav {{matt:ekoskrivbord.skyddad_natur.antal_nyckelbiotoper|enhet=nej}} "
             "nyckelbiotoper och {{matt:ekoskrivbord.skyddad_natur.antal_sumpskogar|enhet=nej}} sumpskogar. "
-            "Överlappande yta med känd våtmark ur VMI (äldre inventering) uppgår till "
+            "Överlappande yta med känd våtmark ur VMI (äldre inventering) inom planområdet uppgår till "
             "{{matt:ekoskrivbord.skyddad_natur.vmi_overlapp_m2|avrundning=1}}. "
             "Uppgifterna avser potentiell livsmiljö, okänd kvalitet och ersätter inte naturvärdesinventering i fält."
         )
@@ -711,8 +711,9 @@ def skrivbord_pastaendeforslag(utmapp: Path) -> dict[str, dict[str, Any]]:
             "ekoskrivbord.skyddad_natur.antal_biotopskydd",
         ]
         delar_05.append(
-            "Skrivbordskontrollen visar {{matt:ekoskrivbord.skyddad_natur.overlapp_skydd_m2|avrundning=1}} överlapp med "
-            "registrerade skyddade områden och {{matt:ekoskrivbord.skyddad_natur.antal_biotopskydd|enhet=nej}} "
+            "Skrivbordskontrollen visar {{matt:ekoskrivbord.skyddad_natur.overlapp_skydd_m2|avrundning=1}} överlapp "
+            "inom planområdet med registrerade skyddade områden och "
+            "{{matt:ekoskrivbord.skyddad_natur.antal_biotopskydd|enhet=nej}} "
             "skogliga biotopskyddsområden inom bufferten."
         )
     if art_dok is not None:
