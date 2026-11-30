@@ -476,6 +476,18 @@ def test_granskarprompt_och_lage_idag_uppdrag_speglar_underlag(m: Miljo) -> None
     assert "krav_och_utgangspunkter" in g_json and g_json["krav_och_utgangspunkter"]
     assert g_json["enbart_lage_idag"] is False
 
+    # Även behover_fordjupas == "kan_inte_avgoras" skickas till granskaren
+    p_kan = next(
+        (p for p in rs.kapitelpastaenden(r)["analys"] if p.fordjupning == "kan_inte_avgoras"),
+        None,
+    )
+    if p_kan is not None:
+        _, usr_kan = rs.granskarprompt(
+            r, "analys", [Resonemangsstycke(p_kan.text, (p_kan.pastaende_id,))]
+        )
+        kan_json = json.loads(usr_kan[usr_kan.index("{") :])
+        assert kan_json["stycken"][0]["bygger_pa"][0]["behover_fordjupas"] == "kan_inte_avgoras"
+
     # Simulera ren nulägesrapport (inga jämförelser) -> uppdraget får inte be om förslagets förändring
     r_idag = r.med(
         korningar=tuple({**k, "jamforelser": [], "scenarier": ["fore"]} for k in r.korningar)
