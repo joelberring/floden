@@ -107,7 +107,11 @@ def test_trafikverket_api_klient_nätverksfri_omprojicering_och_inga_pahittade_a
 
     assert len(anrop) == 1
     assert anrop[0][0] == TRAFIKVERKET_API_URL
-    assert b"Geometry.SWEREF99TM" in anrop[0][1]
+    assert b'objecttype="Trafik"' in anrop[0][1]
+    assert b'namespace="V\xc3\xa4gdata.TRAFIK_DK_O"' in anrop[0][1] or b"TRAFIK_DK_O" in anrop[0][1]
+    assert b'schemaversion="1.2"' in anrop[0][1]
+    assert b'name="Deleted" value="false"' in anrop[0][1]
+    assert b"Geometry.WKT-SWEREF99TM-3D" in anrop[0][1]
     assert hemlig_nyckel.encode("utf-8") in anrop[0][1]
 
     assert [lk.lank_id for lk in lankar] == ["nvdb_1", "nvdb_2"]
@@ -380,7 +384,7 @@ def test_trafikverket_quadtree_sub_tiling_goteborg_och_deduplicering() -> None:
         q = rot.find("QUERY")
         assert q is not None
         limit_val = int(q.attrib["limit"])
-        within = q.find("FILTER/WITHIN")
+        within = q.find(".//WITHIN")
         assert within is not None
         p0_str, p1_str = within.attrib["value"].split(",")
         e0_q, n0_q = (float(v) for v in p0_str.strip().split())
@@ -514,7 +518,7 @@ def test_trafikverket_klippta_linkid_over_rutor_skarvas_och_garanterar_unika_lan
 
     def fake_hamtare(_url: str, body: bytes, _headers: Mapping[str, str]) -> bytes:
         rot = ET.fromstring(body.decode("utf-8"))
-        within = rot.find("QUERY/FILTER/WITHIN")
+        within = rot.find(".//WITHIN")
         assert within is not None
         p0_str, p1_str = within.attrib["value"].split(",")
         e0_q, n0_q = (float(v) for v in p0_str.strip().split())
@@ -577,3 +581,244 @@ def test_trafikverket_klippta_linkid_over_rutor_skarvas_och_garanterar_unika_lan
     assert "L_ATTR_DIFF#0" in per_id and "L_ATTR_DIFF#1" in per_id
     hast_diff = {per_id["L_ATTR_DIFF#0"].hastighet_km_h, per_id["L_ATTR_DIFF#1"].hastighet_km_h}
     assert hast_diff == {30.0, 50.0}
+
+
+def test_trafikverket_trafik_v12_schema_wkt_3d_och_nvdb_berikning() -> None:
+    """Tolkar Trafik v1.2 (WKT-SWEREF99TM-3D, Element_Id, ÅDT, Mätårsperiod, dict) + NVDB."""
+    import xml.etree.ElementTree as ET
+
+    p3006 = [
+        transformera(e, n, EPSG_INTERN, EPSG_LANTMATERIET)
+        for e, n in ((150050.0, 6580120.0), (150350.0, 6580120.0))
+    ]
+    wkt_3d = (
+        f"LINESTRING Z ({p3006[0][0]:.3f} {p3006[0][1]:.3f} 12.5, "
+        f"{p3006[1][0]:.3f} {p3006[1][1]:.3f} 13.0)"
+    )
+    p_wgs84 = [
+        transformera(e, n, EPSG_INTERN, 4326)
+        for e, n in ((150100.0, 6580220.0), (150250.0, 6580220.0))
+    ]
+    wkt_wgs84_3d = (
+        f"LINESTRING Z ({p_wgs84[0][0]:.6f} {p_wgs84[0][1]:.6f} 8.0, "
+        f"{p_wgs84[1][0]:.6f} {p_wgs84[1][1]:.6f} 9.0)"
+    )
+
+    anropade_objekt: list[str] = []
+
+    def fake_hamtare(_url: str, body: bytes, _headers: Mapping[str, str]) -> bytes:
+        rot = ET.fromstring(body.decode("utf-8"))
+        q = rot.find("QUERY")
+        assert q is not None
+        obj = q.attrib["objecttype"]
+        anropade_objekt.append(obj)
+        if obj == "Trafik":
+            assert q.attrib["namespace"] == "Vägdata.TRAFIK_DK_O"
+            assert q.attrib["schemaversion"] == "1.2"
+            assert q.find("FILTER/AND/EQ[@name='Deleted'][@value='false']") is not None
+            return json.dumps(
+                {
+                    "RESPONSE": {
+                        "RESULT": [
+                            {
+                                "Trafik": [
+                                    {
+                                        "GID": 9001,
+                                        "Element_Id": "el-gbg-1",
+                                        "Feature_Oid": "feat-1",
+                                        "ÅDT_fordon": 12000,
+                                        "ÅDT_lastbilar": 960,
+                                        "Mätårsperiod": 202405,
+                                        "Mätmetod": {"Code": "1", "Value": "Slangmätning"},
+                                        "Osäkerhet_fordon": 120,
+                                        "Geometry": {"WKT-SWEREF99TM-3D": wkt_3d},
+                                    },
+                                    {
+                                        "GID": 9002,
+                                        "Feature_Oid": "feat-2",
+                                        "AADT": 5000,
+                                        "AADTHeavyVehicles": 250,
+                                        "Mätårsperiod": 202311,
+                                        "Körfältsantal": 2,
+                                        "Högsta_tillåtna_hastighet": 40,
+                                        "Väghållarnamn": {"Code": "K", "Value": "Göteborgs Stad"},
+                                        "Geometry": {"WKT-WGS84-3D": wkt_wgs84_3d},
+                                    },
+                                ]
+                            }
+                        ]
+                    }
+                }
+            ).encode("utf-8")
+        if obj == "Gatunamn":
+            return json.dumps(
+                {
+                    "RESPONSE": {
+                        "RESULT": [
+                            {"Gatunamn": [{"Element_Id": "el-gbg-1", "Namn": "Kungsportsavenyen"}]}
+                        ]
+                    }
+                }
+            ).encode("utf-8")
+        if obj == "Hastighetsgräns":
+            return json.dumps(
+                {
+                    "RESPONSE": {
+                        "RESULT": [
+                            {
+                                "Hastighetsgräns": [
+                                    {"Element_Id": "el-gbg-1", "Högsta_tillåtna_hastighet": 50}
+                                ]
+                            }
+                        ]
+                    }
+                }
+            ).encode("utf-8")
+        if obj == "Väghållare":
+            raise RuntimeError("simulerat fel i valfri Väghållare-berikning")
+        if obj == "Vägnummer":
+            return json.dumps(
+                {
+                    "RESPONSE": {
+                        "RESULT": [{"Vägnummer": [{"Element_Id": "el-gbg-1", "Huvudnummer": 45}]}]
+                    }
+                }
+            ).encode("utf-8")
+        raise AssertionError(f"Oväntat objecttype: {obj}")
+
+    lankar = hamta_trafikverket_vagnat(
+        BBOX_3011,
+        api_nyckel="tv-v12-key",
+        hamtare=fake_hamtare,
+        hamta_nvdb_attribut=True,
+    )
+    assert anropade_objekt == ["Trafik", "Gatunamn", "Hastighetsgräns", "Väghållare", "Vägnummer"]
+    per_id = {lk.lank_id: lk for lk in lankar}
+    assert set(per_id) == {"el-gbg-1", "feat-2"}
+
+    lk1 = per_id["el-gbg-1"]
+    assert lk1.adt_fordon_dygn == 12000.0
+    assert lk1.andel_tung_pct == pytest.approx(8.0, abs=0.01)
+    assert lk1.matar == 2024
+    assert lk1.adt_kalla == "Trafikverket NVDB (Slangmätning)"
+    assert lk1.osaker is True
+    assert lk1.gatunamn == "Kungsportsavenyen"
+    assert lk1.hastighet_km_h == 50.0
+    assert lk1.vagnummer == "45"
+    assert lk1.vaghallare is None
+
+    lk2 = per_id["feat-2"]
+    assert lk2.adt_fordon_dygn == 5000.0
+    assert lk2.andel_tung_pct == pytest.approx(5.0, abs=0.01)
+    assert lk2.matar == 2023
+    assert lk2.korfalt == 2
+    assert lk2.hastighet_km_h == 40.0
+    assert lk2.vaghallare == "Göteborgs Stad"
+
+
+def test_trafikverket_http_error_laser_felbody_saneras_och_intersects_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_standard_post_hamtare läser/sanerar HTTP 400-body; INTERSECTS används som fallback."""
+    import email.message
+    import io
+    import urllib.error
+    import urllib.request
+
+    hemlig = "tv-http400-secret"
+    wkt_3d = _linje_3011_till_3006_wkt([(150050.0, 6580120.0), (150350.0, 6580120.0)])
+
+    class _FakeResp:
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+
+        def read(self) -> bytes:
+            return self._data
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    anrop_xml: list[bytes] = []
+
+    def fake_urlopen(req: urllib.request.Request, timeout: float = 25.0) -> _FakeResp:  # noqa: ARG001
+        kropp = req.data if isinstance(req.data, bytes) else b""
+        anrop_xml.append(kropp)
+        if b"<WITHIN " in kropp:
+            err_json = json.dumps(
+                {
+                    "RESPONSE": {
+                        "RESULT": [
+                            {
+                                "ERROR": {
+                                    "SOURCE": "Request",
+                                    "MESSAGE": f"Invalid spatial operator for key={hemlig}",
+                                }
+                            }
+                        ]
+                    }
+                }
+            ).encode("utf-8")
+            raise urllib.error.HTTPError(
+                TRAFIKVERKET_API_URL,
+                400,
+                "Bad Request",
+                email.message.Message(),
+                io.BytesIO(err_json),
+            )
+        if b'objecttype="Trafik"' in kropp:
+            return _FakeResp(
+                json.dumps(
+                    {
+                        "RESPONSE": {
+                            "RESULT": [
+                                {
+                                    "Trafik": [
+                                        {
+                                            "Element_Id": "el-intersects-1",
+                                            "ÅDT_fordon": 3100,
+                                            "Geometry": {"WKT-SWEREF99TM-3D": wkt_3d},
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                ).encode("utf-8")
+            )
+        return _FakeResp(json.dumps({"RESPONSE": {"RESULT": [{}]}}).encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    lankar = hamta_trafikverket_vagnat(BBOX_3011, api_nyckel=hemlig, hamtare=None)
+    assert len(lankar) == 1
+    assert lankar[0].lank_id == "el-intersects-1"
+    assert lankar[0].adt_fordon_dygn == 3100.0
+    assert b"<WITHIN " in anrop_xml[0]
+    assert b"<INTERSECTS " in anrop_xml[1]
+    assert b"POLYGON((" in anrop_xml[1]
+
+    # Kontrollera också att direkt 400 (när INTERSECTS också ger 400) ger sanerad ERROR.MESSAGE
+    def alltid_400(_req: urllib.request.Request, timeout: float = 25.0) -> _FakeResp:  # noqa: ARG001
+        err_json = json.dumps(
+            {
+                "RESPONSE": {
+                    "RESULT": [
+                        {"ERROR": {"SOURCE": "Request", "MESSAGE": f"Bad filter key={hemlig}"}}
+                    ]
+                }
+            }
+        ).encode("utf-8")
+        raise urllib.error.HTTPError(
+            TRAFIKVERKET_API_URL, 400, "Bad Request", email.message.Message(), io.BytesIO(err_json)
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", alltid_400)
+    with pytest.raises(DataInlasningFel) as exc_info:
+        hamta_trafikverket_vagnat(BBOX_3011, api_nyckel=hemlig, hamtare=None)
+    msg = str(exc_info.value)
+    assert "HTTP 400" in msg
+    assert "Request: Bad filter" in msg
+    assert hemlig not in msg
+    assert "***" in msg

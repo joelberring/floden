@@ -139,27 +139,30 @@ def test_hard_pii_sparr_sparar_aldrig_observator_epost_eller_fritext() -> None:
 
 def test_hamta_publika_artfynd_paginering_header_och_aldrig_nyckellacka() -> None:
     hemlig_nyckel = "SLU_SUPER_SECRET_KEY_9999"
+    skickade_urls: list[str] = []
     skickade_headers: list[dict[str, str]] = []
     skickade_kroppar: list[dict[str, Any]] = []
 
     lc_post = {
+        "occurrence": {"occurrenceId": "obs-lc-1"},
         "taxon": {
             "id": 999,
             "vernacularName": "Gråsparv",
             "scientificName": "Passer domesticus",
-            "redListCategory": "LC",
-            "isProtectedSpecies": False,
+            "attributes": {"redlistCategory": "LC", "protectedByLaw": False},
         },
         "event": {"startDate": "2024-05-01"},
         "location": {"decimalLatitude": 57.699, "decimalLongitude": 11.960, "coordinateUncertaintyInMeters": 50},
     }
-    skyddad_post = _publik_post(isProtected=True)
+    pub_med_id = _publik_post(occurrence={"occurrenceId": "obs-pub-1"})
+    skyddad_post = _publik_post(occurrence={"occurrenceId": "obs-sec-1"}, isProtected=True)
 
     def falsk_sos(url: str, headers: dict[str, str], kropp: bytes) -> bytes:
+        skickade_urls.append(url)
         skickade_headers.append(dict(headers))
         skickade_kroppar.append(json.loads(kropp.decode("utf-8")))
         if "skip=0" in url:
-            return json.dumps({"totalCount": 3, "records": [_publik_post(), skyddad_post]}).encode("utf-8")
+            return json.dumps({"totalCount": 3, "records": [pub_med_id, skyddad_post]}).encode("utf-8")
         return json.dumps({"totalCount": 3, "records": [lc_post]}).encode("utf-8")
 
     res = hamta_publika_artfynd(
@@ -171,15 +174,21 @@ def test_hamta_publika_artfynd_paginering_header_och_aldrig_nyckellacka() -> Non
         sidstorlek=2,
         hamtare=falsk_sos,
     )
-    assert len(skickade_headers) == 2
+    assert len(skickade_headers) == 4
     assert skickade_headers[0]["Ocp-Apim-Subscription-Key"] == hemlig_nyckel
-    assert skickade_kroppar[0]["output"]["sensitiveObservations"] is False
+    assert "sensitiveObservations=false" in skickade_urls[0]
+    assert skickade_kroppar[0]["output"]["fieldSet"] == "Extended"
+    assert "sensitive" in skickade_kroppar[0]["output"]["fields"]
+    assert "includeProtectedSpecies" not in skickade_kroppar[0]["taxon"]
+    assert skickade_kroppar[0]["taxon"] == {"redListCategories": ["CR", "EN", "NT", "RE", "VU"]}
+    assert skickade_kroppar[2]["taxon"] == {"taxonListIds": [1], "includeUnderlyingTaxa": True}
     assert skickade_kroppar[0]["date"]["startDate"] == "2016-01-01"
     assert skickade_kroppar[0]["date"]["endDate"] == "2026-12-31"
     assert len(res.fynd) == 1
     assert res.fynd[0].svenskt_namn == "Ekoxe"
     assert res.antal_skyddsklassade_filtrerade == 1
     assert res.antal_bortfiltrerade_ej_prioriterade == 1
+    assert res.antal_hamtade_poster == 3
     assert res.osl_varning == OSL_VARNING
     assert hemlig_nyckel not in repr(res)
 
@@ -348,7 +357,7 @@ def test_artdatabanken_server_begransad_sidstorlek_tom_sida_och_400_fallback() -
         max_sidor=20,
         hamtare=begransad_sida,
     )
-    assert anrop_skip == [0, 2, 4]
+    assert anrop_skip == [0, 2, 4, 0, 2, 4]
     assert len(res.fynd) == 5
 
     # 2. Tom sida medan skip < totalCount -> får aldrig avbryta tyst (utlöser sub-tiling eller fel vid djup 0)
@@ -455,7 +464,7 @@ def test_artdatabanken_http_429_retry_utan_nyckellackage(monkeypatch: pytest.Mon
     monkeypatch.setattr(time, "sleep", lambda s: sleeps.append(s))
 
     res = hamta_publika_artfynd(KARNA_3011, api_nyckel=hemlig, hamtare=None)
-    assert anrop == 2
+    assert anrop == 3
     assert len(sleeps) == 1
     assert sleeps[0] == pytest.approx(0.01)
     assert len(res.fynd) == 1
@@ -694,3 +703,185 @@ def test_artdatabanken_id_los_punkt_nara_inre_skarv_avrundas_efter_rutagande() -
     )
     assert len(res.fynd) == 1
     assert res.fynd[0].taxon_id == 777
+
+
+@pytest.mark.parametrize(
+    "sos_osl_mutation",
+    [
+        {"occurrence": {"occurrenceId": "o1", "sensitivityCategory": 3}},
+        {"occurrence": {"occurrenceId": "o1", "sensitivityCategory": 4}},
+        {"occurrence": {"occurrenceId": "o1", "sensitivityCategory": 5}},
+        {"occurrence": {"occurrenceId": "o1", "sensitivityCategory": 0}},
+        {"occurrence": {"occurrenceId": "o1", "sensitivityCategory": None}},
+        {"occurrence": {"occurrenceId": "o1", "sensitivityCategory": True}},
+        {"occurrence": {"occurrenceId": "o1", "sensitivityReason": 2}},
+        {"taxon": {"id": 102001, "vernacularName": "Ekoxe", "scientificName": "Lucanus cervus", "attributes": {"redlistCategory": "NT", "sensitivityCategory": {"id": 3, "value": "5x5 km"}}}},
+        {"taxon": {"id": 102001, "vernacularName": "Ekoxe", "scientificName": "Lucanus cervus", "attributes": {"redlistCategory": "NT", "sensitivityCategory": {"id": None}}}},
+        {"taxon": {"id": 102001, "vernacularName": "Ekoxe", "scientificName": "Lucanus cervus", "attributes": {"redlistCategory": "NT", "sensitivityCategory": {}}}},
+        {"diffusionStatus": "DiffusedBySystem"},
+        {"diffusionStatus": "DiffusedByProvider"},
+        {"diffusionStatus": 1},
+        {"diffusionStatus": 2},
+        {"diffusionStatus": "unknown"},
+        {"diffusionStatus": None},
+        {"accessRights": {"id": 1, "value": "Not for public usage"}},
+        {"accessRights": 1},
+        {"accessRights": "Not for public usage"},
+        {"accessRights": {"id": 99}},
+        {"accessRights": None},
+        {"isGeneralized": True},
+        {"sensitive": True},
+    ],
+)
+def test_artdatabanken_sos_extended_osl_fail_closed(sos_osl_mutation: dict[str, Any]) -> None:
+    """OSL 20 kap. 1 § fail-closed för SOS Extended/fields: sensitivityCategory, diffusionStatus, accessRights, isGeneralized, sensitive."""
+    post = _publik_post(**sos_osl_mutation)
+    assert ar_skyddsklassad_eller_diffuserad(post) is True
+    res = tolka_och_filtrera_sos_svar([post], karna_3011=KARNA_3011)
+    assert res.fynd == ()
+    assert res.artlista == ()
+    assert res.antal_skyddsklassade_filtrerade == 1
+
+
+def test_artdatabanken_sos_extended_tva_pass_redlist_och_fridlysta_utan_snitt() -> None:
+    """SOS Extended (redlistCategory lowercase l, protectedByLaw, sweref99TmX/Y, LSID) + 2 pass (redlist + taxonListIds=[1]) utan snitt."""
+    from gemensamt.koordinater import EPSG_INTERN, EPSG_LANTMATERIET, transformera
+
+    x3006, y3006 = transformera(-209_750.0, 6_413_750.0, EPSG_INTERN, EPSG_LANTMATERIET)
+
+    rodlistad_ej_fridlyst = {
+        "occurrence": {"occurrenceId": "obs-rl-only", "sensitivityCategory": 1, "sensitivityReason": None},
+        "taxon": {
+            "id": 221501,
+            "taxonId": "urn:lsid:dyntaxa.se:Taxon:221501",
+            "vernacularName": "Större ekbock",
+            "scientificName": "Cerambyx cerdo",
+            "attributes": {
+                "redlistCategory": "cr",
+                "protectedByLaw": False,
+                "sensitivityCategory": {"id": 1, "value": "1. Fullständig åtkomst och fri användning för alla"},
+            },
+        },
+        "event": {"startDate": "2024-06-01"},
+        "location": {"sweref99TmX": x3006, "sweref99TmY": y3006, "coordinateUncertaintyInMeters": 15},
+        "sensitive": False,
+        "isGeneralized": False,
+        "diffusionStatus": "NotDiffused",
+        "accessRights": {"id": 0, "value": "Free usage"},
+    }
+    fridlyst_ej_rodlistad = {
+        "occurrence": {"occurrenceId": "obs-prot-only", "sensitivityCategory": 1},
+        "taxon": {
+            "taxonId": "urn:lsid:dyntaxa.se:Taxon:221999",
+            "vernacularName": "Blåsippa",
+            "scientificName": "Hepatica nobilis",
+            "attributes": {
+                "redlistCategory": "LC",
+                "redlistCategoryDerived": "LC",
+                "protectedByLaw": True,
+                "sensitivityCategory": {"id": 1, "value": "1. Fullständig åtkomst och fri användning för alla"},
+            },
+        },
+        "event": {"startDate": "2025-04-12"},
+        "location": {"sweref99TmX": x3006 + 10.0, "sweref99TmY": y3006 + 10.0, "coordinateUncertaintyInMeters": 10},
+        "sensitive": False,
+        "isGeneralized": False,
+        "diffusionStatus": "NotDiffused",
+        "accessRights": {"id": 3, "value": "CC BY"},
+    }
+    bada_overlappande = {
+        "occurrence": {"occurrenceId": "obs-both", "sensitivityCategory": 1},
+        "taxon": {
+            "id": 221502,
+            "vernacularName": "Ekoxe",
+            "scientificName": "Lucanus cervus",
+            "attributes": {"redlistCategoryDerived": "NT", "protectedByLaw": True, "sensitivityCategory": {"id": 1}},
+        },
+        "event": {"startDate": "2024-07-10"},
+        "location": {"sweref99TmX": x3006 + 20.0, "sweref99TmY": y3006 + 20.0, "coordinateUncertaintyInMeters": 20},
+        "sensitive": False,
+        "isGeneralized": False,
+        "diffusionStatus": 0,
+        "accessRights": {"id": 2, "value": "CC0"},
+    }
+    skyddad_extended = {
+        "occurrence": {"occurrenceId": "obs-secret-ext", "sensitivityCategory": 3},
+        "taxon": {
+            "id": 999001,
+            "vernacularName": "Hemlig orkidé",
+            "scientificName": "Secretus orchis",
+            "attributes": {"redlistCategory": "EN", "protectedByLaw": True, "sensitivityCategory": {"id": 3}},
+        },
+        "event": {"startDate": "2024-06-15"},
+        "location": {"sweref99TmX": x3006, "sweref99TmY": y3006, "coordinateUncertaintyInMeters": 2500},
+        "sensitive": True,
+        "isGeneralized": True,
+        "diffusionStatus": "DiffusedBySystem",
+        "accessRights": {"id": 1, "value": "Not for public usage"},
+    }
+
+    def fake_sos(url: str, _headers: dict[str, str], kropp: bytes) -> bytes:
+        assert "sensitiveObservations=false" in url
+        body = json.loads(kropp.decode("utf-8"))
+        assert body["output"]["fieldSet"] == "Extended"
+        taxon = body["taxon"]
+        if "redListCategories" in taxon:
+            recs = [rodlistad_ej_fridlyst, bada_overlappande, skyddad_extended]
+        elif taxon.get("taxonListIds") == [1]:
+            assert taxon.get("includeUnderlyingTaxa") is True
+            recs = [fridlyst_ej_rodlistad, bada_overlappande, skyddad_extended]
+        else:
+            raise AssertionError(f"Oväntat taxonfilter: {taxon}")
+        return json.dumps({"totalCount": len(recs), "records": recs}).encode("utf-8")
+
+    res = hamta_publika_artfynd(KARNA_3011, api_nyckel="slu-ext-key", hamtare=fake_sos)
+    assert [f.taxon_id for f in res.fynd] == [221501, 221502, 221999]
+    assert res.fynd[0].rodlistekategori == "CR"
+    assert res.fynd[0].fridlyst is False
+    assert res.fynd[1].rodlistekategori == "NT"
+    assert res.fynd[1].fridlyst is True
+    assert res.fynd[2].rodlistekategori == "LC"
+    assert res.fynd[2].fridlyst is True
+    assert res.antal_skyddsklassade_filtrerade == 1
+    assert res.antal_hamtade_poster == 4
+    assert "Hemlig orkidé" not in repr(res)
+
+
+def test_artdatabanken_http_error_body_saneras_och_diagnostikraknare(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_standard_sos_post läser/sanerar HTTPError-body och _tolka_sos_rutor räknar saknade fält anonymt."""
+    import email.message
+    import io
+    import urllib.error
+    import urllib.request
+
+    hemlig = "slu-400-secret"
+
+    def fake_urlopen(_req: object, timeout: float = 25.0) -> object:  # noqa: ARG001
+        raise urllib.error.HTTPError(
+            "https://api.artdatabanken.se/species-observation-system/v1/Observations/Search",
+            400,
+            "Bad Request",
+            email.message.Message(),
+            io.BytesIO(f'{{"message":"Invalid field for key={hemlig}"}}'.encode()),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(ArtdatabankenFel) as exc_info:
+        hamta_publika_artfynd(KARNA_3011, api_nyckel=hemlig, hamtare=None)
+    msg = str(exc_info.value)
+    assert "HTTP 400" in msg
+    assert "Invalid field" in msg
+    assert hemlig not in msg
+    assert "***" in msg
+
+    # Kontrollera anonyma bortfiltreringsräknare
+    saknar_taxon = {"event": {"startDate": "2024-01-01"}, "location": {"decimalLatitude": 57.7, "decimalLongitude": 11.96}}
+    saknar_koord = {"taxon": {"id": 1001, "vernacularName": "Ekoxe", "attributes": {"redlistCategory": "NT"}}, "event": {"startDate": "2024-01-01"}}
+    saknar_ar = {"taxon": {"id": 1001, "vernacularName": "Ekoxe", "attributes": {"redlistCategory": "NT"}}, "location": {"decimalLatitude": 57.7, "decimalLongitude": 11.96}}
+    res_diag = tolka_och_filtrera_sos_svar([saknar_taxon, saknar_koord, saknar_ar], karna_3011=KARNA_3011)
+    assert res_diag.antal_hamtade_poster == 3
+    assert res_diag.antal_bortfiltrerade_saknar_taxon == 1
+    assert res_diag.antal_bortfiltrerade_saknar_koordinat == 1
+    assert res_diag.antal_bortfiltrerade_saknar_ar == 1

@@ -2,6 +2,21 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-11-30 – Trafikverket `Trafik` v1.2 & SLU Artdatabanken SOS `Extended` (M3 iteration 2)
+
+Gjort: Rättat live-scheman och OSL-härdning inför komplettering av `goteborg-centrum` (`v2 → v4`) på `https://floden.berring.se` (`docs/BESLUT.md`, `docs/DATAKONTRAKT.md`, `data/mcp/metodstatus.toml`, `NORD2000_KONFORM = False` och `RAPPORT_SPARRAD = True` orörda):
+- **Trafikverket Open API v2 (`src/data_inlasning/trafikverket.py`):** Bytte från geometri-löst `RoadData` till `objecttype="Trafik"`, `namespace="Vägdata.TRAFIK_DK_O"`, `schemaversion="1.2"`, `Deleted=false` och `Geometry.WKT-SWEREF99TM-3D` (samt automatisk `INTERSECTS`-fallback vid HTTP 400 och best-effort-berikning av `Gatunamn`/`Hastighetsgräns`/`Väghållare`/`Vägnummer` via `Element_Id`), sanerad `HTTPError.read()`-feldiagnostik utan nyckelläckage samt stöd för `Element_Id`, `GID`, `Feature_Oid`, `ÅDT_fordon`, `ÅDT_lastbilar`, `Mätårsperiod` (`YYYYMM`), `Mätmetod`, `Osäkerhet_fordon` och `{"Code", "Value"}`-fält.
+- **SLU Artdatabanken SOS v1 (`src/data_inlasning/artdatabanken.py`, `src/geografi/komplettera.py`):** Skickar `sensitiveObservations=false` i query-strängen, begär `fieldSet="Extended"` med extra OSL-/härledningsfält, gör två deduplicerade pass (`redListCategories` + `taxonListIds=[1]`) utan felaktig AND-skärning, tolkar `redlistCategory`/`redlistCategoryDerived`, `protectedByLaw`, `sweref99TmX`/`Y` och `taxon.taxonId` LSID, samt skärper fail-closed OSL 20 kap. 1 §-spärr för `sensitivityCategory`, `accessRights` och `diffusionStatus` samt anonym diagnostikräknare i `komplettera.py`.
+
+Mätt:
+- **Kodkvalitet & A18-radgräns:** `ruff check src tests testsvit` **0 fel**; `mypy --platform linux src` **0 fel (434 källfiler)**; `src/webb/api*.py` max **`1 570` rader** (`< 2 000`), `webb/src/**/*.ts` max **`1 506` rader** (`< 2 000`).
+- **Full sekventiell `pytest`-svit:** **`4 254` passed, `53` skipped, `0` failed** (`1 641,77 s`).
+- **Facittestsvit (`floden testsvit`):** **`18/18` passerade** (`0,0000 %` volymfel i samtliga fall).
+- **Webbklient (`npm --prefix webb`):** `typecheck` **0 fel**, `test` **`545` passed, `0` failed**.
+
+Öppet: Inväntar PR-granskning/CI (`11/11`), auto-deploy på `https://floden.berring.se` och skarp komplettering `goteborg-centrum@v2 → @v4`.
+Nästa: Slutför PR till `main`, verifiera `utv_drift_halsa` på ny commit och kör `utv_geografi_komplettera`.
+
 ## 2026-11-30 – R2-komplettering och samlad AI-rapport (M2)
 
 Gjort: Förberett och validerat `feat/r2-hardening-samlad-ai-rapport` inför sammanslagning till `main` (med samtliga `16/16` metoder i `data/mcp/metodstatus.toml` fortsatt `skiss`, `NORD2000_KONFORM = False`, `RAPPORT_SPARRAD = True`, samt `docs/BESLUT.md` och `docs/DATAKONTRAKT.md` orörda):

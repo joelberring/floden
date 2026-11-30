@@ -954,6 +954,13 @@ def komplettera_geografi(
                         f"{len(art_res.artlista)} arter "
                         f"({art_res.antal_skyddsklassade_filtrerade} skyddsklassade filtrerade)."
                     )
+                    skriv(
+                        f"SLU Artdatabanken diagnostik: {art_res.antal_hamtade_poster} hämtade poster, "
+                        f"{art_res.antal_bortfiltrerade_ej_prioriterade} ej prioriterade, "
+                        f"{art_res.antal_bortfiltrerade_saknar_taxon} saknar taxon, "
+                        f"{art_res.antal_bortfiltrerade_saknar_koordinat} saknar koordinat, "
+                        f"{art_res.antal_bortfiltrerade_saknar_ar} saknar år."
+                    )
                 except (ArtdatabankenFel, DataInlasningFel, OSError) as exc:
                     fel_txt = str(exc).replace(art_nyckel, "***")
                     if art_nyckel.strip():
