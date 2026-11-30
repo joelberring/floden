@@ -217,6 +217,9 @@ def test_samlad_kontroll_kraver_disclaimers_och_ekologi_lage_idag(
     assert "potentiell livsmiljö" in alla_fel
     assert "statistisk konfidens" in alla_fel
     assert any("dB" in f for f in _bullertext(r_farsk, "buller är spärrat men 65 dBA står här"))
+    assert any("dB" in f for f in _bullertext(r_farsk, "buller är spärrat men 55dB står här"))
+    assert any("dB" in f for f in _bullertext(r_farsk, "buller är spärrat men 70 db står här"))
+    assert _bullertext(r_farsk, "buller är spärrat sha256 0123dbafefbc r-4dbafefabc12") == []
 
 
 def test_samlad_ai_resonemang_grundad_och_export(m: Miljo) -> None:

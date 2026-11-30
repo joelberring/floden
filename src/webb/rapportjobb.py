@@ -785,7 +785,7 @@ class RapportJobbTjanst:
             if not mojl["tillganglig"]:
                 raise FlodenWebbFel(str(mojl["forklaring"]), status_kod=409)
         from rapport.bestallning import AMNE_TILL_RAPPORTAMNE, BestallningFel
-        from rapport.samlad import AMNESORDNING, amne_for_korning, korning_amnen
+        from rapport.samlad import AMNESORDNING, korning_amnen
         from rapport.skissrapport import RapportFel
         from rapport.webbflode import saknad_mall
 
@@ -824,6 +824,7 @@ class RapportJobbTjanst:
         luft_bas_dir: tuple[Path, Path] | None = None
         valda_runs: list[dict[str, Any]] = []
         kids: list[str] = []
+        funna_samlad_amnen: set[str] = set()
         if amne == "luft" and raw_luft is not None:
             if kid is not None or kids_in is not None:
                 raise FlodenWebbFel(
@@ -857,6 +858,7 @@ class RapportJobbTjanst:
             if raw_luft is not None:
                 luft_data = _tolka_luft_indata(raw_luft)
                 luft_bas_dir = self._luft_bas_och_fragedir(projekt)
+                funna_samlad_amnen.add("luft")
             explicit_kids = kids_in if kids_in is not None else ([kid] if kid is not None else None)
             if explicit_kids is not None:
                 katalog_k = {
@@ -876,52 +878,80 @@ class RapportJobbTjanst:
                             status_kod=409,
                         )
                     try:
-                        kp = self.rt._korningspost(k_id, "samlad")  # noqa: SLF001
+                        kp = self.rt._korningspost(  # noqa: SLF001
+                            k_id,
+                            "samlad",
+                            projekt=projekt,
+                            amnen_filter=valda_amnen or None,
+                        )
                     except Exception as exc:  # noqa: BLE001
+                        kod = 400 if "ingen körbar analys" in str(exc) else 409
                         raise FlodenWebbFel(
                             f"Körningen '{k_id}' duger inte för rapport ({exc}).",
-                            status_kod=409,
+                            status_kod=kod,
                         ) from exc
-                    k_amne = amne_for_korning(kp)
-                    try:
-                        valda_runs.append(valj_korning(self.rt, projekt, k_amne, korning_id=k_id))
-                    except UnderlagFel as exc:
-                        raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
+                    kp_amnen = korning_amnen(kp)
+                    if not kp_amnen:
+                        raise FlodenWebbFel(
+                            f"Körningen '{k_id}' har ingen körbar analys för den samlade rapporten.",
+                            status_kod=400,
+                        )
+                    valt_for_kid: dict[str, Any] | None = None
+                    sista_fel: UnderlagFel | None = None
+                    for k_amne in kp_amnen:
+                        try:
+                            valt = valj_korning(self.rt, projekt, k_amne, korning_id=k_id)
+                        except UnderlagFel as exc:
+                            sista_fel = exc
+                            continue
+                        funna_samlad_amnen.add(k_amne)
+                        if valt_for_kid is None:
+                            valt_for_kid = valt
+                    if valt_for_kid is None:
+                        assert sista_fel is not None
+                        raise FlodenWebbFel(str(sista_fel), status_kod=sista_fel.status) from sista_fel
+                    valda_runs.append(valt_for_kid)
+                if valda_amnen:
+                    saknade = [a for a in valda_amnen if a not in funna_samlad_amnen]
+                    if saknade:
+                        raise FlodenWebbFel(
+                            f"De valda körningarna saknar körbar analys för: {', '.join(saknade)}.",
+                            status_kod=400,
+                        )
                 kids = [str(v["korning_id"]) for v in valda_runs]
             else:
+                valda_karta: dict[str, dict[str, Any]]
                 if luft_data is not None:
                     andra = tuple(a for a in valda_amnen if a != "luft")
                     if valda_amnen and andra:
                         try:
-                            valda_runs = list(
-                                korningar_for_samlad(
-                                    self.rt, projekt, amnen=andra, scenario=sc
-                                ).values()
+                            valda_karta = korningar_for_samlad(
+                                self.rt, projekt, amnen=andra, scenario=sc
                             )
                         except UnderlagFel as exc:
                             raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
                     elif not valda_amnen:
                         try:
-                            valda_runs = list(
-                                korningar_for_samlad(
-                                    self.rt,
-                                    projekt,
-                                    amnen=("skyfall", "dagsljus", "ekologi"),
-                                    scenario=sc,
-                                ).values()
+                            valda_karta = korningar_for_samlad(
+                                self.rt, projekt, amnen=None, scenario=sc
                             )
-                        except UnderlagFel:
-                            valda_runs = []
+                        except UnderlagFel as exc:
+                            if exc.status != 409:
+                                raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
+                            valda_karta = {}
+                        valda_karta.pop("luft", None)
+                    else:
+                        valda_karta = {}
                 else:
                     try:
-                        valda_runs = list(
-                            korningar_for_samlad(
-                                self.rt, projekt, amnen=valda_amnen or None, scenario=sc
-                            ).values()
+                        valda_karta = korningar_for_samlad(
+                            self.rt, projekt, amnen=valda_amnen or None, scenario=sc
                         )
                     except UnderlagFel as exc:
                         raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
-                kids = [str(v["korning_id"]) for v in valda_runs]
+                funna_samlad_amnen.update(valda_karta.keys())
+                valda_runs = list(valda_karta.values())
+                kids = list(dict.fromkeys(str(v["korning_id"]) for v in valda_runs))
 
         b = d.get("bestallning") or {}
         if not isinstance(b, dict) or set(b) - _BEST_FALT:
@@ -946,12 +976,12 @@ class RapportJobbTjanst:
             if valda_amnen:
                 aktiva_amnen_val = valda_amnen
             else:
-                funna_a: set[str] = set()
-                for v in valda_runs:
-                    funna_a.update(korning_amnen(v))
-                if luft_data is not None:
-                    funna_a.add("luft")
-                aktiva_amnen_val = tuple(a for a in AMNESORDNING if a in funna_a) or AMNEN_ORDNING
+                aktiva_amnen_val = tuple(a for a in AMNESORDNING if a in funna_samlad_amnen)
+                if not aktiva_amnen_val:
+                    raise FlodenWebbFel(
+                        "Det finns inga körbara ämnen i de valda körningarna eller projektet för en samlad rapport.",
+                        status_kod=400,
+                    )
             default_best_amnen: list[str] = []
             for a in aktiva_amnen_val:
                 if a == "dagsljus":

@@ -8,6 +8,7 @@ belägg, kontroll, export till PDF och Word och nedladdning.
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from demovarld.luftserier import timserie_csv
 from rapport.webbflode import pastaenden_for, saknad_mall, skyfall_pastaenden
 from tests.demovarld.test_demo import Demo
 from tests.konto.conftest import ANNA, Miljo, Webblasare
@@ -28,7 +30,9 @@ DEMO = "demokvarteret"
 
 
 class Varld:
-    def __init__(self, demo: Demo, miljo: Miljo, rot: Path) -> None:
+    def __init__(
+        self, demo: Demo, miljo: Miljo, rot: Path, *, korningsmapp: Path | None = None
+    ) -> None:
         self.miljo = miljo
         self.demo = demo
         self.rot = rot
@@ -37,7 +41,7 @@ class Varld:
             konfig_fil=REPO / "config.toml",
             fragemappar=[demo.fragor],
             cachemapp=demo.rot / "cache",
-            korningsmapp=demo.rot / "korningar",
+            korningsmapp=korningsmapp or (demo.rot / "korningar"),
             kartverktygsmapp=rot / "kartverktyg",
             datamappar=[rot / "data"],
             rapportmapp=rot / "rapporter",
@@ -402,3 +406,172 @@ def test_samlad_rapport_ett_amne_och_bestallningsmismatch(v: Varld) -> None:
         bs, bd = v.json(v.anna, "POST", url, bad)
         assert bs == 400, (bad, bs, bd)
         assert "Beställningens ämnen" in bd["fel"]
+
+
+def _delvarld(demo: Demo, miljo: Miljo, rot: Path, kids: tuple[str, ...]) -> Varld:
+    km = rot / "korningar"
+    km.mkdir(parents=True, exist_ok=True)
+    for kid in kids:
+        shutil.copytree(demo.rot / "korningar" / kid, km / kid)
+    return Varld(demo, miljo, rot, korningsmapp=km)
+
+
+def test_samlad_utelamnat_amnen_1_doman_projekt(
+    demo: Demo, miljo: Miljo, tmp_path: Path
+) -> None:
+    dv = _delvarld(demo, miljo, tmp_path, ("demo-vatten",))
+    try:
+        url = f"/api/projekt/{DEMO}/rapporter"
+        s, d = dv.json(dv.anna, "POST", url, {"amne": "samlad"})
+        assert s == 202, d
+        assert d["amne"] == "samlad"
+        assert d["amnen"] == ["skyfall"]
+        assert d["korningar"] == ["demo-vatten"]
+        slut = dv.vanta(dv.anna, d)
+        assert slut["status"] == "klar", slut
+        assert slut["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
+    finally:
+        dv.app.rapportjobb.stang()
+
+
+def test_samlad_utelamnat_amnen_2_domaner_projekt(
+    demo: Demo, miljo: Miljo, tmp_path: Path
+) -> None:
+    dv = _delvarld(demo, miljo, tmp_path, ("demo-vatten", "demo-ekologi"))
+    try:
+        url = f"/api/projekt/{DEMO}/rapporter"
+        s, d = dv.json(dv.anna, "POST", url, {"amne": "samlad"})
+        assert s == 202, d
+        assert d["amne"] == "samlad"
+        assert d["amnen"] == ["skyfall", "ekologi"]
+        assert d["korningar"] == ["demo-vatten", "demo-ekologi"]
+        slut = dv.vanta(dv.anna, d)
+        assert slut["status"] == "klar", slut
+        assert slut["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
+    finally:
+        dv.app.rapportjobb.stang()
+
+
+def test_samlad_utelamnat_amnen_3_domaner_och_inline_luft(
+    demo: Demo, miljo: Miljo, tmp_path: Path
+) -> None:
+    dv = _delvarld(demo, miljo, tmp_path, ("demo-vatten", "demo-dagsljus", "demo-ekologi"))
+    try:
+        url = f"/api/projekt/{DEMO}/rapporter"
+        s, d = dv.json(
+            dv.anna,
+            "POST",
+            url,
+            {
+                "amne": "samlad",
+                "luft": {
+                    "serie_fore_csv": timserie_csv("fore"),
+                    "serie_efter_csv": timserie_csv("efter"),
+                    "bakgrund_ug_m3": 12.0,
+                },
+            },
+        )
+        assert s == 202, d
+        assert d["amne"] == "samlad"
+        assert d["amnen"] == ["skyfall", "dagsljus", "ekologi", "luft"]
+        assert d["korningar"][:3] == ["demo-vatten", "demo-dagsljus", "demo-ekologi"]
+        assert len(d["korningar"]) == 4
+        slut = dv.vanta(dv.anna, d)
+        assert slut["status"] == "klar", slut
+        assert slut["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
+    finally:
+        dv.app.rapportjobb.stang()
+
+
+def test_samlad_utelamnat_amnen_explicit_korningar_subset(v: Varld) -> None:
+    url = f"/api/projekt/{DEMO}/rapporter"
+    s, d = v.json(
+        v.anna,
+        "POST",
+        url,
+        {"amne": "samlad", "korningar": ["demo-vatten", "demo-ekologi"]},
+    )
+    assert s == 202, d
+    assert d["amne"] == "samlad"
+    assert d["amnen"] == ["skyfall", "ekologi"]
+    assert d["korningar"] == ["demo-vatten", "demo-ekologi"]
+    slut = v.vanta(v.anna, d)
+    assert slut["status"] == "klar", slut
+    assert slut["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
+
+    # Explicit 'amnen' med körningar som saknar ett av de begärda ämnena stoppas synkront med 400
+    s_bad, d_bad = v.json(
+        v.anna,
+        "POST",
+        url,
+        {"amne": "samlad", "amnen": ["skyfall", "ekologi"], "korningar": ["demo-vatten"]},
+    )
+    assert s_bad == 400, d_bad
+    assert "ekologi" in d_bad["fel"]
+
+
+def test_samlad_explicit_korning_utan_korbara_domaner_ger_400(
+    demo: Demo, miljo: Miljo, tmp_path: Path
+) -> None:
+    km = tmp_path / "korningar"
+    buller_mapp = km / "demo-buller"
+    res_mapp = buller_mapp / "resultat"
+    res_mapp.mkdir(parents=True)
+    (buller_mapp / "korning.json").write_text(
+        json.dumps(
+            {
+                "korning_id": "demo-buller",
+                "ref": "buller",
+                "fraga_id": "buller",
+                "fraga_fil": "buller.json",
+                "status": "klar",
+                "skapad": "2026-11-30T00:00:00Z",
+                "projekt_id": DEMO,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (res_mapp / "run.json").write_text(json.dumps({"kontrakt": "K0/v1"}), encoding="utf-8")
+    (res_mapp / "buller" / "bas").mkdir(parents=True)
+    (res_mapp / "buller" / "bas" / "run.json").write_text(
+        json.dumps({"kontrakt": "K0/v1", "utdata": []}), encoding="utf-8"
+    )
+    (res_mapp / "sammanstallning.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": "K21/v1",
+                "fraga_id": "buller",
+                "beskrivning": "Spärrad bullerkörning",
+                "scenarier": {"bas": {"nyckel": "n1", "rutor": {}, "lappar": []}},
+                "jamforelser": [],
+                "jobb": [
+                    {
+                        "analys": "buller",
+                        "losare": "buller.nord2000",
+                        "version": "1",
+                        "scenario": "bas",
+                        "ruta": None,
+                        "nyckel": "n1",
+                        "fran_cache": False,
+                        "kortid_s": 0.1,
+                        "matvarden": {},
+                        "varningar": [],
+                    }
+                ],
+                "sammanfattning": {"jobb": 1, "i_cache": 0, "att_kora": 1, "total_tid_s": 0.1},
+            }
+        ),
+        encoding="utf-8",
+    )
+    dv = Varld(demo, miljo, tmp_path, korningsmapp=km)
+    try:
+        s, d = dv.json(
+            dv.anna,
+            "POST",
+            f"/api/projekt/{DEMO}/rapporter",
+            {"amne": "samlad", "korningar": ["demo-buller"]},
+        )
+        assert s == 400, d
+        assert "ingen körbar analys" in d["fel"]
+    finally:
+        dv.app.rapportjobb.stang()

@@ -710,7 +710,10 @@ def _bullertext(r: Rapport, text: str) -> list[str]:
         fel.append(
             "Den samlade rapporten anger inte uttryckligen att buller är spärrat och exkluderat."
         )
-    if re.search(r"\b\d+(?:[.,]\d+)?\s*db[a-z]*\b", text, re.I):
+    if re.search(
+        r"\b\d+(?:[.,]\d+)?(?:\s*dB|\s+[dD][bB])(?:[ACZacz]|\([ACZacz]\))?(?![0-9A-Za-z_])",
+        text,
+    ):
         fel.append(
             "Dokumentet innehåller ljudnivå i dB trots att buller är spärrat (NORD2000_KONFORM = False)."
         )
