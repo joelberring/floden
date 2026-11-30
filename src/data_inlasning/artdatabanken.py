@@ -34,7 +34,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
 from shapely.geometry import Point, box
@@ -790,10 +790,12 @@ def _tolka_sos_rutor(
     sedda_id_losa_publika: dict[str, int] = {}
 
     eff_pass_rutor = list(pass_rutor) if pass_rutor is not None else [0] * len(rutor)
-    antal_tiles_per_pass: dict[int, int] = {}
-    for pid in eff_pass_rutor:
-        antal_tiles_per_pass[pid] = antal_tiles_per_pass.get(pid, 0) + 1
-    flera_pass = len(antal_tiles_per_pass) > 1
+    unika_boxar_per_pass: dict[int, set[tuple[float, float, float, float]]] = {}
+    for idx_r, (t_bbox, _) in enumerate(rutor):
+        pid = eff_pass_rutor[idx_r] if idx_r < len(eff_pass_rutor) else 0
+        unika_boxar_per_pass.setdefault(pid, set()).add(t_bbox)
+    flera_pass = len(unika_boxar_per_pass) > 1
+    flera_skivor = len(rutor) > len(unika_boxar_per_pass)
 
     yttre = sok_3011 if sok_3011 is not None else karna_3011
     outer_e1 = yttre[2]
@@ -801,7 +803,7 @@ def _tolka_sos_rutor(
 
     for tile_idx, (tile_bbox, poster) in enumerate(rutor):
         pass_id = eff_pass_rutor[tile_idx] if tile_idx < len(eff_pass_rutor) else 0
-        tile_subtiling = subtiling_aktiv or (antal_tiles_per_pass.get(pass_id, 1) > 1)
+        tile_subtiling = subtiling_aktiv or (len(unika_boxar_per_pass.get(pass_id, ())) > 1)
         tile_nyckel = (pass_id, tile_idx)
         tx0, ty0, tx1, ty1 = tile_bbox
         for post in poster:
@@ -815,7 +817,7 @@ def _tolka_sos_rutor(
 
             # HÅRD OSL-SPÄRR: kontrollera alltid FÖRST, innan några koordinater/artnamn ens tolkas.
             if ar_skyddsklassad_eller_diffuserad(post):
-                if (tile_subtiling or flera_pass) and obs_id is None:
+                if (tile_subtiling or flera_pass or flera_skivor) and obs_id is None:
                     sig = json.dumps(dict(post), sort_keys=True, ensure_ascii=False, default=str)
                     tidigare = sedda_id_losa_skyddade.get(sig)
                     if tidigare is not None and tidigare != tile_nyckel:
@@ -829,7 +831,7 @@ def _tolka_sos_rutor(
             if osak is not None and (
                 not math.isfinite(osak) or osak < 0.0 or osak >= MAX_TILLATEN_OSAKERHET_M
             ):
-                if (tile_subtiling or flera_pass) and obs_id is None:
+                if (tile_subtiling or flera_pass or flera_skivor) and obs_id is None:
                     sig = json.dumps(dict(post), sort_keys=True, ensure_ascii=False, default=str)
                     tidigare = sedda_id_losa_skyddade.get(sig)
                     if tidigare is not None and tidigare != tile_nyckel:
@@ -838,13 +840,6 @@ def _tolka_sos_rutor(
                 hamtade_poster += 1
                 skyddade_filtrerade += 1
                 continue
-
-            if flera_pass and obs_id is None:
-                sig_pub = json.dumps(dict(post), sort_keys=True, ensure_ascii=False, default=str)
-                tidigare_pass = sedda_id_losa_publika.get(sig_pub)
-                if tidigare_pass is not None and tidigare_pass != pass_id:
-                    continue
-                sedda_id_losa_publika.setdefault(sig_pub, pass_id)
 
             taxon = _extrahera_taxon(post)
             if taxon is None:
@@ -876,6 +871,13 @@ def _tolka_sos_rutor(
                 in_y = (ty0 <= n_m <= ty1) if abs(ty1 - outer_n1) <= 1.0e-6 else (ty0 <= n_m < ty1)
                 if not (in_x and in_y):
                     continue
+
+            if (flera_pass or flera_skivor) and obs_id is None:
+                sig_pub = json.dumps(dict(post), sort_keys=True, ensure_ascii=False, default=str)
+                tidigare_pass = sedda_id_losa_publika.get(sig_pub)
+                if tidigare_pass is not None and tidigare_pass != tile_idx:
+                    continue
+                sedda_id_losa_publika.setdefault(sig_pub, tile_idx)
 
             hamtade_poster += 1
             e_r = round(e_m, 2)
@@ -1115,10 +1117,11 @@ def hamta_publika_artfynd(
     ar_bakat: int = 10,
     referensar: int | None = None,
     endast_rodlistade_eller_fridlysta: bool = True,
-    sidstorlek: int = 500,
-    max_sidor: int = 20,
-    max_delningsdjup: int = 4,
-    min_rut_m: float = 100.0,
+    sidstorlek: int = 1000,
+    max_sidor: int = 10,
+    max_delningsdjup: int = 6,
+    min_rut_m: float = 50.0,
+    max_tidsdelningar: int = 5,
     bas_url: str = ARTDATABANKEN_SOS_BAS_URL,
     hamtare: SosHamtareFn | None = None,
     timeout_s: float = 25.0,
@@ -1127,7 +1130,8 @@ def hamta_publika_artfynd(
 
     Delar automatiskt upp täta områden i ett deterministiskt 2x2-kvadträd (SV, SO, NV, NO)
     om `totalCount > sidstorlek * max_sidor`, `max_sidor` överskrids eller djup paginering
-    nekar `skip > 0`, och deduplicerar fynd över sidor och delrutor.
+    nekar `skip > 0`, och faller därefter tillbaka på tidsdelning av datumintervallet vid
+    extremt täta punktkoordinater. Deduplicerar fynd över sidor, delrutor och pass.
 
     API-nyckeln skickas enbart i `Ocp-Apim-Subscription-Key` och exponeras aldrig i loggar/manifest.
     """
@@ -1147,6 +1151,8 @@ def hamta_publika_artfynd(
         raise ArtdatabankenFel("sidstorlek och max_sidor måste vara >= 1.")
     if isinstance(max_delningsdjup, bool) or int(max_delningsdjup) < 0:
         raise ArtdatabankenFel(f"max_delningsdjup måste vara >= 0, fick {max_delningsdjup!r}.")
+    if isinstance(max_tidsdelningar, bool) or int(max_tidsdelningar) < 0:
+        raise ArtdatabankenFel(f"max_tidsdelningar måste vara >= 0, fick {max_tidsdelningar!r}.")
     eff_min_rut_m = float(min_rut_m)
     if not math.isfinite(eff_min_rut_m) or eff_min_rut_m <= 0.0:
         raise ArtdatabankenFel(f"min_rut_m måste vara > 0, fick {min_rut_m!r}.")
@@ -1156,6 +1162,7 @@ def hamta_publika_artfynd(
     eff_sidstorlek = int(sidstorlek)
     eff_max_sidor = int(max_sidor)
     eff_max_djup = int(max_delningsdjup)
+    eff_max_tids = int(max_tidsdelningar)
     slut_ar = int(referensar) if referensar is not None else datetime.now(UTC).year
     start_ar = slut_ar - int(ar_bakat)
 
@@ -1164,26 +1171,21 @@ def hamta_publika_artfynd(
         "fieldSet": "Extended",
         "fields": list(_SOS_OUTPUT_FIELDS),
     }
-    bas_date = {
-        "startDate": f"{start_ar}-01-01",
-        "endDate": f"{slut_ar}-12-31",
-        "dateFilterType": "BetweenStartDateAndEndDate",
-    }
+    start_datum = date(start_ar, 1, 1)
+    slut_datum = date(slut_ar, 12, 31)
     if endast_rodlistade_eller_fridlysta:
         sok_kroppar: list[dict[str, Any]] = [
             {
-                "date": bas_date,
                 "output": bas_output,
                 "taxon": {"redListCategories": sorted(RODLISTEKATEGORIER)},
             },
             {
-                "date": bas_date,
                 "output": bas_output,
                 "taxon": {"taxonListIds": [1], "includeUnderlyingTaxa": True},
             },
         ]
     else:
-        sok_kroppar = [{"date": bas_date, "output": bas_output}]
+        sok_kroppar = [{"output": bas_output}]
 
     headers = {
         "Content-Type": "application/json",
@@ -1199,12 +1201,21 @@ def hamta_publika_artfynd(
         tile_3011: tuple[float, float, float, float],
         djup: int,
         *,
+        d0: date,
+        d1: date,
+        tids_djup: int,
         pass_id: int,
         pass_filter_body: Mapping[str, Any],
     ) -> None:
+        eff_filter_body = dict(pass_filter_body)
+        eff_filter_body["date"] = {
+            "startDate": d0.isoformat(),
+            "endDate": d1.isoformat(),
+            "dateFilterType": "BetweenStartDateAndEndDate",
+        }
         ruta_poster, ruta_hashar, split_orsak = _hamta_sos_ruta(
             tile_3011,
-            bas_filter_body=pass_filter_body,
+            bas_filter_body=eff_filter_body,
             headers=headers,
             ren_nyckel=ren_nyckel,
             sidstorlek=eff_sidstorlek,
@@ -1222,27 +1233,68 @@ def hamta_publika_artfynd(
         tx0, ty0, tx1, ty1 = tile_3011
         bredd = tx1 - tx0
         hojd = ty1 - ty0
-        if djup >= eff_max_djup or bredd <= eff_min_rut_m or hojd <= eff_min_rut_m:
-            raise ArtdatabankenFel(
-                _sanera_feltext(
-                    f"SLU Artdatabanken-svaret trunkerades i delruta "
-                    f"(djup={djup}/{eff_max_djup}, storlek={bredd:.1f}x{hojd:.1f} m, "
-                    f"bbox_3011={tile_3011!r}): {split_orsak}.",
-                    ren_nyckel,
+        if tids_djup == 0 and djup < eff_max_djup and bredd > eff_min_rut_m and hojd > eff_min_rut_m:
+            em = 0.5 * (tx0 + tx1)
+            nm = 0.5 * (ty0 + ty1)
+            for delruta in (
+                (tx0, ty0, em, nm),  # SV
+                (em, ty0, tx1, nm),  # SO
+                (tx0, nm, em, ty1),  # NV
+                (em, nm, tx1, ty1),  # NO
+            ):
+                _hamta_rek(
+                    delruta,
+                    djup + 1,
+                    d0=d0,
+                    d1=d1,
+                    tids_djup=0,
+                    pass_id=pass_id,
+                    pass_filter_body=pass_filter_body,
                 )
+            return
+
+        if tids_djup < eff_max_tids and d0 < d1:
+            d_mid = d0 + timedelta(days=(d1 - d0).days // 2)
+            _hamta_rek(
+                tile_3011,
+                djup,
+                d0=d0,
+                d1=d_mid,
+                tids_djup=tids_djup + 1,
+                pass_id=pass_id,
+                pass_filter_body=pass_filter_body,
             )
-        em = 0.5 * (tx0 + tx1)
-        nm = 0.5 * (ty0 + ty1)
-        for delruta in (
-            (tx0, ty0, em, nm),  # SV
-            (em, ty0, tx1, nm),  # SO
-            (tx0, nm, em, ty1),  # NV
-            (em, nm, tx1, ty1),  # NO
-        ):
-            _hamta_rek(delruta, djup + 1, pass_id=pass_id, pass_filter_body=pass_filter_body)
+            _hamta_rek(
+                tile_3011,
+                djup,
+                d0=d_mid + timedelta(days=1),
+                d1=d1,
+                tids_djup=tids_djup + 1,
+                pass_id=pass_id,
+                pass_filter_body=pass_filter_body,
+            )
+            return
+
+        raise ArtdatabankenFel(
+            _sanera_feltext(
+                f"SLU Artdatabanken-svaret trunkerades i delruta "
+                f"(djup={djup}/{eff_max_djup}, tidsdelning={tids_djup}/{eff_max_tids}, "
+                f"period={d0.isoformat()}..{d1.isoformat()}, storlek={bredd:.1f}x{hojd:.1f} m, "
+                f"bbox_3011={tile_3011!r}): {split_orsak}.",
+                ren_nyckel,
+            )
+        )
 
     for pass_id, pass_filter_body in enumerate(sok_kroppar):
-        _hamta_rek(sok_3011, 0, pass_id=pass_id, pass_filter_body=pass_filter_body)
+        _hamta_rek(
+            sok_3011,
+            0,
+            d0=start_datum,
+            d1=slut_datum,
+            tids_djup=0,
+            pass_id=pass_id,
+            pass_filter_body=pass_filter_body,
+        )
 
     return _tolka_sos_rutor(
         bladrutor,
