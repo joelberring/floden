@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
@@ -646,3 +647,105 @@ def test_forhandsgranska_ekologi_natverk_omsamplar_nar_cellstorlek_utelamnas(
     assert res_fin.godkand is False
     assert res_fin.jobb[0].uppskattat_celler == 650 * 650
     assert any("celltaket" in h for h in res_fin.hinder)
+
+
+def test_forhandsgranska_dagsljus_skiljer_mosaikbuffert_fran_malfonster_och_horisont(
+    tmp_path: Path,
+) -> None:
+    """Dagsljus: RAM/tid beräknas för målfönstret (`j.ruta`) + DSM-mosaik, inte `4*az` över hela
+    påverkansbufferten, och förberäknad `horisont.npz` sänker tidskostnaden för sol/svf."""
+    # 3×3 K1 v2-rutor à 500×500 m med dx=1.0 m -> 2 250 000 mosaikceller, 250 000 målceller.
+    vy_rot = tmp_path / "_s3_vy"
+    k1_rot = vy_rot / "k1"
+    x0, y0 = 150_000.0, 6_580_000.0
+    for dx_i in (-1, 0, 1):
+        for dy_i in (-1, 0, 1):
+            rx = x0 + dx_i * 500.0
+            ry = y0 + dy_i * 500.0
+            rnamn = f"mm_{int(rx)}_{int(ry)}"
+            _skapa_k1_v2_ruta(k1_rot / rnamn, x_min=rx, y_min=ry, n=500, dx=1.0)
+
+    cache = ResultatCache(tmp_path / "cache_dag")
+    fraga = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "dag-500m-buffert",
+            "scenarier": {"bas": {"bas": str(k1_rot)}},
+            "analyser": [
+                {
+                    "id": "sol",
+                    "losare": "dagsljus.soltimmar_mark",
+                    "fokus": [x0 + 50.0, y0 + 50.0, x0 + 450.0, y0 + 450.0],
+                    "parametrar": {
+                        "datum": ["2026-03-20"],
+                        "steg_min": 10,
+                        "azimutriktningar": 180,
+                        "cellstorlek_m": 1.0,
+                        "hojd_max_m": 60.0,
+                        "h_min_grader": 5.0,
+                    },
+                },
+                {
+                    "id": "svf",
+                    "losare": "dagsljus.svf_mark",
+                    "fokus": [x0 + 50.0, y0 + 50.0, x0 + 450.0, y0 + 450.0],
+                    "parametrar": {
+                        "azimutriktningar": 180,
+                        "cellstorlek_m": 1.0,
+                        "hojd_max_m": 60.0,
+                        "h_min_grader": 5.0,
+                    },
+                },
+                {
+                    "id": "vsc",
+                    "losare": "dagsljus.vsc_fasad",
+                    "fokus": [x0 + 50.0, y0 + 50.0, x0 + 450.0, y0 + 450.0],
+                    "parametrar": {
+                        "cellstorlek_m": 1.0,
+                        "hojd_max_m": 60.0,
+                        "h_min_grader": 5.0,
+                        "fasad_steg_m": 6.0,
+                        "vaningshojd_m": 3.0,
+                    },
+                },
+            ],
+        },
+        tmp_path,
+    )
+
+    plan = planera(fraga, cache)
+    res_utan = forhandsgranska(plan, ram_grans_mb=2200.0, tid_grans_s=300.0)
+    assert res_utan.godkand is True, res_utan.hinder
+    per_id = {j.analys_id: j for j in res_utan.jobb}
+    assert per_id["sol"].uppskattat_celler == 250_000
+    assert per_id["svf"].uppskattat_celler == 250_000
+    assert per_id["vsc"].uppskattat_celler == 250_000
+    assert per_id["sol"].uppskattad_ram_mb < 400.0
+    assert per_id["vsc"].uppskattad_ram_mb < 250.0
+    assert per_id["sol"].uppskattad_tid_s == pytest.approx(75.0)
+    assert per_id["svf"].uppskattad_tid_s == pytest.approx(75.0)
+
+    # Med förberäknad horisont i `<vy_rot>/horisont/` sänks beräkningstiden för sol och svf.
+    rut_id = f"mm_{int(x0)}_{int(y0)}"
+    hor_rut = vy_rot / "horisont" / rut_id
+    hor_rut.mkdir(parents=True, exist_ok=True)
+    np.savez(hor_rut / "horisont.npz", h_rad=np.zeros((1, 1, 1), dtype=np.float32))
+    radie = 60.0 / math.tan(math.radians(5.0))
+    (hor_rut / "horisont.json").write_text(
+        json.dumps(
+            {
+                "azimutriktningar": 180,
+                "max_avstand_m": radie,
+                "cellstorlek_m": 1.0,
+                "omsampling": "medel",
+                "vegetation": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_med = forhandsgranska(plan, ram_grans_mb=2200.0, tid_grans_s=300.0)
+    assert res_med.godkand is True, res_med.hinder
+    per_med = {j.analys_id: j for j in res_med.jobb}
+    assert per_med["sol"].uppskattad_tid_s < 10.0
+    assert per_med["svf"].uppskattad_tid_s < 10.0
+    assert per_med["vsc"].uppskattad_tid_s == per_id["vsc"].uppskattad_tid_s

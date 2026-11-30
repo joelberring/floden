@@ -413,3 +413,69 @@ def test_samlad_utesluten_luft_skippar_luft_skiss_och_1_doman_bestallning(
             bestallning=b_eko,
             ai_stod=False,
         )
+
+
+def test_samlad_utan_luft_mkn_inkluderar_sparad_luft_skiss_och_klarar_ai_kontroll(
+    m: Miljo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """När projektet saknar `luft.mkn` ska auto-samlad rapport ändå ta med sparad `luft_skiss`
+    och klara AI-resonemang, `skisskontroll` och PDF/DOCX-export."""
+    from rapport import korningsval as kv_mod
+    from webb.analys_lagring import spara_luft_skiss_resultat
+
+    pm = tmp_path / "projekt_utan_mkn_med_luft_skiss"
+    pm.mkdir()
+    spara_luft_skiss_resultat(
+        pm,
+        resultat={
+            "metodstatus": "skiss",
+            "totalt": {
+                "no2_arsmedel_ug_m3": 62.7,
+                "pm10_arsmedel_ug_m3": 38.9,
+                "pm10_dygn_90_4_ug_m3": 54.0,
+            },
+        },
+        omrade_id="demokvarteret",
+    )
+    monkeypatch.setattr(m.rt, "_hitta_projektmapp_for_korning", lambda kid, projekt=None: pm)
+    orig_korningar_for = kv_mod.korningar_for
+    monkeypatch.setattr(
+        kv_mod,
+        "korningar_for",
+        lambda rt, proj, amne: [] if amne == "luft" else orig_korningar_for(rt, proj, amne),
+    )
+
+    valda = korningar_for_samlad(m.rt, "demokvarteret")
+    assert set(valda) == {"skyfall", "dagsljus", "ekologi"}
+    r = m.rt.skapa(
+        projekt="demokvarteret",
+        amne="samlad",
+        korningar=[str(v["korning_id"]) for v in valda.values()],
+        fragor=["SK-02", "DL-10", "EK-08"],
+        mottagare=[gardens_mottagare()],
+        ai_stod=False,
+    )
+    assert aktiva_amnen(r) == ("skyfall", "dagsljus", "ekologi")
+    for kw in pastaenden_for(m.rt, r):
+        m.rt.lagg_till_pastaende(r.rapport_id, forfattare="referensflode", av="test", **kw)
+
+    svar = m.rt.skriv_resonemang(
+        r.rapport_id,
+        Latsasmodell(),
+        skribent=SKRIBENT,
+        granskare=GRANSKARE,
+        av="test",
+    )
+    assert svar["status"] == "skrivet", svar
+
+    kontroll = m.rt.kontrollera(r.rapport_id, av="test")
+    assert kontroll["godkand"], kontroll
+
+    pdf_fil = Path(m.rt.exportera(r.rapport_id, "pdf", av="test"))
+    docx_fil = Path(m.rt.exportera(r.rapport_id, "word", av="test"))
+    for text in (_norm("\n".join(_text_pdf(pdf_fil)[1])), _norm(_text_docx(docx_fil))):
+        assert "Kompletterande luft- och vindunderlag (skiss)" in text
+        assert "62,7" in text
+        assert "38,9" in text
+        assert "54,0" in text
+        assert "NORD2000_KONFORM = False" in text

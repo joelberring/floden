@@ -763,6 +763,77 @@ def _ekologi_detaljer(
     return celler, cell_m, flackar, rek_cell, hinder, atgarder
 
 
+def _har_forberaknad_horisont(j: Jobb, cell_m: float, az: int) -> bool:
+    """Sant om `j` kan återanvända förberäknad `horisont.npz` i stället för horisontpass."""
+    if j.ruta is None or j.scenario.lappar:
+        return False
+    if j.losare.namn not in (
+        "dagsljus.soltimmar_mark",
+        "dagsljus.svf_mark",
+        "dagsljus.horisont",
+    ):
+        return False
+    try:
+        from dagsljus.floden_losare import _kandidat_horisont_mappar, _radie_m
+        from dagsljus.horisont import (
+            HORISONT_META_FIL,
+            HORISONT_PROFIL_FIL,
+            KONTRAKT_HORISONT_LAGER,
+        )
+
+        radie = float(_radie_m(j.parametrar))
+        veg = bool(j.parametrar.get("vegetation", False))
+        oms = str(j.parametrar.get("omsampling", "medel"))
+        ruta_id = j.ruta.ruta_id
+
+        def _matchar(hor_dir: Path, param_meta: Mapping[str, Any], rel_fil: str) -> bool:
+            try:
+                if (
+                    int(param_meta["azimutriktningar"]) != az
+                    or abs(float(param_meta["max_avstand_m"]) - radie) > 1e-6
+                    or abs(float(param_meta["cellstorlek_m"]) - cell_m) > 1e-9
+                    or str(param_meta.get("omsampling", "medel")) != oms
+                    or bool(param_meta.get("vegetation", False)) != veg
+                ):
+                    return False
+            except (KeyError, TypeError, ValueError):
+                return False
+            if not rel_fil or ".." in rel_fil:
+                return False
+            profil_fil = (hor_dir / rel_fil).resolve()
+            return profil_fil.is_relative_to(hor_dir.resolve()) and profil_fil.is_file()
+
+        for hor_dir in _kandidat_horisont_mappar(Path(j.ruta.mapp)):
+            meta_fil = hor_dir / HORISONT_META_FIL
+            if meta_fil.is_file():
+                try:
+                    meta = json.loads(meta_fil.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    meta = None
+                if isinstance(meta, Mapping) and meta.get("kontrakt") == KONTRAKT_HORISONT_LAGER:
+                    rutor_meta = meta.get("rutor")
+                    rut_post = rutor_meta.get(ruta_id) if isinstance(rutor_meta, Mapping) else None
+                    if (
+                        isinstance(rut_post, Mapping)
+                        and isinstance(rut_post.get("fil"), str)
+                        and _matchar(hor_dir, meta, str(rut_post["fil"]))
+                    ):
+                        return True
+            rut_json_fil = hor_dir / ruta_id / "horisont.json"
+            if rut_json_fil.is_file():
+                try:
+                    rut_json = json.loads(rut_json_fil.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(rut_json, Mapping) and _matchar(
+                    hor_dir, rut_json, f"{ruta_id}/{HORISONT_PROFIL_FIL}"
+                ):
+                    return True
+    except Exception:  # noqa: BLE001 - faller säkert tillbaka till full beräkningstid
+        return False
+    return False
+
+
 def _atgard_for_losare(losare: str, rek_cell: float | None) -> str:
     if losare == "vatten.2d":
         return "Minska fokusområdet eller välj subgrid_faktor=2 (eller högre) för vatten.2d."
@@ -848,6 +919,7 @@ def forhandsgranska(
         )
         ekologi_flackar: int | None = None
         rek_cell: float | None = None
+        ram_bytes_override: float | None = None
 
         if losare.startswith("ekologi.") and synliga_rutor:
             celler, _cell_m, ekologi_flackar, rek_cell, e_hinder, e_atg = _ekologi_detaljer(
@@ -871,12 +943,31 @@ def forhandsgranska(
                 my0 = max(uy0, j.ruta.y_min - j.radie_m)
                 mx1 = min(ux1, j.ruta.x_max + j.radie_m)
                 my1 = min(uy1, j.ruta.y_max + j.radie_m)
+                mal_celler = max(1, round((j.ruta.x_max - j.ruta.x_min) / cell_m)) * max(
+                    1, round((j.ruta.y_max - j.ruta.y_min) / cell_m)
+                )
             else:
                 mx0, my0, mx1, my1 = ux0, uy0, ux1, uy1
-            celler = max(1, round((mx1 - mx0) / cell_m)) * max(1, round((my1 - my0) / cell_m))
+                mal_celler = max(1, round((mx1 - mx0) / cell_m)) * max(
+                    1, round((my1 - my0) / cell_m)
+                )
+            mosaik_celler = max(1, round((mx1 - mx0) / cell_m)) * max(
+                1, round((my1 - my0) / cell_m)
+            )
+            celler = mal_celler
             az = int(j.parametrar.get("azimutriktningar", 36))
-            bytes_per_cell = 48.0 + 4.0 * az
-            s_per_cell = (8.0e-5 if "vsc" in losare else 6.0e-5) * (az / 36.0)
+            if losare == "dagsljus.vsc_fasad":
+                # VSC bygger MaxPyramid över DSM-mosaiken utan helhorisontkub (az, H, W).
+                ram_bytes_override = mosaik_celler * 64.0
+                s_per_cell = 8.0e-5 * (az / 36.0)
+            else:
+                # DSM-mosaik (48 B/cell) + horisontkub (4 * az B/cell) över målfönstret.
+                ram_bytes_override = mosaik_celler * 48.0 + mal_celler * 4.0 * az
+                if _har_forberaknad_horisont(j, cell_m, az):
+                    s_per_cell = 1.5e-5
+                else:
+                    s_per_cell = 6.0e-5 * (az / 36.0)
+            bytes_per_cell = ram_bytes_override / max(1, celler)
         elif losare == "vatten.2d" and synliga_rutor:
             base_celler = max(1, round((ux1 - ux0) / dx_base)) * max(
                 1, round((uy1 - uy0) / dx_base)
@@ -917,7 +1008,12 @@ def forhandsgranska(
             ram_mb = 0.0
             tid_s = 0.0
         else:
-            ram_mb = round(_BAS_RAM_MB + (celler * bytes_per_cell) / (1024.0 * 1024.0), 2)
+            eff_ram_bytes = (
+                ram_bytes_override
+                if ram_bytes_override is not None
+                else celler * bytes_per_cell
+            )
+            ram_mb = round(_BAS_RAM_MB + eff_ram_bytes / (1024.0 * 1024.0), 2)
             tid_s = round(celler * s_per_cell, 3)
 
             if kontrollera_indata_nan:
