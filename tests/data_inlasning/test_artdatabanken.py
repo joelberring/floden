@@ -885,3 +885,93 @@ def test_artdatabanken_http_error_body_saneras_och_diagnostikraknare(
     assert res_diag.antal_bortfiltrerade_saknar_taxon == 1
     assert res_diag.antal_bortfiltrerade_saknar_koordinat == 1
     assert res_diag.antal_bortfiltrerade_saknar_ar == 1
+
+
+def test_artdatabanken_djupt_kvadtrad_och_tidsdelning_vid_extremt_tat_punkt() -> None:
+    """Delar rumsligt förbi djup 4 (djup=5/6) och faller tillbaka på datum-bisektion utan tappade dagar eller OSL-läckage."""
+    import urllib.parse
+
+    karna = (-212461.09, 6411565.29, -207461.09, 6416565.29)
+    # Punkt i SV-rutan (-213000, 6411000) som alltid träffar varje delruta ner till djup 5
+    poster_tid = [
+        {
+            "occurrence": {"occurrenceId": "tid-2018", "sensitivityCategory": 1},
+            "taxon": {
+                "id": 221501,
+                "vernacularName": "Ekoxe",
+                "scientificName": "Lucanus cervus",
+                "attributes": {"redlistCategory": "NT", "protectedByLaw": True, "sensitivityCategory": {"id": 1}},
+            },
+            "event": {"startDate": "2018-06-15"},
+            "location": {"e_m": -213000.0, "n_m": 6411000.0, "coordinateUncertaintyInMeters": 10},
+        },
+        {
+            "occurrence": {"occurrenceId": "tid-2023", "sensitivityCategory": 1},
+            "taxon": {
+                "id": 221502,
+                "vernacularName": "Bredbrämad bastardsvärmare",
+                "scientificName": "Zygaena lonicerae",
+                "attributes": {"redlistCategory": "NT", "protectedByLaw": False, "sensitivityCategory": {"id": 1}},
+            },
+            "event": {"startDate": "2023-07-01"},
+            "location": {"e_m": -213000.0, "n_m": 6411000.0, "coordinateUncertaintyInMeters": 10},
+        },
+        {
+            "occurrence": {"occurrenceId": "tid-osl", "sensitivityCategory": 3},
+            "taxon": {
+                "id": 999002,
+                "vernacularName": "Skyddad art",
+                "scientificName": "Secretus species",
+                "attributes": {"redlistCategory": "EN", "protectedByLaw": True, "sensitivityCategory": {"id": 3}},
+            },
+            "event": {"startDate": "2020-05-01"},
+            "location": {"e_m": -213000.0, "n_m": 6411000.0, "coordinateUncertaintyInMeters": 50},
+            "sensitive": True,
+        },
+    ]
+
+    sedda_perioder: list[tuple[str, str]] = []
+
+    def fake_sos(_url: str, _headers: dict[str, str], kropp: bytes) -> bytes:
+        from shapely.geometry import Point as ShpPoint
+        from shapely.geometry import Polygon
+
+        from gemensamt.koordinater import EPSG_INTERN, transformera
+
+        body = json.loads(kropp.decode("utf-8"))
+        ring = body["geographics"]["geometries"][0]["coordinates"][0]
+        poly_3011 = Polygon([transformera(lon, lat, 4326, EPSG_INTERN) for lon, lat in ring]).buffer(1.0)
+        e0_p, _, e1_p, _ = poly_3011.bounds
+        if not poly_3011.contains(ShpPoint(-213000.0, 6411000.0)):
+            return json.dumps({"totalCount": 0, "records": []}).encode("utf-8")
+
+        d_start = body["date"]["startDate"]
+        d_end = body["date"]["endDate"]
+        sedda_perioder.append((d_start, d_end))
+        # Kräv djup=5 (< 300 m ruta) OCH tidsdelning (<= 6 år) för att rymmas under limit=2
+        if (e1_p - e0_p) > 300.0 or (int(d_end[:4]) - int(d_start[:4])) > 6:
+            return json.dumps({"totalCount": 5, "records": poster_tid[:1]}).encode("utf-8")
+
+        traffar = [p for p in poster_tid if d_start <= p["event"]["startDate"] <= d_end]
+        return json.dumps({"totalCount": len(traffar), "records": traffar}).encode("utf-8")
+
+    _ = urllib.parse.urlsplit
+    res = hamta_publika_artfynd(
+        karna,
+        api_nyckel="slu-dense-key",
+        buffert_m=1000.0,
+        ar_bakat=10,
+        referensar=2026,
+        sidstorlek=2,
+        max_sidor=1,
+        max_delningsdjup=5,
+        min_rut_m=50.0,
+        max_tidsdelningar=3,
+        hamtare=fake_sos,
+    )
+    assert [f.taxon_id for f in res.fynd] == [221501, 221502]
+    assert res.antal_skyddsklassade_filtrerade == 1
+    assert "Skyddad art" not in repr(res)
+    # Verifiera att datumhalvorna täcker utan luckor (d_mid och d_mid+1 dag)
+    assert any(p[0] == "2016-01-01" and p[1] < "2026-12-31" for p in sedda_perioder)
+    assert any(p[0] > "2016-01-01" and p[1] == "2026-12-31" for p in sedda_perioder)
