@@ -475,8 +475,25 @@ def test_granskarprompt_och_lage_idag_uppdrag_speglar_underlag(m: Miljo) -> None
     assert g_json["stycken"][0]["nr"] == 1
     assert g_json["stycken"][0]["bygger_pa"][0]["belagg"]
     assert "enhet" in g_json["stycken"][0]["bygger_pa"][0]["belagg"][0]
+    assert "lage" in g_json["stycken"][0]["bygger_pa"][0]["belagg"][0]
+    assert g_json["stycken"][0]["bygger_pa"][0]["fraga"]
+    assert g_json["stycken"][0]["bygger_pa"][0]["status"] == p_analys.status
     assert "krav_och_utgangspunkter" in g_json and g_json["krav_och_utgangspunkter"]
     assert g_json["enbart_lage_idag"] is False
+
+    # Långa granskaranmärkningar klipps inte vid 400 tecken innan de skickas åter till skribenten
+    lang_anm = "A" * 550
+    tolkad = rs.tolka_granskning(
+        json.dumps({"stycken": [{"nr": 1, "godkand": False, "anmarkning": lang_anm}]}), 1
+    )
+    assert len(tolkad) == 1 and len(tolkad[0]) > 500
+
+    # Ekologiskt skrivbordsunderlag skiljer mellan planområde, buffert och bortfiltrerade poster
+    from rapport.ekologibelagg import _skrivbord_mottagare
+
+    assert _skrivbord_mottagare("overlapp_skydd_m2") == "planområdet"
+    assert _skrivbord_mottagare("antal_publika_fynd") == "bufferten"
+    assert "utan koordinater" in _skrivbord_mottagare("antal_skyddsklassade_filtrerade")
 
     # Även behover_fordjupas == "kan_inte_avgoras" skickas till granskaren
     p_kan = next(

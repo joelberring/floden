@@ -188,25 +188,25 @@ SKRIVBORD_ART_MATT: Final[dict[str, tuple[tuple[str, ...], str | None, float, st
         ("antal_publika_fynd",),
         None,
         1.0,
-        "antal publika rödlistade eller fridlysta artfynd (SLU Artdatabanken SOS, exklusive skyddsklassade arter)",
+        "antal publika rödlistade eller fridlysta artfynd inom bufferten (SLU Artdatabanken SOS, exklusive skyddsklassade arter)",
     ),
     "antal_unika_arter": (
         ("antal_unika_arter",),
         None,
         1.0,
-        "antal unika rödlistade eller fridlysta arter i publika fynd (exklusive skyddsklassade arter)",
+        "antal unika rödlistade eller fridlysta arter i publika fynd inom bufferten (exklusive skyddsklassade arter)",
     ),
     "antal_rodlistade_arter": (
         ("antal_rodlistade_arter",),
         None,
         1.0,
-        "antal unika rödlistade arter (NT–RE) i publika fynd",
+        "antal unika rödlistade arter (NT–RE) i publika fynd inom bufferten",
     ),
     "antal_fridlysta_arter": (
         ("antal_fridlysta_arter",),
         None,
         1.0,
-        "antal unika fridlysta arter i publika fynd",
+        "antal unika fridlysta arter i publika fynd inom bufferten",
     ),
     "antal_skyddsklassade_filtrerade": (
         ("antal_skyddsklassade_filtrerade",),
@@ -221,6 +221,34 @@ SKRIVBORD_ART_MATT: Final[dict[str, tuple[tuple[str, ...], str | None, float, st
         "sökbuffert kring planområdet för publika artfynd",
     ),
 }
+
+
+_PLANOMRADE_SKRIVBORD_MATT: Final[frozenset[str]] = frozenset(
+    {
+        "antal_skydd_overlapp",
+        "overlapp_skydd_m2",
+        "antal_skog_overlapp",
+        "overlapp_skog_m2",
+        "vmi_overlapp_m2",
+    }
+)
+_BLANDAT_SKRIVBORD_MATT: Final[frozenset[str]] = frozenset(
+    {
+        "minsta_avstand_skydd_m",
+        "minsta_avstand_skog_m",
+        "vmi_antal_polygoner",
+    }
+)
+
+
+def _skrivbord_mottagare(matt: str) -> str:
+    if matt in _PLANOMRADE_SKRIVBORD_MATT:
+        return "planområdet"
+    if matt == "antal_skyddsklassade_filtrerade":
+        return "plan- och buffertområde (bortfiltrerade utan koordinater)"
+    if matt in _BLANDAT_SKRIVBORD_MATT:
+        return "plan- och buffertområde"
+    return "bufferten"
 
 
 def _fel(text: str) -> Exception:
@@ -545,7 +573,7 @@ def _skrivbord_belagg(
         analys=analys_id,
         losare=EKOLOGI_LOSARE,
         scenarier=("skrivbord",),
-        mottagare="plan- och buffertområde",
+        mottagare=_skrivbord_mottagare(matt),
         namnare="plan- och buffertområde i verifierat skrivbordsunderlag (skiss)",
         matt=f"skrivbord:{lagertyp}:{matt}",
         storhet=storhet,
