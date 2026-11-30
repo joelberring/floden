@@ -610,7 +610,18 @@ def lagg_till_samlad_luft_skiss(
 
     aktiva = aktiva_amnen(r)
     if "luft" not in aktiva:
-        return
+        if r.amne != "samlad":
+            return
+        b = getattr(r, "bestallning", None)
+        if b is not None and "luft" not in getattr(b, "amnen", ()):
+            return
+        from rapport.korningsval import korningar_for
+
+        har_luft_mkn = False
+        with contextlib.suppress(Exception):
+            har_luft_mkn = bool(korningar_for(tj, r.projekt, "luft"))
+        if har_luft_mkn:
+            return
 
     pm: Path | None = None
     k_luft = korning_for_amne(r, "luft") or (r.korningar[0] if r.korningar else None)
