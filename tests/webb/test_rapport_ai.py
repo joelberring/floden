@@ -162,3 +162,35 @@ def test_dygnstaket_stoppar_nasta_rapport(v: Varld, monkeypatch: pytest.MonkeyPa
     else:
         raise AssertionError("dygnstaket slog aldrig till")
     assert antal > 0
+
+
+def test_ovantat_fel_i_skriv_resonemang_faller_tillbaka_till_mall_utan_nyckellackage(
+    v: Varld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rapport.pastaende import PastaendeFel
+
+    _spara_nyckel(v)
+    v.app.rapportjobb.ai_skicka = Leverantor()
+
+    def kasta_pastaende(*args: object, **kwargs: object) -> object:
+        raise PastaendeFel(f"felaktigt påstående med {NYCKEL} och Bearer hemligtoken")
+
+    monkeypatch.setattr(v.app.rapportjobb.rt, "skriv_resonemang", kasta_pastaende)
+    s, d = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", KROPP)
+    assert s == 202
+    slut = v.vanta(v.anna, d)
+    assert slut["status"] == "klar" and slut["kontroll"]["exporterad"], slut
+    assert slut["ai"]["status"] == "mall"
+    assert NYCKEL not in json.dumps(slut)
+    assert "hemligtoken" not in json.dumps(slut)
+
+    def kasta_ovantat(*args: object, **kwargs: object) -> object:
+        raise RuntimeError(f"trasig intern kod {NYCKEL}")
+
+    monkeypatch.setattr(v.app.rapportjobb.rt, "skriv_resonemang", kasta_ovantat)
+    s2, d2 = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", KROPP)
+    assert s2 == 202
+    slut2 = v.vanta(v.anna, d2)
+    assert slut2["status"] == "klar" and slut2["kontroll"]["exporterad"], slut2
+    assert slut2["ai"]["status"] == "mall"
+    assert NYCKEL not in json.dumps(slut2)

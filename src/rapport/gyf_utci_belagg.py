@@ -39,7 +39,7 @@ UTCI_LOSARE: Final[str] = "mikroklimat.utci"
 GYF_FORMAT: Final[str] = "floden-gyf-resultat/v1"
 UTCI_FORMAT: Final[str] = "floden-mikroklimat/v1-skiss"
 METODSTATUS_SKISS: Final[str] = "skiss"
-_SCENARIO_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_SCENARIO_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
 
 _GYF_TID: Final[str] = "ingen tidsdimension (statisk kvartersmarksmodell: ett läge, inget förlopp)"
 _UTCI_TID: Final[str] = "givet väder- och soltillfälle (statisk 6-riktnings T_mrt och UTCI, metodstatus skiss)"

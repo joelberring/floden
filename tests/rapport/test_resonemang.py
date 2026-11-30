@@ -435,3 +435,27 @@ def test_installning_ur_miljon() -> None:
     assert not i["paslagen"] and i["skribent"] == "claude-sonnet-5-5"
     assert i["max_token"] == rs.STANDARD_MAX_TOKEN
     assert installning({"FLODEN_AI_MAX_TOKEN_PER_RAPPORT": "5"})["max_token"] == 10_000
+
+
+def test_tolka_json_tal_omkringliggande_text_med_klammrar_och_hojd_tokengrans(m: Miljo) -> None:
+    assert rs.MAX_TOKEN_PER_ANROP >= 16_000
+    svar_text = (
+        "Notis: håll kvar {{matt:vatten.demo.fore.max_djup_m}} och {ej_json}.\n"
+        "```json\n"
+        '{"stycken": [{"text": "Djupet är {{matt:vatten.demo.fore.max_djup_m}}.", "stoder": ["p-001"]}]}\n'
+        "```\n"
+        "Avslutning med {ytterligare_klammrar}."
+    )
+    tolkat = rs.tolka_json(svar_text)
+    assert isinstance(tolkat["stycken"], list) and tolkat["stycken"][0]["stoder"] == ["p-001"]
+
+    r = _full(m)
+    sedda_max: list[int] = []
+
+    class BudgetKoll(Latsasmodell):
+        def fraga(self, *, modell: str, system: str, anvandare: str, max_tokens: int) -> Modellsvar:
+            sedda_max.append(max_tokens)
+            return super().fraga(modell=modell, system=system, anvandare=anvandare, max_tokens=max_tokens)
+
+    _skriv(m, r, BudgetKoll())
+    assert sedda_max and all(t == rs.MAX_TOKEN_PER_ANROP and t >= 16_000 for t in sedda_max)

@@ -12,7 +12,11 @@ https://platform.claude.com/docs/en/api/messages/create: `POST /v1/messages` med
 from __future__ import annotations
 
 import json
+import math
 import os
+import random
+import re
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -29,6 +33,13 @@ TIDSGRANS_S: Final = 180.0
 STANDARD_SKRIBENT: Final = "claude-opus-5-5"
 STANDARD_GRANSKARE: Final = "claude-sonnet-5-5"
 ANSTRANGNING: Final = "medium"
+_TILLATNA_ANSTRANGNINGAR: Final[tuple[str, ...]] = ("low", "medium", "high", "xhigh", "max")
+_MAX_OMFORSOK: Final = 3
+_RETRY_STATUS: Final[frozenset[int]] = frozenset({429, 500, 502, 503, 504, 529})
+_MAX_OUTPUT_TOKENS: Final = 128_000
+_SK_ANT_RE: Final[re.Pattern[str]] = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
+_BEARER_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\bbearer\s+\S+")
+_FELTYP_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9_.-]+")
 MILJO_SKRIBENT: Final = "FLODEN_AI_SKRIBENT"
 MILJO_GRANSKARE: Final = "FLODEN_AI_GRANSKARE"
 MILJO_MAX_TOKEN: Final = "FLODEN_AI_MAX_TOKEN_PER_RAPPORT"
@@ -71,12 +82,32 @@ _STATUSTEXT: Final[dict[int, str]] = {
     404: "modellen finns inte för nyckeln",
     413: "förfrågan är för stor",
     429: "leverantörens gräns för antal anrop eller kostnad är nådd",
+    500: "tillfälligt fel hos leverantören",
+    502: "tillfälligt kommunikationsfel hos leverantören",
+    503: "leverantörens tjänst är tillfälligt otillgänglig",
+    504: "leverantören svarade inte i tid",
     529: "leverantören är överbelastad",
 }
 
 
 def _int(v: Any) -> int:
     return int(v) if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+
+def _rensa_hemlighet(text: str, nyckel: str = "") -> str:
+    """Tar bort API-nycklar och Bearer-token ur feltexter så inga hemligheter läcker."""
+    ut = str(text or "")
+    n = nyckel.strip()
+    if len(n) >= 4:
+        ut = ut.replace(n, "[redacted]")
+    ut = _SK_ANT_RE.sub("[redacted]", ut)
+    ut = _BEARER_RE.sub("Bearer [redacted]", ut)
+    return ut
+
+
+def _saker_feltyp(raw_typ: Any, nyckel: str) -> str:
+    rensad = _rensa_hemlighet(str(raw_typ or ""), nyckel).replace("[redacted]", "redacted")
+    return _FELTYP_RE.sub("", rensad)[:60]
 
 
 class AnthropicKlient:
@@ -91,18 +122,40 @@ class AnthropicKlient:
         skicka: Skicka = _skicka_urllib,
         tidsgrans_s: float = TIDSGRANS_S,
         anstrangning: str = ANSTRANGNING,
+        sov: Callable[[float], None] = time.sleep,
+        max_omforsok: int = _MAX_OMFORSOK,
     ) -> None:
         if not nyckel or not nyckel.strip():
             raise ModellFel("nyckel saknas")
+        if (
+            isinstance(tidsgrans_s, bool)
+            or not isinstance(tidsgrans_s, int | float)
+            or not math.isfinite(float(tidsgrans_s))
+            or float(tidsgrans_s) <= 0.0
+        ):
+            raise ModellFel("ogiltig tidsgräns")
+        if anstrangning not in _TILLATNA_ANSTRANGNINGAR:
+            raise ModellFel("ogiltig ansträngningsnivå")
+        if isinstance(max_omforsok, bool) or not isinstance(max_omforsok, int) or max_omforsok < 1:
+            raise ModellFel("ogiltigt antal omförsök")
         self._nyckel = nyckel.strip()
         self._skicka = skicka
-        self._tidsgrans_s = tidsgrans_s
+        self._tidsgrans_s = float(tidsgrans_s)
         self._anstrangning = anstrangning
+        self._sov = sov
+        self._max_omforsok = max_omforsok
 
     def __repr__(self) -> str:  # nyckeln får aldrig hamna i en logg via repr
         return "AnthropicKlient(nyckel=…)"
 
     def fraga(self, *, modell: str, system: str, anvandare: str, max_tokens: int) -> Modellsvar:
+        if (
+            isinstance(max_tokens, bool)
+            or not isinstance(max_tokens, int)
+            or int(max_tokens) < 1
+            or int(max_tokens) > _MAX_OUTPUT_TOKENS
+        ):
+            raise ModellFel("ogiltigt antal max_tokens")
         kropp = json.dumps(
             {
                 "model": modell,
@@ -119,25 +172,65 @@ class AnthropicKlient:
             "content-type": "application/json",
             "accept": "application/json",
         }
-        status, data = self._skicka(ANTHROPIC_URL, huvuden, kropp, self._tidsgrans_s)
-        if len(data) > MAX_SVAR_BYTE:
-            raise ModellFel("svaret är för stort")
-        try:
-            svar = json.loads(data)
-        except ValueError:
-            svar = None
-        if status != 200:
-            typ = ""
-            if isinstance(svar, dict) and isinstance(svar.get("error"), dict):
-                typ = str(svar["error"].get("type") or "")[:60]
+
+        status = 0
+        data = b""
+        svar: Any = None
+        for forsok in range(self._max_omforsok):
+            try:
+                status, data = self._skicka(ANTHROPIC_URL, huvuden, kropp, self._tidsgrans_s)
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                fel = ModellFel(f"nätverksfel, {type(exc).__name__}")
+                if forsok + 1 < self._max_omforsok:
+                    self._sov(0.5 * (2**forsok) + random.uniform(0.0, 0.25))  # noqa: S311
+                    continue
+                raise fel from None
+            except ModellFel as exc:
+                rensat = _rensa_hemlighet(str(exc), self._nyckel)
+                if rensat.startswith("nätverksfel") and forsok + 1 < self._max_omforsok:
+                    self._sov(0.5 * (2**forsok) + random.uniform(0.0, 0.25))  # noqa: S311
+                    continue
+                raise ModellFel(rensat) from None
+
+            if len(data) > MAX_SVAR_BYTE:
+                raise ModellFel("svaret är för stort")
+            try:
+                svar = json.loads(data)
+            except ValueError:
+                svar = None
+            if status == 200:
+                break
+
+            err_ra = svar.get("error") if isinstance(svar, dict) else None
+            err_obj: dict[str, Any] = err_ra if isinstance(err_ra, dict) else {}
+            details = err_obj.get("details")
+            if (
+                status == 429
+                and isinstance(details, dict)
+                and details.get("error_code") == "enforced_spend_limit_reached"
+            ):
+                raise ModellFel(
+                    "leverantörens utgiftsgräns är nådd (HTTP 429, rate_limit_error)"
+                )
+            if status in _RETRY_STATUS and forsok + 1 < self._max_omforsok:
+                self._sov(0.5 * (2**forsok) + random.uniform(0.0, 0.25))  # noqa: S311
+                continue
+
+            typ = _saker_feltyp(err_obj.get("type"), self._nyckel)
             text = _STATUSTEXT.get(status, "leverantören svarade med ett fel")
-            raise ModellFel(f"{text} (HTTP {status}{', ' + typ if typ else ''})")
+            raise ModellFel(
+                _rensa_hemlighet(f"{text} (HTTP {status}{', ' + typ if typ else ''})", self._nyckel)
+            )
+
         if not isinstance(svar, dict) or not isinstance(svar.get("content"), list):
             raise ModellFel("svaret har oväntad form")
-        if svar.get("stop_reason") == "max_tokens":
+        stopp = svar.get("stop_reason")
+        if stopp == "max_tokens":
             raise ModellFel("svaret avbröts av längdgränsen")
-        if svar.get("stop_reason") == "refusal":
+        if stopp == "refusal":
             raise ModellFel("modellen avböjde att svara")
+        if stopp == "model_context_window_exceeded":
+            raise ModellFel("underlaget överskred modellens kontextgräns")
         text = "".join(
             str(b.get("text", ""))
             for b in svar["content"]

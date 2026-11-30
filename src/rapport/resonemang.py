@@ -62,7 +62,7 @@ PROMPTVERSION: Final = "1"
 MAX_STYCKEN: Final = 8
 MAX_TECKEN: Final = 1800
 MAX_FORSOK: Final = 2
-MAX_TOKEN_PER_ANROP: Final = 8000
+MAX_TOKEN_PER_ANROP: Final = 16_384
 STANDARD_MAX_TOKEN: Final = 150_000
 """Tak för summan av in- och uttoken per rapport. Nås taket skrivs resten med mallen."""
 
@@ -541,11 +541,49 @@ def granskarprompt(
 
 
 _JSON_RE: Final[re.Pattern[str]] = re.compile(r"\{.*\}", re.S)
+_KODSTAKET_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$", re.S | re.IGNORECASE
+)
 
 
 def tolka_json(text: str) -> dict[str, Any]:
-    """Modellens svar som JSON-objekt. Tål kodstaket och text runt omkring."""
-    m = _JSON_RE.search(text or "")
+    """Modellens svar som JSON-objekt. Tål kodstaket och text med `{...}` runt omkring."""
+    ra = (text or "").strip()
+    if not ra:
+        raise ResonemangFel("Svaret innehåller ingen JSON.")
+    avskalat = ra
+    m_staket = _KODSTAKET_RE.match(ra)
+    if m_staket is not None:
+        avskalat = m_staket.group(1).strip()
+    try:
+        direkt = json.loads(avskalat)
+    except ValueError:
+        direkt = None
+    if isinstance(direkt, dict):
+        return direkt
+
+    dekoder = json.JSONDecoder()
+    kandidater: list[dict[str, Any]] = []
+    for kalla in (avskalat, ra):
+        pos = 0
+        while True:
+            idx = kalla.find("{", pos)
+            if idx < 0:
+                break
+            try:
+                obj, _ = dekoder.raw_decode(kalla, idx)
+            except ValueError:
+                pos = idx + 1
+                continue
+            if isinstance(obj, dict):
+                if "stycken" in obj:
+                    return obj
+                kandidater.append(obj)
+            pos = idx + 1
+    if kandidater:
+        return kandidater[0]
+
+    m = _JSON_RE.search(ra)
     if m is None:
         raise ResonemangFel("Svaret innehåller ingen JSON.")
     try:

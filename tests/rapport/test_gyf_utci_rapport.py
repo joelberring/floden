@@ -539,3 +539,72 @@ def test_figurstil_mikroklimat_utci_renderar_ren_png(tmp_path: Path) -> None:
         assert img.width >= 600
         assert img.height >= 450
         assert img.getpixel((2, 2)) == FARG_BAKGRUND
+
+
+def test_hydrering_av_projektsparad_gyf_och_utci_i_rapportkedjan(tmp_path: Path) -> None:
+    """Sparade GYF- och UTCI-resultat i projektet hydreras automatiskt in i rapportkörningens utmapp."""
+    from floden_mcp.karna_api import FlodenTjanst
+    from rapport.skissrapport import RapportTjanst
+    from webb.analys_lagring import spara_gyf_resultat, spara_utci_resultat
+
+    pmapp = tmp_path / "projekt" / "test-hydrering"
+    pmapp.mkdir(parents=True)
+    (pmapp / "projekt.json").write_text(
+        json.dumps({"projekt_id": "test-hydrering", "namn": "Hydreringstest"}), encoding="utf-8"
+    )
+    utmapp = tmp_path / "korningar" / "k-hyd-1" / "resultat"
+    utmapp.mkdir(parents=True)
+    (utmapp / "run.json").write_text(json.dumps({"korning_id": "k-hyd-1"}), encoding="utf-8")
+
+    gyf_fore, gyf_efter = _skapa_gyf_data()
+    spara_gyf_resultat(
+        pmapp,
+        omrade_id="test-hydrering",
+        scenario="nytt-hus",
+        fore_dok=gyf_fore,  # type: ignore[arg-type]
+        efter_dok=gyf_efter,  # type: ignore[arg-type]
+    )
+    utci_fore, utci_efter = _skapa_utci_data()
+    spara_utci_resultat(
+        pmapp,
+        omrade_id="test-hydrering",
+        scenario="nytt-hus",
+        fore_dok=utci_fore,  # type: ignore[arg-type]
+        efter_dok=utci_efter,  # type: ignore[arg-type]
+    )
+
+    from types import SimpleNamespace
+
+    class _FakeApp:
+        projektmapp = tmp_path / "projekt"
+        fragor = SimpleNamespace(
+            _hamta=lambda _kid: SimpleNamespace(
+                status="klar", utmapp=utmapp, projekt_id="test-hydrering"
+            )
+        )
+
+    rt = RapportTjanst(FlodenTjanst(_FakeApp(), rot=tmp_path), rapportmapp=tmp_path / "rapporter")  # type: ignore[arg-type]
+    rt._forbered_gyf_utci(
+        "k-hyd-1",
+        utmapp,
+        amne="ekologi",
+        projekt="test-hydrering",
+        scenario={"fore": "fore", "efter": ["nytt-hus"]},
+    )
+    rt._forbered_gyf_utci(
+        "k-hyd-1",
+        utmapp,
+        amne="dagsljus",
+        projekt="test-hydrering",
+        scenario={"fore": "bas", "efter": ["nytt-hus"]},
+    )
+
+    assert (utmapp / "gyf" / "fore" / "gyf.json").is_file()
+    assert (utmapp / "gyf" / "nytt-hus" / "gyf.json").is_file()
+    assert (utmapp / "utci" / "bas" / "utci.json").is_file()
+    assert (utmapp / "utci" / "nytt-hus" / "utci.json").is_file()
+
+    b_gyf = rt.kalla.hamta("gyf.nytt-hus.gyf", "k-hyd-1", {})
+    assert b_gyf.varde == pytest.approx(float(gyf_efter["gyf"]))  # type: ignore[arg-type]
+    b_utci = rt.kalla.hamta("utci.nytt-hus.utci_medel_c", "k-hyd-1", {})
+    assert b_utci.varde == pytest.approx(float(utci_efter["statistik"]["utci_medel_c"]))  # type: ignore[index, arg-type]

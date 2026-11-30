@@ -595,6 +595,11 @@ def test_geografiprojekt_rbac_idor_skrivlos_get_och_fore_efter(
     # Projektmappen är helt orörd efter läsande GET-anrop
     assert geo.projektfiler_snapshot() == fore_filer
 
+    # 4b. `lasare` (`bo`) nekas 403 på POST /api/analys/gyf och POST /api/analys/varmestress (utredare krävs)
+    assert geo.http("bo", "POST", "/api/analys/gyf", {"omrade_id": pid})[0] == 403
+    assert geo.http("bo", "POST", "/api/analys/varmestress", {"omrade_id": pid})[0] == 403
+    assert geo.projektfiler_snapshot() == fore_filer
+
     # 5. Före/efter i geografiprojektet: nytt hus sänker GYF och kyler skuggad mark; träd + grönyta höjer GYF och kyler UTCI
     st_g_hus, g_hus = geo.http(
         "anna",
@@ -638,6 +643,40 @@ def test_geografiprojekt_rbac_idor_skrivlos_get_och_fore_efter(
     # Trädkronorna (~5 % av tomten) ger påtaglig avkylning (delta_tmrt_medel_c < -0.5 °C, delta_utci_medel_c < -0.1 °C)
     assert vs_trad["jamforelse"]["delta_tmrt_medel_c"] < -0.5
     assert vs_trad["jamforelse"]["delta_utci_medel_c"] < -0.1
+
+    # 6. POST sparar deterministiska resultat under analys_resultat/ som läses tillbaka utan korruption
+    from webb.analys_lagring import las_sparad_gyf, las_sparad_utci, validera_scenario_nyckel
+    from webb.fel import FlodenWebbFel
+
+    gyf_sp = las_sparad_gyf(geo.pmapp, "nytt-hus")
+    assert gyf_sp is not None
+    assert gyf_sp["format"] == "floden-gyf-resultat/v1"
+    assert gyf_sp["fore"]["gyf"] == pytest.approx(g_hus["fore"]["gyf"])
+    assert gyf_sp["efter"]["gyf"] == pytest.approx(g_hus["efter"]["gyf"])
+    assert (geo.pmapp / "analys_resultat" / "gyf" / "nytt-hus" / "fore.json").is_file()
+    assert (geo.pmapp / "analys_resultat" / "gyf" / "nytt-hus" / "efter.json").is_file()
+
+    utci_sp = las_sparad_utci(geo.pmapp, "gronyta-trad")
+    assert utci_sp is not None
+    assert utci_sp["format"] == "floden-mikroklimat/v1-skiss"
+    assert utci_sp["efter"]["statistik"]["utci_medel_c"] == pytest.approx(vs_trad["utci_medel_c"])
+    assert (geo.pmapp / "analys_resultat" / "utci" / "gronyta-trad" / "fore.json").is_file()
+    assert (geo.pmapp / "analys_resultat" / "utci" / "gronyta-trad" / "efter.json").is_file()
+
+    # Sökvägsflykt och symlänkar i analys_resultat avvisas konsekvent
+    for bad in ("../etc", "a/b", "bad.scen"):
+        with pytest.raises(FlodenWebbFel):
+            validera_scenario_nyckel(bad)
+    extern_json = tmp_path / "extern_utci.json"
+    extern_json.write_text('{"format": "floden-mikroklimat/v1-skiss"}', encoding="utf-8")
+    lank_mapp = geo.pmapp / "analys_resultat" / "utci" / "symlankad"
+    lank_mapp.mkdir(parents=True, exist_ok=True)
+    (lank_mapp / "sammanfattning.json").symlink_to(extern_json)
+    assert las_sparad_utci(geo.pmapp, "symlankad") is None
+
+    # Demokvarteret är skrivskyddat: POST sparar inga filer på disk
+    assert las_sparad_gyf(None) is None
+    assert las_sparad_utci(None) is None
 
 
 # ------------------------------------------------------------------ 4. B11-invariant: sektion nekar utci_c och t_mrt_c med 400

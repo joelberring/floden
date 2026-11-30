@@ -708,6 +708,54 @@ class RapportTjanst:
                 return None, avgr
         return None, None
 
+    def _hitta_projektmapp_for_korning(
+        self, korning_id: str, projekt: str | None = None
+    ) -> Path | None:
+        """Löser upp projektets mapp på disk för en körning (None för demokvarteret / okänt)."""
+        fragor = getattr(self.tjanst, "fragor", None)
+        app = getattr(self.tjanst, "app", None)
+        proj_rotter: list[Path] = []
+        for kand in (
+            getattr(fragor, "projektrot", None) if fragor is not None else None,
+            getattr(app, "projektmapp", None) if app is not None else None,
+        ):
+            if kand is not None:
+                p = Path(kand)
+                if p.is_dir() and p not in proj_rotter:
+                    proj_rotter.append(p)
+        if not proj_rotter:
+            return None
+
+        projekt_id: str | None = None
+        if fragor is not None and hasattr(fragor, "korning_eller_none"):
+            try:
+                k_obj = fragor.korning_eller_none(korning_id)
+                if k_obj is not None and getattr(k_obj, "projekt_id", None):
+                    projekt_id = str(k_obj.projekt_id)
+            except Exception:  # noqa: BLE001
+                projekt_id = None
+        if not projekt_id:
+            projekt_id = projekt
+        if not projekt_id or projekt_id == "demokvarteret":
+            return None
+
+        for proj_rot in proj_rotter:
+            for fil in sorted(proj_rot.glob("*/projekt.json")):
+                try:
+                    d = json.loads(fil.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                pid = d.get("register_id") or d.get("projekt_id")
+                if (
+                    pid == projekt_id
+                    or d.get("projekt_id") == projekt_id
+                    or fil.parent.name == projekt_id
+                ):
+                    return fil.parent
+        return None
+
     def _forbered_ekologi_skrivbord(
         self, korning_id: str, utmapp: Path, *, projekt: str | None = None
     ) -> None:
@@ -722,15 +770,30 @@ class RapportTjanst:
 
         if not utmapp.is_dir():
             return
-        skrivbord_mapp = utmapp / "ekologi_skrivbord"
-        skydd_mal = skrivbord_mapp / SKRIVBORD_SAMMANFATTNING_FIL
-        art_mal = skrivbord_mapp / ARTLISTA_FIL
-        if skydd_mal.is_file() and art_mal.is_file():
-            return
-
         manifest_fil, avgr = self._hitta_geografi_manifest_for_korning(korning_id, projekt=projekt)
         if manifest_fil is None:
             return
+        try:
+            aktuell_sha = sha256_fil(manifest_fil)
+        except OSError:
+            return
+
+        skrivbord_mapp = utmapp / "ekologi_skrivbord"
+        skydd_mal = skrivbord_mapp / SKRIVBORD_SAMMANFATTNING_FIL
+        art_mal = skrivbord_mapp / ARTLISTA_FIL
+
+        def _ar_aktuell(fil: Path) -> bool:
+            if not fil.is_file():
+                return False
+            try:
+                dok = json.loads(fil.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+            return isinstance(dok, dict) and dok.get("manifest_sha256") == aktuell_sha
+
+        if _ar_aktuell(skydd_mal) and _ar_aktuell(art_mal):
+            return
+
         try:
             underlag = las_ekologi_skrivbord(manifest_fil, karna_3011=avgr)
         except (GeografiFel, OSError, ValueError):
@@ -738,10 +801,15 @@ class RapportTjanst:
         if underlag.skyddad_natur_sha256 is None and underlag.artfynd_sha256 is None:
             return
 
+        skydd_ok = underlag.skyddad_natur_sha256 is None or _ar_aktuell(skydd_mal)
+        art_ok = underlag.artfynd_sha256 is None or underlag.artlista is None or _ar_aktuell(art_mal)
+        if skydd_ok and art_ok:
+            return
+
         geo_rot = manifest_fil.resolve().parents[2]
         try:
             skrivbord_mapp.mkdir(parents=True, exist_ok=True)
-            if underlag.skyddad_natur_sha256 is not None and not skydd_mal.is_file():
+            if underlag.skyddad_natur_sha256 is not None and not _ar_aktuell(skydd_mal):
                 lagrad_fil = lager_mapp(geo_rot, underlag.skyddad_natur_sha256) / SKRIVBORD_SAMMANFATTNING_FIL
                 bas_dok: dict[str, Any] = {}
                 if lagrad_fil.is_file():
@@ -764,13 +832,59 @@ class RapportTjanst:
                     json.dumps(sam_dok, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                     encoding="utf-8",
                 )
-            if underlag.artfynd_sha256 is not None and underlag.artlista is not None and not art_mal.is_file():
+            if (
+                underlag.artfynd_sha256 is not None
+                and underlag.artlista is not None
+                and not _ar_aktuell(art_mal)
+            ):
+                # Kopierar endast koordinatfri artlista.json (aldrig publika_fynd.geojson).
+                art_ut = {
+                    **dict(underlag.artlista),
+                    "geografi": underlag.ref,
+                    "manifest_sha256": underlag.manifest_sha256,
+                    "lager_sha256": underlag.artfynd_sha256,
+                }
                 art_mal.write_text(
-                    json.dumps(underlag.artlista, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                    json.dumps(art_ut, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                     encoding="utf-8",
                 )
         except OSError:
             return
+
+    def _forbered_gyf_utci(
+        self,
+        korning_id: str,
+        utmapp: Path,
+        *,
+        amne: str,
+        projekt: str | None = None,
+        scenario: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Hydrerar projektsparade GYF- (`ekologi`) eller UTCI-resultat (`dagsljus`) till körningens `utmapp`."""
+        if not utmapp.is_dir() or amne not in ("ekologi", "dagsljus"):
+            return
+        pm = self._hitta_projektmapp_for_korning(korning_id, projekt=projekt)
+        if pm is None:
+            return
+        from webb.analys_lagring import hamta_scenariedokument_for_hydrering
+
+        doman = "gyf" if amne == "ekologi" else "utci"
+        filnamn = "gyf.json" if amne == "ekologi" else "utci.json"
+        dok_per_scen = hamta_scenariedokument_for_hydrering(pm, doman, scenario=scenario)
+        if not dok_per_scen:
+            return
+        for scen_nyckel, dok in dok_per_scen.items():
+            mal = utmapp / doman / scen_nyckel / filnamn
+            text = json.dumps(dok, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+            try:
+                if mal.is_file() and not mal.is_symlink():
+                    bef = mal.read_text(encoding="utf-8")
+                    if bef == text:
+                        continue
+                mal.parent.mkdir(parents=True, exist_ok=True)
+                mal.write_text(text, encoding="utf-8")
+            except OSError:
+                continue
 
     def _geografi_koordinater(
         self, korning_id: str, projekt: str | None = None
@@ -906,6 +1020,9 @@ class RapportTjanst:
             from rapport.gyf_utci_belagg import gyf_antaganden
 
             self._forbered_ekologi_skrivbord(korning_id, utmapp, projekt=projekt)
+            self._forbered_gyf_utci(
+                korning_id, utmapp, amne="ekologi", projekt=projekt, scenario=scenario
+            )
             antaganden = ekologiantaganden(
                 self.kalla,
                 korning_id,
@@ -924,6 +1041,9 @@ class RapportTjanst:
         if amne == "dagsljus":
             from rapport.gyf_utci_belagg import utci_antaganden
 
+            self._forbered_gyf_utci(
+                korning_id, utmapp, amne="dagsljus", projekt=projekt, scenario=scenario
+            )
             utci_ant = utci_antaganden(utmapp)
             if utci_ant:
                 antaganden = list(dict.fromkeys([*antaganden, *utci_ant]))

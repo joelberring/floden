@@ -71,10 +71,10 @@ def korningar_for(rt: RapportTjanst, projekt: str, amne: str) -> list[dict[str, 
         u = app.korningsunderlag(kid)
         har_jamforelser = bool(post["jamforelser"])
         # Luft (`luft.mkn`) har före och efter som separata analyser, aldrig [[jamforelser]].
-        # Läget idag (nuläge utan ritförslag) stöds för ämnen som har nulägesrapport (skyfall, dagsljus m.fl.),
-        # men inte för ekologi vars kontroll kräver före, efter och skillnad (samt giltig ekologi.json/nätverk).
+        # Läget idag (nuläge utan ritförslag) stöds för ämnen som har nulägesrapport (skyfall, dagsljus,
+        # ekologi m.fl. när körningen har giltiga antaganden och scenarier).
         if amne != "luft" and not har_jamforelser and (
-            u["slag"] != "lage_idag" or not post["scenarier"] or amne == "ekologi"
+            u["slag"] != "lage_idag" or not post["scenarier"]
         ):
             continue
         if amne == "ekologi" and "antaganden" in post and not post["antaganden"]:

@@ -1063,14 +1063,16 @@ def hamta_gyf_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> dict[
     from webb.gyf_utci import kor_gyf_analys, tolka_query_payload
 
     payload = tolka_query_payload(query, ("omrade_id", "profil", "scenario"))
-    return kor_gyf_analys(app.kartverktyg, app.projekt, payload)
+    return kor_gyf_analys(app.kartverktyg, app.projekt, payload, spara=False)
 
 
 def kor_gyf_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
     """Svar för `POST /api/analys/gyf`: Svensk GYF (U16, skiss) med valfri före/efter."""
     from webb.gyf_utci import kor_gyf_analys, tolka_json_kropp
 
-    return kor_gyf_analys(app.kartverktyg, app.projekt, tolka_json_kropp(kropp_bytes))
+    return kor_gyf_analys(
+        app.kartverktyg, app.projekt, tolka_json_kropp(kropp_bytes), spara=True
+    )
 
 
 def _validera_troskel_query(
@@ -1169,6 +1171,7 @@ def hamta_varmestress_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) 
         app.projekt,
         payload,
         lager_cache=app._varmestress_lager,
+        spara=False,
     )
 
 
@@ -1181,6 +1184,7 @@ def kor_varmestress_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, A
         app.projekt,
         tolka_json_kropp(kropp_bytes),
         lager_cache=app._varmestress_lager,
+        spara=True,
     )
 
 
@@ -1334,7 +1338,7 @@ def kor_luft_skiss_analys_endpoint(app: FlodenApiApp, kropp_bytes: bytes) -> dic
     pm: Path | None = None
     if isinstance(pid_ra, str) and pid_ra.strip():
         pm = app._projekt_mapp_eller_fel(pid_ra.strip(), kraver_skrivbar=False)
-    return kor_luft_skiss_analys(pm, payload, geo_rot=app.geomapp)
+    return kor_luft_skiss_analys(pm, payload, geo_rot=app.geomapp, spara=True)
 
 
 def hamta_projekt_ekologi_skrivbord_endpoint(app: FlodenApiApp, projekt_id: str) -> dict[str, Any]:

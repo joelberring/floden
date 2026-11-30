@@ -362,3 +362,126 @@ def test_kor_luft_skiss_saknad_bakgrund_och_celltak(
             geo_rot=geo_rot,
         )
     assert exc_tak.value.status_kod == 400
+
+
+def test_luft_skiss_spara_och_referensflode_luft_underlag_for_halt_och_vindkomfort(
+    tmp_path: Path,
+) -> None:
+    """Verifierar atomisk lagring av luft_skiss samt läsning av luft.halt och luft.vindkomfort."""
+    from rapport.referensflode_luft import (
+        las_luft_halt_underlag,
+        las_luft_skiss_underlag,
+        las_luft_vindkomfort_underlag,
+        sammanfatta_luft_underlag,
+    )
+    from webb.analys_lagring import las_sparad_luft_skiss
+
+    _, pmapp, geo_rot, _ = _bygg_syntetisk_geo_med_vader(
+        tmp_path, med_vader_lager=True, med_bakgrund=True, med_timserie=True
+    )
+    vag = [
+        {
+            "id": "sprangkullsgatan",
+            "gatunamn": "Sprängkullsgatan",
+            "langd_m": 220.0,
+            "adt_fordon_dygn": 12_000,
+            "hastighet_km_h": 50.0,
+            "andel_tung_pct": 8.0,
+        }
+    ]
+    # spara=False muterar inget på disk
+    kor_luft_skiss_analys(
+        pmapp, {"vagsegment": vag, "anvand_skiss_schablon": True}, geo_rot=geo_rot, spara=False
+    )
+    assert not (pmapp / "analys_resultat").exists()
+
+    # spara=True sparar atomiskt under analys_resultat/luft_skiss/
+    res = kor_luft_skiss_analys(
+        pmapp,
+        {"vagsegment": vag, "anvand_skiss_schablon": True, "scenario": "nytt-hus"},
+        geo_rot=geo_rot,
+        spara=True,
+    )
+    lagrad = las_sparad_luft_skiss(pmapp)
+    assert lagrad is not None and lagrad["format"] == FORMAT_LUFT_SKISS_WEBB
+    assert lagrad["totalt"]["no2_arsmedel_ug_m3"] == pytest.approx(
+        res["totalt"]["no2_arsmedel_ug_m3"]
+    )
+    assert (pmapp / "analys_resultat" / "luft_skiss" / "nytt-hus.json").is_file()
+    assert (pmapp / "analys_resultat" / "luft_skiss" / "senaste.json").is_file()
+
+    # projekt_mapp=None (demokvarteret) skriver aldrig på disk
+    demo_vindros = {
+        "medelvind_m_s": 3.5,
+        "sektorer": [
+            {
+                "namn": f"S{i}",
+                "riktning_grad": i * 22.5,
+                "andel_pct": 100.0 / 16.0,
+                "medelvind_m_s": 3.5,
+            }
+            for i in range(16)
+        ],
+    }
+    kor_luft_skiss_analys(
+        None,
+        {"vagsegment": vag, "anvand_skiss_schablon": True, "vindros": demo_vindros},
+        spara=True,
+    )
+    assert las_sparad_luft_skiss(None) is None
+
+    # Deterministisk läsning av luft.halt och luft.vindkomfort ur körningens utmapp
+    utmapp = tmp_path / "korning_ut"
+    (utmapp / "halt" / "fore").mkdir(parents=True)
+    (utmapp / "halt" / "fore" / "run.json").write_text(
+        json.dumps(
+            {
+                "losare": "luft.halt",
+                "parametrar": {"amne": "NOx"},
+                "matvarden": {"max_arsmedel_ug_m3": 18.4, "antal_linjer": 2},
+                "varningar": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (utmapp / "vk" / "fore").mkdir(parents=True)
+    (utmapp / "vk" / "fore" / "run.json").write_text(
+        json.dumps(
+            {
+                "losare": "luft.vindkomfort",
+                "parametrar": {"kriterium": "nen8100"},
+                "matvarden": {
+                    "kriterium": "nen8100",
+                    "komfortklass_max": 2.0,
+                    "forstarkning_max": 1.42,
+                    "z0_markyta_m": 0.5,
+                    "luftceller_rutnat": 4000,
+                },
+                "varningar": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Symlänkad run.json ska ignoreras
+    extern = tmp_path / "extern_run.json"
+    extern.write_text(
+        json.dumps({"losare": "luft.halt", "matvarden": {"max_arsmedel_ug_m3": 99.0}}),
+        encoding="utf-8",
+    )
+    (utmapp / "halt_lank" / "fore").mkdir(parents=True)
+    (utmapp / "halt_lank" / "fore" / "run.json").symlink_to(extern)
+
+    halt = las_luft_halt_underlag(utmapp)
+    assert len(halt) == 1 and halt[0]["max_arsmedel_ug_m3"] == pytest.approx(18.4)
+    vk = las_luft_vindkomfort_underlag(utmapp)
+    assert len(vk) == 1 and vk[0]["forstarkning_max"] == pytest.approx(1.42)
+    ls = las_luft_skiss_underlag(pmapp)
+    assert ls is not None and ls["totalt"]["no2_arsmedel_ug_m3"] == pytest.approx(
+        res["totalt"]["no2_arsmedel_ug_m3"]
+    )
+    sam = sammanfatta_luft_underlag(utmapp=utmapp, projekt_mapp=pmapp)
+    assert (
+        len(sam["halt"]) == 1
+        and len(sam["vindkomfort"]) == 1
+        and sam["luft_skiss"] is not None
+    )

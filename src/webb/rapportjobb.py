@@ -471,7 +471,8 @@ class RapportJobbTjanst:
         """Steget i jobbet. Misslyckas det följer rapporten de fasta formuleringarna; rapporten
         skapas ändå. Svaret (till jobbposten) har aldrig någon nyckel eller text ur modellen."""
         from konto.nycklar import NyckelForradFel
-        from rapport.aiklient import installning, klient_for
+        from rapport.aiklient import _rensa_hemlighet, installning, klient_for
+        from rapport.pastaende import PastaendeFel
         from rapport.resonemang import ModellFel, ResonemangFel
 
         inst = installning()
@@ -479,12 +480,14 @@ class RapportJobbTjanst:
         with self._lock:
             kand = jid in self._ai_konto
             konto_id = self._ai_konto.pop(jid, None)
+        nyckel_rens = ""
         try:
             if not kand:
                 raise ResonemangFel("servern startades om innan texten hann skrivas")
             nyckel = self._ai_nyckel(konto_id)
             if nyckel is None:
                 raise ResonemangFel("det finns ingen sparad nyckel för Anthropic")
+            nyckel_rens = nyckel
             klient = klient_for("anthropic", nyckel, skicka=self.ai_skicka)
             del nyckel
             dygn = (datetime.now(UTC).strftime("%Y-%m-%d"), konto_id or "")
@@ -510,12 +513,20 @@ class RapportJobbTjanst:
                 jid, svar["status"], svar["skribent"], svar["granskare"],
                 svar["tokens"]["in"], svar["tokens"]["ut"],
             )  # fmt: skip
-        except (ResonemangFel, ModellFel) as exc:
-            ut["orsak"] = str(exc)[:300]
+        except (ResonemangFel, ModellFel, PastaendeFel) as exc:
+            ut["orsak"] = _rensa_hemlighet(str(exc), nyckel_rens)[:300]
             return ut
         except NyckelForradFel as exc:
-            ut["orsak"] = exc.text[:300]
+            ut["orsak"] = _rensa_hemlighet(exc.text, nyckel_rens)[:300]
             return ut
+        except Exception as exc:  # noqa: BLE001 - faller tillbaka till mallen utan att läcka hemligheter
+            _logg.warning("rapportjobb resonemang ovantat fel jobb=%s fel=%s", jid, type(exc).__name__)
+            ut["orsak"] = _rensa_hemlighet(
+                f"oväntat fel vid AI-skrivning ({type(exc).__name__})", nyckel_rens
+            )[:300]
+            return ut
+        finally:
+            nyckel_rens = ""
         ut.update(
             status="skrivet" if svar["status"] == "skrivet" else "mall",
             kapitel=list(svar["kapitel"]),
