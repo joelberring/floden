@@ -2,6 +2,12 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-11-30 – M4: Ekologi pre-flight & MCP-analysverktyg (GYF, UTCI, luft_skiss)
+Gjort: Fixade `_ekologi_detaljer` i `src/karna/korplan.py` så att nätverk med utelämnad `cellstorlek_m` speglar `_kor_natverk`:s grovskalning (`faktor = max(2, ceil(sqrt(celler / max_celler)))`) i stället för att felaktigt nekas i pre-flight (`422 500` celler -> `105 625` celler vid `20 m`). Exponerade `analys_gyf`, `analys_utci` och `analys_luft_skiss` på MCP via `src/floden_mcp/analys_verktyg.py` + `src/floden_mcp/server.py` (inom `SKRIVVERKTYG`, `"utredare"` RBAC, K38 `Oppenhet`, `spara=True`). Dokumenterade i koden/handoff att `luft.mkn` inte kan köras äkta från `vader_luft` utan extern gatukanjon-timserie. Lade till enhetstester i `tests/karna/test_e3_korplan_a9_a10.py` och `tests/floden_mcp/test_m4_analys_verktyg.py`.
+Mätt: `ruff check src tests testsvit`: 0 fel; `mypy --platform linux src`: 0 fel (435 filer); `pytest`: 4261 passed, 53 skipped, 0 failed; `floden testsvit`: 18/18 (0.0000% volymfel); `npm --prefix webb run typecheck && npm --prefix webb test`: 0 fel, 545 passed; A18 max rader: `api_analys.py` 1570, `main.ts` 1506 (< 2000).
+Öppet: PR till `main`, CI 11/11, auto-deploy på `floden.berring.se` samt M4-körningar/AI-rapporter för 3 Göteborgsområden.
+Nästa: Merga PR, verifiera `utv_drift_halsa` och kör Göteborgsområdena.
+
 ## 2026-11-30 – Läsbara lagersammanfattningar i `utv_geografi_lista` (M3 iteration 3)
 
 Gjort: Utökat `utv_geografi_lista` (`src/floden_mcp/utveckling.py`) med bakåtkompatibla additiva metadata för öppna K46-geografier (K38-stängda geografier fortsatt helt dolda; `docs/BESLUT.md`, `docs/DATAKONTRAKT.md`, `data/mcp/metodstatus.toml`, `NORD2000_KONFORM = False` och `RAPPORT_SPARRAD = True` orörda):

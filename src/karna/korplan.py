@@ -669,12 +669,34 @@ def _ekologi_detaljer(
                 celler = max(
                     1, int(round(lager.klasser.shape[0] * lager.cell_m / eff_cell))
                 ) * max(1, int(round(lager.klasser.shape[1] * lager.cell_m / eff_cell)))
-                if lager.klasser.size <= _MAX_EKOLOGI_FLACK_RASTER_CELLER:
+                if cell_angiven is None and celler > max_celler:
+                    faktor = max(2, math.ceil(math.sqrt(celler / max_celler)))
+                    while True:
+                        cand_cell = float(lager.cell_m) * faktor
+                        cand_ny = max(
+                            1, int(round(lager.klasser.shape[0] * lager.cell_m / cand_cell))
+                        )
+                        cand_nx = max(
+                            1, int(round(lager.klasser.shape[1] * lager.cell_m / cand_cell))
+                        )
+                        if cand_ny * cand_nx <= max_celler:
+                            cell_m = cand_cell
+                            celler = cand_ny * cand_nx
+                            break
+                        faktor += 1
+                if celler <= _MAX_EKOLOGI_FLACK_RASTER_CELLER:
+                    from karna.ekologi_losare import _omsampla
+
+                    klasser_eff = (
+                        _omsampla(lager, cell_m)
+                        if abs(cell_m - float(lager.cell_m)) > 1e-9
+                        else lager.klasser
+                    )
                     profil = till_artprofil(nv, nv.scenario().scenario_id)
                     hab = extrahera_habitatflackar(
-                        lager.klasser,
+                        klasser_eff,
                         profil,
-                        cell_m=float(lager.cell_m),
+                        cell_m=cell_m,
                         x_min_m=lager.x_min_m,
                         y_max_m=lager.y_max_m,
                     )
