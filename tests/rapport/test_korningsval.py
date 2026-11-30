@@ -14,7 +14,13 @@ from rapport.belaggskalla import (
     INOM_AVGRANSNINGEN,
     hela_omradet_text,
 )
-from rapport.korningsval import UnderlagFel, korningar_for, underlagstext, valj_korning
+from rapport.korningsval import (
+    UnderlagFel,
+    korningar_for,
+    korningar_for_samlad,
+    underlagstext,
+    valj_korning,
+)
 
 
 def test_hela_beraknings_omradet_blir_projektets_avgransning_nar_polygon_finns() -> None:
@@ -205,3 +211,89 @@ def test_luft_mkn_och_ekologi_lage_idag_slapps_igenom_medan_trasig_ekologi_avvis
     )
     assert [x["korning_id"] for x in korningar_for(rt_bara_nulage, "proj-1", "ekologi")] == ["k-eko-nulage"]
     assert valj_korning(rt_bara_nulage, "proj-1", "ekologi")["korning_id"] == "k-eko-nulage"
+
+
+def test_korningar_for_samlad_blandar_inte_enstaka_forslag_med_lage_idag() -> None:
+    """Om bara ett ämne har ett externt förslag medan alla ämnen har läget idag väljs läget idag
+    konsekvent; om alla spatiala ämnen delar samma förslag väljs förslaget."""
+    rt_blandat = _fejk_rt(
+        korningar=[
+            {"korning_id": "k-vat-forslag", "status": "klar", "skapad": "2026-11-30T15:13:00Z"},
+            {"korning_id": "k-vat-idag", "status": "klar", "skapad": "2026-11-30T14:47:00Z"},
+            {"korning_id": "k-dag-idag", "status": "klar", "skapad": "2026-11-30T15:55:00Z"},
+            {"korning_id": "k-eko-idag", "status": "klar", "skapad": "2026-11-30T14:47:00Z"},
+        ],
+        poster={
+            "k-vat-forslag": {"korning_id": "k-vat-forslag", "fraga_id": "rita-v", "amne": "skyfall", "jamforelser": [{"namn": "j"}], "scenarier": ["fore", "ritat"]},
+            "k-vat-idag": {"korning_id": "k-vat-idag", "fraga_id": "idag-v", "amne": "skyfall", "jamforelser": [], "scenarier": ["fore"]},
+            "k-dag-idag": {"korning_id": "k-dag-idag", "fraga_id": "idag-d", "amne": "dagsljus", "jamforelser": [], "scenarier": ["fore"]},
+            "k-eko-idag": {"korning_id": "k-eko-idag", "fraga_id": "idag-e", "amne": "ekologi", "jamforelser": [], "scenarier": ["fore"], "antaganden": ["Nätverk"]},
+        },
+        underlag={
+            "k-vat-forslag": {"slag": "forslag", "scenario": {"slug": "mitt-forslag", "namn": "Mitt förslag"}},
+            "k-vat-idag": {"slag": "lage_idag", "scenario": None},
+            "k-dag-idag": {"slag": "lage_idag", "scenario": None},
+            "k-eko-idag": {"slag": "lage_idag", "scenario": None},
+        },
+        scenarier={"mitt-forslag"},
+    )
+    valda_auto = korningar_for_samlad(rt_blandat, "proj-1")
+    assert {k: v["korning_id"] for k, v in valda_auto.items()} == {
+        "skyfall": "k-vat-idag",
+        "dagsljus": "k-dag-idag",
+        "ekologi": "k-eko-idag",
+    }
+
+    # När ett gemensamt förslag finns för alla tre domäner väljs förslaget konsekvent
+    rt_gemensamt = _fejk_rt(
+        korningar=[
+            {"korning_id": "k-vat-forslag", "status": "klar", "skapad": "2026-11-30T15:13:00Z"},
+            {"korning_id": "k-dag-forslag", "status": "klar", "skapad": "2026-11-30T15:14:00Z"},
+            {"korning_id": "k-eko-forslag", "status": "klar", "skapad": "2026-11-30T15:15:00Z"},
+            {"korning_id": "k-vat-idag", "status": "klar", "skapad": "2026-11-30T14:47:00Z"},
+            {"korning_id": "k-dag-idag", "status": "klar", "skapad": "2026-11-30T15:55:00Z"},
+            {"korning_id": "k-eko-idag", "status": "klar", "skapad": "2026-11-30T14:47:00Z"},
+        ],
+        poster={
+            "k-vat-forslag": {"korning_id": "k-vat-forslag", "fraga_id": "rita-v", "amne": "skyfall", "jamforelser": [{"namn": "j"}], "scenarier": ["fore", "ritat"]},
+            "k-dag-forslag": {"korning_id": "k-dag-forslag", "fraga_id": "rita-d", "amne": "dagsljus", "jamforelser": [{"namn": "j"}], "scenarier": ["fore", "ritat"]},
+            "k-eko-forslag": {"korning_id": "k-eko-forslag", "fraga_id": "rita-e", "amne": "ekologi", "jamforelser": [{"namn": "j"}], "scenarier": ["fore", "ritat"], "antaganden": ["Nätverk"]},
+            "k-vat-idag": {"korning_id": "k-vat-idag", "fraga_id": "idag-v", "amne": "skyfall", "jamforelser": [], "scenarier": ["fore"]},
+            "k-dag-idag": {"korning_id": "k-dag-idag", "fraga_id": "idag-d", "amne": "dagsljus", "jamforelser": [], "scenarier": ["fore"]},
+            "k-eko-idag": {"korning_id": "k-eko-idag", "fraga_id": "idag-e", "amne": "ekologi", "jamforelser": [], "scenarier": ["fore"], "antaganden": ["Nätverk"]},
+        },
+        underlag={
+            "k-vat-forslag": {"slag": "forslag", "scenario": {"slug": "hus-a", "namn": "Hus A"}},
+            "k-dag-forslag": {"slag": "forslag", "scenario": {"slug": "hus-a", "namn": "Hus A"}},
+            "k-eko-forslag": {"slag": "forslag", "scenario": {"slug": "hus-a", "namn": "Hus A"}},
+            "k-vat-idag": {"slag": "lage_idag", "scenario": None},
+            "k-dag-idag": {"slag": "lage_idag", "scenario": None},
+            "k-eko-idag": {"slag": "lage_idag", "scenario": None},
+        },
+        scenarier={"hus-a"},
+    )
+    valda_forslag = korningar_for_samlad(rt_gemensamt, "proj-1")
+    assert {k: v["korning_id"] for k, v in valda_forslag.items()} == {
+        "skyfall": "k-vat-forslag",
+        "dagsljus": "k-dag-forslag",
+        "ekologi": "k-eko-forslag",
+    }
+
+    # Strikt urval utan gemensam grund nekas med 409 i stället för att blanda
+    rt_oforenlig = _fejk_rt(
+        korningar=[
+            {"korning_id": "k-vat-forslag", "status": "klar", "skapad": "2026-11-30T15:13:00Z"},
+            {"korning_id": "k-dag-idag", "status": "klar", "skapad": "2026-11-30T15:55:00Z"},
+        ],
+        poster={
+            "k-vat-forslag": {"korning_id": "k-vat-forslag", "fraga_id": "rita-v", "amne": "skyfall", "jamforelser": [{"namn": "j"}], "scenarier": ["fore", "ritat"]},
+            "k-dag-idag": {"korning_id": "k-dag-idag", "fraga_id": "idag-d", "amne": "dagsljus", "jamforelser": [], "scenarier": ["fore"]},
+        },
+        underlag={
+            "k-vat-forslag": {"slag": "forslag", "scenario": {"slug": "hus-a", "namn": "Hus A"}},
+            "k-dag-idag": {"slag": "lage_idag", "scenario": None},
+        },
+    )
+    with pytest.raises(UnderlagFel) as ei:
+        korningar_for_samlad(rt_oforenlig, "proj-1", amnen=["skyfall", "dagsljus"])
+    assert ei.value.status == 409

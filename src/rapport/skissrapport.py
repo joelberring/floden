@@ -212,6 +212,8 @@ class Rapport:
     """Språk och layout (valfritt i K33/v1; saknas fältet gäller förvalen)."""
     bestallning: Bestallning | None = None
     """Beställningen (K30) som rapporten bygger på (valfritt i K33/v1, tillagt i R2)."""
+    amnen: tuple[str, ...] | None = None
+    """Uttryckligt begärda delämnen för `amne="samlad"` (valfritt i K33/v1)."""
     resonemang: dict[str, Any] | None = None
     """Löpande text skriven av en språkmodell ur påståendena (valfritt i K33/v1, tillagt
     2026-11-29; se `rapport.resonemang`). None = de fasta formuleringarna."""
@@ -245,6 +247,7 @@ class Rapport:
             "signering": self.signering,
             "installningar": self.installningar.till_dict(),
             "bestallning": None if self.bestallning is None else self.bestallning.till_dict(),
+            **({} if self.amnen is None else {"amnen": list(self.amnen)}),
             **({} if self.resonemang is None else {"resonemang": dict(self.resonemang)}),
         }
 
@@ -280,6 +283,11 @@ class Rapport:
                 installningar=RapportInstallningar.fran_dict(d.get("installningar")),
                 bestallning=(
                     None if not d.get("bestallning") else Bestallning.fran_dict(d["bestallning"])
+                ),
+                amnen=(
+                    tuple(str(a) for a in d["amnen"])
+                    if d.get("amnen") is not None
+                    else None
                 ),
                 resonemang=dict(d["resonemang"]) if d.get("resonemang") else None,
             )
@@ -2037,6 +2045,11 @@ class RapportTjanst:
         except InstallningsFel as exc:
             raise RapportFel(str(exc)) from exc
         visningsprojekt = self.projektnamn(projekt)
+        sparade_amnen = (
+            tuple(dict.fromkeys("dagsljus" if a == "sol" else str(a) for a in amnen if a != "samlad"))
+            if amne == "samlad" and amnen
+            else None
+        )
         rapport = Rapport(
             rapport_id=rid,
             niva=niva,
@@ -2074,6 +2087,7 @@ class RapportTjanst:
             },
             installningar=inst,
             bestallning=best,
+            amnen=sparade_amnen,
         )
         if best is not None:
             self.bestallningar.spara(best)

@@ -215,8 +215,13 @@ def pastaenden(k: EkologiKontekst, fragor: Sequence[str] | None = None) -> list[
         )
     add("EK-08", "visat", "ja", text, belagg=list(dict.fromkeys(bel)), mottagare="hela_omradet")
     # EK-09
+    ek09_text = (
+        "Förslaget är beräknat ensamt mot nuläget. Hur nätverket förändras tillsammans med andra utbyggnader ingår inte, och Floden läser inga andra planer."
+        if k.efter
+        else "Beräkningen avser enbart nuläget utan ritförslag eller andra utbyggnader. Hur nätverket förändras tillsammans med kommande planer och utbyggnader ingår inte, och Floden läser inga andra planer."
+    )
     add("EK-09", "underlag_saknas", "ja",
-        "Förslaget är beräknat ensamt mot nuläget. Hur nätverket förändras tillsammans med andra utbyggnader ingår inte, och Floden läser inga andra planer.",
+        ek09_text,
         saknat_underlag=["Vilka planer och program som påverkar samma samband, deras beslutsstatus och tidshorisont, och ett gemensamt scenario med samma signalart."])  # fmt: skip
     # EK-10
     if k.efter:

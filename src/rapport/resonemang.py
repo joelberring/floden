@@ -391,6 +391,14 @@ def _vardetext(b: Belagg) -> str:
     return formatera_tal(b.varde, b.enhet, standardsteg(b.enhet, b.varde, b.upplosning))
 
 
+def _ar_enbart_lage_idag(r: Rapport) -> bool:
+    """Sant om rapporten enbart redovisar läget i dag utan ritförslag/jämförelse."""
+    korningar = getattr(r, "korningar", ())
+    if not korningar or getattr(r, "amne", None) == "luft":
+        return False
+    return not any(k.get("jamforelser") for k in korningar)
+
+
 def underlag(
     r: Rapport, kapitel: str, *, pastaenden_urval: Sequence[Pastaende] | None = None
 ) -> dict[str, Any]:
@@ -426,6 +434,7 @@ def underlag(
     return {
         "amne": amnestext.amnesnamn(r),
         "skede": "skiss, tidig sållning inför detaljplan",
+        "enbart_lage_idag": _ar_enbart_lage_idag(r),
         "krav_och_utgangspunkter": list(amnestext.krav(r)) if kapitel != "resultat" else [],
         "pastaenden": pastaenden,
     }
@@ -440,7 +449,8 @@ _UPPDRAG: Final[dict[str, str]] = {
     "resultat": (
         "Skriv kapitlet Resultat som löpande text. Redovisa vad beräkningen visar, plats för plats "
         "eller fråga för fråga i en ordning som går att följa. Varje påstående i underlaget ska "
-        "återges i sak, med sina förbehåll. Tolka inte resultaten här; det görs i nästa kapitel."
+        "återges i sak, med sina förbehåll och utan tillägg om skede eller metod utöver det som "
+        "står i påståendet. Tolka inte resultaten här; det görs i nästa kapitel."
     ),
     "analys": (
         "Skriv kapitlet Analys som löpande text. Resonera om vad resultaten tyder på i "
@@ -455,6 +465,35 @@ _UPPDRAG: Final[dict[str, str]] = {
     ),
 }
 
+_UPPDRAG_LAGE_IDAG: Final[dict[str, str]] = {
+    "sammanfattning": (
+        "Skriv rapportens sammanfattning i två eller tre stycken: vad beräkningen visar för läget "
+        "i dag (rapporten redovisar enbart läget i dag utan ritförslag och jämför inget förslag "
+        "mot i dag) och vad som behöver utredas vidare. Ta bara med det viktigaste. Använd högst "
+        "ett fåtal tal."
+    ),
+    "analys": (
+        "Skriv kapitlet Analys som löpande text. Resonera om vad resultaten tyder på i "
+        "förhållande till kraven och utgångspunkterna, vad som talar för att en fråga behöver "
+        "utredas vidare och vad underlaget inte räcker till för. Varje påstående i underlaget ska "
+        "bäras av texten. Avgör inte om ett krav uppfylls. Rapporten redovisar enbart läget i dag "
+        "utan ritförslag; skriv inte om något förslag eller förändringar efter exploatering."
+    ),
+    "diskussion": (
+        "Skriv ett eller två stycken som inleder kapitlet Diskussion: vad resultaten sammantaget "
+        "betyder för det fortsatta planarbetet och var osäkerheten ligger. Metodens begränsningar "
+        "räknas upp direkt efter din text; upprepa dem inte. Rapporten redovisar enbart läget i "
+        "dag utan ritförslag; tala inte om något förslag eller exploatering."
+    ),
+}
+
+
+def _uppdrag_for(r: Rapport, kapitel: str) -> str:
+    if _ar_enbart_lage_idag(r) and kapitel in _UPPDRAG_LAGE_IDAG:
+        return _UPPDRAG_LAGE_IDAG[kapitel]
+    return _UPPDRAG[kapitel]
+
+
 _SYSTEM_SKRIBENT: Final = """\
 Du skriver löpande text i en svensk utredning till en detaljplan, åt en kommunal \
 planhandläggare. Underlaget du får är påståenden som ett beräkningsprogram (Floden) har tagit \
@@ -468,8 +507,12 @@ varde_for_din_forstaelse är bara till för att du ska förstå storleken; skriv
 Det gäller också årtal, paragrafer, återkomsttider och procent: skriv dem med ord eller \
 utelämna dem. Enda undantaget är en vedertagen beteckning som står i ett påstående, till exempel \
 ett regns namn eller en tabellhänvisning; den får du återge exakt som den står.
-2. Påstå bara det som står i påståendena. Inga egna slutsatser om orsaker, risker, åtgärder \
-eller lämplighet. Inga uppgifter om platsen som inte står i underlaget.
+2. Påstå bara det som står i påståendena (inklusive deras fält forutsattning, saknat_underlag \
+och behover_fordjupas) samt – för Sammanfattning, Analys och Diskussion – i \
+krav_och_utgangspunkter. Inga egna slutsatser om orsaker, risker, åtgärder eller lämplighet. \
+Lägg aldrig till allmänna modellfakta (till exempel statisk fyllning, regnets slut, \
+genererade fasadpunkter eller flöde över kant) i ett stycke om de inte uttryckligen står i de \
+påståenden stycket bygger på. Om enbart_lage_idag är true finns inget ritat förslag.
 3. Behåll förbehållen. Om ett påstående säger att något är en skiss, ett antagande, osäkert \
 eller inte beräknat ska det framgå i din text.
 4. Det här är ett skissunderlag för tidig sållning. Bedöm aldrig om ett krav eller riktvärde \
@@ -480,6 +523,13 @@ ingen fetstil, inga tankstreck som utfyllnad. Nämn inte frågornas eller påst�
 skriv inte om dig själv eller om hur texten kom till.
 6. Varje stycke anger i "stoder" id för de påståenden det bygger på. En platshållare får bara \
 användas i ett stycke som bygger på påståendet som har belägget.
+7. Följ ämnets exakta fackord: skriv alltid "vattendjup" för skyfall (aldrig "vattennivå", \
+"vattenyta", "vattenytans" eller "nivå"); skriv aldrig "sol på fasad", "sol vid fönster", \
+"sammanhängande" soltid eller "dagsljusfaktor" för marksol/VSC och skilj på medelvärde och \
+största värde; skriv alltid "potentiell livsmiljö, okänd kvalitet" för ekologiska habitat \
+(aldrig "livsmiljö" eller "livsmiljön" utan ordet "potentiell" direkt före) och påstå aldrig att \
+arter finns eller häckar; ange för luft att haltbidraget är en given extern serie räknad \
+utanför Floden och att intervallet är en känslighet, inte en statistisk konfidens.
 
 Svara med enbart JSON i den här formen, utan text före eller efter:
 {"stycken": [{"text": "…", "stoder": ["p-001"]}]}"""
@@ -487,17 +537,22 @@ Svara med enbart JSON i den här formen, utan text före eller efter:
 _SYSTEM_GRANSKARE: Final = """\
 Du granskar text i en svensk utredning till en detaljplan. Texten är skriven av en språkmodell \
 ur påståenden som ett beräkningsprogram har tagit fram. Din uppgift är att stoppa text som \
-säger mer eller annat än påståendena.
+säger mer eller annat än underlaget.
 
 Underkänn ett stycke om det
-a) påstår något som inte står i påståendena det bygger på (en orsak, en risk, en åtgärd, en \
-uppgift om platsen, en jämförelse),
+a) påstår något som inte har stöd i påståendena det bygger på (inklusive deras forutsattning, \
+saknat_underlag och behover_fordjupas) eller – för kapitlen Sammanfattning, Analys och \
+Diskussion – i de bifogade krav_och_utgangspunkter (en orsak, en risk, en åtgärd, en uppgift \
+om platsen, en påhittad jämförelse),
 b) utelämnar eller försvagar ett förbehåll som påståendet har (skiss, antagande, osäkert, inte \
-beräknat),
+beräknat), eller ger ett vilseledande intryck (t.ex. antyder överlapp när överlappet är noll),
 c) bedömer om ett krav eller riktvärde uppfylls, eller kallar något godkänt, lämpligt, \
 säkerställt eller riskfritt,
-d) säger emot ett påstående eller förväxlar platser, lägen (före och efter) eller mått,
-e) säger sig bygga på ett påstående utan att återge vad påståendet säger.
+d) säger emot ett påstående eller förväxlar platser, lägen (före och efter, eller enbart läget \
+i dag) eller mått,
+e) i Resultat eller Analys säger sig bygga på ett påstående utan att återge vad påståendet \
+säger i sak (i Sammanfattning och Diskussion är det tillåtet att sammanfatta det viktigaste \
+översiktligt med ett fåtal tal, så länge inga förbehåll förvanskas).
 
 Godkänn annars. Språklig stil bedömer du inte. Var konkret och kort i anmärkningen.
 
@@ -513,6 +568,7 @@ def prompthash() -> str:
             "skribent": _SYSTEM_SKRIBENT,
             "granskare": _SYSTEM_GRANSKARE,
             "uppdrag": _UPPDRAG,
+            "uppdrag_lage_idag": _UPPDRAG_LAGE_IDAG,
         }
     )
 
@@ -528,7 +584,7 @@ def skribentprompt(
 ) -> tuple[str, str]:
     eff_max = MAX_STYCKEN if max_stycken is None else max_stycken
     delar = [
-        f"Uppdrag: {_UPPDRAG[kapitel]}",
+        f"Uppdrag: {_uppdrag_for(r, kapitel)}",
         f"Högst {eff_max} stycken, vart och ett högst {MAX_TECKEN} tecken.",
         "Underlag (JSON):",
         json.dumps(
@@ -554,21 +610,37 @@ def granskarprompt(
     alla = {p.pastaende_id: p for p in kapitelpastaenden(r)[kapitel]}
     rader = []
     for i, s in enumerate(stycken, start=1):
+        bygger_pa: list[dict[str, Any]] = []
+        for pid in s.stoder:
+            p_obj = alla.get(pid)
+            if p_obj is None:
+                continue
+            post: dict[str, Any] = {"id": pid, "pastaende": p_obj.fylld_text()}
+            if p_obj.forutsattning:
+                post["forutsattning"] = p_obj.forutsattning
+            if p_obj.saknat_underlag:
+                post["saknat_underlag"] = list(p_obj.saknat_underlag)
+            if p_obj.fordjupning == "ja":
+                post["behover_fordjupas"] = "ja"
+            bygger_pa.append(post)
         rader.append(
             {
                 "nr": i,
                 "text": fyllt(s, r, kapitel),
-                "bygger_pa": [
-                    {"id": pid, "pastaende": alla[pid].fylld_text()}
-                    for pid in s.stoder
-                    if pid in alla
-                ],
+                "bygger_pa": bygger_pa,
             }
         )
+    payload: dict[str, Any] = {
+        "stycken": rader,
+        "skede": "skiss, tidig sållning inför detaljplan",
+        "enbart_lage_idag": _ar_enbart_lage_idag(r),
+    }
+    if kapitel != "resultat":
+        payload["krav_och_utgangspunkter"] = list(amnestext.krav(r))
     return _SYSTEM_GRANSKARE, "\n\n".join(
         [
             f"Kapitel: {KAPITELNAMN[kapitel]}. Granska varje stycke mot påståendena det bygger på.",
-            json.dumps({"stycken": rader}, ensure_ascii=False, indent=1),
+            json.dumps(payload, ensure_ascii=False, indent=1),
         ]
     )
 

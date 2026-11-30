@@ -181,21 +181,106 @@ def korningar_for_samlad(
         raise UnderlagFel(f"Förslaget '{scenario}' finns inte i projektet.", 404)
 
     valda: dict[str, dict[str, Any]] = {}
-    for a in mal:
-        sc_a = None if a == "luft" else scenario
-        try:
-            valda[a] = valj_korning(rt, projekt, a, scenario=sc_a)
-        except UnderlagFel as exc:
-            if exc.status == 409 and sc_a is not None:
-                try:
-                    valda[a] = valj_korning(rt, projekt, a)
-                    continue
-                except UnderlagFel as exc2:
-                    if strikt:
-                        raise exc2 from exc
-                    continue
-            if strikt:
-                raise
+    if scenario is None:
+        kand_per: dict[str, list[dict[str, Any]]] = {
+            a: korningar_for(rt, projekt, a) for a in mal
+        }
+        spatial_mal = [a for a in mal if a != "luft"]
+        spatial_aktiva = [a for a in spatial_mal if kand_per.get(a)]
+        if spatial_aktiva:
+            slug_tid: dict[str, str] = {}
+            slug_domaner: dict[str, set[str]] = {}
+            for a in spatial_aktiva:
+                for k in kand_per[a]:
+                    if k.get("slag") == "forslag" and isinstance(k.get("scenario"), dict):
+                        slug = str(k["scenario"].get("slug") or "")
+                        if not slug:
+                            continue
+                        slug_domaner.setdefault(slug, set()).add(a)
+                        t = str(k.get("skapad") or "")
+                        if t > slug_tid.get(slug, ""):
+                            slug_tid[slug] = t
+
+            hela_forslag = [
+                s for s, doms in slug_domaner.items() if len(doms) == len(spatial_aktiva)
+            ]
+            if hela_forslag:
+                valt_slug = max(hela_forslag, key=lambda s: slug_tid[s])
+                for a in spatial_aktiva:
+                    valda[a] = next(
+                        k
+                        for k in kand_per[a]
+                        if k.get("slag") == "forslag"
+                        and isinstance(k.get("scenario"), dict)
+                        and k["scenario"].get("slug") == valt_slug
+                    )
+            else:
+                icke_forslag = {
+                    a: [k for k in kand_per[a] if k.get("slag") != "forslag"]
+                    for a in spatial_aktiva
+                }
+                if all(icke_forslag[a] for a in spatial_aktiva):
+                    for a in spatial_aktiva:
+                        valda[a] = icke_forslag[a][0]
+                elif strikt:
+                    saknade = [a for a in spatial_mal if not kand_per.get(a)]
+                    if saknade:
+                        valj_korning(rt, projekt, saknade[0])
+                    raise UnderlagFel(
+                        "Projektets körningar har inget gemensamt scenario över de valda ämnena "
+                        "(ett ritat förslag finns bara för enstaka ämnen medan övriga enbart har "
+                        "läget idag). Kör samma förslag eller läget idag för alla valda ämnen, "
+                        "eller ange körningar uttryckligen.",
+                        409,
+                    )
+                else:
+                    antal_icke = sum(1 for a in spatial_aktiva if icke_forslag[a])
+                    basta_slug = max(
+                        slug_domaner,
+                        key=lambda s: (len(slug_domaner[s]), slug_tid[s]),
+                        default=None,
+                    )
+                    antal_forslag = len(slug_domaner[basta_slug]) if basta_slug else 0
+                    if antal_forslag > antal_icke and basta_slug is not None:
+                        for a in spatial_aktiva:
+                            for k in kand_per[a]:
+                                if (
+                                    k.get("slag") == "forslag"
+                                    and isinstance(k.get("scenario"), dict)
+                                    and k["scenario"].get("slug") == basta_slug
+                                ):
+                                    valda[a] = k
+                                    break
+                    else:
+                        for a in spatial_aktiva:
+                            if icke_forslag[a]:
+                                valda[a] = icke_forslag[a][0]
+        if strikt:
+            saknade_s = [a for a in spatial_mal if a not in valda]
+            if saknade_s:
+                valj_korning(rt, projekt, saknade_s[0])
+        if "luft" in mal:
+            if kand_per.get("luft"):
+                valda["luft"] = kand_per["luft"][0]
+            elif strikt:
+                valj_korning(rt, projekt, "luft")
+        valda = {a: valda[a] for a in mal if a in valda}
+    else:
+        for a in mal:
+            sc_a = None if a == "luft" else scenario
+            try:
+                valda[a] = valj_korning(rt, projekt, a, scenario=sc_a)
+            except UnderlagFel as exc:
+                if exc.status == 409 and sc_a is not None:
+                    try:
+                        valda[a] = valj_korning(rt, projekt, a)
+                        continue
+                    except UnderlagFel as exc2:
+                        if strikt:
+                            raise exc2 from exc
+                        continue
+                if strikt:
+                    raise
     if not valda:
         raise UnderlagFel(
             "Det finns inga klara beräkningar för något körbart ämne i projektet. "

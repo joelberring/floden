@@ -146,6 +146,12 @@ def aktiva_amnen(r: Rapport) -> tuple[str, ...]:
     if r_amne is not None and r_amne != "samlad":
         return (str(r_amne),)
     funna: set[str] = set()
+    r_amnen = getattr(r, "amnen", None)
+    if r_amnen is not None:
+        for a in r_amnen:
+            norm = "dagsljus" if a == "sol" else str(a)
+            if norm in KORBARA_AMNEN:
+                funna.add(norm)
     b = getattr(r, "bestallning", None)
     if b is not None:
         for a in getattr(b, "amnen", ()):
@@ -614,6 +620,9 @@ def lagg_till_samlad_luft_skiss(
             return
         b = getattr(r, "bestallning", None)
         if b is not None and "luft" not in getattr(b, "amnen", ()):
+            return
+        expl_amnen = getattr(r, "amnen", None)
+        if expl_amnen is not None and "luft" not in ("dagsljus" if a == "sol" else a for a in expl_amnen):
             return
         from rapport.korningsval import korningar_for
 
