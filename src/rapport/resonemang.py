@@ -546,11 +546,13 @@ planområdet, inom bufferten och poster som filtrerats bort utan koordinater), \
 och ge inte ett vilseledande intryck (nämn t.ex. att överlappet med skyddade områden är \
 noll om du tar upp registrerade skyddade områden). Lägg aldrig till allmänna modellfakta \
 (till exempel statisk fyllning, regnets slut, genererade fasadpunkter eller flöde över kant) \
-eller påhittade regnbeskrivningar (som "fast regndjup") \
 i ett stycke om de inte uttryckligen står i de påståenden stycket bygger på. När \
 krav_och_utgangspunkter återges får du inte ändra myndighets- eller prövningsbegrepp \
-(skriv t.ex. "bygglovet och det tekniska samrådet" exakt som i underlaget). Om \
-enbart_lage_idag är true finns inget ritat förslag.
+(skriv t.ex. "bygglovet och det tekniska samrådet" exakt som i underlaget). När \
+behover_fordjupas är "kan_inte_avgoras", skriv uttryckligen att det utifrån skissen inte \
+går att avgöra om frågan behöver fördjupas, utan att kalla den utredd eller säkert \
+fördjupningskrävande. Om enbart_lage_idag är true finns inget ritat förslag och du får \
+aldrig skriva ordet "förslaget" (skriv i stället "läget i dag" eller "underlaget").
 3. Behåll förbehållen. Om ett påstående säger att något är en skiss, schablonvikter, ett \
 antagande, tidig sållning, osäkert eller inte beräknat ska det framgå i din text.
 4. Det här är ett skissunderlag för tidig sållning. Bedöm aldrig om ett krav eller riktvärde \
@@ -568,7 +570,9 @@ användas i ett stycke som bygger på påståendet som har belägget.
 skriv alltid "VSC" eller "vertikal himmelskomponent vid fasadpunkt" (aldrig "dagsljusfaktor", \
 "dagsljusfaktorn" eller "DF") och ange "under mulen himmel" när VSC behandlas; skriv aldrig \
 "sol på fasad", "sol vid fönster" eller \
-"sammanhängande" soltid för marksol, och skilj på medelvärde och största värde; skriv alltid \
+"sammanhängande" soltid för marksol, och skilj på medelvärde och största värde (använd \
+aldrig orden "störst", "största", "högst", "högsta", "max" eller "maximalt" i samma stycke \
+som ett medelvärde – skriv i stället "mest", "främst" eller "ytterligare"); skriv alltid \
 "potentiell livsmiljö, okänd kvalitet" för ekologiska habitat (aldrig "livsmiljö" eller \
 "livsmiljön" utan ordet "potentiell" direkt före) och påstå aldrig att arter finns eller \
 häckar; ange för luft att haltbidraget är en given extern serie räknad utanför Floden och \
@@ -591,7 +595,9 @@ om platsen, en påhittad jämförelse). Uppgifter som står i krav_och_utgangspu
 i Sammanfattning, Analys och Diskussion så länge stycket inte påstår att beräkningen prövar \
 eller uppfyller lagen. Fältet behover_fordjupas kan vara 'ja', 'nej' eller 'kan_inte_avgoras': \
 när det är 'kan_inte_avgoras' är det korrekt och följer underlaget att skriva att det utifrån \
-skissen/underlaget inte går att avgöra om frågan behöver fördjupas,
+skissen/underlaget inte går att avgöra om frågan behöver fördjupas. Om belagg.statistik \
+anger antal celler medan ett annat belägg i samma påstående anger arean i m² (t.ex. \
+markytan) har båda måtten stöd,
 b) utelämnar eller försvagar ett förbehåll så att bilden blir fel eller vilseledande (t.ex. \
 antyder överlapp när överlappet är noll, eller förväxlar buffert och planområde). I Resultat \
 och Analys ska varje påståendes väsentliga förbehåll (skiss, antagande, osäkert, datum/tid, \
@@ -600,9 +606,10 @@ som direkt återger beläggets fält ska godkännas utan krav på extra ord som 
 inte står i det påståendet; i Sammanfattning och Diskussion får skribenten sammanfatta \
 huvuddragen översiktligt med ett fåtal tal: utelämnade bital, intervallgränser, exakta datum, \
 buffertmått, enskilda delresultat ur stoder eller detaljförbehåll (som statisk fyllning eller \
-ögonblicksbild) på ett enstaka översiktstal är inget skäl att underkänna så länge övergripande \
+ögonblicksbild) på ett enstaka översiktstal är inget skäl att underkänna, och inte heller att \
+'behöver utredas vidare' sammanfattar flera ämnen översiktligt, så länge övergripande \
 skissförbehåll (t.ex. okänd kvalitet, saknat fältunderlag, exkluderade skyddsklassade arter) \
-finns med och texten inte ger en vilseledande bild,
+finns med, kan_inte_avgoras-frågor inte påstås vara avgjorda och texten inte är vilseledande,
 c) bedömer om ett krav eller riktvärde uppfylls, eller kallar något godkänt, lämpligt, \
 säkerställt eller riskfritt,
 d) säger emot ett påstående eller förväxlar platser, lägen (före och efter, eller enbart läget \
@@ -612,7 +619,9 @@ e) i Resultat eller Analys säger sig bygga på ett påstående utan att återge
 säger i sak (i Sammanfattning och Diskussion räcker det att huvuddragen återges korrekt utan \
 att varje enskilt påstående i stoder återberättas fullständigt).
 
-Godkänn annars. Språklig stil bedömer du inte. Programmet har redan kontrollerat att alla \
+Godkänn annars. Om du inte hittar något tydligt sakfel (t.ex. om du själv bedömer något som \
+godtagbart, marginellt eller "osäker underkänning"), sätt ALLTID godkand: true och \
+anmarkning: "". Språklig stil bedömer du inte. Programmet har redan kontrollerat att alla \
 siffror i skribentens text kommer från godkända {{matt:...}}-platshållare (du ser den ifyllda \
 texten). Underkänn alltså aldrig ett tal som står i ett påstående eller dess belägg för att \
 det skulle sakna platshållare – men kräv heller aldrig att skribenten skriver ut siffror som \

@@ -329,7 +329,7 @@ def kor_ai_resonemang(
             and bas_tak == STANDARD_MAX_TOKEN
             and not os.environ.get(MILJO_MAX_TOKEN, "").strip()
         ):
-            bas_tak = STANDARD_MAX_TOKEN * 2
+            bas_tak = STANDARD_MAX_TOKEN * 3
         eff_tak = bas_tak if max_token_kvar is None else min(bas_tak, max_token_kvar)
         svar = rt.skriv_resonemang(
             rapport_id,
