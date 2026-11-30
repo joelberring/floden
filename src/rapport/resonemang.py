@@ -513,8 +513,8 @@ krav_och_utgangspunkter. Inga egna slutsatser om orsaker, risker, åtgärder ell
 Lägg aldrig till allmänna modellfakta (till exempel statisk fyllning, regnets slut, \
 genererade fasadpunkter eller flöde över kant) i ett stycke om de inte uttryckligen står i de \
 påståenden stycket bygger på. Om enbart_lage_idag är true finns inget ritat förslag.
-3. Behåll förbehållen. Om ett påstående säger att något är en skiss, ett antagande, osäkert \
-eller inte beräknat ska det framgå i din text.
+3. Behåll förbehållen. Om ett påstående säger att något är en skiss, schablonvikter, ett \
+antagande, tidig sållning, osäkert eller inte beräknat ska det framgå i din text.
 4. Det här är ett skissunderlag för tidig sållning. Bedöm aldrig om ett krav eller riktvärde \
 uppfylls, och skriv inte att något är godkänt, lämpligt, säkerställt, verifierat eller \
 riskfritt. Skriv vad beräkningen visar och om frågan behöver utredas vidare.
@@ -524,9 +524,10 @@ skriv inte om dig själv eller om hur texten kom till.
 6. Varje stycke anger i "stoder" id för de påståenden det bygger på. En platshållare får bara \
 användas i ett stycke som bygger på påståendet som har belägget.
 7. Följ ämnets exakta fackord: skriv alltid "vattendjup" för skyfall (aldrig "vattennivå", \
-"vattenyta", "vattenytans" eller "nivå"); skriv aldrig "sol på fasad", "sol vid fönster", \
-"sammanhängande" soltid eller "dagsljusfaktor" för marksol/VSC och skilj på medelvärde och \
-största värde; skriv alltid "potentiell livsmiljö, okänd kvalitet" för ekologiska habitat \
+"vattenyta", "vattenytans" eller "nivå"); skriv alltid "VSC" eller "vertikal himmelskomponent \
+vid fasadpunkt" (aldrig "dagsljusfaktor", "dagsljusfaktorn" eller "DF"), skriv aldrig "sol på \
+fasad", "sol vid fönster" eller "sammanhängande" soltid för marksol, och skilj på medelvärde \
+och största värde; skriv alltid "potentiell livsmiljö, okänd kvalitet" för ekologiska habitat \
 (aldrig "livsmiljö" eller "livsmiljön" utan ordet "potentiell" direkt före) och påstå aldrig att \
 arter finns eller häckar; ange för luft att haltbidraget är en given extern serie räknad \
 utanför Floden och att intervallet är en känslighet, inte en statistisk konfidens.
@@ -620,8 +621,8 @@ def granskarprompt(
                 post["forutsattning"] = p_obj.forutsattning
             if p_obj.saknat_underlag:
                 post["saknat_underlag"] = list(p_obj.saknat_underlag)
-            if p_obj.fordjupning == "ja":
-                post["behover_fordjupas"] = "ja"
+            if p_obj.fordjupning:
+                post["behover_fordjupas"] = p_obj.fordjupning
             bygger_pa.append(post)
         rader.append(
             {
