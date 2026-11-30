@@ -50,15 +50,38 @@ def _kalla_kort(referens: str) -> str:
 def kontekst_fran_rapport(rt: RapportTjanst, r: Rapport) -> EkologiKontekst:
     """Läser analys, scenarier, ruta, signalart och källa ur rapportens körning (inga tal)."""
     from rapport.ekologibelagg import EKOLOGI_LOSARE, _forsta_dok
+    from rapport.samlad import korning_for_amne
 
-    k = r.korningar[0]
+    k = korning_for_amne(r, "ekologi") or r.korningar[0]
     analys = next((a["analys"] for a in k["analyser"] if a["losare"] == EKOLOGI_LOSARE), None)
     if analys is None:
         raise ValueError("Körningen har ingen ekologianalys (ekologi.konnektivitet).")
     jf = [j for j in k["jamforelser"] if j["analys"] == analys]
-    if not jf:
-        raise ValueError("Körningen har ingen jämförelse före och efter för ekologianalysen.")
-    fore = jf[0]["fore"]
+    if jf:
+        ordnade_jf = sorted(jf, key=lambda j: 0 if j.get("utdata") == "stromtathet" else 1)
+        fore = str(ordnade_jf[0]["fore"])
+        sedda_efter: set[str] = set()
+        efter_par: list[tuple[str, str]] = []
+        for j in ordnade_jf:
+            if str(j["fore"]) != fore:
+                continue
+            eid = str(j["efter"])
+            if eid in sedda_efter:
+                continue
+            sedda_efter.add(eid)
+            efter_par.append((eid, str(j["namn"])))
+    else:
+        kand: list[str] = []
+        for a in k.get("analyser", ()):
+            if a.get("analys") == analys and a.get("scenarier"):
+                kand.extend(str(s) for s in a["scenarier"])
+        if not kand and k.get("scenarier"):
+            kand.extend(str(s) for s in k["scenarier"])
+        fore_val = next((x for x in ("fore", "bas", "nulage", "lage_idag") if x in kand), kand[0] if kand else None)
+        if fore_val is None:
+            raise ValueError("Körningen saknar både jämförelse före och efter och scenario för läget idag för ekologianalysen.")
+        fore = fore_val
+        efter_par = []
     svar = rt.tjanst.resultat_sammanfattning(k["korning_id"], analys=analys, scenario=fore, max_rader=1)
     rad = next((x for t in svar["matvarden"] for x in t["rader"]), None)
     dok = _forsta_dok(rt.kalla, k["korning_id"], analys, fore)
@@ -68,7 +91,7 @@ def kontekst_fran_rapport(rt: RapportTjanst, r: Rapport) -> EkologiKontekst:
     return EkologiKontekst(
         analys=analys,
         fore=fore,
-        efter=tuple((j["efter"], j["namn"]) for j in jf if j["fore"] == fore),
+        efter=tuple(efter_par),
         ruta=None if rad is None else rad["ruta"],
         signalarter=tuple(str(a) for a in nv.get("signalarter", [])),
         natverk_namn=str(nv.get("namn", "")),
@@ -167,19 +190,28 @@ def pastaenden(k: EkologiKontekst, fragor: Sequence[str] | None = None) -> list[
         saknat_underlag=["Hur murar, öppningar och absoluta barriärer hanteras som egna objekt; markunderlaget har bara markslag, och mätt spridning för platsens arter saknas om källan inte anger den."])  # fmt: skip
     # EK-08
     bel = []
-    text = (
-        f"ECA, den ekvivalenta sammanhängande habitatarean för potentiell livsmiljö, okänd kvalitet, är {_m(mv(f, 'eca_m2'))} {_lage(f)}"
-    )
-    bel += [mv(f, "eca_m2")]
-    for e, _n in k.efter:
-        bel += [mv(e, "eca_m2"), jf(e, "delta_eca_m2"), jf(e, "delta_eca_procent"), mv(f, "pc"), mv(e, "pc"), jf(e, "delta_pc"),
-                mv(f, "antal_flackar"), mv(e, "antal_flackar"), mv(f, "eca_min_m2"), mv(f, "eca_max_m2"), mv(e, "eca_min_m2"), mv(e, "eca_max_m2")]  # fmt: skip
-        text += (
-            f" och {_m(mv(e, 'eca_m2'))} {_lage(e)}. Skillnaden efter minus före är {_m(jf(e, 'delta_eca_m2'))} ({_m(jf(e, 'delta_eca_procent'))}). "
-            f"PC är {_m(mv(f, 'pc'))} före och {_m(mv(e, 'pc'))} efter, en skillnad på {_m(jf(e, 'delta_pc'))}. "
-            f"Antalet habitatfläckar är {_m(mv(f, 'antal_flackar'))} före och {_m(mv(e, 'antal_flackar'))} efter. "
-            f"Mellan källans tröskelscenarier ligger ECA mellan {_m(mv(f, 'eca_min_m2'))} och {_m(mv(f, 'eca_max_m2'))} före, "
-            f"och mellan {_m(mv(e, 'eca_min_m2'))} och {_m(mv(e, 'eca_max_m2'))} efter."
+    if k.efter:
+        text = (
+            f"ECA, den ekvivalenta sammanhängande habitatarean för potentiell livsmiljö, okänd kvalitet, är {_m(mv(f, 'eca_m2'))} {_lage(f)}"
+        )
+        bel += [mv(f, "eca_m2")]
+        for e, _n in k.efter:
+            bel += [mv(e, "eca_m2"), jf(e, "delta_eca_m2"), jf(e, "delta_eca_procent"), mv(f, "pc"), mv(e, "pc"), jf(e, "delta_pc"),
+                    mv(f, "antal_flackar"), mv(e, "antal_flackar"), mv(f, "eca_min_m2"), mv(f, "eca_max_m2"), mv(e, "eca_min_m2"), mv(e, "eca_max_m2")]  # fmt: skip
+            text += (
+                f" och {_m(mv(e, 'eca_m2'))} {_lage(e)}. Skillnaden efter minus före är {_m(jf(e, 'delta_eca_m2'))} ({_m(jf(e, 'delta_eca_procent'))}). "
+                f"PC är {_m(mv(f, 'pc'))} före och {_m(mv(e, 'pc'))} efter, en skillnad på {_m(jf(e, 'delta_pc'))}. "
+                f"Antalet habitatfläckar är {_m(mv(f, 'antal_flackar'))} före och {_m(mv(e, 'antal_flackar'))} efter. "
+                f"Mellan källans tröskelscenarier ligger ECA mellan {_m(mv(f, 'eca_min_m2'))} och {_m(mv(f, 'eca_max_m2'))} före, "
+                f"och mellan {_m(mv(e, 'eca_min_m2'))} och {_m(mv(e, 'eca_max_m2'))} efter."
+            )
+    else:
+        bel = [mv(f, "eca_m2"), mv(f, "pc"), mv(f, "antal_flackar"), mv(f, "eca_min_m2"), mv(f, "eca_max_m2")]
+        text = (
+            f"I läget idag är ECA, den ekvivalenta sammanhängande habitatarean för potentiell livsmiljö, okänd kvalitet, "
+            f"{_m(mv(f, 'eca_m2'))}. PC är {_m(mv(f, 'pc'))} och antalet habitatfläckar är {_m(mv(f, 'antal_flackar'))}. "
+            f"Mellan källans tröskelscenarier ligger ECA mellan {_m(mv(f, 'eca_min_m2'))} och {_m(mv(f, 'eca_max_m2'))}. "
+            "Rapporten redovisar enbart läget idag utan ritförslag."
         )
     add("EK-08", "visat", "ja", text, belagg=list(dict.fromkeys(bel)), mottagare="hela_omradet")
     # EK-09
@@ -187,40 +219,57 @@ def pastaenden(k: EkologiKontekst, fragor: Sequence[str] | None = None) -> list[
         "Förslaget är beräknat ensamt mot nuläget. Hur nätverket förändras tillsammans med andra utbyggnader ingår inte, och Floden läser inga andra planer.",
         saknat_underlag=["Vilka planer och program som påverkar samma samband, deras beslutsstatus och tidshorisont, och ett gemensamt scenario med samma signalart."])  # fmt: skip
     # EK-10
-    bel = [mv(f, "cellstorlek_m"), mv(f, "antal_flackar")]
-    text = (
-        f"Kartorna visar strömtäthet (flaskhalsar) före, efter och som skillnad, med samma färgskala. Strömtätheten är normaliserad och visar var rörelsen "
-        f"mellan habitatfläckarna är koncentrerad i modellen. Rastrets cellstorlek är {_m(bel[0])}. I skillnadskartan syns bara förändringar över tröskelvärdet."
-    )
-    for e, _n in k.efter:
-        bel += [mv(e, "antal_flackar"), jf(e, "delta_antal_flackar"), jf(e, "delta_total_habitat_area_m2")]
-        text += (
-            f" {_lage(e).capitalize()} är antalet habitatfläckar {_m(mv(e, 'antal_flackar'))} mot {_m(mv(f, 'antal_flackar'))} före (skillnad {_m(jf(e, 'delta_antal_flackar'))}) "
-            f"och habitatarean skiljer {_m(jf(e, 'delta_total_habitat_area_m2'))}."
+    if k.efter:
+        bel = [mv(f, "cellstorlek_m"), mv(f, "antal_flackar")]
+        text = (
+            f"Kartorna visar strömtäthet (flaskhalsar) före, efter och som skillnad, med samma färgskala. Strömtätheten är normaliserad och visar var rörelsen "
+            f"mellan habitatfläckarna är koncentrerad i modellen. Rastrets cellstorlek är {_m(bel[0])}. I skillnadskartan syns bara förändringar över tröskelvärdet."
         )
-    text += " Fläckarnas betydelse för sambandet (dPC) finns i körningens resultatfil men redovisas inte som tal här."
+        for e, _n in k.efter:
+            bel += [mv(e, "antal_flackar"), jf(e, "delta_antal_flackar"), jf(e, "delta_total_habitat_area_m2")]
+            text += (
+                f" {_lage(e).capitalize()} är antalet habitatfläckar {_m(mv(e, 'antal_flackar'))} mot {_m(mv(f, 'antal_flackar'))} före (skillnad {_m(jf(e, 'delta_antal_flackar'))}) "
+                f"och habitatarean skiljer {_m(jf(e, 'delta_total_habitat_area_m2'))}."
+            )
+        text += " Fläckarnas betydelse för sambandet (dPC) finns i körningens resultatfil men redovisas inte som tal här."
+    else:
+        bel = [mv(f, "cellstorlek_m"), mv(f, "antal_flackar")]
+        text = (
+            f"Kartan visar strömtäthet (flaskhalsar) i läget idag. Strömtätheten är normaliserad och visar var rörelsen "
+            f"mellan habitatfläckarna är koncentrerad i modellen. Rastrets cellstorlek är {_m(bel[0])} och antalet habitatfläckar är {_m(bel[1])}. "
+            "Fläckarnas betydelse för sambandet (dPC) finns i körningens resultatfil men redovisas inte som tal här."
+        )
     add("EK-10", "underlag_saknas", "ja", text, belagg=list(dict.fromkeys(bel)), mottagare="hela_omradet",
         saknat_underlag=["Vilken enskild livsmiljö eller passage som bär förändringen och en möjlig alternativ väg, flaskhalsarnas barriärverkan i fält och fläckvis betydelse (dPC) som tabell."])  # fmt: skip
     # EK-11
     bel = [nv("troskel_m"), nv("troskel_hog_m")]
     text = f"Det källbaserade intervallet följer källans två spridningströsklar, {_m(bel[0])} och {_m(bel[1])}."
-    for e, _n in k.efter:
-        for s in (f, e):
-            bel += [mv(s, "pc_min"), mv(s, "pc_max")]
-        text += (
-            f" PC ligger mellan {_m(mv(f, 'pc_min'))} och {_m(mv(f, 'pc_max'))} före och mellan {_m(mv(e, 'pc_min'))} och {_m(mv(e, 'pc_max'))} efter."
-        )
+    if k.efter:
+        for e, _n in k.efter:
+            for s in (f, e):
+                bel += [mv(s, "pc_min"), mv(s, "pc_max")]
+            text += (
+                f" PC ligger mellan {_m(mv(f, 'pc_min'))} och {_m(mv(f, 'pc_max'))} före och mellan {_m(mv(e, 'pc_min'))} och {_m(mv(e, 'pc_max'))} efter."
+            )
+    else:
+        bel += [mv(f, "pc_min"), mv(f, "pc_max")]
+        text += f" I läget idag ligger PC mellan {_m(mv(f, 'pc_min'))} och {_m(mv(f, 'pc_max'))}."
     text += " Intervallet visar inte osäkerheten i habitatval, motstånd per markslag eller signalartens verkliga spridning."
     add("EK-11", "underlag_saknas", "ja", text, belagg=list(dict.fromkeys(bel)),
         saknat_underlag=["Känslighet för habitatval och motstånd per markslag, och fältdata som visar signalartens verkliga spridning."])  # fmt: skip
     # EK-12
-    bel = []
-    text = "Jämförelsen gäller de alternativ som lagts in som scenario, var och ett mot nuläget med samma signalart och samma mått."
-    for e, _n in k.efter:
-        bel += [jf(e, "delta_eca_m2"), jf(e, "delta_pc")]
-        text += f" {_lage(e).capitalize()} skiljer ECA {_m(bel[-2])} och PC {_m(bel[-1])}."
-    add("EK-12", "underlag_saknas", "ja", text, belagg=bel, mottagare="hela_omradet",
-        saknat_underlag=["Flyttad eller minskad byggrätt, bevarade värdträd och fungerande passager prövas bara om de lagts in som scenario. Återstående förlust redovisas inte."])  # fmt: skip
+    if k.efter:
+        bel = []
+        text = "Jämförelsen gäller de alternativ som lagts in som scenario, var och ett mot nuläget med samma signalart och samma mått."
+        for e, _n in k.efter:
+            bel += [jf(e, "delta_eca_m2"), jf(e, "delta_pc")]
+            text += f" {_lage(e).capitalize()} skiljer ECA {_m(bel[-2])} och PC {_m(bel[-1])}."
+        add("EK-12", "underlag_saknas", "ja", text, belagg=bel, mottagare="hela_omradet",
+            saknat_underlag=["Flyttad eller minskad byggrätt, bevarade värdträd och fungerande passager prövas bara om de lagts in som scenario. Återstående förlust redovisas inte."])  # fmt: skip
+    else:
+        add("EK-12", "ej_tillampligt", "nej",
+            "Rapporten redovisar enbart läget idag utan ritförslag; inga alternativ jämförs.",
+            motivering="Inget ritförslag är prövat i körningen (enbart nuläge).")
     # EK-13
     add("EK-13", "ej_tillampligt", "nej", "Underlaget prövar ingen skydds- eller kompensationsåtgärd.",
         motivering="Läge, markåtkomst, tidsförskjutning, drift och uppföljning av en åtgärd avgörs i genomförandet. Floden beräknar bara det skissade sambandet före och efter förslaget.")  # fmt: skip

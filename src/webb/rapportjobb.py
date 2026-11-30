@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 _logg = logging.getLogger(__name__)
 
 AMNEN_ORDNING: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft")
+RAPPORT_AMNEN: Final[tuple[str, ...]] = (*AMNEN_ORDNING, "samlad")
 STEG: Final[tuple[tuple[str, str], ...]] = (
     ("skapar", "Skapar rapporten och ritar kartor"),
     ("paastaenden", "Skriver påståenden med belägg"),
@@ -350,7 +351,9 @@ def _tolka_luft_indata(raw: Any) -> dict[str, Any]:
 _INSTALLNINGAR_WEBB_FALT: Final[frozenset[str]] = frozenset({"skyfall_troskel_m"})
 
 
-def _tolka_skyfall_troskel(d: Mapping[str, Any], amne: str) -> float | None:
+def _tolka_skyfall_troskel(
+    d: Mapping[str, Any], amne: str, valda_amnen: tuple[str, ...] = ()
+) -> float | None:
     """Validerar valfri `skyfall_troskel_m` (toppnivå eller i `installningar`) för riskkarta."""
     raw_top = d.get("skyfall_troskel_m")
     raw_inst = d.get("installningar")
@@ -383,9 +386,12 @@ def _tolka_skyfall_troskel(d: Mapping[str, Any], amne: str) -> float | None:
             status_kod=400,
         )
     vald = v_top if v_top is not None else v_inre
-    if vald is not None and amne != "skyfall":
+    tillaten = amne == "skyfall" or (
+        amne == "samlad" and (not valda_amnen or "skyfall" in valda_amnen)
+    )
+    if vald is not None and not tillaten:
         raise FlodenWebbFel(
-            "Fältet 'skyfall_troskel_m' får bara anges när ämnet är 'skyfall'.",
+            "Fältet 'skyfall_troskel_m' får bara anges när ämnet är 'skyfall' eller 'samlad' med skyfall.",
             status_kod=400,
         )
     return vald
@@ -422,13 +428,9 @@ class RapportJobbTjanst:
 
     def _ai_nyckel(self, konto_id: str | None) -> str | None:
         """Kontots nyckel hos Anthropic, eller None. Utan inloggning (egen dator) ur miljön."""
-        konto = self.app.konto
-        if not konto.aktiv:
-            return os.environ.get(LOKAL_NYCKEL_MILJO, "").strip() or None
-        if konto_id is None or konto.nycklar is None or not konto.nycklar.paslagen:
-            return None
-        varden = konto.nycklar.las(konto_id, "anthropic")
-        return (varden or {}).get("nyckel") or None
+        from rapport.aiklient import las_anthropic_nyckel
+
+        return las_anthropic_nyckel(self.app.konto, konto_id)
 
     def ai_mojlighet(self, konto_id: str | None) -> dict[str, Any]:
         """Om den som frågar kan låta en språkmodell skriva löptexten, och annars varför inte."""
@@ -470,80 +472,38 @@ class RapportJobbTjanst:
     def _skriv_resonemang(self, jid: str, rapport_id: str) -> dict[str, Any]:
         """Steget i jobbet. Misslyckas det följer rapporten de fasta formuleringarna; rapporten
         skapas ändå. Svaret (till jobbposten) har aldrig någon nyckel eller text ur modellen."""
-        from konto.nycklar import NyckelForradFel
-        from rapport.aiklient import _rensa_hemlighet, installning, klient_for
-        from rapport.pastaende import PastaendeFel
-        from rapport.resonemang import ModellFel, ResonemangFel
+        from rapport.aiklient import installning, kor_ai_resonemang
 
         inst = installning()
-        ut: dict[str, Any] = {"begard": True, "status": "mall", "kapitel": [], "orsak": None}
         with self._lock:
             kand = jid in self._ai_konto
             konto_id = self._ai_konto.pop(jid, None)
-        nyckel_rens = ""
-        try:
-            if not kand:
-                raise ResonemangFel("servern startades om innan texten hann skrivas")
-            nyckel = self._ai_nyckel(konto_id)
-            if nyckel is None:
-                raise ResonemangFel("det finns ingen sparad nyckel för Anthropic")
-            nyckel_rens = nyckel
-            klient = klient_for("anthropic", nyckel, skicka=self.ai_skicka)
-            del nyckel
             dygn = (datetime.now(UTC).strftime("%Y-%m-%d"), konto_id or "")
-            with self._lock:
-                self._ai_dygn = {k: n for k, n in self._ai_dygn.items() if k[0] == dygn[0]}
-                kvar = int(inst["max_token_dag"]) - self._ai_dygn.get(dygn, 0)
-            if kvar <= 0:
-                raise ResonemangFel("dygnets tak för AI-anrop på servern är nått; försök i morgon")
-            svar = self.rt.skriv_resonemang(
-                rapport_id,
-                klient,
-                skribent=inst["skribent"],
-                granskare=inst["granskare"],
-                max_token=min(int(inst["max_token"]), kvar),
-                av="webb",
-            )
-            anvant = int(svar["tokens"]["in"]) + int(svar["tokens"]["ut"])
+            self._ai_dygn = {k: n for k, n in self._ai_dygn.items() if k[0] == dygn[0]}
+            kvar = int(inst["max_token_dag"]) - self._ai_dygn.get(dygn, 0)
+        ut = kor_ai_resonemang(
+            self.rt,
+            rapport_id,
+            konto=self.app.konto,
+            konto_id=konto_id,
+            av="webb",
+            skicka=self.ai_skicka,
+            max_token_kvar=kvar,
+            har_konto_begaran=kand,
+        )
+        if "tokens" in ut:
+            anvant = int(ut["tokens"]["in"]) + int(ut["tokens"]["ut"])
             with self._lock:
                 self._ai_dygn[dygn] = self._ai_dygn.get(dygn, 0) + anvant
             # modell och token loggas per rapport; aldrig nyckel, konto eller text
             _logg.info(
                 "rapportjobb resonemang jobb=%s status=%s skribent=%s granskare=%s token_in=%s token_ut=%s",
-                jid, svar["status"], svar["skribent"], svar["granskare"],
-                svar["tokens"]["in"], svar["tokens"]["ut"],
+                jid, ut["status"], ut.get("skribent"), ut.get("granskare"),
+                ut["tokens"]["in"], ut["tokens"]["ut"],
             )  # fmt: skip
-        except (ResonemangFel, ModellFel, PastaendeFel) as exc:
-            ut["orsak"] = _rensa_hemlighet(str(exc), nyckel_rens)[:300]
-            return ut
-        except NyckelForradFel as exc:
-            ut["orsak"] = _rensa_hemlighet(exc.text, nyckel_rens)[:300]
-            return ut
-        except Exception as exc:  # noqa: BLE001 - faller tillbaka till mallen utan att läcka hemligheter
-            _logg.warning("rapportjobb resonemang ovantat fel jobb=%s fel=%s", jid, type(exc).__name__)
-            ut["orsak"] = _rensa_hemlighet(
-                f"oväntat fel vid AI-skrivning ({type(exc).__name__})", nyckel_rens
-            )[:300]
-            return ut
-        else:
-            ut.update(
-                status="skrivet" if svar["status"] == "skrivet" else "mall",
-                kapitel=list(svar["kapitel"]),
-                avvisade={
-                    k: _rensa_hemlighet(str(v), nyckel_rens)[:300]
-                    for k, v in svar["avvisade"].items()
-                },
-                skribent=svar["skribent"],
-                granskare=svar["granskare"],
-                tokens=svar["tokens"],
-            )
-            if svar["status"] != "skrivet":
-                fel = svar.get("fel") or list(svar["avvisade"].values())
-                orsak = "; ".join(_rensa_hemlighet(str(f), nyckel_rens) for f in fel[:3])[:300]
-                ut["orsak"] = orsak or "texten klarade inte kontrollen"
-            return ut
-        finally:
-            nyckel_rens = ""
+        elif ut.get("orsak") and "oväntat fel" in str(ut["orsak"]):
+            _logg.warning("rapportjobb resonemang ovantat fel jobb=%s", jid)
+        return ut
 
     def stang(self, *, vanta: bool = True) -> None:
         """Stänger bakgrundsexekutorn rent vid serveravstängning (idempotent)."""
@@ -592,6 +552,7 @@ class RapportJobbTjanst:
 
     def mojligheter(self, projekt: str) -> dict[str, Any]:
         """Tillägg i `GET /api/projekt/<id>/rapporter` (K48): ämnena, om rapportmall finns och vilken körning som används."""
+        from rapport.samlad import buller_sparr_info
         from rapport.webbflode import AMNESNAMN, saknad_mall
 
         amnen: list[dict[str, Any]] = []
@@ -625,7 +586,29 @@ class RapportJobbTjanst:
             )
         from webb.aktuellt_konto import aktuellt_konto_id
 
-        return {"amnen": amnen, "ai": self.ai_mojlighet(aktuellt_konto_id())}
+        korbara_amnen = [str(a["id"]) for a in amnen if a["korningar"]]
+        samlad_mall = saknad_mall("samlad")
+        samlad_kan = samlad_mall is None and bool(korbara_amnen)
+        samlad_forklaring = samlad_mall
+        if samlad_forklaring is None and not korbara_amnen:
+            samlad_forklaring = (
+                "Det finns ingen klar beräkning att samla i projektet ännu. "
+                "Kör minst ett ämne i steg 2 (Karta & analys) först."
+            )
+        return {
+            "amnen": amnen,
+            "samlad": {
+                "id": "samlad",
+                "namn": AMNESNAMN["samlad"],
+                "kan_skapas": samlad_kan,
+                "forklaring": samlad_forklaring,
+                "mall": samlad_mall is None,
+                "korbara_amnen": korbara_amnen,
+            },
+            "korbara_amnen": korbara_amnen,
+            "buller_sparrad": buller_sparr_info(),
+            "ai": self.ai_mojlighet(aktuellt_konto_id()),
+        }
 
     # ------------------------------------------------------------------ starta
 
@@ -640,6 +623,7 @@ class RapportJobbTjanst:
             "amne",
             "amnen",
             "korning_id",
+            "korningar",
             "bestallning",
             "fragor",
             "scenario",
@@ -652,30 +636,49 @@ class RapportJobbTjanst:
             raise FlodenWebbFel(f"Okända fält: {', '.join(sorted(okanda))}.", status_kod=400)
         return d
 
-    @staticmethod
-    def _valj_amne(d: Mapping[str, Any]) -> str:
+    @classmethod
+    def _valj_amne_och_lista(cls, d: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
+        from rapport.samlad import AMNESORDNING, ar_buller_amne, buller_avvisningsmeddelande
+
         raw_amne = d.get("amne")
         raw_amnen = d.get("amnen")
         amne_fran_lista: str | None = None
+        valda_amnen: tuple[str, ...] = ()
         if raw_amnen is not None:
             if not isinstance(raw_amnen, list) or not raw_amnen or not all(isinstance(a, str) for a in raw_amnen):
                 raise FlodenWebbFel("Fältet 'amnen' ska vara en icke-tom lista med ämnesnamn.", status_kod=400)
+            if any(ar_buller_amne(a) for a in raw_amnen):
+                raise FlodenWebbFel(buller_avvisningsmeddelande(), status_kod=400)
             unika = list(dict.fromkeys(raw_amnen))
-            if set(unika) == {"dagsljus", "sol"}:
+            norm = ["dagsljus" if a == "sol" else a for a in unika]
+            norm_unika = list(dict.fromkeys(norm))
+            for a in norm_unika:
+                if a != "samlad" and a not in AMNEN_ORDNING:
+                    raise FlodenWebbFel(
+                        f"Okänt delämne '{a}'. Välj bland: {', '.join(AMNEN_ORDNING)}.",
+                        status_kod=400,
+                    )
+            if "samlad" in norm_unika:
+                amne_fran_lista = "samlad"
+                ov = [a for a in norm_unika if a != "samlad"]
+                valda_amnen = tuple(a for a in AMNESORDNING if a in ov)
+            elif set(unika) == {"dagsljus", "sol"} or norm_unika == ["dagsljus"]:
                 amne_fran_lista = "dagsljus"
-            elif len(unika) == 1:
-                amne_fran_lista = unika[0]
+                valda_amnen = ("dagsljus",)
+            elif len(norm_unika) == 1:
+                amne_fran_lista = norm_unika[0]
+                valda_amnen = (norm_unika[0],)
             else:
-                raise FlodenWebbFel(
-                    "Ange ett rapportämne per beställning (t.ex. ['skyfall'], ['ekologi'] eller ['luft']).",
-                    status_kod=400,
-                )
+                amne_fran_lista = "samlad"
+                valda_amnen = tuple(a for a in AMNESORDNING if a in norm_unika)
         if raw_amne is not None:
             if not isinstance(raw_amne, str):
                 raise FlodenWebbFel("Fältet 'amne' ska vara text.", status_kod=400)
-            if amne_fran_lista is not None and amne_fran_lista != raw_amne:
+            if ar_buller_amne(raw_amne):
+                raise FlodenWebbFel(buller_avvisningsmeddelande(), status_kod=400)
+            if amne_fran_lista is not None and raw_amne != "samlad" and amne_fran_lista != raw_amne:
                 raise FlodenWebbFel(
-                    f"Fälten 'amne' ({raw_amne}) och 'amnen' ({raw_amnen}) stämmer inte överens.",
+                    f"Fälten 'amne' ({raw_amne}) och 'amnen' ({raw_amne}) stämmer inte överens.",
                     status_kod=400,
                 )
             amne = raw_amne
@@ -683,9 +686,16 @@ class RapportJobbTjanst:
             amne = amne_fran_lista
         else:
             amne = "skyfall"
-        if amne not in AMNEN_ORDNING:
-            raise FlodenWebbFel(f"Okänt ämne. Välj bland: {', '.join(AMNEN_ORDNING)}.", status_kod=400)
-        return amne
+        if amne not in RAPPORT_AMNEN:
+            raise FlodenWebbFel(f"Okänt ämne. Välj bland: {', '.join(RAPPORT_AMNEN)}.", status_kod=400)
+        for a in valda_amnen:
+            if a not in AMNEN_ORDNING:
+                raise FlodenWebbFel(f"Okänt delämne '{a}'. Välj bland: {', '.join(AMNEN_ORDNING)}.", status_kod=400)
+        return amne, valda_amnen
+
+    @classmethod
+    def _valj_amne(cls, d: Mapping[str, Any]) -> str:
+        return cls._valj_amne_och_lista(d)[0]
 
     def _luft_bas_och_fragedir(self, projekt: str) -> tuple[Path, Path]:
         kalla = self.app.kartverktyg.kalla(projekt)
@@ -763,7 +773,7 @@ class RapportJobbTjanst:
 
     def starta(self, projekt: str, kropp: bytes) -> dict[str, Any]:
         d = self._tolka(kropp)
-        amne = self._valj_amne(d)
+        amne, valda_amnen = self._valj_amne_och_lista(d)
         from webb.aktuellt_konto import aktuellt_konto_id
 
         vill_ai = d.get("ai_resonemang", False)
@@ -775,25 +785,35 @@ class RapportJobbTjanst:
             if not mojl["tillganglig"]:
                 raise FlodenWebbFel(str(mojl["forklaring"]), status_kod=409)
         from rapport.bestallning import BestallningFel
+        from rapport.samlad import AMNESORDNING, amne_for_korning, korning_amnen
         from rapport.skissrapport import RapportFel
         from rapport.webbflode import saknad_mall
 
         forklaring = saknad_mall(amne)
         if forklaring is not None:
             raise FlodenWebbFel(forklaring, status_kod=409)
-        from rapport.korningsval import UnderlagFel, valj_korning
+        from rapport.korningsval import UnderlagFel, korningar_for_samlad, valj_korning
 
         kid = d.get("korning_id")
         if kid is not None and not isinstance(kid, str):
             raise FlodenWebbFel("korning_id ska vara text.", status_kod=400)
+        kids_in = d.get("korningar")
+        if kids_in is not None:
+            if not isinstance(kids_in, list) or not kids_in or not all(isinstance(x, str) and x for x in kids_in):
+                raise FlodenWebbFel("korningar ska vara en icke-tom lista med körnings-id som text.", status_kod=400)
+            if kid is not None and kids_in != [kid]:
+                raise FlodenWebbFel("Ange antingen korning_id eller korningar, inte olika i båda.", status_kod=400)
+            if amne != "samlad" and len(kids_in) == 1:
+                kid = kids_in[0]
         sc = d.get("scenario")
         if sc is not None and not isinstance(sc, str):
             raise FlodenWebbFel("scenario ska vara förslagets namn (slug) som text.", status_kod=400)
 
         raw_luft = d.get("luft")
-        if raw_luft is not None and amne != "luft":
-            raise FlodenWebbFel("Fältet 'luft' får bara anges när ämnet är 'luft'.", status_kod=400)
-        skyfall_troskel_m = _tolka_skyfall_troskel(d, amne)
+        luft_tillaten = amne == "luft" or (amne == "samlad" and (not valda_amnen or "luft" in valda_amnen))
+        if raw_luft is not None and not luft_tillaten:
+            raise FlodenWebbFel("Fältet 'luft' får bara anges när ämnet är 'luft' eller 'samlad' med luft.", status_kod=400)
+        skyfall_troskel_m = _tolka_skyfall_troskel(d, amne, valda_amnen)
         if amne == "luft" and sc is not None:
             raise FlodenWebbFel(
                 "Luftunderlaget har före och efter som två serier, inte som ett kartscenario; ange inget scenario.",
@@ -802,27 +822,106 @@ class RapportJobbTjanst:
 
         luft_data: dict[str, Any] | None = None
         luft_bas_dir: tuple[Path, Path] | None = None
-        valt: dict[str, Any] | None = None
+        valda_runs: list[dict[str, Any]] = []
+        kids: list[str] = []
         if amne == "luft" and raw_luft is not None:
-            if kid is not None:
+            if kid is not None or kids_in is not None:
                 raise FlodenWebbFel(
                     "Ange antingen korning_id för en befintlig luftkörning eller fältet 'luft' för ny timserie, inte båda.",
                     status_kod=400,
                 )
             luft_data = _tolka_luft_indata(raw_luft)
             luft_bas_dir = self._luft_bas_och_fragedir(projekt)
+        elif amne != "samlad":
+            if raw_luft is None and kids_in is not None and len(kids_in) > 1:
+                for k_id in dict.fromkeys(kids_in):
+                    try:
+                        valda_runs.append(valj_korning(self.rt, projekt, amne, korning_id=k_id, scenario=sc))
+                    except UnderlagFel as exc:
+                        raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
+                kids = [str(v["korning_id"]) for v in valda_runs]
+            else:
+                try:
+                    valt = valj_korning(self.rt, projekt, amne, korning_id=kid, scenario=sc)
+                except UnderlagFel as exc:
+                    if amne == "luft" and exc.status == 409:
+                        raise FlodenWebbFel(
+                            "Det finns ingen klar luftberäkning (luft.mkn) i projektet. Ange fältet 'luft' med "
+                            "serie_fore_csv och bakgrund_ug_m3 (>= 0).",
+                            status_kod=400,
+                        ) from exc
+                    raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
+                valda_runs = [valt]
+                kids = [str(valt["korning_id"])]
         else:
-            try:
-                valt = valj_korning(self.rt, projekt, amne, korning_id=kid, scenario=sc)
-            except UnderlagFel as exc:
-                if amne == "luft" and exc.status == 409:
-                    raise FlodenWebbFel(
-                        "Det finns ingen klar luftberäkning (luft.mkn) i projektet. Ange fältet 'luft' med "
-                        "serie_fore_csv och bakgrund_ug_m3 (>= 0).",
-                        status_kod=400,
-                    ) from exc
-                raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
-            kid = str(valt["korning_id"])
+            if raw_luft is not None:
+                luft_data = _tolka_luft_indata(raw_luft)
+                luft_bas_dir = self._luft_bas_och_fragedir(projekt)
+            explicit_kids = kids_in if kids_in is not None else ([kid] if kid is not None else None)
+            if explicit_kids is not None:
+                katalog_k = {
+                    str(k["korning_id"]): k
+                    for k in self.app.fragor.lista_korningar()["korningar"]
+                    if self.app.projekt_for_korning(str(k["korning_id"])) == projekt
+                }
+                for k_id in dict.fromkeys(explicit_kids):
+                    post_k = katalog_k.get(k_id)
+                    if post_k is None:
+                        raise FlodenWebbFel(
+                            f"Körningen '{k_id}' finns inte i projektet '{projekt}'.", status_kod=404
+                        )
+                    if post_k.get("status") != "klar":
+                        raise FlodenWebbFel(
+                            f"Körningen '{k_id}' är inte klar (status: {post_k.get('status')}).",
+                            status_kod=409,
+                        )
+                    try:
+                        kp = self.rt._korningspost(k_id, "samlad")  # noqa: SLF001
+                    except Exception as exc:  # noqa: BLE001
+                        raise FlodenWebbFel(
+                            f"Körningen '{k_id}' duger inte för rapport ({exc}).",
+                            status_kod=409,
+                        ) from exc
+                    k_amne = amne_for_korning(kp)
+                    try:
+                        valda_runs.append(valj_korning(self.rt, projekt, k_amne, korning_id=k_id))
+                    except UnderlagFel as exc:
+                        raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
+                kids = [str(v["korning_id"]) for v in valda_runs]
+            else:
+                if luft_data is not None:
+                    andra = tuple(a for a in valda_amnen if a != "luft")
+                    if valda_amnen and andra:
+                        try:
+                            valda_runs = list(
+                                korningar_for_samlad(
+                                    self.rt, projekt, amnen=andra, scenario=sc
+                                ).values()
+                            )
+                        except UnderlagFel as exc:
+                            raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
+                    elif not valda_amnen:
+                        try:
+                            valda_runs = list(
+                                korningar_for_samlad(
+                                    self.rt,
+                                    projekt,
+                                    amnen=("skyfall", "dagsljus", "ekologi"),
+                                    scenario=sc,
+                                ).values()
+                            )
+                        except UnderlagFel:
+                            valda_runs = []
+                else:
+                    try:
+                        valda_runs = list(
+                            korningar_for_samlad(
+                                self.rt, projekt, amnen=valda_amnen or None, scenario=sc
+                            ).values()
+                        )
+                    except UnderlagFel as exc:
+                        raise FlodenWebbFel(str(exc), status_kod=exc.status) from exc
+                kids = [str(v["korning_id"]) for v in valda_runs]
 
         b = d.get("bestallning") or {}
         if not isinstance(b, dict) or set(b) - _BEST_FALT:
@@ -842,10 +941,31 @@ class RapportJobbTjanst:
             if b.get("fragor") and list(b["fragor"]) != fragor_in:
                 raise FlodenWebbFel("Ange frågorna antingen i fragor eller i bestallning.fragor, inte olika i båda.", status_kod=400)
             b = {**b, "fragor": fragor_in}
+
+        if amne == "samlad":
+            if valda_amnen:
+                aktiva_amnen_val = valda_amnen
+            else:
+                funna_a: set[str] = set()
+                for v in valda_runs:
+                    funna_a.update(korning_amnen(v))
+                if luft_data is not None:
+                    funna_a.add("luft")
+                aktiva_amnen_val = tuple(a for a in AMNESORDNING if a in funna_a) or AMNEN_ORDNING
+            default_best_amnen: list[str] = []
+            for a in aktiva_amnen_val:
+                if a == "dagsljus":
+                    default_best_amnen.extend(["dagsljus", "sol"])
+                else:
+                    default_best_amnen.append(a)
+        else:
+            aktiva_amnen_val = (amne,)
+            default_best_amnen = ["dagsljus", "sol"] if amne == "dagsljus" else [amne]
+
         try:
             best = self.rt.bestallning_skapa(
                 syfte=str(b.get("syfte") or STANDARD_SYFTE),
-                amnen=list(b.get("amnen") or (["dagsljus", "sol"] if amne == "dagsljus" else [amne])),
+                amnen=list(b.get("amnen") or default_best_amnen),
                 projekt=projekt,
                 skede=str(b.get("skede", "skiss")),
                 mottagare_roll=str(b.get("mottagare_roll", "planhandlaggare")),
@@ -861,15 +981,19 @@ class RapportJobbTjanst:
                 "Rapporten för planunderlag finns inte än (R3). Välj skedet skiss; beräkningarna körs som vanligt.",
                 status_kod=409,
             )
-        if best.rapportamne != amne:
+        if best.rapportamne != amne and not (amne == "samlad" and len(aktiva_amnen_val) <= 1):
             raise FlodenWebbFel(f"Beställningens ämnen hör till {best.rapportamne}, inte {amne}.", status_kod=400)
 
         jobb_id = "j-" + os.urandom(6).hex()
         luft_fraga_ref: str | None = None
+        luft_kid: str | None = None
         if luft_data is not None and luft_bas_dir is not None:
-            luft_fraga_ref, kid = self._skriv_luft_fraga(
+            luft_fraga_ref, luft_kid = self._skriv_luft_fraga(
                 projekt, jobb_id, luft_data, luft_bas_dir[0], luft_bas_dir[1]
             )
+            if luft_kid not in kids:
+                kids.append(luft_kid)
+        if luft_data is not None and not valda_runs:
             underlag = {
                 "slag": "egen",
                 "scenario": None,
@@ -877,18 +1001,20 @@ class RapportJobbTjanst:
                 "demo": False,
             }
         else:
-            assert valt is not None and kid is not None
+            forsta = valda_runs[0]
             underlag = {
-                "slag": valt["slag"],
-                "scenario": valt["scenario"],
+                "slag": forsta["slag"],
+                "scenario": forsta["scenario"],
                 "fragor": list(best.urval),
-                "demo": valt["slag"] == "demo",
+                "demo": all(v["slag"] == "demo" for v in valda_runs) and luft_data is None,
             }
         post: dict[str, Any] = {
             "jobb_id": jobb_id,
             "projekt": projekt,
             "amne": amne,
-            "korning_id": kid,
+            "amnen": list(aktiva_amnen_val),
+            "korning_id": kids[0],
+            "korningar": kids,
             "underlag": underlag,
             "bestallning_id": best.bestallning_id,
             "status": "ko",
@@ -900,8 +1026,9 @@ class RapportJobbTjanst:
             "start": None,
             "slut": None,
         }
-        if luft_fraga_ref is not None:
+        if luft_fraga_ref is not None and luft_kid is not None:
             post["luft_fraga_ref"] = luft_fraga_ref
+            post["luft_korning_id"] = luft_kid
         if vill_ai:
             post["ai"] = {"begard": True, "status": "vantar", "kapitel": [], "orsak": None}
         if skyfall_troskel_m is not None:
@@ -983,6 +1110,10 @@ class RapportJobbTjanst:
         }
         if p.get("skyfall_troskel_m") is not None:
             ut["skyfall_troskel_m"] = float(p["skyfall_troskel_m"])
+        if isinstance(p.get("korningar"), list):
+            ut["korningar"] = list(p["korningar"])
+        if isinstance(p.get("amnen"), list):
+            ut["amnen"] = list(p["amnen"])
         return ut
 
     def status(self, projekt: str, jobb_id: str) -> dict[str, Any]:
@@ -1037,7 +1168,8 @@ class RapportJobbTjanst:
         self._satt(jid, status="kor", start=_nu(), steg="skapar")
         luft_ref = p.get("luft_fraga_ref")
         if isinstance(luft_ref, str) and luft_ref:
-            self.app.fragor.kor_synkront(luft_ref, str(p["korning_id"]), projekt_id=projekt)
+            luft_kid = str(p.get("luft_korning_id") or p["korning_id"])
+            self.app.fragor.kor_synkront(luft_ref, luft_kid, projekt_id=projekt)
         inst_arg: dict[str, Any] | None = None
         troskel_m = p.get("skyfall_troskel_m")
         if troskel_m is not None:
@@ -1048,10 +1180,14 @@ class RapportJobbTjanst:
                 f.name == "skyfall_troskel_m" for f in dataclass_fields(RapportInstallningar)
             ):
                 inst_arg = {"skyfall_troskel_m": float(troskel_m)}
+        korningar_lista = [str(k) for k in (p.get("korningar") or [p["korning_id"]])]
         r = rt.skapa(
             projekt=projekt,
-            korningar=[str(p["korning_id"])],
-            mottagare=mottagare_for(projekt == "demokvarteret" and p["amne"] in ("skyfall", "dagsljus")),
+            amne=str(p["amne"]),
+            korningar=korningar_lista,
+            mottagare=mottagare_for(
+                projekt == "demokvarteret" and p["amne"] in ("skyfall", "dagsljus", "samlad")
+            ),
             ai_stod=False,
             av="webb",
             installningar=inst_arg,

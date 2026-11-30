@@ -36,10 +36,16 @@ from rapport.skissrapport import AMNEN_NIVA1
 if TYPE_CHECKING:
     from rapport.skissrapport import Rapport, RapportTjanst
 
-AMNEN_MED_MALL: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft")
+AMNEN_MED_MALL: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft", "samlad")
 """Ämnen som webbflödet har påståenden för (R1 och R2)."""
 
-AMNESNAMN: Final[dict[str, str]] = {"skyfall": "Skyfall", "dagsljus": "Dagsljus och sol", "ekologi": "Ekologi", "luft": "Luft"}
+AMNESNAMN: Final[dict[str, str]] = {
+    "skyfall": "Skyfall",
+    "dagsljus": "Dagsljus och sol",
+    "ekologi": "Ekologi",
+    "luft": "Luft",
+    "samlad": "Samlad rapport",
+}
 
 INOM_PROJEKTETS_POLYGON: Final[str] = "inom projektets polygon"
 """Ersätter 'hela beräkningsområdet' i webbflödets påståenden när beläggen gäller projektpolygonen."""
@@ -160,8 +166,14 @@ def har_projektomrade(
     jamforelse: str | None = None,
 ) -> bool:
     """Sant om `omrade.projektomrade.*` finns registrerat och läsbart för rapportens skyfallslager."""
+    from rapport.samlad import korning_for_amne
+
     registrerad = PROJEKTOMRADE_NAMN in _mottagarnamn(r)
-    k = r.korningar[0] if getattr(r, "korningar", None) else None
+    k = (
+        korning_for_amne(r, "skyfall")
+        if getattr(r, "korningar", None)
+        else None
+    ) or (r.korningar[0] if getattr(r, "korningar", None) else None)
     kid = str(k["korning_id"]) if isinstance(k, Mapping) and k.get("korning_id") else None
     kalla = getattr(rt, "kalla", None) if rt is not None else None
     res: Mapping[str, Any] | None = None
@@ -229,18 +241,20 @@ def har_avgransningspolygon(rt: RapportTjanst | None, r: Rapport) -> bool:
     """Avgör om projektet / körningen har en avgränsningspolygon i EPSG:3011."""
     if not r.korningar:
         return False
-    k = r.korningar[0]
-    if k.get("har_avgransning") or k.get("avgransning_polygon_3011"):
-        return True
+    for k in r.korningar:
+        if k.get("har_avgransning") or k.get("avgransning_polygon_3011"):
+            return True
     if rt is not None:
         kalla = getattr(rt, "kalla", None)
         if kalla is not None and hasattr(kalla, "har_avgransning"):
-            korning_id = k.get("korning_id")
-            if korning_id:
-                try:
-                    return bool(kalla.har_avgransning(str(korning_id)))
-                except Exception:  # noqa: BLE001 - hellre False än oväntad krasch
-                    return False
+            for k in r.korningar:
+                korning_id = k.get("korning_id")
+                if korning_id:
+                    try:
+                        if bool(kalla.har_avgransning(str(korning_id))):
+                            return True
+                    except Exception:  # noqa: BLE001 - hellre False än oväntad krasch
+                        continue
     return False
 
 
@@ -264,7 +278,9 @@ def ar_lage_idag(r: Rapport) -> bool:
     """Sant om rapportens körning enbart avser läget idag (nuläge utan jämförelse mot ritförslag)."""
     if not r.korningar:
         return False
-    k = r.korningar[0]
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "skyfall") or r.korningar[0]
     underlag = k.get("underlag")
     if isinstance(underlag, Mapping) and underlag.get("slag") == "lage_idag":
         return True
@@ -273,6 +289,8 @@ def ar_lage_idag(r: Rapport) -> bool:
 
 def saknad_mall(amne: str) -> str | None:
     """Text som förklarar varför ämnet inte kan bli en rapport än, annars None."""
+    if amne == "samlad":
+        return None
     if amne not in AMNESNAMN:
         return f"Okänt ämne '{amne}'."
     if amne not in AMNEN_NIVA1:
@@ -295,10 +313,12 @@ def _regnkalla_och_typ(
     analys: str | None = None,
 ) -> tuple[str, str | None]:
     """Läser faktisk IDF-källa och regntyp ur körningens antaganden (med bakåtkompatibel reserv)."""
+    from rapport.samlad import korning_for_amne
+
     standard = ("Stockholmsregn 2024 (Tabell 7)", "block")
     if not r.korningar:
         return standard
-    k = r.korningar[0]
+    k = korning_for_amne(r, "skyfall") or r.korningar[0]
     if rt is not None:
         kalla = getattr(rt, "kalla", None)
         if kalla is not None and hasattr(kalla, "_resultat"):
@@ -390,7 +410,9 @@ def _skyfall_forlustkontext(
     rt: RapportTjanst | None = None,
 ) -> dict[str, Any]:
     """Sammanställer faktisk lösare och förlustparametrar ur `run.json` och `matvarden` för SK-05."""
-    k = r.korningar[0]
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "skyfall") or r.korningar[0]
     losare = str(analys_post.get("losare") or "vatten.statisk_fyllning")
     par = _las_jobbparametrar(k, analys_post, analys, scenario, rt=rt)
 
@@ -821,7 +843,9 @@ def skyfall_pastaenden(
     har_infiltrationsbelagg: bool | None = None,
     har_avtappning_omraden: bool | None = None,
 ) -> list[Mapping[str, Any]]:
-    k = r.korningar[0]
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "skyfall") or r.korningar[0]
     analys_post = next((a for a in k["analyser"] if str(a["losare"]).startswith("vatten.")), None)
     if analys_post is None:
         raise ValueError("Körningen har ingen skyfallsanalys (vatten.*).")
@@ -1006,7 +1030,9 @@ def dagsljus_pastaenden(
     har_avgransning: bool = False,
 ) -> list[Mapping[str, Any]]:
     """Påståenden för dagsljus och sol — stöder både före/efter och enbart läget idag."""
-    k = r.korningar[0]
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "dagsljus") or r.korningar[0]
     sol = next((a["analys"] for a in k["analyser"] if a["losare"] == "dagsljus.soltimmar_mark"), None)
     if sol is None:
         raise ValueError("Körningen har ingen soltimmar-analys (dagsljus.soltimmar_mark).")
@@ -1098,7 +1124,9 @@ def mottagare_for(demo: bool) -> list[dict[str, Any]]:
 
 def _regn_ur_idf(rt: RapportTjanst, r: Rapport) -> bool:
     """Har körningens scenario regnets återkomsttid som mätvärde (IDF-källa), inte bara ett fast regndjup?"""
-    k = r.korningar[0]
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "skyfall") or r.korningar[0]
     analys = next((a["analys"] for a in k["analyser"] if str(a["losare"]).startswith("vatten.")), None)
     if analys is None:
         return True
@@ -1129,8 +1157,9 @@ def ekologi_pastaenden(
     `kansighet`), anpassar EK-14 när projektet inte är demokvarteret, och stöder även nuläge
     (`lage_idag` utan jämförelse) när sådant underlag skickas in direkt."""
     from rapport.ekologibelagg import EKOLOGI_LOSARE, _forsta_dok, skrivbord_pastaendeforslag
+    from rapport.samlad import korning_for_amne
 
-    k = r.korningar[0]
+    k = korning_for_amne(r, "ekologi") or r.korningar[0]
     analys = next((a["analys"] for a in k["analyser"] if a["losare"] == EKOLOGI_LOSARE), None)
     if analys is None:
         raise ValueError("Körningen har ingen ekologianalys (ekologi.konnektivitet).")
@@ -1260,17 +1289,159 @@ def luft_pastaenden(
     return [_anpassa_pastaende(p, har_avgransning=har_avgransning) for p in alla]
 
 
+def _med_korning(
+    poster: Sequence[Mapping[str, Any]], korning_id: str | None
+) -> list[dict[str, Any]]:
+    """Binder belägg i varje påstående till explicit `korning_id` när rapporten har flera körningar."""
+    ut: list[dict[str, Any]] = []
+    for p in poster:
+        d = dict(p)
+        if korning_id and d.get("belagg"):
+            d["belagg"] = [
+                {"adress": b, "korning_id": korning_id} if isinstance(b, str) else b
+                for b in d["belagg"]
+            ]
+        ut.append(d)
+    return ut
+
+
+def _gyf_pastaende(rt: RapportTjanst, r: Rapport, korning_id: str) -> dict[str, Any] | None:
+    from rapport.gyf_utci_belagg import hitta_gyf_scenarier
+
+    try:
+        utmapp = rt.kalla.utmapp(korning_id)
+    except Exception:  # noqa: BLE001
+        return None
+    scens = hitta_gyf_scenarier(utmapp)
+    if not scens:
+        return None
+    fid = (
+        "EK-08"
+        if "EK-08" in r.fragor
+        else (next((f for f in r.fragor if f.startswith("EK-")), "") or None)
+    )
+    if fid is None:
+        return None
+    nycklar = list(scens.keys())
+    fore_s = next((s for s in ("fore", "bas", "nulage", "lage_idag") if s in scens), nycklar[0])
+    efter_s = next((s for s in nycklar if s != fore_s), None)
+    if efter_s is not None:
+        bel = [
+            f"gyf.{fore_s}.gyf",
+            f"gyf.{efter_s}.gyf",
+            f"gyf.{efter_s}.riktmarke",
+            f"gyf.{efter_s}.eko_effektiv_area_m2",
+            f"gyf.{efter_s}.total_area_m2",
+        ]
+        text = (
+            f"Grönytefaktorn i skissberäkningen är {{{{matt:gyf.{fore_s}.gyf}}}} i utgångsläget "
+            f"och {{{{matt:gyf.{efter_s}.gyf}}}} i förslaget mot riktmärket "
+            f"{{{{matt:gyf.{efter_s}.riktmarke}}}} (ekoeffektiv yta "
+            f"{{{{matt:gyf.{efter_s}.eko_effektiv_area_m2}}}} av "
+            f"{{{{matt:gyf.{efter_s}.total_area_m2}}}}). Underlaget avser schablonvikter i tidig sållning."
+        )
+    else:
+        bel = [
+            f"gyf.{fore_s}.gyf",
+            f"gyf.{fore_s}.riktmarke",
+            f"gyf.{fore_s}.eko_effektiv_area_m2",
+            f"gyf.{fore_s}.total_area_m2",
+        ]
+        text = (
+            f"Grönytefaktorn i läget idag är {{{{matt:gyf.{fore_s}.gyf}}}} mot riktmärket "
+            f"{{{{matt:gyf.{fore_s}.riktmarke}}}} (ekoeffektiv yta "
+            f"{{{{matt:gyf.{fore_s}.eko_effektiv_area_m2}}}} av "
+            f"{{{{matt:gyf.{fore_s}.total_area_m2}}}}). Underlaget avser schablonvikter i tidig sållning."
+        )
+    return {
+        "fraga_id": fid,
+        "status": "visat",
+        "fordjupning": "ja",
+        "text": text,
+        "belagg": [{"adress": a, "korning_id": korning_id} for a in bel],
+        "saknat_underlag": ["Detaljerad projektering av grönytor och markuppbyggnad i nästa skede."],
+    }
+
+
+def _utci_pastaende(rt: RapportTjanst, r: Rapport, korning_id: str) -> dict[str, Any] | None:
+    from rapport.gyf_utci_belagg import hitta_utci_scenarier
+
+    try:
+        utmapp = rt.kalla.utmapp(korning_id)
+    except Exception:  # noqa: BLE001
+        return None
+    scens = hitta_utci_scenarier(utmapp)
+    if not scens:
+        return None
+    fid = (
+        "SO-01"
+        if "SO-01" in r.fragor
+        else (next((f for f in r.fragor if f.startswith(("SO-", "DL-"))), "") or None)
+    )
+    if fid is None:
+        return None
+    nycklar = list(scens.keys())
+    fore_s = next((s for s in ("bas", "fore", "nulage", "lage_idag") if s in scens), nycklar[0])
+    efter_s = next((s for s in nycklar if s != fore_s), None)
+    if efter_s is not None:
+        bel = [
+            f"utci.{fore_s}.utci_medel_c",
+            f"utci.{efter_s}.utci_medel_c",
+            f"utci.{efter_s}.utci_p90_c",
+            f"utci.{efter_s}.t_mrt_medel_c",
+            f"utci.{efter_s}.andel_stark_varmestress_pct",
+        ]
+        text = (
+            f"I mikroklimatskissen är UTCI i medel {{{{matt:utci.{fore_s}.utci_medel_c}}}} före och "
+            f"{{{{matt:utci.{efter_s}.utci_medel_c}}}} efter förslaget (övre percentil "
+            f"{{{{matt:utci.{efter_s}.utci_p90_c}}}}, T_mrt i medel "
+            f"{{{{matt:utci.{efter_s}.t_mrt_medel_c}}}}). Andelen med minst stark värmestress är "
+            f"{{{{matt:utci.{efter_s}.andel_stark_varmestress_pct}}}}."
+        )
+    else:
+        bel = [
+            f"utci.{fore_s}.utci_medel_c",
+            f"utci.{fore_s}.utci_p90_c",
+            f"utci.{fore_s}.t_mrt_medel_c",
+            f"utci.{fore_s}.andel_stark_varmestress_pct",
+        ]
+        text = (
+            f"I mikroklimatskissen för läget idag är UTCI i medel "
+            f"{{{{matt:utci.{fore_s}.utci_medel_c}}}} (övre percentil "
+            f"{{{{matt:utci.{fore_s}.utci_p90_c}}}}, T_mrt i medel "
+            f"{{{{matt:utci.{fore_s}.t_mrt_medel_c}}}}). Andelen med minst stark värmestress är "
+            f"{{{{matt:utci.{fore_s}.andel_stark_varmestress_pct}}}}."
+        )
+    return {
+        "fraga_id": fid,
+        "status": "visat",
+        "fordjupning": "ja",
+        "text": text,
+        "belagg": [{"adress": a, "korning_id": korning_id} for a in bel],
+        "saknat_underlag": ["Kompletterande platsspecifik vind- och grönskeanalys vid detaljprojektering."],
+    }
+
+
 def pastaenden_for(rt: RapportTjanst, r: Rapport) -> list[Mapping[str, Any]]:
     """Påståendena för rapportens ämne och frågor. Kastar `ValueError` om en fråga saknar påstående."""
+    from rapport.samlad import aktiva_amnen, korning_for_amne
+
     demo = r.projekt == "demokvarteret"
     avgransad = har_avgransningspolygon(rt, r)
-    if r.amne == "skyfall":
-        analys = next(
-            (a["analys"] for a in r.korningar[0]["analyser"] if str(a["losare"]).startswith("vatten.")),
-            None,
-        ) if r.korningar else None
+    flera = len(r.korningar) > 1
+
+    def _skyfall_for() -> list[Mapping[str, Any]]:
+        k_sky = korning_for_amne(r, "skyfall") or (r.korningar[0] if r.korningar else None)
+        analys = (
+            next(
+                (a["analys"] for a in k_sky["analyser"] if str(a["losare"]).startswith("vatten.")),
+                None,
+            )
+            if k_sky is not None
+            else None
+        )
         regnkalla, regntyp = _regnkalla_och_typ(r, rt=rt, analys=analys)
-        alla = skyfall_pastaenden(
+        ps = skyfall_pastaenden(
             r,
             demo=demo,
             regn_ur_idf=_regn_ur_idf(rt, r),
@@ -1279,12 +1450,56 @@ def pastaenden_for(rt: RapportTjanst, r: Rapport) -> list[Mapping[str, Any]]:
             regntyp=regntyp,
             rt=rt,
         )
+        return list(_med_korning(ps, str(k_sky["korning_id"]) if (flera and k_sky) else None))
+
+    def _dagsljus_for() -> list[Mapping[str, Any]]:
+        k_dl = korning_for_amne(r, "dagsljus") or (r.korningar[0] if r.korningar else None)
+        ps = dagsljus_pastaenden(rt, r, har_avgransning=avgransad)
+        ut_dl: list[Mapping[str, Any]] = list(
+            _med_korning(ps, str(k_dl["korning_id"]) if (flera and k_dl) else None)
+        )
+        if k_dl is not None:
+            utci_p = _utci_pastaende(rt, r, str(k_dl["korning_id"]))
+            if utci_p is not None:
+                ut_dl.append(utci_p)
+        return ut_dl
+
+    def _ekologi_for() -> list[Mapping[str, Any]]:
+        k_ek = korning_for_amne(r, "ekologi") or (r.korningar[0] if r.korningar else None)
+        ps = ekologi_pastaenden(rt, r, demo=demo, har_avgransning=avgransad)
+        ut_ek: list[Mapping[str, Any]] = list(
+            _med_korning(ps, str(k_ek["korning_id"]) if (flera and k_ek) else None)
+        )
+        if k_ek is not None:
+            gyf_p = _gyf_pastaende(rt, r, str(k_ek["korning_id"]))
+            if gyf_p is not None:
+                ut_ek.append(gyf_p)
+        return ut_ek
+
+    def _luft_for() -> list[Mapping[str, Any]]:
+        k_lu = korning_for_amne(r, "luft") or (r.korningar[0] if r.korningar else None)
+        ps = luft_pastaenden(rt, r, har_avgransning=avgransad)
+        return list(_med_korning(ps, str(k_lu["korning_id"]) if (flera and k_lu) else None))
+
+    if r.amne == "skyfall":
+        alla = _skyfall_for()
     elif r.amne == "dagsljus":
-        alla = dagsljus_pastaenden(rt, r, har_avgransning=avgransad)
+        alla = _dagsljus_for()
     elif r.amne == "ekologi":
-        alla = ekologi_pastaenden(rt, r, demo=demo, har_avgransning=avgransad)
+        alla = _ekologi_for()
     elif r.amne == "luft":
-        alla = luft_pastaenden(rt, r, har_avgransning=avgransad)
+        alla = _luft_for()
+    elif r.amne == "samlad":
+        alla = []
+        for a in aktiva_amnen(r):
+            if a == "skyfall" and korning_for_amne(r, "skyfall") is not None:
+                alla.extend(_skyfall_for())
+            elif a == "dagsljus" and korning_for_amne(r, "dagsljus") is not None:
+                alla.extend(_dagsljus_for())
+            elif a == "ekologi" and korning_for_amne(r, "ekologi") is not None:
+                alla.extend(_ekologi_for())
+            elif a == "luft" and korning_for_amne(r, "luft") is not None:
+                alla.extend(_luft_for())
     else:
         raise ValueError(saknad_mall(r.amne) or "Ämnet saknar påståenden.")
     valda = [p for p in alla if p["fraga_id"] in set(r.fragor)]

@@ -392,10 +392,12 @@ def bildtext(k: Karta, r: Rapport) -> str:
     )
     troskel_raw = k.meta.get("troskel_m")
     troskel_m = float(troskel_raw) if isinstance(troskel_raw, int | float) else None
+    from rapport.samlad import amne_for_karta
+
     fore_s = jfr["fore"] if jfr else (k.scenario or "fore")
     efter_s = jfr["efter"] if jfr else (k.scenario or "efter")
     return amnestext.bildtext_sbk(
-        r.amne,
+        amne_for_karta(r, k),
         k.typ,
         k.scenario,
         fore_s,
@@ -681,6 +683,11 @@ def _bygg_nyckeltalsrad(
             v_hi = formatera_tal(b_am_hi.varde, "µg/m³", 0.1)
             kort.append(Nyckeltal("Årsmedel PM10", f"{v_lo}–{v_hi}", "känslighetsintervall", "4A7D8C"))
 
+    elif r.amne == "samlad":
+        from rapport.samlad import bygg_samlad_nyckeltal
+
+        kort.extend(bygg_samlad_nyckeltal(r, pf, antal))
+
     kort.append(kort_utr)
     if len(kort) < 2:
         return None
@@ -799,6 +806,10 @@ def _bygg_faktaruta(
             if b_eca is not None
             else "Vad beräkningen visar: Tidig sållning av spridningssamband för potentiell livsmiljö med okänd kvalitet."
         )
+    elif r.amne == "samlad":
+        from rapport.samlad import bygg_samlad_faktaruta_punkter
+
+        punkter.extend(bygg_samlad_faktaruta_punkter(r, pf))
     else:
         punkter.append(
             "Vad beräkningen visar: Känslighetsintervall för PM10 mot dygnsnormen ur givna externa timserier "
@@ -825,8 +836,8 @@ def _bygg_faktaruta(
             "Förslagets påverkan: Underlaget avser enbart befintligt läge utan ritat förslag; "
             "ingen jämförelse mellan före och efter är gjord."
         )
-    elif r.amne == "skyfall":
-        # För skyfall med jämförelse står påverkan redan först i punkt 1.
+    elif r.amne in ("skyfall", "samlad"):
+        # För skyfall/samlad med jämförelse står påverkan redan i punkt 1.
         pass
     elif r.amne == "dagsljus":
         b_forl = _hitta_belagg(r, "jamforelse.", "yta_minskning_over_1h_m2") or _hitta_belagg(
@@ -1087,7 +1098,9 @@ def _lagg_till_teknisk_bilaga(
                 liten=True,
             )
         )
-        if r.amne == "skyfall":
+        from rapport.samlad import aktiva_amnen
+
+        if "skyfall" in aktiva_amnen(r):
             balansrader: list[tuple[str, str, str]] = []
             for a in k["analyser"]:
                 if not str(a.get("losare", "")).startswith("vatten."):
@@ -1345,7 +1358,9 @@ def bygg_dokument(
 
         # Deterministisk skyfallstabell: tröskelytor (10/20/30 cm) och största lågpunkter P1–P3
         # Placeras direkt efter översikts-/skillnadskartorna så uppslagen utnyttjas balanserat.
-        if r.amne == "skyfall" and (pf.trosklar_fore is not None or pf.trosklar_efter is not None):
+        from rapport.samlad import aktiva_amnen
+
+        if "skyfall" in aktiva_amnen(r) and (pf.trosklar_fore is not None or pf.trosklar_efter is not None):
             rubrik(2, tabellrubrik_nr, "Översvämmade markytor och djupaste lågpunkter")
             tr_rader: list[tuple[str, ...]] = []
             tr_f, tr_e = pf.trosklar_fore, pf.trosklar_efter
@@ -1544,19 +1559,22 @@ def bygg_dokument(
         # 2. Uppdrag, plats och beräkningsfall -------------------------------------------------
         rubrik(1, "2", "Uppdrag, plats och beräkningsfall")
         dok.stycke(amnestext.ingress(r, True, demo), "ingress")
+        from rapport.samlad import aktiva_amnen, amne_for_korning
+
         for k in r.korningar:
-            if r.amne == "luft":
+            k_amne = amne_for_korning(k) if r.amne == "samlad" else r.amne
+            if k_amne == "luft":
                 lagen = [luftlage(a["analys"]) for a in k["analyser"]]
                 jfr = (
                     f"Underlaget gäller lägena {' och '.join(lagen)}, var och ett med en given timserie."
                     if len(lagen) > 1
                     else (f"Underlaget gäller läget {lagen[0]} med en given timserie." if lagen else "")
                 )
-            elif r.amne in ("dagsljus", "ekologi"):
+            elif k_amne in ("dagsljus", "ekologi"):
                 unika_par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
                 jfr = " ".join(
-                    f"Läget {amnestext.lage(r.amne, efter_s)} jämförs med läget "
-                    f"{amnestext.lage(r.amne, fore_s)}."
+                    f"Läget {amnestext.lage(k_amne, efter_s)} jämförs med läget "
+                    f"{amnestext.lage(k_amne, fore_s)}."
                     for fore_s, efter_s in unika_par
                 )
             else:
@@ -1589,7 +1607,7 @@ def bygg_dokument(
         kartor_och_tabeller()
 
         # Resultat per planeringsfråga (rena rubriker utan störande kodprefix-väggar!)
-        res_nr = "3.2" if (r.amne == "skyfall" and (pf.trosklar_fore or pf.trosklar_efter)) else "3.1"
+        res_nr = "3.2" if ("skyfall" in aktiva_amnen(r) and (pf.trosklar_fore or pf.trosklar_efter)) else "3.1"
         rubrik(2, res_nr, "Resultat per fråga")
         ej_tillampliga_rader: list[tuple[str, str, str, str]] = []
         for fid, ps in per_fraga.items():
@@ -1636,6 +1654,10 @@ def bygg_dokument(
 
         _lagg_till_gyf_utci(dok, r, tj, sbk=True, rubrik=rubrik)
         _lagg_till_ekologi_skrivbord(dok, r, tj, sbk=True, rubrik=rubrik)
+        from rapport.samlad import lagg_till_samlad_buller_notis, lagg_till_samlad_luft_skiss
+
+        lagg_till_samlad_luft_skiss(dok, r, tj, sbk=True, rubrik=rubrik)
+        lagg_till_samlad_buller_notis(dok, r, sbk=True, rubrik=rubrik)
 
         # 4. Åtgärder, villkor och vad som saknas inför nästa skede ----------------------------
         rubrik(1, "4", "Åtgärder, villkor och vad som saknas inför nästa skede")
@@ -1841,6 +1863,10 @@ def bygg_dokument(
 
     _lagg_till_gyf_utci(dok, r, tj, sbk=False, rubrik=rubrik)
     _lagg_till_ekologi_skrivbord(dok, r, tj, sbk=False, rubrik=rubrik)
+    from rapport.samlad import lagg_till_samlad_buller_notis, lagg_till_samlad_luft_skiss
+
+    lagg_till_samlad_luft_skiss(dok, r, tj, sbk=False, rubrik=rubrik)
+    lagg_till_samlad_buller_notis(dok, r, sbk=False, rubrik=rubrik)
 
     rubrik(1, "4", "Saknat underlag och villkor")
     saknat_n = []
@@ -1980,7 +2006,9 @@ def _lagg_till_ekologi_skrivbord(
     rubrik: Any,
 ) -> None:
     """Lägger till skrivbordskontroll (skydd & naturvärden) och 'Checklista inför fältinventering (NVI)' i ekologirapporter."""
-    if r.amne != "ekologi":
+    from rapport.samlad import aktiva_amnen
+
+    if "ekologi" not in aktiva_amnen(r):
         return
     from rapport.ekologibelagg import (
         OSL_VARNING,
@@ -2033,7 +2061,7 @@ def _lagg_till_begransningar(
     bilaga1: str,
     bilref1: str,
 ) -> None:
-    if r.amne in ("dagsljus", "ekologi", "luft"):
+    if r.amne in ("dagsljus", "ekologi", "luft", "samlad"):
         inledning, osak = amnestext.osakerhet(r, sbk, bilaga1 if sbk else bilref1)
         if sbk:
             dok.stycke(inledning)
@@ -2242,19 +2270,22 @@ def _bygg_utredning(
     dok.block.append(Sidbrytning())
     rubrik(1, "1", "Bakgrund och förutsättningar i dag")
     dok.stycke(amnestext.ingress(r, True, demo))
+    from rapport.samlad import amne_for_korning
+
     antaganden: list[str] = []
     for k in r.korningar:
-        if r.amne == "luft":
+        k_amne = amne_for_korning(k) if r.amne == "samlad" else r.amne
+        if k_amne == "luft":
             lagen = [luftlage(a["analys"]) for a in k["analyser"]]
             jfr = (
                 f"Underlaget gäller lägena {' och '.join(lagen)}, var och ett med en given timserie."
                 if len(lagen) > 1
                 else (f"Underlaget gäller läget {lagen[0]} med en given timserie." if lagen else "")
             )
-        elif r.amne in ("dagsljus", "ekologi"):
+        elif k_amne in ("dagsljus", "ekologi"):
             par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
             jfr = " ".join(
-                f"Läget {amnestext.lage(r.amne, e)} jämförs med läget {amnestext.lage(r.amne, f)}."
+                f"Läget {amnestext.lage(k_amne, e)} jämförs med läget {amnestext.lage(k_amne, f)}."
                 for f, e in par
             )
         else:
@@ -2308,6 +2339,10 @@ def _bygg_utredning(
             dok.stycke(st)
     _lagg_till_gyf_utci(dok, r, tj, sbk=True, rubrik=rubrik)
     _lagg_till_ekologi_skrivbord(dok, r, tj, sbk=True, rubrik=rubrik)
+    from rapport.samlad import lagg_till_samlad_buller_notis, lagg_till_samlad_luft_skiss
+
+    lagg_till_samlad_luft_skiss(dok, r, tj, sbk=True, rubrik=rubrik)
+    lagg_till_samlad_buller_notis(dok, r, sbk=True, rubrik=rubrik)
 
     # ---------------------------------------------------------------- 4 Analys
     rubrik(1, "4", "Analys")

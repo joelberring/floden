@@ -334,3 +334,40 @@ def test_lage_idag_kan_skapa_nulagesrapport_med_kartor_utan_409(v: Varld) -> Non
     kartfil = v.rot / "rapporter" / klar["rapport_id"] / rap["kartor"][0]["fil"]
     with Image.open(kartfil) as img:
         assert img.getpixel((2, 2)) == FARG_BAKGRUND
+
+
+def test_samlad_rapport_och_bullersparr_i_webb_api(v: Varld) -> None:
+    url = f"/api/projekt/{DEMO}/rapporter"
+    s, info = v.json(v.anna, "GET", url)
+    assert s == 200
+    assert [a["id"] for a in info["amnen"]] == ["skyfall", "dagsljus", "ekologi", "luft"]
+    assert info["samlad"]["id"] == "samlad"
+    assert info["samlad"]["kan_skapas"] is True
+    assert set(info["korbara_amnen"]) >= {"skyfall", "dagsljus", "ekologi", "luft"}
+    assert info["buller_sparrad"]["sparrad"] is True
+    assert info["buller_sparrad"]["nord2000_konform"] is False
+    assert info["buller_sparrad"]["rapport_sparrad"] is True
+
+    for kropp in ({"amne": "buller"}, {"amnen": ["skyfall", "buller"]}, {"amne": "buller.nord2000"}):
+        bs, bd = v.json(v.anna, "POST", url, kropp)
+        assert bs == 400
+        assert "NORD2000_KONFORM" in bd["fel"] or "Nord2000" in bd["fel"]
+
+    s_sam, d_sam = v.json(
+        v.anna,
+        "POST",
+        url,
+        {"amne": "samlad", "amnen": ["skyfall", "ekologi"], "fragor": ["SK-01", "SK-06", "EK-01", "EK-08"]},
+    )
+    assert s_sam == 202, d_sam
+    assert d_sam["amne"] == "samlad"
+    assert d_sam["amnen"] == ["skyfall", "ekologi"]
+    assert len(d_sam["korningar"]) == 2
+    slut = v.vanta(v.anna, d_sam)
+    assert slut["status"] == "klar", slut
+    assert slut["kontroll"]["godkand"] is True
+    assert slut["kontroll"]["exporterad"] is True
+    assert slut["lankar"]["pdf"] and slut["lankar"]["word"]
+    rap = _rapport_json(v, slut["rapport_id"])
+    assert rap["amne"] == "samlad"
+    assert set(rap["fragor"]) == {"SK-01", "SK-06", "EK-01", "EK-08"}

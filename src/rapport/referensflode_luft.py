@@ -47,7 +47,9 @@ class LuftKontekst:
 
 def kontekst_fran_rapport(rt: RapportTjanst, r: Rapport) -> LuftKontekst:
     """Läser analyser, scenario och intervallets förhållande till gränsen ur rapportens körning (inga tal)."""
-    k = r.korningar[0]
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "luft") or r.korningar[0]
     rader: list[tuple[str, str]] = [
         (a["analys"], a["scenarier"][0]) for a in k["analyser"] if a["losare"] == LUFT_LOSARE and a["scenarier"]
     ]

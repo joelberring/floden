@@ -564,11 +564,13 @@ def _scenario(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
 
 def _karta(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
     from rapport.amnestext import tomvarde_lagrad, tomvarde_sbk
+    from rapport.samlad import amne_for_karta
     from rapport.skissmall import bildtext
     from rapport.sprak import scenarionamn
 
     fel: list[str] = []
     for k in r.kartor:
+        k_amne = amne_for_karta(r, k)
         m = k.meta
         if m.get("norr") != "uppat":
             fel.append(f"Kartan {k.kart_id}: norr är inte uppåt (eller anges inte).")
@@ -581,8 +583,8 @@ def _karta(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
         # Bildtexten som Floden lagrade (K33) och bildtexten som står i dokumentet (språkprofil).
         visad = bildtext(k, r)
         for text, tomvarde, scen in (
-            (k.bildtext, tomvarde_lagrad(r.amne), k.scenario),
-            (visad, tomvarde_sbk(r.amne) if r.installningar.sbk else tomvarde_lagrad(r.amne),
+            (k.bildtext, tomvarde_lagrad(k_amne), k.scenario),
+            (visad, tomvarde_sbk(k_amne) if r.installningar.sbk else tomvarde_lagrad(k_amne),
              scenarionamn(k.scenario) if r.installningar.sbk else k.scenario),
         ):  # fmt: skip
             if tomvarde not in text:
@@ -668,6 +670,8 @@ def _dataskydd(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
 
 def _ekologitext(r: Rapport, text: str) -> list[str]:
     """Ekologirapportens fasta villkor: signalart och källa, etikett för NMD-habitat och d50-antagandet."""
+    from rapport.samlad import amne_for_karta
+
     fel: list[str] = []
     low = text.lower()
     if "potentiell livsmiljö, okänd kvalitet" not in low:
@@ -676,16 +680,40 @@ def _ekologitext(r: Rapport, text: str) -> list[str]:
         fel.append("Dokumentet anger ingen signalart.")
     if "källa:" not in low:
         fel.append("Dokumentet anger ingen källa för nätverket (signalart och källa ska stå).")
-    antagen = any("d50 = tröskel/2" in a for k in r.korningar for a in k.get("antaganden", []))
+    eko_korningar = [
+        k
+        for k in r.korningar
+        if any(a.get("losare") == "ekologi.konnektivitet" for a in k.get("analyser", ()))
+    ] or list(r.korningar)
+    antagen = any("d50 = tröskel/2" in a for k in eko_korningar for a in k.get("antaganden", []))
     if antagen and "p saknas i källan; d50 = tröskel/2" not in low:
         fel.append("Antagandet 'p saknas i källan; d50 = tröskel/2' syns inte i dokumentet.")
-    kartor = {k.typ for k in r.kartor}
-    har_jamforelser = any(bool(k.get("jamforelser")) for k in r.korningar)
+    kartor = {k.typ for k in r.kartor if amne_for_karta(r, k) == "ekologi"}
+    har_jamforelser = any(bool(k.get("jamforelser")) for k in eko_korningar)
     if har_jamforelser:
         if not {"bas", "scenario", "skillnad"} <= kartor:
             fel.append("Flaskhalskartan (strömtäthet) saknas före, efter eller som skillnad.")
     elif "bas" not in kartor:
         fel.append("Flaskhalskartan (strömtäthet) för läget idag saknas.")
+    return fel
+
+
+def _bullertext(r: Rapport, text: str) -> list[str]:
+    """Kontrollerar att samlad rapport uttryckligen anger bullerspärren utan påhittade bullersiffror."""
+    from buller.losare_k21 import NORD2000_KONFORM, RAPPORT_SPARRAD
+
+    if not (RAPPORT_SPARRAD or not NORD2000_KONFORM):
+        return []
+    fel: list[str] = []
+    low = " ".join(text.lower().split())
+    if "buller" not in low or "spärrat" not in low:
+        fel.append(
+            "Den samlade rapporten anger inte uttryckligen att buller är spärrat och exkluderat."
+        )
+    if re.search(r"\b\d+(?:[.,]\d+)?\s*db[a-z]*\b", text, re.I):
+        fel.append(
+            "Dokumentet innehåller ljudnivå i dB trots att buller är spärrat (NORD2000_KONFORM = False)."
+        )
     return fel
 
 
@@ -750,15 +778,21 @@ def _osakerhet(
     dokumenttext: Callable[[], str] | None = None,
     tj: RapportTjanst | None = None,
 ) -> tuple[list[str], int, list[str]]:
+    from rapport.samlad import aktiva_amnen
+
     fel: list[str] = []
     varningar: list[str] = []
     dok_text: str | None = None
-    if r.amne == "ekologi" and dokumenttext is not None:
+    aktiva = aktiva_amnen(r)
+    if "ekologi" in aktiva and dokumenttext is not None:
         dok_text = dokumenttext()
         fel += _ekologitext(r, dok_text)
-    if r.amne == "luft" and dokumenttext is not None:
+    if "luft" in aktiva and dokumenttext is not None:
         dok_text = dok_text if dok_text is not None else dokumenttext()
         fel += _lufttext(r, dok_text)
+    if r.amne == "samlad" and dokumenttext is not None:
+        dok_text = dok_text if dok_text is not None else dokumenttext()
+        fel += _bullertext(r, dok_text)
     for k in r.korningar:
         antag = list(k.get("antaganden") or ())
         if not antag:
@@ -857,16 +891,26 @@ def kontrollera_skissrapport(r: Rapport, tj: RapportTjanst) -> dict[str, Any]:
 
     # Ämnets fasta besked (t.ex. att luftserien är räknad utanför Floden) ska stå i rapporten,
     # inte bara i bilagan, också när löptexten är skriven av en språkmodell.
+    from rapport.samlad import aktiva_amnen
+
+    aktiva = aktiva_amnen(r)
     res_text: list[str] = []
-    if res_antal and not res_spar and r.amne in ("ekologi", "luft"):
-        amnesregel = _ekologitext if r.amne == "ekologi" else _lufttext
+    regler: list[Callable[[Rapport, str], list[str]]] = []
+    if "ekologi" in aktiva:
+        regler.append(_ekologitext)
+    if "luft" in aktiva:
+        regler.append(_lufttext)
+    if res_antal and not res_spar and regler:
         try:
             huvud_med = dokumentets_text(bygg_dokument(r, tj, korlogg_rader=[]))
             huvud_utan = dokumentets_text(
                 bygg_dokument(r.med(resonemang=None), tj, korlogg_rader=[])
             )
-            nya = [f for f in amnesregel(r, huvud_med) if f not in amnesregel(r, huvud_utan)]
-            res_text = [f"Den AI-skrivna löptexten har tappat ett fast besked: {f}" for f in nya]
+            for amnesregel in regler:
+                nya = [f for f in amnesregel(r, huvud_med) if f not in amnesregel(r, huvud_utan)]
+                res_text.extend(
+                    f"Den AI-skrivna löptexten har tappat ett fast besked: {f}" for f in nya
+                )
         except (PastaendeFel, KeyError, ValueError, LookupError):
             pass  # ett dokument som inte går att bygga rapporteras av de andra punkterna
 

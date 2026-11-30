@@ -9,7 +9,13 @@ import { hamtaRapportJobb, lasJson, startaRapportJobb } from "../api.ts";
 import { esc } from "../sidor.ts";
 import { felBeskedHtml, kopplaLaddaOm, sidFel } from "./felhandling.ts";
 import { kontoLage } from "../konto.ts";
-import type { RapportAiMojlighet, RapportAmne, RapportJobb, RapportRad } from "../types.ts";
+import type {
+  BullerSparr,
+  RapportAiMojlighet,
+  RapportAmne,
+  RapportJobb,
+  RapportRad,
+} from "../types.ts";
 import type { Avslutbar } from "./projektlista.ts";
 import { flodeAdress } from "./adress.ts";
 import { hamtaFragelista } from "./fragor.ts";
@@ -19,6 +25,7 @@ import {
   byggRapportValForSkapa,
   knappLage,
   MAX_LUFT_CSV_BYTES,
+  SAMLAD_AMNEN_ORDNING,
   skapaPanelHtml,
   TOMT_LUFT_FORM,
   valideraLuftIndata,
@@ -55,6 +62,7 @@ export interface RapportInnehall extends RapportRad {
   fragor: RapportFraga[];
   metodnotis: string;
   kontroll_punkter: Array<{ id: string; rubrik: string; godkand: boolean; fel: string[] }>;
+  ai_resonemang?: { skribent?: string | null; granskare?: string | null; kapitel?: string[] } | null;
 }
 
 export type Prick = "gron" | "gul" | "gra";
@@ -144,6 +152,9 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
   const ac = new AbortController();
   kopplaLaddaOm(rot, ac.signal);
   let amnen: RapportAmne[] = [];
+  let korbaraAmnen: string[] = [];
+  let samladValdaAmnen: string[] = [];
+  let bullerSparrad: BullerSparr | null = null;
   let ai: RapportAiMojlighet | null = null;
   let aiVald = false;
   let valtAmne = "skyfall";
@@ -156,25 +167,53 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
   const aktivtAmne = (): RapportAmne | undefined => amnen.find((a) => a.id === valtAmne);
 
   const underlagNu = (): ReturnType<typeof valjUnderlag> =>
-    valjUnderlag(aktivtAmne(), t.scenario, t.valda, katalog, luftForm.anvandNySerie);
+    valjUnderlag(
+      aktivtAmne(),
+      t.scenario,
+      t.valda,
+      katalog,
+      luftForm.anvandNySerie,
+      amnen,
+      valtAmne === "samlad" ? samladValdaAmnen : undefined,
+    );
 
   const uppdateraLuftKnappOchFel = (): void => {
     const amne = aktivtAmne();
-    const lage = knappLage(amne, t.bestallning, arPagaende(jobb), underlagNu().saknasKorning, luftForm);
+    const lage = knappLage(
+      amne,
+      t.bestallning,
+      arPagaende(jobb),
+      underlagNu().saknasKorning,
+      luftForm,
+      valtAmne === "samlad" ? samladValdaAmnen : undefined,
+    );
     const knapp = rot.querySelector<HTMLButtonElement>("#rp-skapa-knapp");
     if (knapp) knapp.disabled = !lage.aktiv;
     const not = rot.querySelector<HTMLElement>("#rp-knapp-not");
     if (not) not.textContent = lage.text;
     const felEl = rot.querySelector<HTMLElement>("#rp-luft-fel");
     if (felEl) {
-      const luftFel = behoverLuftForm(amne, luftForm) ? valideraLuftIndata(luftForm) : null;
+      const luftFel = behoverLuftForm(
+        amne,
+        luftForm,
+        valtAmne === "samlad" ? samladValdaAmnen : undefined,
+      )
+        ? valideraLuftIndata(luftForm)
+        : null;
       felEl.hidden = !luftFel;
       felEl.textContent = luftFel ?? "";
     }
   };
 
   const frageurvalHtml = (): string => {
-    const amnesFragor = (katalog ?? []).filter((f) => f.amne === valtAmne);
+    const amnesFragor = (katalog ?? []).filter((f) => {
+      if (valtAmne === "samlad") {
+        const a = f.amne === "sol" ? "dagsljus" : f.amne;
+        const tillatna = samladValdaAmnen.length > 0 ? samladValdaAmnen : korbaraAmnen;
+        return tillatna.length > 0 ? tillatna.includes(a) : SAMLAD_AMNEN_ORDNING.includes(a as (typeof SAMLAD_AMNEN_ORDNING)[number]);
+      }
+      return f.amne === valtAmne;
+    });
     const valdaAntal = amnesFragor.filter((f) => t.valda?.has(f.id)).length;
     const listaHtml =
       amnesFragor.length > 0
@@ -209,6 +248,9 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
         skyfallTroskel: t.troskel,
         ai,
         aiVald,
+        samladAmnen: samladValdaAmnen,
+        korbaraAmnen,
+        bullerSparrad,
       });
     if (oppen) {
       const det = m.querySelector<HTMLDetailsElement>("#rp-frageurval");
@@ -253,6 +295,9 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
         ? `<a class="flode-knapp stor" href="${bas}/${encodeURIComponent(r.rapport_id)}/fil/${fmt}-bilaga" download>${namn}</a>`
         : "";
     const harFil = Boolean(r.filer.pdf || r.filer.word);
+    const aiNotis = r.ai_resonemang
+      ? `<p class="flode-ruta" id="rp-ai-meta">Löptexten skrevs och granskades med språkmodell (${esc(r.ai_resonemang.skribent ?? "okänd")}, granskare ${esc(r.ai_resonemang.granskare ?? "okänd")}). Alla tal kommer från Floden.</p>`
+      : "";
     rot.innerHTML = `
       <div class="flode-sida flode-rapportsida">
         <nav class="flode-innehall" aria-labelledby="innehall-rubrik">
@@ -266,6 +311,7 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
           <article class="flode-papper">
             <div class="flode-rapport-huvud"><strong>${esc(r.avsandare || "Floden")}</strong><span>Skissunderlag · ${esc(datum(r.skapad))}</span></div>
             <h1 id="rp-rubrik" class="flode-rapport-titel">${esc(r.titel)}</h1>
+            ${aiNotis}
             <h2 id="rp-sammanfattning" class="visuellt-dold">Sammanfattning</h2>
             <p class="flode-brodtext">${esc(sammanfattningsText(r.fragor))}</p>
             ${fragorHtml}
@@ -304,12 +350,34 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
     if (timer !== null) window.clearInterval(timer);
     timer = null;
   };
+  const lasAmneLista = (svar: {
+    amnen?: RapportAmne[];
+    samlad?: RapportAmne;
+    korbara_amnen?: string[];
+    buller_sparrad?: BullerSparr;
+    ai?: RapportAiMojlighet;
+  }): void => {
+    const basAmnen = svar.amnen ?? amnen.filter((a) => a.id !== "samlad");
+    amnen = svar.samlad ? [...basAmnen, svar.samlad] : basAmnen;
+    korbaraAmnen = svar.korbara_amnen ?? svar.samlad?.korbara_amnen ?? korbaraAmnen;
+    if (samladValdaAmnen.length === 0 && korbaraAmnen.length > 0) {
+      samladValdaAmnen = [...korbaraAmnen];
+    }
+    bullerSparrad = svar.buller_sparrad ?? bullerSparrad;
+    ai = svar.ai ?? ai;
+  };
   const efterJobb = async (): Promise<void> => {
     // Läs in listan på nytt och visa den nya rapporten (med export om kontrollen godkände den).
     try {
-      const svar = await lasJson<{ rapporter: RapportRad[]; amnen?: RapportAmne[]; ai?: RapportAiMojlighet }>(bas);
-      amnen = svar.amnen ?? amnen;
-      ai = svar.ai ?? ai;
+      const svar = await lasJson<{
+        rapporter: RapportRad[];
+        amnen?: RapportAmne[];
+        samlad?: RapportAmne;
+        korbara_amnen?: string[];
+        buller_sparrad?: BullerSparr;
+        ai?: RapportAiMojlighet;
+      }>(bas);
+      lasAmneLista(svar);
       const nyId = jobb?.rapport_id ?? svar.rapporter[0]?.rapport_id;
       if (nyId && !avslutad) await ladda(nyId, svar.rapporter);
     } catch (e) {
@@ -338,11 +406,14 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
   };
   const startaJobb = async (): Promise<void> => {
     jobbFel = null;
+    const tillatTroskel =
+      valtAmne === "skyfall" || (valtAmne === "samlad" && samladValdaAmnen.includes("skyfall"));
     const valRes = byggRapportValForSkapa(
       aktivtAmne(),
       underlagNu(),
       luftForm,
-      valtAmne === "skyfall" ? troskelRapportVarde(t.troskel) : null,
+      tillatTroskel ? troskelRapportVarde(t.troskel) : null,
+      valtAmne === "samlad" ? samladValdaAmnen : undefined,
     );
     if (!valRes.ok) {
       jobbFel = valRes.fel;
@@ -400,6 +471,13 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
       } else if (m.id === "rp-skyfall-troskel") {
         t.troskel = { ...t.troskel, taMedIRapport: (m as HTMLInputElement).checked };
         sparaTillstand(t);
+        ritaSkapa();
+      } else if (m.dataset.rpSamladAmne) {
+        const aId = m.dataset.rpSamladAmne;
+        const next = new Set(samladValdaAmnen);
+        if ((m as HTMLInputElement).checked) next.add(aId);
+        else next.delete(aId);
+        samladValdaAmnen = SAMLAD_AMNEN_ORDNING.filter((x) => next.has(x));
         ritaSkapa();
       } else if (m.dataset.rpFraga) {
         t.valda ??= new Set();
@@ -465,10 +543,16 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
       .catch(() => undefined);
     let lista: RapportRad[];
     try {
-      const svar = await lasJson<{ rapporter: RapportRad[]; amnen?: RapportAmne[]; ai?: RapportAiMojlighet }>(bas);
+      const svar = await lasJson<{
+        rapporter: RapportRad[];
+        amnen?: RapportAmne[];
+        samlad?: RapportAmne;
+        korbara_amnen?: string[];
+        buller_sparrad?: BullerSparr;
+        ai?: RapportAiMojlighet;
+      }>(bas);
       lista = svar.rapporter;
-      amnen = svar.amnen ?? [];
-      ai = svar.ai ?? null;
+      lasAmneLista(svar);
       valtAmne = amnen.find((a) => a.kan_skapas)?.id ?? amnen[0]?.id ?? "skyfall";
     } catch (e) {
       if (!avslutad) ritaTom(felBeskedHtml(sidFel(e, "Rapporterna", kontoLage(), `/#/p/${encodeURIComponent(projekt)}/rapport`), esc), true, true);

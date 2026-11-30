@@ -232,3 +232,34 @@ def test_avvisade_och_fel_fran_skriv_resonemang_rensas_fran_hemligheter(
     assert "abc_secret_token" not in hela
     assert "resultat" in slut["ai"]["avvisade"]
     assert slut["ai"]["orsak"] is not None
+
+
+def test_samlad_ai_resonemang_och_export_via_webb(v: Varld) -> None:
+    _spara_nyckel(v)
+    lev = Leverantor()
+    v.app.rapportjobb.ai_skicka = lev
+    s, d = v.json(
+        v.anna,
+        "POST",
+        f"/api/projekt/{DEMO}/rapporter",
+        {
+            "amne": "samlad",
+            "amnen": ["skyfall", "ekologi", "luft"],
+            "fragor": ["SK-01", "SK-06", "EK-08", "LU-01"],
+            "bestallning": {"syfte": "Samlad AI-sållning av skyfall, ekologi och luft"},
+            "ai_resonemang": True,
+        },
+    )
+    assert s == 202, d
+    slut = v.vanta(v.anna, d)
+    assert slut["status"] == "klar", slut
+    assert slut["kontroll"]["exporterad"] is True, slut
+    assert slut["ai"]["status"] == "skrivet", slut["ai"]
+    assert {"sammanfattning", "analys", "diskussion"}.issubset(set(slut["ai"]["kapitel"]))
+    assert NYCKEL not in json.dumps(slut)
+    assert lev.nycklar and all(k == NYCKEL for k in lev.nycklar)
+
+    st_pdf, _, pdf_bytes = v.http(v.anna, "GET", slut["lankar"]["pdf"])
+    assert st_pdf == 200 and pdf_bytes.startswith(b"%PDF")
+    pdf_txt = "".join((p.extract_text() or "") for p in pypdf.PdfReader(__import__("io").BytesIO(pdf_bytes)).pages)
+    assert INLEDNING in pdf_txt or "NORD2000_KONFORM" in pdf_txt

@@ -69,8 +69,18 @@ AMNESFARG: Final[dict[str, str]] = {
     "mikroklimat": "D9B39A",
     "ekologi": "8B9655",
     "luft": "B3A3B3",
+    "samlad": _SKOGSGRON,
     "buller": "A4654C",
 }
+
+
+def _bildfil(rapportmapp: str | Path, fil: str) -> Path:
+    p = Path(rapportmapp) / fil
+    if not p.is_file():
+        from rapport.skissrapport import RapportFel
+
+        raise RapportFel(f"Figurfilen '{fil}' saknas vid export.")
+    return p
 
 # Jämna 20 mm-marginaler (A4 = 210 × 297 mm -> 170 mm full spaltbredd i både PDF och Word).
 _MARGINAL_V_MM = 20.0
@@ -619,7 +629,7 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                 p_img.paragraph_format.space_after = Pt(2)
                 p_img.paragraph_format.keep_with_next = True
                 p_img.add_run().add_picture(
-                    str(Path(rapportmapp) / fig.fil), width=Mm(_FIGUR_PAR_BILD_MM)
+                    str(_bildfil(rapportmapp, fig.fil)), width=Mm(_FIGUR_PAR_BILD_MM)
                 )
                 p_cap = c.add_paragraph()
                 p_cap.paragraph_format.space_after = Pt(2)
@@ -641,7 +651,7 @@ def skriv_word(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             p.paragraph_format.keep_with_next = True
             p.paragraph_format.space_before = Pt(4)
             p.paragraph_format.space_after = Pt(3)
-            p.add_run().add_picture(str(Path(rapportmapp) / b.fil), width=Mm(_FIGUR_MM))
+            p.add_run().add_picture(str(_bildfil(rapportmapp, b.fil)), width=Mm(_FIGUR_MM))
             cap = d.add_paragraph()
             cr = cap.add_run(b.bildtext)
             cr.font.size = Pt(8.5)
@@ -1140,10 +1150,14 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                     )
                 y -= bild_h + 16 * mm
                 xt = marg_v + smal
-                c.setFillColor(svag_c)
-                c.setFont(sans_fet, 9)
-                c.drawString(xt, y, " · ".join(x for x in (self.f.etikett, self.f.undertitel) if x))
-                y -= 5 * mm
+                sub_txt = " · ".join(x for x in (self.f.etikett, self.f.undertitel) if x)
+                sub_st = ParagraphStyle(
+                    "fs_sub", fontName=sans_fet, fontSize=9, leading=11.5, textColor=svag_c
+                )
+                sub_p = Paragraph(_pdf_text(sub_txt, 9), sub_st)
+                _, sub_h = sub_p.wrap(_TEXTSPALT_MM * mm, 40 * mm)
+                sub_p.drawOn(c, xt, y - sub_h + 9 * 0.8)
+                y -= sub_h + 2.5 * mm
                 tst = ParagraphStyle(
                     "fs_titel", fontName=rubriktyp, fontSize=28, leading=32, textColor=text_c
                 )
@@ -1248,10 +1262,29 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                 c.setLineWidth(0.6)
                 c.line(0, y, bredd_v, y)
                 y -= 8.5 * mm
-                c.setFillColor(text_c)
-                c.setFont(typsnitt, 20)
-                c.drawString(0, y, k.varde.replace("\u202f", "\u00a0"))
-                y -= 2.2 * mm
+                val_txt = k.varde.replace("\u202f", "\u00a0")
+                fsize = 20.0
+                while fsize > 11.0 and c.stringWidth(val_txt, typsnitt, fsize) > bredd_v:
+                    fsize -= 1.0
+                if c.stringWidth(val_txt, typsnitt, fsize) <= bredd_v:
+                    c.setFillColor(text_c)
+                    c.setFont(typsnitt, fsize)
+                    c.drawString(0, y, val_txt)
+                    y -= 2.2 * mm
+                else:
+                    vp = Paragraph(
+                        _pdf_text(val_txt, 11.0),
+                        ParagraphStyle(
+                            "kpi_v_wrap",
+                            fontName=typsnitt,
+                            fontSize=11.0,
+                            leading=13.5,
+                            textColor=text_c,
+                        ),
+                    )
+                    _, vh = vp.wrap(bredd_v, 40 * mm)
+                    vp.drawOn(c, 0, y + 8.5 * mm - vh - 1.5 * mm)
+                    y -= max(2.2 * mm, vh - 6.0 * mm)
                 for rad, stil in ((k.etikett, "kpi_etikett"), (k.undertitel, "kpi_sub")):
                     if not rad:
                         continue
@@ -1332,24 +1365,29 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                 kpi_tab.setStyle(TableStyle(stil_kpi))
                 flode.append(KeepTogether([kpi_tab, Spacer(1, 6)]))
         elif isinstance(b, Faktaruta):
-            inre_f: list[Any] = [para(b.rubrik, stilar["fakta_rubrik"])]
+            rader_f: list[list[Any]] = [[para(b.rubrik, stilar["fakta_rubrik"])]]
             for st_txt in b.stycken:
-                inre_f.append(para(st_txt, stilar["fakta_text"]))
+                rader_f.append([para(st_txt, stilar["fakta_text"])])
             for pt_txt in b.punkter:
-                inre_f.append(para(pt_txt, stilar["fakta_punkt"], bulletText="•"))
-            f_tab = Table([[inre_f]], colWidths=[bredd], hAlign="LEFT")
+                rader_f.append([para(pt_txt, stilar["fakta_punkt"], bulletText="•")])
+            f_tab = Table(rader_f, colWidths=[bredd], hAlign="LEFT")
             f_tab.setStyle(
                 TableStyle(
                     [
                         ("BACKGROUND", (0, 0), (-1, -1), fakta_bg_c),
-                        ("TOPPADDING", (0, 0), (-1, -1), 8),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                        ("TOPPADDING", (0, 0), (-1, -1), 1.5),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+                        ("TOPPADDING", (0, 0), (-1, 0), 8),
+                        ("BOTTOMPADDING", (0, -1), (-1, -1), 7),
                         ("LEFTPADDING", (0, 0), (-1, -1), 11),
                         ("RIGHTPADDING", (0, 0), (-1, -1), 10),
                     ]
                 )
             )
-            flode.append(KeepTogether([f_tab, Spacer(1, 7)]))
+            if len(rader_f) <= 6:
+                flode.append(KeepTogether([f_tab, Spacer(1, 7)]))
+            else:
+                flode.extend([f_tab, Spacer(1, 7)])
         elif isinstance(b, Tabell):
             cst = stilar["cell_liten"] if b.liten else stilar["cell"]
             tbredd = hel
@@ -1420,10 +1458,10 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
             flode.append(Spacer(1, 5.5 if b.liten else 7))
         elif isinstance(b, FigurPar):
             v_img = _skala_bild(
-                Path(rapportmapp) / b.vanster.fil, _FIGUR_PAR_BILD_MM, _FIGUR_PAR_MAX_HOJD_MM
+                _bildfil(rapportmapp, b.vanster.fil), _FIGUR_PAR_BILD_MM, _FIGUR_PAR_MAX_HOJD_MM
             )
             h_img = _skala_bild(
-                Path(rapportmapp) / b.hoger.fil, _FIGUR_PAR_BILD_MM, _FIGUR_PAR_MAX_HOJD_MM
+                _bildfil(rapportmapp, b.hoger.fil), _FIGUR_PAR_BILD_MM, _FIGUR_PAR_MAX_HOJD_MM
             )
             par_tab = Table(
                 [
@@ -1458,7 +1496,7 @@ def skriv_pdf(dok: Dokument, ut: str | Path, rapportmapp: str | Path) -> Path:
                 grupp.append(Spacer(1, 7))
             flode.append(KeepTogether(grupp))
         elif isinstance(b, Figur):
-            img = _skala_bild(Path(rapportmapp) / b.fil, _FIGUR_MM, _FIGUR_MAX_HOJD_MM)
+            img = _skala_bild(_bildfil(rapportmapp, b.fil), _FIGUR_MM, _FIGUR_MAX_HOJD_MM)
             flode.append(
                 KeepTogether(
                     [Spacer(1, 3), img, Spacer(1, 2.5), para(b.bildtext, stilar["bildtext"])]

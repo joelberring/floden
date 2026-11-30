@@ -129,7 +129,7 @@ def test_bestallningens_urval_och_rundtur(m: Miljo) -> None:
         ({"syfte": " "}, "syftet"),
         ({"syfte": "x", "skede": "slutgiltig"}, "skede"),
         ({"syfte": "x", "mottagare_roll": "chef"}, "mottagare"),
-        ({"syfte": "x", "amnen": ["skyfall", "dagsljus"]}, "olika rapporter"),
+        ({"syfte": "x", "amnen": ["buller"]}, "Nord2000"),
         ({"syfte": "x", "amnen": ["dagsljus"], "fragor": ["SK-01"]}, "hör inte till"),
         ({"syfte": "Mejla till a.b@example.se", "amnen": ["dagsljus"]}, "e-post"),
     ],

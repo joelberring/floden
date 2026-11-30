@@ -279,6 +279,98 @@ def klient_for(leverantor: str, nyckel: str, *, skicka: Skicka | None = None) ->
     return AnthropicKlient(nyckel) if skicka is None else AnthropicKlient(nyckel, skicka=skicka)
 
 
+def las_anthropic_nyckel(konto: Any, konto_id: str | None) -> str | None:
+    """Kontots krypterade nyckel hos Anthropic, eller None (ur miljön utan inloggning)."""
+    if not getattr(konto, "aktiv", False):
+        return os.environ.get("FLODEN_ANTHROPIC_NYCKEL", "").strip() or None
+    nycklar = getattr(konto, "nycklar", None)
+    if konto_id is None or nycklar is None or not getattr(nycklar, "paslagen", False):
+        return None
+    varden = nycklar.las(konto_id, "anthropic")
+    return (varden or {}).get("nyckel") or None
+
+
+def kor_ai_resonemang(
+    rt: Any,
+    rapport_id: str,
+    *,
+    konto: Any,
+    konto_id: str | None,
+    av: str,
+    skicka: Skicka | None = None,
+    max_token_kvar: int | None = None,
+    har_konto_begaran: bool = True,
+) -> dict[str, Any]:
+    """Låser upp användarens Anthropic-nyckel, kör `rt.skriv_resonemang` och rensar hemligheter."""
+    from konto.nycklar import NyckelForradFel
+    from rapport.pastaende import PastaendeFel
+    from rapport.resonemang import STANDARD_MAX_TOKEN, ResonemangFel
+
+    inst = installning()
+    ut: dict[str, Any] = {"begard": True, "status": "mall", "kapitel": [], "orsak": None}
+    nyckel_rens = ""
+    try:
+        if not har_konto_begaran:
+            raise ResonemangFel("servern startades om innan texten hann skrivas")
+        if not inst["paslagen"]:
+            raise ResonemangFel("AI-skriven löptext är avstängd på servern.")
+        nyckel = las_anthropic_nyckel(konto, konto_id)
+        if nyckel is None:
+            raise ResonemangFel("det finns ingen sparad nyckel för Anthropic")
+        nyckel_rens = nyckel
+        klient = klient_for("anthropic", nyckel, skicka=skicka)
+        del nyckel
+        if max_token_kvar is not None and max_token_kvar <= 0:
+            raise ResonemangFel("dygnets tak för AI-anrop på servern är nått; försök i morgon")
+        bas_tak = int(inst["max_token"])
+        r_obj = rt.hamta(rapport_id)
+        if (
+            getattr(r_obj, "amne", None) == "samlad"
+            and bas_tak == STANDARD_MAX_TOKEN
+            and not os.environ.get(MILJO_MAX_TOKEN, "").strip()
+        ):
+            bas_tak = STANDARD_MAX_TOKEN * 2
+        eff_tak = bas_tak if max_token_kvar is None else min(bas_tak, max_token_kvar)
+        svar = rt.skriv_resonemang(
+            rapport_id,
+            klient,
+            skribent=inst["skribent"],
+            granskare=inst["granskare"],
+            max_token=eff_tak,
+            av=av,
+        )
+    except (ResonemangFel, ModellFel, PastaendeFel) as exc:
+        ut["orsak"] = _rensa_hemlighet(str(exc), nyckel_rens)[:300]
+        return ut
+    except NyckelForradFel as exc:
+        ut["orsak"] = _rensa_hemlighet(exc.text, nyckel_rens)[:300]
+        return ut
+    except Exception as exc:  # noqa: BLE001 - faller tillbaka till mallen utan att läcka hemligheter
+        ut["orsak"] = _rensa_hemlighet(
+            f"oväntat fel vid AI-skrivning ({type(exc).__name__})", nyckel_rens
+        )[:300]
+        return ut
+    else:
+        ut.update(
+            status="skrivet" if svar["status"] == "skrivet" else "mall",
+            kapitel=list(svar["kapitel"]),
+            avvisade={
+                k: _rensa_hemlighet(str(v), nyckel_rens)[:300]
+                for k, v in svar["avvisade"].items()
+            },
+            skribent=svar["skribent"],
+            granskare=svar["granskare"],
+            tokens=svar["tokens"],
+        )
+        if svar["status"] != "skrivet":
+            fel = svar.get("fel") or list(svar["avvisade"].values())
+            orsak = "; ".join(_rensa_hemlighet(str(f), nyckel_rens) for f in fel[:3])[:300]
+            ut["orsak"] = orsak or "texten klarade inte kontrollen"
+        return ut
+    finally:
+        nyckel_rens = ""
+
+
 __all__ = [
     "ANTHROPIC_URL",
     "LEVERANTORER",
@@ -287,4 +379,6 @@ __all__ = [
     "AnthropicKlient",
     "installning",
     "klient_for",
+    "kor_ai_resonemang",
+    "las_anthropic_nyckel",
 ]

@@ -867,6 +867,16 @@ export interface RapportAmne {
   /** Slag på förvalskörningen: förslag, läget idag, egen eller demo (K48). */
   forval_slag?: KorningSlag | null;
   korningar: RapportKorning[];
+  /** För samlad rapport: vilka enskilda ämnen som har klar körning. */
+  korbara_amnen?: string[];
+}
+
+export interface BullerSparr {
+  sparrad: boolean;
+  namn: string;
+  skal: string;
+  nord2000_konform: boolean;
+  rapport_sparrad: boolean;
 }
 
 export type KorningSlag = "forslag" | "lage_idag" | "egen" | "demo" | "okand";
@@ -904,6 +914,8 @@ export interface LuftRapportIndata {
 /** Valen som följer med när rapporten skapas (K48): körningen, förslaget, frågorna och ev. luftindata/risktröskel. */
 export interface RapportVal {
   korning_id?: string;
+  korningar?: string[];
+  amnen?: string[];
   scenario?: string;
   fragor?: string[];
   luft?: LuftRapportIndata;
@@ -939,7 +951,9 @@ export interface RapportJobb {
   jobb_id: string;
   projekt: string;
   amne: string;
+  amnen?: string[];
   korning_id: string;
+  korningar?: string[];
   bestallning_id: string;
   underlag?: RapportUnderlag | null;
   skyfall_troskel_m?: number | null;

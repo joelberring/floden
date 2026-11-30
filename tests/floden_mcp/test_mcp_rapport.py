@@ -232,3 +232,133 @@ def test_beställningens_frågor_styr_rapporten_utan_korningar(mcp: Mcp) -> None
     r = mcp.ok("rapport_skapa", {"bestallning_id": best["bestallning_id"]})
     assert [f["id"] for f in r["fragor"]] == ["SK-01", "SK-06"]
     assert r["korningar"] == ["demo-vatten"]
+
+
+def test_mcp_samlad_rapport_buller_sparr_och_ai_resonemang(
+    demo: Demo, miljo: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cryptography.fernet import Fernet
+
+    from floden_mcp.server import bygg_server
+    from konto.nycklar import NyckelForrad
+    from rapport.aiklient import kor_ai_resonemang
+    from rapport.skissrapport import RapportTjanst
+    from tests.konto.conftest import ANNA
+    from tests.konto.test_nycklar import _inloggad
+    from tests.rapport.test_resonemang import GRANSKARE, SKRIBENT
+    from tests.webb.test_rapport_ai import Leverantor
+
+    monkeypatch.setenv("FLODEN_AI_SKRIBENT", SKRIBENT)
+    monkeypatch.setenv("FLODEN_AI_GRANSKARE", GRANSKARE)
+    monkeypatch.delenv("FLODEN_AI_RESONEMANG", raising=False)
+
+    rot = tmp_path / "mcp_samlad"
+    m = Mcp(demo, rot)
+    m.app.rapportmapp = rot / "rapporter"
+
+    # 1. Hård bullerspärr och samlad rapport utan inloggning
+    nyckel_lokal = "sk-ant-api03-MCP-LOKAL-HEMLIG-1234"
+    monkeypatch.setenv("FLODEN_ANTHROPIC_NYCKEL", nyckel_lokal)
+    lev = Leverantor()
+    srv_lokal = bygg_server(
+        m.tjanst, logg=m.logg, miljo={"FLODEN_MCP_MODELL": "testmodell"}, ai_skicka=lev
+    )
+
+    async def _kor_lokal() -> tuple[Any, Any, Any]:
+        async with Client(srv_lokal) as c:
+            sparr = await c.call_tool("rapport_skapa", {"amne": "buller"})
+            sam = await c.call_tool(
+                "rapport_skapa",
+                {
+                    "amne": "samlad",
+                    "amnen": ["skyfall", "ekologi"],
+                    "fragor": ["SK-01", "SK-06", "EK-08"],
+                    "mottagare": [gardens_mottagare()],
+                    "ai_resonemang": True,
+                },
+            )
+            assert not sam.is_error, sam.content[0].text
+            rid = sam.structured_content["rapport_id"]
+            hamt = await c.call_tool("rapport_hamta", {"rapport_id": rid})
+            return sparr, sam, hamt
+
+    sparr, sam, hamt = anyio.run(_kor_lokal)
+    assert sparr.is_error and (
+        "Nord2000" in sparr.content[0].text or "NORD2000_KONFORM" in sparr.content[0].text
+    )
+    sam_d = dict(sam.structured_content or {})
+    assert sam_d["amne"] == "samlad"
+    assert sam_d["aktiva_amnen"] == ["skyfall", "ekologi"]
+    assert sam_d["buller_sparrad"]["sparrad"] is True
+    assert sam_d["ai_resonemang"]["status"] == "skrivet"
+    assert {"sammanfattning", "analys", "diskussion"}.issubset(set(sam_d["ai_resonemang"]["kapitel"]))
+    assert nyckel_lokal not in json.dumps(sam_d)
+    assert lev.nycklar == [nyckel_lokal] * len(lev.nycklar) and len(lev.nycklar) >= 2
+
+    hamt_d = dict(hamt.structured_content or {})
+    assert hamt_d["ai_resonemang"] is not None
+    assert {"sammanfattning", "analys", "diskussion"}.issubset(set(hamt_d["ai_resonemang"]["kapitel"]))
+    assert nyckel_lokal not in json.dumps(hamt_d)
+    assert nyckel_lokal not in m.logg.sokvag.read_text(encoding="utf-8")
+
+    # 2. Krypterat NyckelForrad med inloggning aktiv: riktig nyckelupplåsning & säker fallback utan nyckel
+    miljo.adapter.nycklar = NyckelForrad(miljo.register, Fernet.generate_key().decode(), miljo.klocka)
+    _, konto_med = _inloggad(miljo, ANNA)
+    konto_utan = "k-utan-sparad-nyckel"
+    nyckel_konto = "sk-ant-api03-MCP-KONTO-HEMLIG-7788"
+    miljo.adapter.nycklar.spara(konto_med, "anthropic", {"nyckel": nyckel_konto})
+    adapter = miljo.adapter
+    m.app.konto = adapter
+
+    lev2 = Leverantor()
+    rt = RapportTjanst(m.tjanst)
+    r_ut = rt.skapa(
+        projekt="demokvarteret",
+        amne="samlad",
+        korningar=["demo-vatten", "demo-ekologi"],
+        fragor=["SK-01", "EK-08"],
+        mottagare=[gardens_mottagare()],
+        ai_stod=False,
+    )
+    from rapport.webbflode import pastaenden_for
+
+    for kw in pastaenden_for(rt, r_ut):
+        rt.lagg_till_pastaende(r_ut.rapport_id, forfattare="referensflode", av="mcp", **kw)
+
+    # Konto utan nyckel -> säker fallback till mall (använder INTE lokal miljövariabel när konto.aktiv=True!)
+    fb = kor_ai_resonemang(
+        rt, r_ut.rapport_id, konto=adapter, konto_id=konto_utan, av="mcp", skicka=lev2
+    )
+    assert fb["status"] == "mall" and "nyckel" in (fb["orsak"] or "").lower()
+    assert lev2.nycklar == []
+
+    # Konto med krypterad nyckel -> låser upp rätt nyckel utan att läcka den
+    ok_ai = kor_ai_resonemang(
+        rt, r_ut.rapport_id, konto=adapter, konto_id=konto_med, av="mcp", skicka=lev2
+    )
+    assert ok_ai["status"] == "skrivet"
+    assert nyckel_konto not in json.dumps(ok_ai)
+    assert lev2.nycklar and all(k == nyckel_konto for k in lev2.nycklar)
+
+    # MCP-anrop utan inloggad session när konto.aktiv=True -> ai_resonemang=True faller tillbaka till mall
+    srv_aktiv = bygg_server(
+        m.tjanst, logg=m.logg, miljo={"FLODEN_MCP_MODELL": "testmodell"}, ai_skicka=lev2
+    )
+
+    async def _kor_utan_session() -> Any:
+        async with Client(srv_aktiv) as c:
+            return await c.call_tool(
+                "rapport_skapa",
+                {
+                    "amne": "samlad",
+                    "amnen": ["skyfall", "ekologi"],
+                    "fragor": ["SK-01", "EK-08"],
+                    "mottagare": [gardens_mottagare()],
+                    "ai_resonemang": True,
+                },
+            )
+
+    res_ut = anyio.run(_kor_utan_session)
+    assert not res_ut.is_error
+    assert res_ut.structured_content["ai_resonemang"]["status"] == "mall"
+    assert nyckel_konto not in json.dumps(res_ut.structured_content)
