@@ -584,7 +584,10 @@ e) i Resultat eller Analys säger sig bygga på ett påstående utan att återge
 säger i sak (i Sammanfattning och Diskussion räcker det att huvuddragen återges korrekt utan \
 att varje enskilt påstående i stoder återberättas fullständigt).
 
-Godkänn annars. Språklig stil bedömer du inte. Var konkret och kort i anmärkningen.
+Godkänn annars. Språklig stil bedömer du inte. Skribenten får aldrig skriva siffror utanför \
+{{matt:...}}-platshållare: ett siffervärde som bara står i beläggets metadata (t.ex. en tröskel \
+'≥ 0,2 m' i belagg.vad/statistik) utan egen platshållare ska återges med ord (t.ex. 'vald \
+tröskel') och får inte krävas som siffra. Var konkret och kort i anmärkningen.
 
 Svara med enbart JSON i den här formen, utan text före eller efter:
 {"stycken": [{"nr": 1, "godkand": true, "anmarkning": ""}]}"""
@@ -650,6 +653,7 @@ def granskarprompt(
                 post["belagg"] = [
                     {
                         "vad": b.storhet,
+                        "enhet": b.enhet,
                         "statistik": b.statistik,
                         "tid": b.tidsdefinition,
                         "plats": b.mottagare,
