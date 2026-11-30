@@ -2,6 +2,24 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-11-30 – R2-komplettering och samlad AI-rapport (M2)
+
+Gjort: Förberett och validerat `feat/r2-hardening-samlad-ai-rapport` inför sammanslagning till `main` (med samtliga `16/16` metoder i `data/mcp/metodstatus.toml` fortsatt `skiss`, `NORD2000_KONFORM = False`, `RAPPORT_SPARRAD = True`, samt `docs/BESLUT.md` och `docs/DATAKONTRAKT.md` orörda):
+- **R2-härdning (`src/data_inlasning/trafikverket.py`, `src/data_inlasning/artdatabanken.py`, `src/geografi/komplettera.py`, `src/geografi/ekologi_skrivbord.py`):** Deterministisk sub-tiling/paginering och skarvning av klippta `lank_id` utan tyst trunkering, fail-closed OSL 20 kap. 1 §-filtrering samt oförändrad K1/`sankgraf_k2`/`horisont` utan omräkning.
+- **AI-resonemang och domänbelägg (`src/rapport/aiklient.py`, `src/rapport/resonemang.py`, `src/webb/analys_lagring.py`, `src/webb/gyf_utci.py`, `src/rapport/r2_domaner.py`, `src/rapport/korningsval.py`):** Uppdaterad Anthropic Messages API-klient med säkert felstöd utan nyckelläckage, projektbunden persistens av GYF, UTCI och `luft_skiss`, samt stöd för `ekologi` (`lage_idag` + OSL-säkrade `artfynd_publika`/`skyddad_natur`).
+- **Samlad flerdomänsrapport (`src/rapport/samlad.py`, `src/rapport/skissrapport.py`, `src/rapport/webbflode.py`, `src/rapport/skisskontroll.py`, `src/rapport/skissexport.py`, `src/webb/rapportjobb.py`, `src/floden_mcp/server.py`, `webb/src/flode/rapport*.ts`):** Stöd för samlad rapport (`amne="samlad"` med automatisk eller vald ämneslista över `skyfall`, `dagsljus`, `ekologi`, `luft`), bevarad hård spärr mot `buller`, `{{matt:...}}`-förankrad AI-löptext, domänspecifika förbehåll i `skisskontroll`, PDF/DOCX-export samt MCP- och webbklientstöd.
+- **Teststabilitet vid sekventiell fullsvit och byggt webbundle:** Rensat `@lru_cache` på `_cachad_pyproj_transformer` i `tests/gemensamt/test_koordinater.py::test_saknad_pyproj_ger_tydligt_fel` (ordningsberoende i enprocesskörning) och exkluderat identifierabundna WGSL-index som `z_m[idx]` i `tests/webb/test_klient_platshallare.py`.
+
+Mätt:
+- **Kodkvalitet & A18-radgräns:** `ruff check src tests testsvit` **0 fel**; `mypy --platform linux src` **0 fel (434 källfiler)**; `src/webb/api*.py` max **`1 570` rader** (`api_analys.py`, `< 2 000`), `webb/src/**/*.ts` max **`1 506` rader** (`main.ts`, `< 2 000`).
+- **Full `pytest`-svit (`FLODEN_TIDSFAKTOR=3 FLODEN_KRAV_RUST_SANKGRAF=1`):** **`4 227` passed, `53` skipped, `0` failed** (`2 214,67 s`; miljöbetingat skippade för CUDA/`tvad_karna`/`lasclip`/långsamma tester; `tests/rapport/test_skissrapport.py` + `tests/rapport/test_samlad_rapport.py`: **`30` passed, `0` failed**).
+- **Facittestsvit (`floden testsvit` och `FLODEN_SANKGRAF_RUST=1 floden testsvit`):** **`18/18` passerade** (`0,0000 %` volymfel i samtliga A- och EA-fall i båda körningarna).
+- **Webbklient (`npm --prefix webb`):** `typecheck` (`tsc --noEmit`) **0 fel**, `test` **`545` passed, `0` failed**, `build` **`146` moduler OK** (`1,64 s`).
+- **`skisskontroll` på `demokvarteret`:** `godkand = True` (`9/9` punkter `ok`) på både enkeldomän (`skyfall`) och samlad flerdomänsrapport (`samlad`).
+
+Öppet: Livekomplettering `goteborg-centrum@v2 -> @v3` (Trafikverket + SLU Artdatabanken), tre nya Göteborgsprojekt samt samlad AI-rapport med skarp Anthropic-nyckel i produktion återstår efter driftsättning på `https://floden.berring.se` (M3–M5).
+Nästa: Slutför PR till `main` (11/11 CI, utan att radera fjärrgrenar), verifiera GHCR-bygge och auto-deploy på `https://floden.berring.se`, och genomför därefter M3–M5.
+
 ## 2026-11-29 – Våg 4 PR C (`K7`, `M8`, `M6`) & Etapp 6A–6B (`#220–#221`, `057ac76`) – Sann nämnare i `webbflode.py`, dynamisk SK-05, legacy `POST /api/rapport`-tröskel & dokumentationssynk
 
 Gjort: Slutfört sammanslagningen av **Etapp 6A (`#220`, `1cb9393`)** och **Etapp 6B (`#221`, `057ac76`)** på `main` (`src/webb/api.py` uppdelad `5 718 → 905` rader i 6 acykliska moduler max `1 547`; `webb/src/flode/arbetsyta.ts` uppdelad `5 557 → 1 311` rader i 7 acykliska moduler, max i hela `webb/src/` `1 506`), genomfört slutverifiering på `https://floden.berring.se` (`057ac76` live), samt genomfört **Våg 4 PR C (`fix/v4-k7-rapport-namnare-sk05-docs`, rebaserad på `main` @ `bce1df9` efter PR `#211`)** med `0 %` filöverlapp mot Våg 4 PR A/B (samtliga `16/16` metoder i `data/mcp/metodstatus.toml` fortsatt `skiss`, `docs/BESLUT.md` och `docs/DATAKONTRAKT.md` orörda):

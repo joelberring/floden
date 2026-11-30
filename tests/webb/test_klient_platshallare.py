@@ -13,8 +13,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 KLIENT = REPO / "webb"
 # `[Förvaltning]`, `[antal]`, `[förnamn]` och tal-platshållare som `[– m]`, `[± m]`.
+# Inte array-indexering som `z_m[idx]` i inbakade WGSL-shaders.
 PLATSHALLARE = re.compile(
-    r"\[[A-Za-zÅÄÖåäö]{3,}[A-Za-zÅÄÖåäö /…]*\]|\[[–±…][^\]\[]*\]"
+    r"(?<![A-Za-z0-9_])(?:\[[A-Za-zÅÄÖåäö]{3,}[A-Za-zÅÄÖåäö /…]*\]|\[[–±…][^\]\[]*\])"
 )
 LITERAL = re.compile(r"`(?:\\.|[^`\\])*`|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
 KOMMENTAR = re.compile(r"/\*.*?\*/|(?<![:\"'])//[^\n]*", re.S)
@@ -73,3 +74,4 @@ def test_scannern_hittar_en_platshallare() -> None:
     kod = 'const x = "[Organisation] / [Förvaltning]";'
     assert PLATSHALLARE.search("".join(_text_i_litteraler(kod)))
     assert not PLATSHALLARE.search("".join(_text_i_litteraler("const [e, n] = f(); a[0]")))
+    assert not PLATSHALLARE.search("".join(_text_i_litteraler("const s = `let z0 = z_m[idx];`;")))
