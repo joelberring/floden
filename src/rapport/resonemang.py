@@ -552,7 +552,11 @@ krav_och_utgangspunkter återges får du inte ändra myndighets- eller prövning
 behover_fordjupas är "kan_inte_avgoras", skriv uttryckligen att det utifrån skissen inte \
 går att avgöra om frågan behöver fördjupas, utan att kalla den utredd eller säkert \
 fördjupningskrävande. Om enbart_lage_idag är true finns inget ritat förslag och du får \
-aldrig skriva ordet "förslaget" (skriv i stället "läget i dag" eller "underlaget").
+aldrig skriva ordet "förslaget" (skriv i stället "läget i dag" eller "underlaget"). Om ett \
+påstående (t.ex. mikroklimatskissen UTCI och T_mrt) redovisar ett annat mått än frågan i \
+fraga antyder, redovisa bara vad påståendet självt visar utan att koppla det till \
+grannfönster eller solförlust. Hitta inte på nya förklaringar av saknat_underlag – återge \
+det exakt som i fältet.
 3. Behåll förbehållen. Om ett påstående säger att något är en skiss, schablonvikter, ett \
 antagande, tidig sållning, osäkert eller inte beräknat ska det framgå i din text.
 4. Det här är ett skissunderlag för tidig sållning. Bedöm aldrig om ett krav eller riktvärde \
@@ -569,8 +573,9 @@ användas i ett stycke som bygger på påståendet som har belägget.
 "vattenyta", "vattenytans" eller "nivå" – inte heller vid återgivning av saknat_underlag); \
 skriv alltid "VSC" eller "vertikal himmelskomponent vid fasadpunkt" (aldrig "dagsljusfaktor", \
 "dagsljusfaktorn" eller "DF") och ange "under mulen himmel" när VSC behandlas; skriv aldrig \
-"sol på fasad", "sol vid fönster" eller \
-"sammanhängande" soltid för marksol, och skilj på medelvärde och största värde (använd \
+"sol på fasad", "sol vid fönster" eller att marksol har "sammanhängande" soltid (endast när \
+saknat_underlag citeras får du skriva "saknar sammanhängande tid" eller "inte \
+sammanhängande"), och skilj på medelvärde och största värde (använd \
 aldrig orden "störst", "största", "högst", "högsta", "max" eller "maximalt" i samma stycke \
 som ett medelvärde – skriv i stället "mest", "främst" eller "ytterligare"); skriv alltid \
 "potentiell livsmiljö, okänd kvalitet" för ekologiska habitat (aldrig "livsmiljö" eller \
@@ -597,7 +602,10 @@ eller uppfyller lagen. Fältet behover_fordjupas kan vara 'ja', 'nej' eller 'kan
 när det är 'kan_inte_avgoras' är det korrekt och följer underlaget att skriva att det utifrån \
 skissen/underlaget inte går att avgöra om frågan behöver fördjupas. Om belagg.statistik \
 anger antal celler medan ett annat belägg i samma påstående anger arean i m² (t.ex. \
-markytan) har båda måtten stöd,
+markytan) har båda måtten stöd. Kompletterande påståenden (t.ex. mikroklimatskissen \
+UTCI/T_mrt under SO-01) kan beskriva ett eget skissmått under samma fraga-id; godkänn att \
+stycket redovisar det påståendets eget innehåll så länge det inte felaktigt påstår att det \
+mäter solförlust eller grannfönster,
 b) utelämnar eller försvagar ett förbehåll så att bilden blir fel eller vilseledande (t.ex. \
 antyder överlapp när överlappet är noll, eller förväxlar buffert och planområde). I Resultat \
 och Analys ska varje påståendes väsentliga förbehåll (skiss, antagande, osäkert, datum/tid, \
@@ -616,8 +624,9 @@ d) säger emot ett påstående eller förväxlar platser, lägen (före och efte
 i dag – när enbart_lage_idag är true avser scenario 'fore' och 'i nuläget' just läget i dag \
 utan ritförslag, vilket får skrivas som 'i läget i dag' eller 'i nuläget') eller mått,
 e) i Resultat eller Analys säger sig bygga på ett påstående utan att återge vad påståendet \
-säger i sak (i Sammanfattning och Diskussion räcker det att huvuddragen återges korrekt utan \
-att varje enskilt påstående i stoder återberättas fullständigt).
+säger i sak (i Sammanfattning och Diskussion räcker det att huvuddragen eller \
+osäkerhets-/fördjupningsbehovet ur stoder återges korrekt utan att varje enskilt påståendes \
+siffervärden måste upprepas).
 
 Godkänn annars. Om du inte hittar något tydligt sakfel (t.ex. om du själv bedömer något som \
 godtagbart, marginellt eller "osäker underkänning"), sätt ALLTID godkand: true och \
@@ -629,7 +638,7 @@ bara finns i beläggets metadata (t.ex. en tröskel '≥ 0,2 m' i belagg.vad/sta
 skribenten använder ord som 'vald tröskel'. Var konkret och kort i anmärkningen.
 
 Svara med enbart JSON i den här formen, utan text före eller efter:
-{"stycken": [{"nr": 1, "godkand": true, "anmarkning": ""}]}"""
+{"stycken": [{"nr": 1, "anmarkning": "", "godkand": true}]}"""
 
 
 def prompthash() -> str:

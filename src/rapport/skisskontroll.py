@@ -135,7 +135,11 @@ _DF_ORD: Final[re.Pattern[str]] = re.compile(
 _FASADSOL_ORD: Final[re.Pattern[str]] = re.compile(
     r"\b(sol|soltimmar|solljus)\s+(på|vid|mot|i)\s+(fasad\w*|fönster\w*|rum\w*)", re.I
 )
-_SAMMANHANGANDE_ORD: Final[re.Pattern[str]] = re.compile(r"\bsammanhängande\b", re.I)
+_SAMMANHANGANDE_ORD: Final[re.Pattern[str]] = re.compile(
+    r"(?<!inte )(?<!ingen )(?<!saknar )(?<!saknas )(?<!utan )"
+    r"(?<!Inte )(?<!Ingen )(?<!Saknar )(?<!Saknas )(?<!Utan )\bsammanhängande\b",
+    re.I,
+)
 _VERKLIGA_FONSTER: Final[re.Pattern[str]] = re.compile(
     r"\b(grannens|grannarnas|bostadens|lägenhetens)\s+fönster", re.I
 )
