@@ -20,6 +20,7 @@ Säkerhetsinvarianter (trippellås och icke-förbikopplingsbara spärrar):
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -75,6 +76,32 @@ _VOLYMFEL_PCT_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*%")
 _RUT_PREFIX_RE = re.compile(r"^mm_-?\d+_-?\d+:\s*")
 _BYGGNAD_ID_PREFIX_RE = re.compile(r"^b_[0-9a-fA-F]{6,}:\s*")
 _TAL_RE = re.compile(r"-?\d+(?:[.,]\d+)?")
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_LOKAL_SOKVAG_RE = re.compile(
+    r"(?<![:/A-Za-z0-9_])(?:[A-Za-z]:\\|/(?:Users|home|var|tmp|etc|app|srv|data|mnt|opt|root)/)[^\s,;:\"'()\[\]{}]+"
+)
+_FILE_URI_RE = re.compile(r"(?i)\bfile://[^\s,;:\"'()\[\]{}]+")
+_MAX_LAGER_META_JSON_BYTES = 10 * 1024 * 1024
+_KALLOR_KANSLIGA_NYCKLAR = frozenset(
+    {
+        "epost",
+        "email",
+        "namn",
+        "password",
+        "secret_key",
+        "access_key",
+        "token_klartext",
+        "sokvag",
+        "filsokvag",
+        "path",
+        "api_nyckel",
+        "nyckel",
+        "token",
+        "secret",
+        "fil",
+        "filer",
+    }
+)
 
 Modell = Annotated[
     str | None,
@@ -221,6 +248,206 @@ def redigera_objekt(obj: Any, *, djup: int = 0) -> Any:
     if isinstance(obj, list):
         return [redigera_objekt(x, djup=djup + 1) for x in obj]
     return obj
+
+
+def _sanera_geografi_text(text: str) -> str:
+    """Tar bort tokens/e-post samt lokala filsökvägar ur geografi-metadata och varningar."""
+    ut = redigera_text(text)
+    ut = _FILE_URI_RE.sub("[sokvag]", ut)
+    ut = _LOKAL_SOKVAG_RE.sub("[sokvag]", ut)
+    return ut
+
+
+def _sakert_int(varde: Any) -> int | None:
+    if isinstance(varde, int) and not isinstance(varde, bool):
+        return int(varde)
+    return None
+
+
+def _sakert_float(varde: Any) -> float | None:
+    if isinstance(varde, int | float) and not isinstance(varde, bool):
+        f = float(varde)
+        if math.isfinite(f):
+            return f
+    return None
+
+
+def _giltig_sha256(varde: Any) -> str | None:
+    if isinstance(varde, str):
+        ren = varde.strip().lower()
+        if _SHA256_RE.fullmatch(ren):
+            return ren
+    return None
+
+
+def _sanera_kallor(obj: Any, *, djup: int = 0) -> Any:
+    """Sanerar `manifest['kallor']` rekursivt: tar bort sökvägar, PII och ev. hemlighetsnycklar."""
+    if djup > 6:
+        return "[trunkerad]"
+    if obj is None or isinstance(obj, bool | int | float):
+        return obj
+    if isinstance(obj, str):
+        return _sanera_geografi_text(obj)
+    if isinstance(obj, Mapping):
+        ut: dict[str, Any] = {}
+        for k, v in obj.items():
+            ks = str(k)
+            if ks.lower() in _KALLOR_KANSLIGA_NYCKLAR:
+                continue
+            ut[ks] = _sanera_kallor(v, djup=djup + 1)
+        return ut
+    if isinstance(obj, Sequence) and not isinstance(obj, bytes | bytearray):
+        return [_sanera_kallor(x, djup=djup + 1) for x in obj]
+    return _sanera_geografi_text(str(obj))
+
+
+def _las_lager_json(geomapp: Path, sha_raw: Any, filnamn: str) -> tuple[dict[str, Any] | None, str | None]:
+    """Läser en liten metadata-JSON ur `_lager/<sha256>/<filnamn>` utan symlänkar eller stora filer."""
+    sha = _giltig_sha256(sha_raw)
+    if sha is None:
+        return None, None
+    lager_rot = geomapp / "_lager" / sha
+    if not lager_rot.is_dir() or lager_rot.is_symlink():
+        return None, None
+    fil = lager_rot / filnamn
+    try:
+        if not fil.is_file() or fil.is_symlink():
+            return None, None
+        if fil.stat(follow_symlinks=False).st_size > _MAX_LAGER_META_JSON_BYTES:
+            return None, f"{filnamn} överskrider storleksgränsen för sammanfattning."
+        data = json.loads(fil.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None, f"Kunde inte läsa {filnamn}."
+    if not isinstance(data, Mapping):
+        return None, f"{filnamn} är inte ett giltigt JSON-objekt."
+    return dict(data), None
+
+
+def _as_map(obj: Any) -> Mapping[str, Any]:
+    return obj if isinstance(obj, Mapping) else {}
+
+
+def _sammanfatta_lager_metadata(
+    geomapp: Path,
+    lager_dict: Mapping[str, Any],
+    kallor_dict: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Bygger säkra, lätta lagringssammanfattningar ur `_lager/<sha256>/` metadata-JSON utan geometrier/artnamn/OSL."""
+    ut: dict[str, Any] = {}
+
+    if isinstance(lager_dict.get("trafik"), Mapping):
+        tp = lager_dict["trafik"]
+        sha = _giltig_sha256(tp.get("sha256"))
+        tj, fel = _las_lager_json(geomapp, sha, "trafik.json")
+        kalla_meta = _as_map(kallor_dict.get("trafik"))
+        kalla_val = (tj.get("kalla") if tj else None) or kalla_meta.get("kalla")
+        lic_val = (tj.get("licens") if tj else None) or kalla_meta.get("licens")
+        skapat_val = tj.get("skapat") if tj else None
+        post_trafik: dict[str, Any] = {
+            "sha256": sha,
+            "antal_lankar": _sakert_int((tj or tp).get("antal_lankar")),
+            "antal_med_adt": _sakert_int((tj or tp).get("antal_med_adt")),
+            "antal_utan_adt": _sakert_int((tj or tp).get("antal_utan_adt")),
+            "antal_osakra": _sakert_int(tj.get("antal_osakra")) if tj is not None else None,
+            "kalla": _sanera_geografi_text(str(kalla_val)) if kalla_val is not None else None,
+            "licens": _sanera_geografi_text(str(lic_val)) if lic_val is not None else None,
+            "skapat": _sanera_geografi_text(str(skapat_val)) if skapat_val is not None else None,
+        }
+        if fel:
+            post_trafik["fel"] = fel
+        ut["trafik"] = post_trafik
+
+    if isinstance(lager_dict.get("artfynd_publika"), Mapping):
+        ap = lager_dict["artfynd_publika"]
+        sha = _giltig_sha256(ap.get("sha256"))
+        aj, fel = _las_lager_json(geomapp, sha, "artlista.json")
+        kalla_meta = _as_map(kallor_dict.get("artfynd_publika"))
+        kalla_val = (aj.get("kalla") if aj else None) or kalla_meta.get("kalla")
+        lic_val = (aj.get("licens") if aj else None) or kalla_meta.get("licens")
+        osl_varn_val = (aj.get("osl_varning") if aj else None) or kalla_meta.get("osl_varning")
+        # OSL 20 kap. 1 §: ALDRIG `arter` (artnamn) eller koordinater i sammanfattningen!
+        post_art: dict[str, Any] = {
+            "sha256": sha,
+            "antal_publika_fynd": _sakert_int((aj or ap).get("antal_publika_fynd")),
+            "antal_unika_arter": _sakert_int((aj or ap).get("antal_unika_arter")),
+            "antal_rodlistade_arter": _sakert_int(aj.get("antal_rodlistade_arter")) if aj is not None else None,
+            "antal_fridlysta_arter": _sakert_int(aj.get("antal_fridlysta_arter")) if aj is not None else None,
+            "antal_skyddsklassade_filtrerade": _sakert_int((aj or ap).get("antal_skyddsklassade_filtrerade")),
+            "osl_begransning": bool((aj or ap).get("osl_begransning", True)),
+            "osl_varning": _sanera_geografi_text(str(osl_varn_val)) if osl_varn_val is not None else None,
+            "kalla": _sanera_geografi_text(str(kalla_val)) if kalla_val is not None else None,
+            "licens": _sanera_geografi_text(str(lic_val)) if lic_val is not None else None,
+        }
+        if fel:
+            post_art["fel"] = fel
+        ut["artfynd_publika"] = post_art
+
+    if isinstance(lager_dict.get("skyddad_natur"), Mapping):
+        snp = lager_dict["skyddad_natur"]
+        sha = _giltig_sha256(snp.get("sha256"))
+        snj, fel = _las_lager_json(geomapp, sha, "skrivbord_sammanfattning.json")
+        kalla_meta = _as_map(kallor_dict.get("skyddad_natur"))
+        skydd_d = _as_map(snj.get("skyddade_omraden")) if snj is not None else {}
+        skog_d = _as_map(snj.get("skogliga_varden")) if snj is not None else {}
+        vmi_d = _as_map(snj.get("vmi")) if snj is not None else {}
+        kalla_val = (snj.get("kalla") if snj else None) or kalla_meta.get("kalla")
+        lic_val = (snj.get("licens") if snj else None) or kalla_meta.get("licens")
+        post_sn: dict[str, Any] = {
+            "sha256": sha,
+            "antal_skyddade_omraden": _sakert_int(skydd_d.get("antal", snp.get("antal_skyddade_omraden"))),
+            "antal_natura2000": _sakert_int(skydd_d.get("antal_natura2000")),
+            "antal_skogliga_varden": _sakert_int(skog_d.get("antal", snp.get("antal_skogliga_varden"))),
+            "antal_nyckelbiotoper": _sakert_int(skog_d.get("antal_nyckelbiotoper")),
+            "vmi_tillganglig": bool(vmi_d["tillganglig"]) if "tillganglig" in vmi_d else None,
+            "vmi_antal_polygoner": _sakert_int(vmi_d.get("antal_polygoner")),
+            "kalla": _sanera_geografi_text(str(kalla_val)) if kalla_val is not None else None,
+            "licens": _sanera_geografi_text(str(lic_val)) if lic_val is not None else None,
+        }
+        if fel:
+            post_sn["fel"] = fel
+        ut["skyddad_natur"] = post_sn
+
+    if isinstance(lager_dict.get("vader_luft"), Mapping):
+        vlp = lager_dict["vader_luft"]
+        sha = _giltig_sha256(vlp.get("sha256"))
+        vrj, fel_vr = _las_lager_json(geomapp, sha, "vindros.json")
+        blj, fel_bl = _las_lager_json(geomapp, sha, "bakgrund_luft.json")
+        kalla_meta = _as_map(kallor_dict.get("vader_luft"))
+        kalla_val = (vrj.get("kalla") if vrj else None) or kalla_meta.get("kalla")
+        lic_val = (vrj.get("licens") if vrj else None) or kalla_meta.get("licens")
+        st_id = (vrj.get("station_id") if vrj else None) or vlp.get("station_id")
+        st_namn = (vrj.get("station_namn") if vrj else None) or vlp.get("station_namn")
+        post_vl: dict[str, Any] = {
+            "sha256": sha,
+            "station_id": _sanera_geografi_text(str(st_id)) if st_id is not None else None,
+            "station_namn": _sanera_geografi_text(str(st_namn)) if st_namn is not None else None,
+            "station_avstand_km": _sakert_float(vlp.get("station_avstand_km")),
+            "ar": _sakert_int(vlp.get("ar")),
+            "har_bakgrund_luft": (
+                bool(blj["tillganglig"])
+                if blj is not None and "tillganglig" in blj
+                else bool(vlp.get("har_bakgrund_luft", False))
+            ),
+            "har_vader_timserie": bool(vlp.get("har_vader_timserie", False)),
+            "kalla": _sanera_geografi_text(str(kalla_val)) if kalla_val is not None else None,
+            "licens": _sanera_geografi_text(str(lic_val)) if lic_val is not None else None,
+        }
+        if fel_vr or fel_bl:
+            post_vl["fel"] = fel_vr or fel_bl
+        ut["vader_luft"] = post_vl
+
+    if isinstance(lager_dict.get("vmi"), Mapping):
+        vp = lager_dict["vmi"]
+        kalla_meta = _as_map(kallor_dict.get("vmi"))
+        ut["vmi"] = {
+            "sha256": _giltig_sha256(vp.get("sha256")),
+            "cell_m": _sakert_float(vp.get("cell_m")),
+            "buffert_m": _sakert_float(vp.get("buffert_m")),
+            "alder": _sanera_geografi_text(str(vp["alder"])) if vp.get("alder") is not None else None,
+            "kalla": _sanera_geografi_text(str(kalla_meta["kalla"])) if kalla_meta.get("kalla") is not None else None,
+        }
+
+    return ut
 
 
 def _kategorisera_mappningsvarning(text: str) -> tuple[str, bool]:
@@ -770,7 +997,30 @@ def registrera_utvecklingsverktyg(
                     if not ar_oppen:
                         dolda_geografier += 1
                         continue
-                    mappade.append({**post_meta, "oppen_for_mcp": True})
+                    lager_ra = d.get("lager")
+                    lager_dict = lager_ra if isinstance(lager_ra, Mapping) else {}
+                    kallor_sanerad = _sanera_kallor(d.get("kallor"))
+                    if not isinstance(kallor_sanerad, Mapping):
+                        kallor_sanerad = {}
+                    varn_ra = d.get("varningar")
+                    ren_varningar = (
+                        [_sanera_geografi_text(str(v)) for v in varn_ra if str(v).strip()]
+                        if isinstance(varn_ra, Sequence) and not isinstance(varn_ra, str | bytes)
+                        else []
+                    )
+                    mappade.append(
+                        {
+                            **post_meta,
+                            "oppen_for_mcp": True,
+                            "lager_nycklar": sorted(str(k) for k in lager_dict),
+                            "kallor": kallor_sanerad,
+                            "varningar_totalt": len(ren_varningar),
+                            "varningar": ren_varningar[:20],
+                            "lager_sammanfattningar": _sammanfatta_lager_metadata(
+                                geomapp, lager_dict, kallor_sanerad
+                            ),
+                        }
+                    )
 
         return {
             "oppna_kommuner": oppna_kommuner,

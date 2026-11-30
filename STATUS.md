@@ -2,6 +2,21 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-11-30 – Läsbara lagersammanfattningar i `utv_geografi_lista` (M3 iteration 3)
+
+Gjort: Utökat `utv_geografi_lista` (`src/floden_mcp/utveckling.py`) med bakåtkompatibla additiva metadata för öppna K46-geografier (K38-stängda geografier fortsatt helt dolda; `docs/BESLUT.md`, `docs/DATAKONTRAKT.md`, `data/mcp/metodstatus.toml`, `NORD2000_KONFORM = False` och `RAPPORT_SPARRAD = True` orörda):
+- **Additiva läsbara fält i `mappade_geografier`:** `lager_nycklar`, sanerad `kallor`, `varningar_totalt`, `varningar` (högst `20`, sanerad mot tokens/e-post/lokala sökvägar) samt `lager_sammanfattningar` läst från lätta JSON-metadata i `_lager/<sha256>/` (`trafik.json`, `artlista.json` med enbart aggregerade heltal och OSL-varning utan artnamn eller koordinater, `skrivbord_sammanfattning.json`, `vindros.json`/`bakgrund_luft.json` samt manifestmetadata för `vmi`), med graciöst felstöd vid saknad/korrupt JSON.
+- **Tester (`tests/floden_mcp/test_mcp_utvecklingslage.py`):** Nytt test `test_utv_geografi_lista_lager_sammanfattningar_osl_och_k38` verifierar lagersammanfattningar, OSL-filtrering (0 artnamn, 0 koordinater), sanering av sökvägar/tokens/e-post samt K38-döljning.
+
+Mätt:
+- **Kodkvalitet & A18-radgräns:** `ruff check src tests testsvit` **0 fel**; `mypy --platform linux src` **0 fel (434 källfiler)**; `src/webb/api*.py` max **`1 570` rader** (`< 2 000`), `webb/src/**/*.ts` max **`1 506` rader** (`< 2 000`).
+- **Full sekventiell `pytest`-svit:** **`4 256` passed, `53` skipped, `0` failed** (`1 642,19 s`).
+- **Facittestsvit (`floden testsvit`):** **`18/18` passerade** (`0,0000 %` volymfel i samtliga fall).
+- **Webbklient (`npm --prefix webb`):** `typecheck` **0 fel**, `test` **`545` passed, `0` failed**.
+
+Öppet: PR till `main`, CI (`11/11`), auto-deploy på `https://floden.berring.se` och verifiering av live `goteborg-centrum@v5` via `utv_geografi_lista`.
+Nästa: Slutför PR, kontrollera `utv_drift_halsa` och inspektera `goteborg-centrum@v5` (`trafik` + `artfynd_publika` + `varningar`) via `utv_geografi_lista`.
+
 ## 2026-11-30 – Trafikverket `Trafik` v1.2 & SLU Artdatabanken SOS `Extended` (M3 iteration 2)
 
 Gjort: Rättat live-scheman och OSL-härdning inför komplettering av `goteborg-centrum` (`v2 → v5`) på `https://floden.berring.se` (`docs/BESLUT.md`, `docs/DATAKONTRAKT.md`, `data/mcp/metodstatus.toml`, `NORD2000_KONFORM = False` och `RAPPORT_SPARRAD = True` orörda):
