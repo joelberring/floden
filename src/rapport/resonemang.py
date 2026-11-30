@@ -444,7 +444,10 @@ _UPPDRAG: Final[dict[str, str]] = {
     "sammanfattning": (
         "Skriv rapportens sammanfattning i två eller tre stycken: vad beräkningen visar, vad "
         "förslaget förändrar jämfört med i dag och vad som behöver utredas vidare. Ta bara med det "
-        "viktigaste. Använd högst ett fåtal tal."
+        "viktigaste och använd högst ett fåtal tal. Peka i varje stycke bara ut de två till fyra "
+        "påståenden (stoder) du faktiskt sammanfattar, så att område, tidsförbehåll och eventuella "
+        "nollöverlapp (t.ex. 0 m² skyddat område) blir exakta. Undvik långa utläggningar om "
+        "plan- och bygglagen."
     ),
     "resultat": (
         "Skriv kapitlet Resultat som löpande text. Redovisa vad beräkningen visar, plats för plats "
@@ -453,17 +456,20 @@ _UPPDRAG: Final[dict[str, str]] = {
         "står i påståendet. Tolka inte resultaten här; det görs i nästa kapitel."
     ),
     "analys": (
-        "Skriv kapitlet Analys som löpande text. Redogör för vad resultaten visar, vilka "
-        "förbehåll och osäkerheter som gäller, vad som talar för att en fråga behöver utredas "
-        "vidare och vad underlaget inte räcker till för. Knyt bara an till krav och "
-        "utgångspunkter utan att påstå att ett enskilt mått prövar ett lagkrav eller föreskriver "
-        "en åtgärd. Varje påstående i underlaget ska bäras av texten. Avgör inte om ett krav "
+        "Skriv kapitlet Analys som löpande text. Redogör tydligt för varje påstående i "
+        "underlaget: vad beräkningen visar (med rätt område ur beläggen), vilka förbehåll, "
+        "antaganden och saknade underlag som gäller (t.ex. att vatten i beräkningen rinner fritt "
+        "ut över beräkningsområdets kant) samt vad behover_fordjupas anger. Gör inga egna "
+        "kopplingar mellan enskilda mått och lagkrav eller rekommendationer utöver vad som står "
+        "i påståendet. Varje påstående i underlaget ska bäras av texten. Avgör inte om ett krav "
         "uppfylls."
     ),
     "diskussion": (
-        "Skriv ett eller två stycken som inleder kapitlet Diskussion: vad resultaten sammantaget "
-        "betyder för det fortsatta planarbetet och var osäkerheten ligger. Metodens begränsningar "
-        "räknas upp direkt efter din text; upprepa dem inte."
+        "Skriv ett eller två stycken som inleder kapitlet Diskussion: vilka frågor som enligt "
+        "påståendena behöver fördjupas i det fortsatta planarbetet och var osäkerheten och "
+        "kunskapsluckorna (saknat_underlag) ligger. Peka bara ut de två till fem påståenden "
+        "(stoder) du faktiskt stödjer dig på, och håll fast vid att detta är en tidig "
+        "skissållning. Metodens begränsningar räknas upp direkt efter din text; upprepa dem inte."
     ),
 }
 
@@ -471,23 +477,29 @@ _UPPDRAG_LAGE_IDAG: Final[dict[str, str]] = {
     "sammanfattning": (
         "Skriv rapportens sammanfattning i två eller tre stycken: vad beräkningen visar för läget "
         "i dag (rapporten redovisar enbart läget i dag utan ritförslag och jämför inget förslag "
-        "mot i dag) och vad som behöver utredas vidare. Ta bara med det viktigaste. Använd högst "
-        "ett fåtal tal."
+        "mot i dag) och vad som behöver utredas vidare. Ta bara med det viktigaste och använd "
+        "högst ett fåtal tal. Peka i varje stycke bara ut de två till fyra påståenden (stoder) du "
+        "faktiskt sammanfattar, så att område, tidsförbehåll och eventuella nollöverlapp (t.ex. "
+        "0 m² skyddat område) blir exakta. Undvik långa utläggningar om plan- och bygglagen."
     ),
     "analys": (
-        "Skriv kapitlet Analys som löpande text. Redogör för vad resultaten visar, vilka "
-        "förbehåll och osäkerheter som gäller, vad som talar för att en fråga behöver utredas "
-        "vidare och vad underlaget inte räcker till för. Knyt bara an till krav och "
-        "utgångspunkter utan att påstå att ett enskilt mått prövar ett lagkrav eller föreskriver "
-        "en åtgärd. Varje påstående i underlaget ska bäras av texten. Avgör inte om ett krav "
+        "Skriv kapitlet Analys som löpande text. Redogör tydligt för varje påstående i "
+        "underlaget: vad beräkningen visar (med rätt område ur beläggen), vilka förbehåll, "
+        "antaganden och saknade underlag som gäller (t.ex. att vatten i beräkningen rinner fritt "
+        "ut över beräkningsområdets kant) samt vad behover_fordjupas anger. Gör inga egna "
+        "kopplingar mellan enskilda mått och lagkrav eller rekommendationer utöver vad som står "
+        "i påståendet. Varje påstående i underlaget ska bäras av texten. Avgör inte om ett krav "
         "uppfylls. Rapporten redovisar enbart läget i dag utan ritförslag; skriv inte om något "
         "förslag eller förändringar efter exploatering."
     ),
     "diskussion": (
-        "Skriv ett eller två stycken som inleder kapitlet Diskussion: vad resultaten sammantaget "
-        "betyder för det fortsatta planarbetet och var osäkerheten ligger. Metodens begränsningar "
-        "räknas upp direkt efter din text; upprepa dem inte. Rapporten redovisar enbart läget i "
-        "dag utan ritförslag; tala inte om något förslag eller exploatering."
+        "Skriv ett eller två stycken som inleder kapitlet Diskussion: vilka frågor som enligt "
+        "påståendena behöver fördjupas i det fortsatta planarbetet och var osäkerheten och "
+        "kunskapsluckorna (saknat_underlag) ligger. Peka bara ut de två till fem påståenden "
+        "(stoder) du faktiskt stödjer dig på, och håll fast vid att detta är en tidig "
+        "skissållning. Metodens begränsningar räknas upp direkt efter din text; upprepa dem inte. "
+        "Rapporten redovisar enbart läget i dag utan ritförslag; tala inte om något förslag "
+        "eller exploatering."
     ),
 }
 
@@ -555,16 +567,22 @@ Underkänn ett stycke om det
 a) påstår något som inte har stöd i påståendena det bygger på (inklusive deras belagg, \
 forutsattning, saknat_underlag och behover_fordjupas) eller – för kapitlen Sammanfattning, \
 Analys och Diskussion – i de bifogade krav_och_utgangspunkter (en orsak, en risk, en åtgärd, \
-en uppgift om platsen, en påhittad jämförelse),
-b) utelämnar eller försvagar ett förbehåll som påståendet har (skiss, antagande, osäkert, inte \
-beräknat), eller ger ett vilseledande intryck (t.ex. antyder överlapp när överlappet är noll),
+en uppgift om platsen, en påhittad jämförelse). Uppgifter som står i krav_och_utgangspunkter \
+får återges i Sammanfattning, Analys och Diskussion så länge stycket inte påstår att \
+beräkningen prövar eller uppfyller lagen,
+b) utelämnar eller försvagar ett förbehåll så att bilden blir fel eller vilseledande (t.ex. \
+antyder överlapp när överlappet är noll, eller förväxlar buffert och planområde). I Resultat \
+och Analys ska varje påståendes väsentliga förbehåll (skiss, antagande, osäkert, datum/tid, \
+område) framgå; i Sammanfattning och Diskussion är det tillåtet att sammanfatta det \
+viktigaste översiktligt med ett fåtal tal och övergripande skissförbehåll utan att upprepa \
+varje bital eller detaljförbehåll ur varje stöd,
 c) bedömer om ett krav eller riktvärde uppfylls, eller kallar något godkänt, lämpligt, \
 säkerställt eller riskfritt,
 d) säger emot ett påstående eller förväxlar platser, lägen (före och efter, eller enbart läget \
 i dag) eller mått,
 e) i Resultat eller Analys säger sig bygga på ett påstående utan att återge vad påståendet \
-säger i sak (i Sammanfattning och Diskussion är det tillåtet att sammanfatta det viktigaste \
-översiktligt med ett fåtal tal, så länge inga förbehåll förvanskas).
+säger i sak (i Sammanfattning och Diskussion räcker det att huvuddragen återges korrekt utan \
+att varje enskilt påstående i stoder återberättas fullständigt).
 
 Godkänn annars. Språklig stil bedömer du inte. Var konkret och kort i anmärkningen.
 
