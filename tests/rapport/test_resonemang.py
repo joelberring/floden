@@ -469,6 +469,7 @@ def test_granskarprompt_och_lage_idag_uppdrag_speglar_underlag(m: Miljo) -> None
     stycke = Resonemangsstycke(p_analys.text, (p_analys.pastaende_id,))
     sys_g, usr_g = rs.granskarprompt(r, "analys", [stycke])
     assert "krav_och_utgangspunkter" in sys_g
+    assert "kan_inte_avgoras" in sys_g
     assert "potentiell livsmiljö, okänd kvalitet" in rs._SYSTEM_SKRIBENT  # noqa: SLF001
 
     g_json = json.loads(usr_g[usr_g.index("{") :])
