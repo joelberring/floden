@@ -923,7 +923,7 @@ def test_komplettera_goteborg_centrum_s3_med_trafikverket_och_artfynd(
 
     def fake_tv(_url: str, body: bytes, _headers: Mapping[str, str]) -> bytes:
         rot = ET.fromstring(body.decode("utf-8"))
-        within = rot.find("QUERY/FILTER/WITHIN")
+        within = rot.find(".//WITHIN")
         assert within is not None
         p0_s, p1_s = within.attrib["value"].split(",")
         e0_q, n0_q = (float(v) for v in p0_s.strip().split())
@@ -931,15 +931,15 @@ def test_komplettera_goteborg_centrum_s3_med_trafikverket_och_artfynd(
         qb = shp_box(e0_q, n0_q, e1_q, n1_q)
         poster = [
             {
-                "LinkId": lid,
+                "Element_Id": lid,
                 "StreetName": f"Gata {lid}",
-                "AverageDailyTraffic": adt,
-                "Geometry": {"SWEREF99TM": _wkt(pts)},
+                "ÅDT_fordon": adt,
+                "Geometry": {"WKT-SWEREF99TM-3D": _wkt(pts)},
             }
             for g, lid, pts, adt in tv_3006
             if g.intersects(qb)
         ]
-        return json.dumps({"RESPONSE": {"RESULT": [{"RoadData": poster}]}}).encode("utf-8")
+        return json.dumps({"RESPONSE": {"RESULT": [{"Trafik": poster}]}}).encode("utf-8")
 
     # Mocka Artdatabanken med 1 publik och 1 skyddad post
     art_poster = [

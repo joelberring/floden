@@ -24,6 +24,7 @@ Hård regel (`AGENTS.md`):
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
@@ -55,6 +56,10 @@ from gemensamt.koordinater import (
 
 TRAFIKVERKET_API_URL: Final[str] = "https://api.trafikinfo.trafikverket.se/v2/data.json"
 TILLATNA_TRAFIKVERKET_VARDAR: Final[tuple[str, ...]] = ("api.trafikinfo.trafikverket.se",)
+STANDARD_TRAFIKVERKET_OBJEKTTYP: Final[str] = "Trafik"
+STANDARD_TRAFIKVERKET_NAMESPACE: Final[str] = "Vägdata.TRAFIK_DK_O"
+STANDARD_TRAFIKVERKET_SCHEMAVERSION: Final[str] = "1.2"
+STANDARD_TRAFIKVERKET_GEOMETRIFALT: Final[str] = "Geometry.WKT-SWEREF99TM-3D"
 EPSG_WGS84: Final[int] = 4326
 
 STANDARD_TIMEOUT_S: Final[float] = 25.0
@@ -189,12 +194,41 @@ def _bbox_3011_till_3006(bbox_3011: Rektangel) -> Rektangel:
     )
 
 
+def _extrahera_tv_http_feldetalj(body_bytes: bytes) -> str:
+    """Extraherar kort felbeskrivning ur Trafikverkets HTTP-felsvar (JSON eller text)."""
+    body_txt = body_bytes.decode("utf-8", errors="replace").strip()
+    if not body_txt:
+        return ""
+    try:
+        dok = json.loads(body_txt)
+        if isinstance(dok, Mapping):
+            resp = dok.get("RESPONSE")
+            res_list = resp.get("RESULT") if isinstance(resp, Mapping) else None
+            if isinstance(res_list, list):
+                delar: list[str] = []
+                for item in res_list:
+                    if isinstance(item, Mapping) and isinstance(item.get("ERROR"), Mapping):
+                        err = item["ERROR"]
+                        src = str(err.get("SOURCE") or "").strip()
+                        msg = str(err.get("MESSAGE") or "").strip()
+                        if src and msg:
+                            delar.append(f"{src}: {msg}")
+                        elif msg or src:
+                            delar.append(msg or src)
+                if delar:
+                    return "; ".join(delar)[:300]
+    except json.JSONDecodeError:
+        pass
+    return " ".join(body_txt.split())[:300]
+
+
 def _standard_post_hamtare(
     url: str,
     kropp: bytes,
     headers: Mapping[str, str],
     *,
     timeout_s: float = STANDARD_TIMEOUT_S,
+    api_nyckel: str | None = None,
 ) -> bytes:
     kontrollera_trafikverket_url(url)
     req_headers = dict(headers)
@@ -203,8 +237,27 @@ def _standard_post_hamtare(
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310 - HTTPS + allowlist
             return bytes(resp.read())
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as exc:
-        raise DataInlasningFel(f"Trafikverket Open API-anrop misslyckades: {exc}") from exc
+    except urllib.error.HTTPError as exc:
+        kod = int(exc.code)
+        body_bytes = b""
+        try:
+            body_bytes = exc.read(8192)
+        except OSError:
+            body_bytes = b""
+        finally:
+            with contextlib.suppress(Exception):
+                exc.close()
+        detalj = _extrahera_tv_http_feldetalj(body_bytes)
+        if not detalj:
+            detalj = str(exc)
+        detalj = _sanera_feltext(detalj, api_nyckel)
+        raise DataInlasningFel(
+            f"Trafikverket Open API-anrop misslyckades (HTTP {kod}): {detalj}"
+        ) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise DataInlasningFel(
+            _sanera_feltext(f"Trafikverket Open API-anrop misslyckades: {exc}", api_nyckel)
+        ) from exc
 
 
 # ------------------------------------------------------------------ Normalisering & fälttolkning
@@ -304,6 +357,16 @@ def _hamta_falt(props_norm: Mapping[str, Any], kandidater: Sequence[str]) -> Any
     return None
 
 
+def _unwrap_tv_varde(v: Any) -> Any:
+    """Packar upp Trafikverkets `{"Code": ..., "Value": ...}`-objekt till skalär."""
+    if isinstance(v, Mapping):
+        for nyckel in ("Value", "value", "Name", "name", "Code", "code"):
+            if nyckel in v and not _ar_saknat(v[nyckel]):
+                return v[nyckel]
+        return None
+    return v
+
+
 def _berakna_adt_och_tung(
     props_norm: Mapping[str, Any],
     *,
@@ -326,27 +389,35 @@ def _berakna_adt_och_tung(
             "amvd_fordon",
             "trafikmangd",
             "averagedailytraffic",
+            "aadt",
         ),
     )
     adt = _tolka_valfritt_flyttal(adt_ra, falt="adt_fordon_dygn", kontext=kontext)
     if adt is not None and adt < 0.0:
         raise DataInlasningFel(f"{kontext}: negativ ÅDT ({adt}) är ogiltig.")
 
-    matar_ra = _hamta_falt(
-        props_norm,
-        (
-            "matar",
-            "mätår",
-            "mat_ar",
-            "mät_år",
-            "measurementyear",
-            "measurement_year",
-            "ar",
-            "år",
-            "year",
-        ),
+    matar_ra = _unwrap_tv_varde(
+        _hamta_falt(
+            props_norm,
+            (
+                "matar",
+                "mätår",
+                "mat_ar",
+                "mät_år",
+                "mätårsperiod",
+                "matarsperiod",
+                "aadtmeasurementyear",
+                "measurementyear",
+                "measurement_year",
+                "ar",
+                "år",
+                "year",
+            ),
+        )
     )
     matar = _tolka_valfritt_heltal(matar_ra, falt="matar", kontext=kontext)
+    if matar is not None and 180001 <= matar <= 210012:
+        matar = matar // 100
 
     osaker_ra = _hamta_falt(props_norm, ("osaker", "osäker", "uncertain"))
     osaker = (
@@ -354,6 +425,12 @@ def _berakna_adt_och_tung(
         if isinstance(osaker_ra, bool)
         else str(osaker_ra or "").strip().lower() in ("true", "1", "ja")
     )
+    osakerhet_fordon_ra = _hamta_falt(props_norm, ("osäkerhet_fordon", "osakerhet_fordon"))
+    osakerhet_fordon = _tolka_valfritt_flyttal(
+        osakerhet_fordon_ra, falt="osäkerhet_fordon", kontext=kontext
+    )
+    if osakerhet_fordon is not None and osakerhet_fordon > 0.0:
+        osaker = True
 
     # Hård regel: saknas ÅDT sätts adt_fordon_dygn=None, andel_tung_pct=None, adt_kalla=None.
     if adt is None:
@@ -379,6 +456,9 @@ def _berakna_adt_och_tung(
             (
                 "ådt_tung",
                 "adt_tung",
+                "ådt_lastbilar",
+                "adt_lastbilar",
+                "aadtheavyvehicles",
                 "ådt_tunga",
                 "adt_tunga",
                 "åmvd_tung",
@@ -407,8 +487,17 @@ def _berakna_adt_och_tung(
             )
         tung_pct = round(tung_pct, 2)
 
-    kalla_ra = _ren_str(_hamta_falt(props_norm, ("adt_kalla", "kalla", "källa", "source")))
-    matmetod_ra = _ren_str(_hamta_falt(props_norm, ("matmetod", "mätmetod", "measurementmethod")))
+    kalla_ra = _ren_str(
+        _unwrap_tv_varde(_hamta_falt(props_norm, ("adt_kalla", "kalla", "källa", "source")))
+    )
+    matmetod_ra = _ren_str(
+        _unwrap_tv_varde(
+            _hamta_falt(
+                props_norm,
+                ("matmetod", "mätmetod", "aadtmeasurementmethod", "measurementmethod"),
+            )
+        )
+    )
     if kalla_ra is not None:
         adt_kalla: str | None = kalla_ra
     elif standard_kalla is not None:
@@ -472,8 +561,13 @@ def bygg_trafikverket_xml_fraga(
     bbox_3011: Rektangel,
     *,
     api_nyckel: str,
-    objekttyp: str = "RoadData",
-    schemaversion: str = "1",
+    objekttyp: str = STANDARD_TRAFIKVERKET_OBJEKTTYP,
+    namespace: str | None = STANDARD_TRAFIKVERKET_NAMESPACE,
+    schemaversion: str = STANDARD_TRAFIKVERKET_SCHEMAVERSION,
+    geometri_falt: str = STANDARD_TRAFIKVERKET_GEOMETRIFALT,
+    spatial_operator: str = "WITHIN",
+    inkluderade_falt: Sequence[str] | None = None,
+    exkludera_raderade: bool = True,
     limit: int = 5000,
 ) -> bytes:
     """Bygger säker XML-begäran mot Trafikverket Open API v2 med SWEREF 99 TM-ruta."""
@@ -481,29 +575,58 @@ def bygg_trafikverket_xml_fraga(
         raise DataInlasningFel("Trafikverket API-nyckel får inte vara tom.")
     if not isinstance(objekttyp, str) or not objekttyp.strip():
         raise DataInlasningFel("objekttyp får inte vara tom.")
+    if not isinstance(geometri_falt, str) or not geometri_falt.strip():
+        raise DataInlasningFel("geometri_falt får inte vara tomt.")
+    op = str(spatial_operator).strip().upper()
+    if op not in ("WITHIN", "INTERSECTS"):
+        raise DataInlasningFel(
+            f"Ostödd spatial_operator {spatial_operator!r}; förväntade 'WITHIN' eller 'INTERSECTS'."
+        )
     e0, n0, e1, n1 = _bbox_3011_till_3006(bbox_3011)
 
     rot = ET.Element("REQUEST")
     ET.SubElement(rot, "LOGIN", {"authenticationkey": api_nyckel.strip()})
-    query = ET.SubElement(
-        rot,
-        "QUERY",
-        {
-            "objecttype": objekttyp.strip(),
-            "schemaversion": str(schemaversion).strip() or "1",
-            "limit": str(max(1, int(limit))),
-        },
-    )
+    query_attrs: dict[str, str] = {
+        "objecttype": objekttyp.strip(),
+        "schemaversion": str(schemaversion).strip() or STANDARD_TRAFIKVERKET_SCHEMAVERSION,
+        "limit": str(max(1, int(limit))),
+    }
+    if namespace is not None and namespace.strip():
+        query_attrs["namespace"] = namespace.strip()
+    query = ET.SubElement(rot, "QUERY", query_attrs)
     flt = ET.SubElement(query, "FILTER")
-    ET.SubElement(
-        flt,
-        "WITHIN",
-        {
-            "name": "Geometry.SWEREF99TM",
-            "shape": "box",
-            "value": f"{e0:.2f} {n0:.2f}, {e1:.2f} {n1:.2f}",
-        },
-    )
+    flt_parent = ET.SubElement(flt, "AND") if exkludera_raderade else flt
+    if exkludera_raderade:
+        ET.SubElement(flt_parent, "EQ", {"name": "Deleted", "value": "false"})
+    if op == "WITHIN":
+        ET.SubElement(
+            flt_parent,
+            "WITHIN",
+            {
+                "name": geometri_falt.strip(),
+                "shape": "box",
+                "value": f"{e0:.2f} {n0:.2f}, {e1:.2f} {n1:.2f}",
+            },
+        )
+    else:
+        poly_wkt = (
+            f"POLYGON(({e0:.2f} {n0:.2f}, {e1:.2f} {n0:.2f}, "
+            f"{e1:.2f} {n1:.2f}, {e0:.2f} {n1:.2f}, {e0:.2f} {n0:.2f}))"
+        )
+        ET.SubElement(
+            flt_parent,
+            "INTERSECTS",
+            {
+                "name": geometri_falt.strip(),
+                "value": poly_wkt,
+            },
+        )
+    if inkluderade_falt:
+        for falt_namn in inkluderade_falt:
+            ren_falt = str(falt_namn).strip()
+            if ren_falt:
+                inc = ET.SubElement(query, "INCLUDE")
+                inc.text = ren_falt
     return bytes(ET.tostring(rot, encoding="utf-8", xml_declaration=False))
 
 
@@ -511,18 +634,24 @@ def _extrakt_tv_geometri(post: Mapping[str, Any], kontext: str) -> tuple[BaseGeo
     """Extraherar geometri + EPSG från ett Trafikverket API-objekt (WKT eller GeoJSON)."""
     geom_obj = post.get("Geometry") or post.get("geometry")
     if isinstance(geom_obj, Mapping):
-        if isinstance(geom_obj.get("SWEREF99TM"), str) and geom_obj["SWEREF99TM"].strip():
-            try:
-                return shapely.from_wkt(geom_obj["SWEREF99TM"].strip()), EPSG_LANTMATERIET
-            except Exception as exc:  # noqa: BLE001
-                raise DataInlasningFel(
-                    f"{kontext}: ogiltig SWEREF99TM WKT-geometri: {exc}"
-                ) from exc
-        if isinstance(geom_obj.get("WGS84"), str) and geom_obj["WGS84"].strip():
-            try:
-                return shapely.from_wkt(geom_obj["WGS84"].strip()), EPSG_WGS84
-            except Exception as exc:  # noqa: BLE001
-                raise DataInlasningFel(f"{kontext}: ogiltig WGS84 WKT-geometri: {exc}") from exc
+        for wkt_nyckel in ("WKT-SWEREF99TM-3D", "SWEREF99TM3D", "SWEREF99TM"):
+            val = geom_obj.get(wkt_nyckel)
+            if isinstance(val, str) and val.strip():
+                try:
+                    return shapely.from_wkt(val.strip()), EPSG_LANTMATERIET
+                except Exception as exc:  # noqa: BLE001
+                    raise DataInlasningFel(
+                        f"{kontext}: ogiltig {wkt_nyckel} WKT-geometri: {exc}"
+                    ) from exc
+        for wkt_nyckel in ("WKT-WGS84-3D", "WGS843D", "WGS84"):
+            val = geom_obj.get(wkt_nyckel)
+            if isinstance(val, str) and val.strip():
+                try:
+                    return shapely.from_wkt(val.strip()), EPSG_WGS84
+                except Exception as exc:  # noqa: BLE001
+                    raise DataInlasningFel(
+                        f"{kontext}: ogiltig {wkt_nyckel} WKT-geometri: {exc}"
+                    ) from exc
         if geom_obj.get("type") in ("LineString", "MultiLineString"):
             try:
                 return shapely.geometry.shape(geom_obj), EPSG_WGS84
@@ -534,6 +663,20 @@ def _extrakt_tv_geometri(post: Mapping[str, Any], kontext: str) -> tuple[BaseGeo
         except Exception as exc:  # noqa: BLE001
             raise DataInlasningFel(f"{kontext}: ogiltig WKT-geometri: {exc}") from exc
     return None
+
+
+_TV_ID_KANDIDATER: Final[tuple[str, ...]] = (
+    "lank_id",
+    "linkid",
+    "rlid",
+    "element_id",
+    "elementid",
+    "roadgeometryid",
+    "feature_oid",
+    "gid",
+    "id",
+    "objectid",
+)
 
 
 def _tolka_tv_post(
@@ -553,40 +696,72 @@ def _tolka_tv_post(
 
     props_norm: dict[str, Any] = {_normalisera_kolumnnyckel(str(k)): v for k, v in post.items()}
     bas_id = (
-        _ren_str(
-            _hamta_falt(
-                props_norm,
-                ("lank_id", "linkid", "rlid", "elementid", "roadgeometryid", "id", "objectid"),
-            )
-        )
+        _ren_str(_unwrap_tv_varde(_hamta_falt(props_norm, _TV_ID_KANDIDATER)))
         or f"nvdb_{idx + 1}"
     )
     gatunamn = _ren_str(
-        _hamta_falt(props_norm, ("gatunamn", "streetname", "roadname", "namn", "vagnamn"))
+        _unwrap_tv_varde(
+            _hamta_falt(props_norm, ("gatunamn", "streetname", "roadname", "namn", "vagnamn"))
+        )
     )
-    vagnr_ra = _hamta_falt(
-        props_norm,
-        ("vagnummer", "roadmainnumber", "roadnumber", "vagnr", "huvudnummer"),
+    vagnr_ra = _unwrap_tv_varde(
+        _hamta_falt(
+            props_norm,
+            ("vagnummer", "roadmainnumber", "roadnumber", "vagnr", "huvudnummer"),
+        )
     )
     vagnummer = _ren_str(vagnr_ra)
     if vagnummer is not None and vagnummer.endswith(".0"):
         vagnummer = vagnummer[:-2]
     vaghallare = _ren_str(
-        _hamta_falt(
-            props_norm,
-            ("vaghallare", "väghållare", "roadowner", "roadauthority", "vaghallartyp", "huvudman"),
+        _unwrap_tv_varde(
+            _hamta_falt(
+                props_norm,
+                (
+                    "vaghallare",
+                    "väghållare",
+                    "väghållarnamn",
+                    "vaghallarnamn",
+                    "roadowner",
+                    "roadauthority",
+                    "vaghallartyp",
+                    "huvudman",
+                ),
+            )
         )
     )
-    hast_ra = _hamta_falt(
-        props_norm,
-        ("hastighet_km_h", "speedlimit", "hthast", "hastighetsgrans", "hastighet", "maxspeed"),
+    hast_ra = _unwrap_tv_varde(
+        _hamta_falt(
+            props_norm,
+            (
+                "hastighet_km_h",
+                "speedlimit",
+                "högsta_tillåtna_hastighet",
+                "hogsta_tillatna_hastighet",
+                "hthast",
+                "hastighetsgrans",
+                "hastighet",
+                "maxspeed",
+            ),
+        )
     )
     hast = _tolka_valfritt_flyttal(hast_ra, falt="hastighet_km_h", kontext=kontext)
     if hast is not None and hast <= 0.0:
         hast = None
 
-    korfalt_ra = _hamta_falt(
-        props_norm, ("korfalt", "körfält", "numberoflanes", "antal_korfalt", "lanes")
+    korfalt_ra = _unwrap_tv_varde(
+        _hamta_falt(
+            props_norm,
+            (
+                "korfalt",
+                "körfält",
+                "körfältsantal",
+                "korfaltsantal",
+                "numberoflanes",
+                "antal_korfalt",
+                "lanes",
+            ),
+        )
     )
     korfalt = _tolka_valfritt_heltal(korfalt_ra, falt="korfalt", kontext=kontext)
     if korfalt is not None and korfalt < 1:
@@ -648,12 +823,7 @@ def _extrahera_tv_ra_poster(svar: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 def _tv_post_unik_nyckel(post: Mapping[str, Any]) -> tuple[str, str]:
     """Deterministisk dedupliceringsnyckel för en rå NVDB-post över delrutor."""
     props_norm: dict[str, Any] = {_normalisera_kolumnnyckel(str(k)): v for k, v in post.items()}
-    bas_id = _ren_str(
-        _hamta_falt(
-            props_norm,
-            ("lank_id", "linkid", "rlid", "elementid", "roadgeometryid", "id", "objectid"),
-        )
-    )
+    bas_id = _ren_str(_unwrap_tv_varde(_hamta_falt(props_norm, _TV_ID_KANDIDATER)))
     if bas_id is not None:
         geom_obj = (
             post.get("Geometry") if post.get("Geometry") is not None else post.get("geometry")
@@ -820,50 +990,33 @@ def _sla_samman_och_gor_unika_lankar(lankar: Sequence[TrafikLank]) -> list[Trafi
     return ut
 
 
-def hamta_trafikverket_vagnat(
-    bbox_3011: Rektangel,
+_NVDB_ATTRIBUT_KALLOR: Final[tuple[tuple[str, str, str, tuple[str, ...]], ...]] = (
+    ("Gatunamn", "Vägdata.NVDB_DK_O", "1.2", ("Element_Id", "Namn")),
+    ("Hastighetsgräns", "Vägdata.NVDB_DK_O", "1.4", ("Element_Id", "Högsta_tillåtna_hastighet")),
+    ("Väghållare", "Vägdata.NVDB_DK_O", "1.2", ("Element_Id", "Väghållarnamn")),
+    ("Vägnummer", "Vägdata.NVDB_DK_O", "1.2", ("Element_Id", "Huvudnummer")),
+)
+
+
+def _hamta_tv_poster_med_kvadtrad(
+    bbox_ok: Rektangel,
     *,
-    api_nyckel: str,
-    hamtare: PostHamtare | None = None,
-    url: str = TRAFIKVERKET_API_URL,
-    objekttyp: str = "RoadData",
-    schemaversion: str = "1",
-    limit: int = 5000,
-    timeout_s: float = STANDARD_TIMEOUT_S,
-    max_djup: int = 6,
-    min_rut_m: float = 50.0,
-) -> list[TrafikLank]:
-    """Hämtar NVDB-väglänkar från Trafikverket Open API v2 och omprojicerar till EPSG:3011.
-
-    Vid svar som når `limit` delas sökytan deterministiskt upp i ett kvadträd (SV, SO, NV, NO)
-    tills varje delruta ryms under `limit`, varefter råposter dedupliceras och klipps en gång
-    mot yttre `bbox_3011`. Om även minsta delruta träffar `limit` kastas `DataInlasningFel`.
-
-    Säkerhetsinvarianter:
-    - Strikt HTTPS + värd-allowlist (`api.trafikinfo.trafikverket.se`).
-    - `api_nyckel` förekommer aldrig i felmeddelanden, loggar eller returnerade objekt.
-    - Helt nätverksfri i tester via injicerbar `hamtare(url, body_bytes, headers) -> bytes`.
-    """
-    kontrollera_trafikverket_url(url)
-    ren_nyckel = api_nyckel.strip() if isinstance(api_nyckel, str) else ""
-    if not ren_nyckel:
-        raise DataInlasningFel("Trafikverket API-nyckel saknas eller är tom.")
-    if isinstance(limit, bool) or int(limit) < 1:
-        raise DataInlasningFel(f"limit måste vara >= 1, fick {limit!r}.")
-    if isinstance(max_djup, bool) or int(max_djup) < 0:
-        raise DataInlasningFel(f"max_djup måste vara >= 0, fick {max_djup!r}.")
-    eff_min_rut_m = float(min_rut_m)
-    if not math.isfinite(eff_min_rut_m) or eff_min_rut_m <= 0.0:
-        raise DataInlasningFel(f"min_rut_m måste vara > 0, fick {min_rut_m!r}.")
-
-    eff_limit = int(limit)
-    eff_max_djup = int(max_djup)
-    bbox_ok = _validera_bbox_3011(bbox_3011)
-    headers = {
-        "Content-Type": "text/xml; charset=utf-8",
-        "Accept": "application/json",
-    }
-
+    url: str,
+    ren_nyckel: str,
+    headers: Mapping[str, str],
+    hamtare: PostHamtare | None,
+    objekttyp: str,
+    namespace: str | None,
+    schemaversion: str,
+    geometri_falt: str,
+    spatial_operator: str,
+    inkluderade_falt: Sequence[str] | None,
+    exkludera_raderade: bool,
+    eff_limit: int,
+    timeout_s: float,
+    eff_max_djup: int,
+    eff_min_rut_m: float,
+) -> list[Mapping[str, Any]]:
     samlade_poster: list[Mapping[str, Any]] = []
     sedda_nycklar: set[tuple[str, str]] = set()
 
@@ -872,14 +1025,25 @@ def hamta_trafikverket_vagnat(
             tile_bbox,
             api_nyckel=ren_nyckel,
             objekttyp=objekttyp,
+            namespace=namespace,
             schemaversion=schemaversion,
+            geometri_falt=geometri_falt,
+            spatial_operator=spatial_operator,
+            inkluderade_falt=inkluderade_falt,
+            exkludera_raderade=exkludera_raderade,
             limit=eff_limit,
         )
         try:
             if hamtare is not None:
                 ra_svar = hamtare(url, xml_kropp, headers)
             else:
-                ra_svar = _standard_post_hamtare(url, xml_kropp, headers, timeout_s=timeout_s)
+                ra_svar = _standard_post_hamtare(
+                    url,
+                    xml_kropp,
+                    headers,
+                    timeout_s=timeout_s,
+                    api_nyckel=ren_nyckel,
+                )
         except DataInlasningFel as exc:
             raise DataInlasningFel(_sanera_feltext(str(exc), ren_nyckel)) from None
         except Exception as exc:  # noqa: BLE001 - skydda så nyckeln aldrig läcker i oväntade undantag
@@ -937,6 +1101,250 @@ def hamta_trafikverket_vagnat(
                 samlade_poster.append(post)
 
     _hamta_ruta(bbox_ok, 0)
+    return samlade_poster
+
+
+def _berika_lankar_med_nvdb_attribut(
+    lankar: list[TrafikLank],
+    *,
+    bbox_ok: Rektangel,
+    url: str,
+    ren_nyckel: str,
+    headers: Mapping[str, str],
+    hamtare: PostHamtare | None,
+    geometri_falt: str,
+    spatial_operator: str,
+    exkludera_raderade: bool,
+    eff_limit: int,
+    timeout_s: float,
+    eff_max_djup: int,
+    eff_min_rut_m: float,
+) -> list[TrafikLank]:
+    """Best-effort-berikning av Gatunamn/Hastighet/Väghållare/Vägnummer via Element_Id."""
+    if not lankar:
+        return lankar
+
+    element_ids_med_lank = {lk.lank_id.split("#", 1)[0] for lk in lankar}
+    attribut_per_element: dict[str, dict[str, Any]] = {}
+    attr_timeout = min(float(timeout_s), 15.0)
+    attr_djup = min(eff_max_djup, 3)
+    attr_min_rut = max(eff_min_rut_m, 200.0)
+
+    for obj_namn, ns_namn, sver, inc_falt in _NVDB_ATTRIBUT_KALLOR:
+        try:
+            poster = _hamta_tv_poster_med_kvadtrad(
+                bbox_ok,
+                url=url,
+                ren_nyckel=ren_nyckel,
+                headers=headers,
+                hamtare=hamtare,
+                objekttyp=obj_namn,
+                namespace=ns_namn,
+                schemaversion=sver,
+                geometri_falt=geometri_falt,
+                spatial_operator=spatial_operator,
+                inkluderade_falt=inc_falt,
+                exkludera_raderade=exkludera_raderade,
+                eff_limit=eff_limit,
+                timeout_s=attr_timeout,
+                eff_max_djup=attr_djup,
+                eff_min_rut_m=attr_min_rut,
+            )
+        except Exception:  # noqa: BLE001 - best-effort får aldrig stjälpa Trafik ÅDT
+            continue
+
+        for post in poster:
+            props_norm = {_normalisera_kolumnnyckel(str(k)): v for k, v in post.items()}
+            eid = _ren_str(_unwrap_tv_varde(_hamta_falt(props_norm, ("element_id", "elementid"))))
+            if not eid or eid not in element_ids_med_lank:
+                continue
+            rad = attribut_per_element.setdefault(eid, {})
+            if obj_namn == "Gatunamn" and "gatunamn" not in rad:
+                gn = _ren_str(_unwrap_tv_varde(_hamta_falt(props_norm, ("namn", "gatunamn"))))
+                if gn is not None:
+                    rad["gatunamn"] = gn
+            elif obj_namn == "Hastighetsgräns" and "hastighet_km_h" not in rad:
+                h_ra = _unwrap_tv_varde(
+                    _hamta_falt(
+                        props_norm,
+                        (
+                            "högsta_tillåtna_hastighet",
+                            "hogsta_tillatna_hastighet",
+                            "hastighetsgrans",
+                        ),
+                    )
+                )
+                try:
+                    h_val = _tolka_valfritt_flyttal(h_ra, falt="hastighet_km_h", kontext=obj_namn)
+                except DataInlasningFel:
+                    h_val = None
+                if h_val is not None and h_val > 0.0:
+                    rad["hastighet_km_h"] = h_val
+            elif obj_namn == "Väghållare" and "vaghallare" not in rad:
+                vh = _ren_str(
+                    _unwrap_tv_varde(_hamta_falt(props_norm, ("väghållarnamn", "vaghallarnamn")))
+                )
+                if vh is not None:
+                    rad["vaghallare"] = vh
+            elif obj_namn == "Vägnummer" and "vagnummer" not in rad:
+                vn = _ren_str(
+                    _unwrap_tv_varde(_hamta_falt(props_norm, ("huvudnummer", "vagnummer")))
+                )
+                if vn is not None:
+                    if vn.endswith(".0"):
+                        vn = vn[:-2]
+                    rad["vagnummer"] = vn
+
+    if not attribut_per_element:
+        return lankar
+
+    berikade: list[TrafikLank] = []
+    for lk in lankar:
+        eid = lk.lank_id.split("#", 1)[0]
+        extra = attribut_per_element.get(eid)
+        if not extra:
+            berikade.append(lk)
+            continue
+        berikade.append(
+            replace(
+                lk,
+                gatunamn=lk.gatunamn if lk.gatunamn is not None else extra.get("gatunamn"),
+                hastighet_km_h=(
+                    lk.hastighet_km_h
+                    if lk.hastighet_km_h is not None
+                    else extra.get("hastighet_km_h")
+                ),
+                vaghallare=lk.vaghallare if lk.vaghallare is not None else extra.get("vaghallare"),
+                vagnummer=lk.vagnummer if lk.vagnummer is not None else extra.get("vagnummer"),
+            )
+        )
+    return berikade
+
+
+def hamta_trafikverket_vagnat(
+    bbox_3011: Rektangel,
+    *,
+    api_nyckel: str,
+    hamtare: PostHamtare | None = None,
+    url: str = TRAFIKVERKET_API_URL,
+    objekttyp: str = STANDARD_TRAFIKVERKET_OBJEKTTYP,
+    namespace: str | None = STANDARD_TRAFIKVERKET_NAMESPACE,
+    schemaversion: str = STANDARD_TRAFIKVERKET_SCHEMAVERSION,
+    geometri_falt: str = STANDARD_TRAFIKVERKET_GEOMETRIFALT,
+    spatial_operator: str = "WITHIN",
+    inkluderade_falt: Sequence[str] | None = None,
+    exkludera_raderade: bool = True,
+    hamta_nvdb_attribut: bool | None = None,
+    limit: int = 5000,
+    timeout_s: float = STANDARD_TIMEOUT_S,
+    max_djup: int = 6,
+    min_rut_m: float = 50.0,
+) -> list[TrafikLank]:
+    """Hämtar NVDB-väglänkar från Trafikverket Open API v2 och omprojicerar till EPSG:3011.
+
+    Vid svar som når `limit` delas sökytan deterministiskt upp i ett kvadträd (SV, SO, NV, NO)
+    tills varje delruta ryms under `limit`, varefter råposter dedupliceras och klipps en gång
+    mot yttre `bbox_3011`. Om även minsta delruta träffar `limit` kastas `DataInlasningFel`.
+
+    Säkerhetsinvarianter:
+    - Strikt HTTPS + värd-allowlist (`api.trafikinfo.trafikverket.se`).
+    - `api_nyckel` förekommer aldrig i felmeddelanden, loggar eller returnerade objekt.
+    - Helt nätverksfri i tester via injicerbar `hamtare(url, body_bytes, headers) -> bytes`.
+    """
+    kontrollera_trafikverket_url(url)
+    ren_nyckel = api_nyckel.strip() if isinstance(api_nyckel, str) else ""
+    if not ren_nyckel:
+        raise DataInlasningFel("Trafikverket API-nyckel saknas eller är tom.")
+    if isinstance(limit, bool) or int(limit) < 1:
+        raise DataInlasningFel(f"limit måste vara >= 1, fick {limit!r}.")
+    if isinstance(max_djup, bool) or int(max_djup) < 0:
+        raise DataInlasningFel(f"max_djup måste vara >= 0, fick {max_djup!r}.")
+    eff_min_rut_m = float(min_rut_m)
+    if not math.isfinite(eff_min_rut_m) or eff_min_rut_m <= 0.0:
+        raise DataInlasningFel(f"min_rut_m måste vara > 0, fick {min_rut_m!r}.")
+
+    eff_limit = int(limit)
+    eff_max_djup = int(max_djup)
+    bbox_ok = _validera_bbox_3011(bbox_3011)
+    headers = {
+        "Content-Type": "text/xml; charset=utf-8",
+        "Accept": "application/json",
+    }
+
+    eff_spatial_op = str(spatial_operator).strip().upper()
+    try:
+        samlade_poster = _hamta_tv_poster_med_kvadtrad(
+            bbox_ok,
+            url=url,
+            ren_nyckel=ren_nyckel,
+            headers=headers,
+            hamtare=hamtare,
+            objekttyp=objekttyp,
+            namespace=namespace,
+            schemaversion=schemaversion,
+            geometri_falt=geometri_falt,
+            spatial_operator=eff_spatial_op,
+            inkluderade_falt=inkluderade_falt,
+            exkludera_raderade=exkludera_raderade,
+            eff_limit=eff_limit,
+            timeout_s=timeout_s,
+            eff_max_djup=eff_max_djup,
+            eff_min_rut_m=eff_min_rut_m,
+        )
+    except DataInlasningFel as exc:
+        if hamtare is None and eff_spatial_op == "WITHIN" and "HTTP 400" in str(exc):
+            eff_spatial_op = "INTERSECTS"
+            samlade_poster = _hamta_tv_poster_med_kvadtrad(
+                bbox_ok,
+                url=url,
+                ren_nyckel=ren_nyckel,
+                headers=headers,
+                hamtare=hamtare,
+                objekttyp=objekttyp,
+                namespace=namespace,
+                schemaversion=schemaversion,
+                geometri_falt=geometri_falt,
+                spatial_operator=eff_spatial_op,
+                inkluderade_falt=inkluderade_falt,
+                exkludera_raderade=exkludera_raderade,
+                eff_limit=eff_limit,
+                timeout_s=timeout_s,
+                eff_max_djup=eff_max_djup,
+                eff_min_rut_m=eff_min_rut_m,
+            )
+        else:
+            raise
+
+    if (
+        hamtare is None
+        and eff_spatial_op == "WITHIN"
+        and not samlade_poster
+        and objekttyp.strip() == "Trafik"
+    ):
+        try:
+            alt_poster = _hamta_tv_poster_med_kvadtrad(
+                bbox_ok,
+                url=url,
+                ren_nyckel=ren_nyckel,
+                headers=headers,
+                hamtare=hamtare,
+                objekttyp=objekttyp,
+                namespace=namespace,
+                schemaversion=schemaversion,
+                geometri_falt=geometri_falt,
+                spatial_operator="INTERSECTS",
+                inkluderade_falt=inkluderade_falt,
+                exkludera_raderade=exkludera_raderade,
+                eff_limit=eff_limit,
+                timeout_s=timeout_s,
+                eff_max_djup=eff_max_djup,
+                eff_min_rut_m=eff_min_rut_m,
+            )
+            if alt_poster:
+                samlade_poster = alt_poster
+                eff_spatial_op = "INTERSECTS"
+        except DataInlasningFel:
+            pass
 
     outer_bbox_box = box(*bbox_ok)
     lankar: list[TrafikLank] = []
@@ -947,6 +1355,29 @@ def hamta_trafikverket_vagnat(
         raise DataInlasningFel(_sanera_feltext(str(exc), ren_nyckel)) from None
 
     lankar = _sla_samman_och_gor_unika_lankar(lankar)
+
+    eff_nvdb_attr = (
+        (hamtare is None and objekttyp.strip() == STANDARD_TRAFIKVERKET_OBJEKTTYP)
+        if hamta_nvdb_attribut is None
+        else bool(hamta_nvdb_attribut)
+    )
+    if eff_nvdb_attr and lankar:
+        lankar = _berika_lankar_med_nvdb_attribut(
+            lankar,
+            bbox_ok=bbox_ok,
+            url=url,
+            ren_nyckel=ren_nyckel,
+            headers=headers,
+            hamtare=hamtare,
+            geometri_falt=geometri_falt,
+            spatial_operator=eff_spatial_op,
+            exkludera_raderade=exkludera_raderade,
+            eff_limit=eff_limit,
+            timeout_s=timeout_s,
+            eff_max_djup=eff_max_djup,
+            eff_min_rut_m=eff_min_rut_m,
+        )
+
     if len({lk.lank_id for lk in lankar}) != len(lankar):
         raise DataInlasningFel("Internt fel: duplicerade lank_id kvarstår efter sammanslagning.")
     lankar.sort(key=lambda lk: (lk.lank_id, lk.koordinater_3011))

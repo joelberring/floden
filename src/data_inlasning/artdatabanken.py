@@ -22,6 +22,7 @@ Säkerhetsinvarianter (OSL 20 kap. 1 § och `AGENTS.md`):
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import math
@@ -131,6 +132,21 @@ _OSL_NIVA_NYCKLAR: Final[frozenset[str]] = frozenset(
     }
 )
 _PUBLIKA_ACCESSVARDEN: Final[frozenset[str]] = frozenset({"public", "open", "publik", "öppen"})
+_PUBLIKA_ACCESSRIGHTS_IDS: Final[frozenset[int]] = frozenset({0, 2, 3, 4})
+_PUBLIKA_ACCESSRIGHTS_TEXT: Final[frozenset[str]] = frozenset(
+    {"free usage", "free to use", "cc0", "cc by", "cc by-nc", "cc by nc", "0", "2", "3", "4"}
+)
+_SOS_OUTPUT_FIELDS: Final[tuple[str, ...]] = (
+    "sensitive",
+    "isGeneralized",
+    "diffusionStatus",
+    "accessRights",
+    "dataGeneralizations",
+    "informationWithheld",
+    "occurrence.sensitivityReason",
+    "taxon.attributes.redlistCategoryDerived",
+)
+_LSID_TAXON_RE: Final[re.Pattern[str]] = re.compile(r":(\d+)$")
 _OPROTECTED_NIVAVARDEN: Final[frozenset[str]] = frozenset(
     {"", "0", "none", "false", "public", "open", "ej skyddsklassad", "unprotected"}
 )
@@ -221,6 +237,10 @@ class ArtfyndResultat:
     varningar: tuple[str, ...] = ()
     licens: str = "CC BY 4.0 / CC0"
     kalla: str = "SLU Artdatabanken SOS API v1 (endast publika fynd)"
+    antal_hamtade_poster: int = 0
+    antal_bortfiltrerade_saknar_taxon: int = 0
+    antal_bortfiltrerade_saknar_koordinat: int = 0
+    antal_bortfiltrerade_saknar_ar: int = 0
 
 
 # ------------------------------------------------------------------ säker URL & HTTP
@@ -256,6 +276,7 @@ def _standard_sos_post(
     kropp: bytes,
     *,
     timeout_s: float = 25.0,
+    api_nyckel: str | None = None,
 ) -> bytes:
     _kontrollera_sos_url(url)
     req_headers = dict(headers)
@@ -278,8 +299,23 @@ def _standard_sos_post(
                             delay = min(2.0, ra_s)
                     except (TypeError, ValueError):
                         pass
+                with contextlib.suppress(Exception):
+                    exc.close()
                 time.sleep(delay)
                 continue
+            body_bytes = b""
+            try:
+                body_bytes = exc.read(8192)
+            except OSError:
+                body_bytes = b""
+            finally:
+                with contextlib.suppress(Exception):
+                    exc.close()
+            detalj = " ".join(body_bytes.decode("utf-8", errors="replace").split())[:300]
+            if detalj and api_nyckel:
+                detalj = _sanera_feltext(detalj, api_nyckel)
+            if detalj:
+                raise ArtdatabankenFel(f"SLU Artdatabanken svarade med HTTP {kod}: {detalj}") from None
             raise ArtdatabankenFel(f"SLU Artdatabanken svarade med HTTP {kod}.") from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise ArtdatabankenFel(f"Kunde inte nå SLU Artdatabanken: {type(exc).__name__}.") from None
@@ -297,7 +333,7 @@ def _anropa_sos(
 ) -> bytes:
     _kontrollera_sos_url(url)
     if hamtare is None:
-        return _standard_sos_post(url, headers, kropp, timeout_s=timeout_s)
+        return _standard_sos_post(url, headers, kropp, timeout_s=timeout_s, api_nyckel=api_nyckel)
     try:
         sig = inspect.signature(hamtare)
         pos = [
@@ -428,6 +464,55 @@ def ar_skyddsklassad_eller_diffuserad(post: Mapping[str, Any]) -> bool:
             s = str(varde).strip().lower()
             if not s or s not in _OPROTECTED_NIVAVARDEN:
                 return True
+        if nyckel == "sensitivitycategory":
+            if isinstance(varde, bool) or varde is None:
+                return True
+            if isinstance(varde, Mapping):
+                sid = varde.get("id") if "id" in varde else varde.get("Id")
+                if isinstance(sid, bool) or not (
+                    (isinstance(sid, int) and sid == 1)
+                    or (isinstance(sid, str) and sid.strip() == "1")
+                ):
+                    return True
+            elif isinstance(varde, int):
+                if varde != 1:
+                    return True
+            elif isinstance(varde, str):
+                if varde.strip() != "1":
+                    return True
+            else:
+                return True
+        if nyckel == "accessrights":
+            if isinstance(varde, bool) or varde is None:
+                return True
+            if isinstance(varde, Mapping):
+                aid = varde.get("id") if "id" in varde else varde.get("Id")
+                aval_raw = varde.get("value") if "value" in varde else varde.get("Value")
+                aval = str(aval_raw or "").strip().lower()
+                if isinstance(aid, bool) or not isinstance(aid, int) or aid not in _PUBLIKA_ACCESSRIGHTS_IDS:
+                    return True
+                if aval == "not for public usage":
+                    return True
+            elif isinstance(varde, int):
+                if varde not in _PUBLIKA_ACCESSRIGHTS_IDS:
+                    return True
+            elif isinstance(varde, str):
+                s = varde.strip().lower()
+                if not s or s not in _PUBLIKA_ACCESSRIGHTS_TEXT:
+                    return True
+            else:
+                return True
+        if nyckel == "diffusionstatus":
+            if isinstance(varde, bool) or varde is None:
+                return True
+            if isinstance(varde, int):
+                if varde != 0:
+                    return True
+            elif isinstance(varde, str):
+                if varde.strip().lower() not in ("notdiffused", "0"):
+                    return True
+            else:
+                return True
     return False
 
 
@@ -459,9 +544,29 @@ def _extrahera_koordinat_3011(post: Mapping[str, Any]) -> tuple[float, float] | 
     if lat is not None and lon is not None and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
         return transformera(lon, lat, EPSG_WGS84, EPSG_INTERN)
 
-    # 3. SWEREF 99 TM (east / north)
-    east = _tal(loc.get("east") or loc.get("sweref99East") or post.get("east"))
-    north = _tal(loc.get("north") or loc.get("sweref99North") or post.get("north"))
+    # 3. SWEREF 99 TM (sweref99TmX/Y eller east/north)
+    east: float | None = None
+    for kand in (
+        loc.get("sweref99TmX"),
+        loc.get("east"),
+        loc.get("sweref99East"),
+        post.get("sweref99TmX"),
+        post.get("east"),
+    ):
+        east = _tal(kand)
+        if east is not None:
+            break
+    north: float | None = None
+    for kand in (
+        loc.get("sweref99TmY"),
+        loc.get("north"),
+        loc.get("sweref99North"),
+        post.get("sweref99TmY"),
+        post.get("north"),
+    ):
+        north = _tal(kand)
+        if north is not None:
+            break
     if east is not None and north is not None:
         return transformera(east, north, EPSG_SWEREF99_TM, EPSG_INTERN)
 
@@ -517,7 +622,25 @@ def _extrahera_osakerhet_m(post: Mapping[str, Any]) -> float | None:
 def _extrahera_taxon(post: Mapping[str, Any]) -> tuple[int, str, str, str | None, bool] | None:
     tax_raw = post.get("taxon")
     tax: Mapping[str, Any] = tax_raw if isinstance(tax_raw, Mapping) else {}
-    tid_raw = tax.get("id") if tax.get("id") is not None else post.get("taxonId", post.get("taxon_id"))
+    attrs_raw = tax.get("attributes")
+    attrs: Mapping[str, Any] = attrs_raw if isinstance(attrs_raw, Mapping) else {}
+
+    tid_raw: Any = None
+    for kand in (
+        tax.get("id"),
+        attrs.get("dyntaxaTaxonId"),
+        post.get("taxonId"),
+        post.get("taxon_id"),
+    ):
+        if kand is not None and not isinstance(kand, bool):
+            tid_raw = kand
+            break
+    if tid_raw is None:
+        lsid_raw = tax.get("taxonId")
+        if isinstance(lsid_raw, str):
+            m = _LSID_TAXON_RE.search(lsid_raw.strip())
+            if m:
+                tid_raw = m.group(1)
     if isinstance(tid_raw, bool) or tid_raw is None:
         return None
     try:
@@ -536,11 +659,20 @@ def _extrahera_taxon(post: Mapping[str, Any]) -> tuple[int, str, str, str | None
     if not sv and not vet:
         return None
 
-    attrs_raw = tax.get("attributes")
-    attrs: Mapping[str, Any] = attrs_raw if isinstance(attrs_raw, Mapping) else {}
-    rl_raw = tax.get("redListCategory") or attrs.get("redListCategory")
-    if rl_raw is None:
-        rl_raw = post.get("redListCategory") or post.get("rodlistekategori")
+    rl_raw: Any = None
+    for kand in (
+        attrs.get("redlistCategory"),
+        attrs.get("redlistCategoryDerived"),
+        tax.get("redlistCategory"),
+        attrs.get("redListCategory"),
+        tax.get("redListCategory"),
+        post.get("redlistCategory"),
+        post.get("redListCategory"),
+        post.get("rodlistekategori"),
+    ):
+        if isinstance(kand, str) and kand.strip():
+            rl_raw = kand
+            break
     rl: str | None = None
     if isinstance(rl_raw, str):
         kod = rl_raw.strip().upper()
@@ -550,6 +682,9 @@ def _extrahera_taxon(post: Mapping[str, Any]) -> tuple[int, str, str, str | None
     fridlyst = any(
         _ar_sant_flagg(v)
         for v in (
+            attrs.get("protectedByLaw"),
+            tax.get("protectedByLaw"),
+            post.get("protectedByLaw"),
             tax.get("isProtectedSpecies"),
             tax.get("protectedSpecies"),
             tax.get("fridlyst"),
@@ -640,19 +775,34 @@ def _tolka_sos_rutor(
     endast_rodlistade_eller_fridlysta: bool = True,
     kalla_sha256: str = "",
     subtiling_aktiv: bool = False,
+    pass_rutor: Sequence[int] | None = None,
 ) -> ArtfyndResultat:
     fynd: list[PubliktArtfynd] = []
+    hamtade_poster = 0
     skyddade_filtrerade = 0
     ej_prioriterade = 0
+    saknar_taxon = 0
+    saknar_koordinat = 0
+    saknar_ar = 0
     varningar: list[str] = []
     sedda_obs_ids: set[str] = set()
-    sedda_id_losa_skyddade: dict[str, int] = {}
+    sedda_id_losa_skyddade: dict[str, tuple[int, int]] = {}
+    sedda_id_losa_publika: dict[str, int] = {}
+
+    eff_pass_rutor = list(pass_rutor) if pass_rutor is not None else [0] * len(rutor)
+    antal_tiles_per_pass: dict[int, int] = {}
+    for pid in eff_pass_rutor:
+        antal_tiles_per_pass[pid] = antal_tiles_per_pass.get(pid, 0) + 1
+    flera_pass = len(antal_tiles_per_pass) > 1
 
     yttre = sok_3011 if sok_3011 is not None else karna_3011
     outer_e1 = yttre[2]
     outer_n1 = yttre[3]
 
     for tile_idx, (tile_bbox, poster) in enumerate(rutor):
+        pass_id = eff_pass_rutor[tile_idx] if tile_idx < len(eff_pass_rutor) else 0
+        tile_subtiling = subtiling_aktiv or (antal_tiles_per_pass.get(pass_id, 1) > 1)
+        tile_nyckel = (pass_id, tile_idx)
         tx0, ty0, tx1, ty1 = tile_bbox
         for post in poster:
             if not isinstance(post, Mapping):
@@ -665,12 +815,13 @@ def _tolka_sos_rutor(
 
             # HÅRD OSL-SPÄRR: kontrollera alltid FÖRST, innan några koordinater/artnamn ens tolkas.
             if ar_skyddsklassad_eller_diffuserad(post):
-                if subtiling_aktiv and obs_id is None:
+                if (tile_subtiling or flera_pass) and obs_id is None:
                     sig = json.dumps(dict(post), sort_keys=True, ensure_ascii=False, default=str)
                     tidigare = sedda_id_losa_skyddade.get(sig)
-                    if tidigare is not None and tidigare != tile_idx:
+                    if tidigare is not None and tidigare != tile_nyckel:
                         continue
-                    sedda_id_losa_skyddade.setdefault(sig, tile_idx)
+                    sedda_id_losa_skyddade.setdefault(sig, tile_nyckel)
+                hamtade_poster += 1
                 skyddade_filtrerade += 1
                 continue
 
@@ -678,44 +829,61 @@ def _tolka_sos_rutor(
             if osak is not None and (
                 not math.isfinite(osak) or osak < 0.0 or osak >= MAX_TILLATEN_OSAKERHET_M
             ):
-                if subtiling_aktiv and obs_id is None:
+                if (tile_subtiling or flera_pass) and obs_id is None:
                     sig = json.dumps(dict(post), sort_keys=True, ensure_ascii=False, default=str)
                     tidigare = sedda_id_losa_skyddade.get(sig)
-                    if tidigare is not None and tidigare != tile_idx:
+                    if tidigare is not None and tidigare != tile_nyckel:
                         continue
-                    sedda_id_losa_skyddade.setdefault(sig, tile_idx)
+                    sedda_id_losa_skyddade.setdefault(sig, tile_nyckel)
+                hamtade_poster += 1
                 skyddade_filtrerade += 1
                 continue
 
+            if flera_pass and obs_id is None:
+                sig_pub = json.dumps(dict(post), sort_keys=True, ensure_ascii=False, default=str)
+                tidigare_pass = sedda_id_losa_publika.get(sig_pub)
+                if tidigare_pass is not None and tidigare_pass != pass_id:
+                    continue
+                sedda_id_losa_publika.setdefault(sig_pub, pass_id)
+
             taxon = _extrahera_taxon(post)
             if taxon is None:
+                hamtade_poster += 1
+                saknar_taxon += 1
                 continue
             taxon_id, sv_namn, vet_namn, rl, fridlyst = taxon
 
             if endast_rodlistade_eller_fridlysta and not (
                 (rl in RODLISTEKATEGORIER) or fridlyst
             ):
+                hamtade_poster += 1
                 ej_prioriterade += 1
                 continue
 
             koord = _extrahera_koordinat_3011(post)
             if koord is None:
+                hamtade_poster += 1
+                saknar_koordinat += 1
                 continue
             e_m, n_m = koord
             if not (math.isfinite(e_m) and math.isfinite(n_m)):
+                hamtade_poster += 1
+                saknar_koordinat += 1
                 continue
 
-            if subtiling_aktiv and obs_id is None:
+            if tile_subtiling and obs_id is None:
                 in_x = (tx0 <= e_m <= tx1) if abs(tx1 - outer_e1) <= 1.0e-6 else (tx0 <= e_m < tx1)
                 in_y = (ty0 <= n_m <= ty1) if abs(ty1 - outer_n1) <= 1.0e-6 else (ty0 <= n_m < ty1)
                 if not (in_x and in_y):
                     continue
 
+            hamtade_poster += 1
             e_r = round(e_m, 2)
             n_r = round(n_m, 2)
 
             fyndar = _extrahera_fyndar(post)
             if fyndar is None:
+                saknar_ar += 1
                 continue
 
             fynd.append(
@@ -752,6 +920,10 @@ def _tolka_sos_rutor(
         kalla_sha256=kalla_sha256,
         osl_varning=OSL_VARNING,
         varningar=tuple(varningar),
+        antal_hamtade_poster=hamtade_poster,
+        antal_bortfiltrerade_saknar_taxon=saknar_taxon,
+        antal_bortfiltrerade_saknar_koordinat=saknar_koordinat,
+        antal_bortfiltrerade_saknar_ar=saknar_ar,
     )
 
 
@@ -821,7 +993,13 @@ def _hamta_sos_ruta(
     sista_records_antal = 0
 
     for _ in range(max_sidor):
-        params = urllib.parse.urlencode({"skip": str(skip), "take": str(sidstorlek)})
+        params = urllib.parse.urlencode(
+            {
+                "skip": str(skip),
+                "take": str(sidstorlek),
+                "sensitiveObservations": "false",
+            }
+        )
         url = f"{bas_url.rstrip('/')}/Observations/Search?{params}"
         try:
             ra = _anropa_sos(hamtare, url, headers, kropp, ren_nyckel, timeout_s=timeout_s)
@@ -982,22 +1160,30 @@ def hamta_publika_artfynd(
     start_ar = slut_ar - int(ar_bakat)
 
     sok_3011 = (e0 - b, n0 - b, e1 + b, n1 + b)
-    bas_filter_body: dict[str, Any] = {
-        "date": {
-            "startDate": f"{start_ar}-01-01",
-            "endDate": f"{slut_ar}-12-31",
-            "dateFilterType": "BetweenStartDateAndEndDate",
-        },
-        "output": {
-            "fieldSet": "Minimum",
-            "sensitiveObservations": False,
-        },
+    bas_output = {
+        "fieldSet": "Extended",
+        "fields": list(_SOS_OUTPUT_FIELDS),
+    }
+    bas_date = {
+        "startDate": f"{start_ar}-01-01",
+        "endDate": f"{slut_ar}-12-31",
+        "dateFilterType": "BetweenStartDateAndEndDate",
     }
     if endast_rodlistade_eller_fridlysta:
-        bas_filter_body["taxon"] = {
-            "redListCategories": sorted(RODLISTEKATEGORIER),
-            "includeProtectedSpecies": True,
-        }
+        sok_kroppar: list[dict[str, Any]] = [
+            {
+                "date": bas_date,
+                "output": bas_output,
+                "taxon": {"redListCategories": sorted(RODLISTEKATEGORIER)},
+            },
+            {
+                "date": bas_date,
+                "output": bas_output,
+                "taxon": {"taxonListIds": [1], "includeUnderlyingTaxa": True},
+            },
+        ]
+    else:
+        sok_kroppar = [{"date": bas_date, "output": bas_output}]
 
     headers = {
         "Content-Type": "application/json",
@@ -1006,12 +1192,19 @@ def hamta_publika_artfynd(
     }
 
     bladrutor: list[tuple[tuple[float, float, float, float], list[Mapping[str, Any]]]] = []
+    pass_rutor: list[int] = []
     hashar: list[str] = []
 
-    def _hamta_rek(tile_3011: tuple[float, float, float, float], djup: int) -> None:
+    def _hamta_rek(
+        tile_3011: tuple[float, float, float, float],
+        djup: int,
+        *,
+        pass_id: int,
+        pass_filter_body: Mapping[str, Any],
+    ) -> None:
         ruta_poster, ruta_hashar, split_orsak = _hamta_sos_ruta(
             tile_3011,
-            bas_filter_body=bas_filter_body,
+            bas_filter_body=pass_filter_body,
             headers=headers,
             ren_nyckel=ren_nyckel,
             sidstorlek=eff_sidstorlek,
@@ -1022,6 +1215,7 @@ def hamta_publika_artfynd(
         )
         if ruta_poster is not None:
             bladrutor.append((tile_3011, ruta_poster))
+            pass_rutor.append(pass_id)
             hashar.extend(ruta_hashar)
             return
 
@@ -1045,9 +1239,10 @@ def hamta_publika_artfynd(
             (tx0, nm, em, ty1),  # NV
             (em, nm, tx1, ty1),  # NO
         ):
-            _hamta_rek(delruta, djup + 1)
+            _hamta_rek(delruta, djup + 1, pass_id=pass_id, pass_filter_body=pass_filter_body)
 
-    _hamta_rek(sok_3011, 0)
+    for pass_id, pass_filter_body in enumerate(sok_kroppar):
+        _hamta_rek(sok_3011, 0, pass_id=pass_id, pass_filter_body=pass_filter_body)
 
     return _tolka_sos_rutor(
         bladrutor,
@@ -1058,7 +1253,8 @@ def hamta_publika_artfynd(
         slut_ar=slut_ar,
         endast_rodlistade_eller_fridlysta=endast_rodlistade_eller_fridlysta,
         kalla_sha256=sha256_bytes(":".join(hashar).encode("utf-8")),
-        subtiling_aktiv=len(bladrutor) > 1,
+        subtiling_aktiv=False,
+        pass_rutor=pass_rutor,
     )
 
 
