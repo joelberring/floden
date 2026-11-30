@@ -787,3 +787,323 @@ def test_tolka_testsvit_utdata_flera_tabeller_och_ea_volymfel() -> None:
     assert [f["id"] for f in e_fall] == ["E1"]
     assert e_fall[0]["utfall"] == "GODKAND"
     assert e_ok == 1 and e_tot == 1 and e_vol is None
+
+
+def test_utv_geografi_lista_lager_sammanfattningar_osl_och_k38(
+    demo: Demo,
+    miljo: Miljo,
+    tmp_path: Path,
+) -> None:
+    """`utv_geografi_lista` exponerar läsbara lagersammanfattningar och sanerade varningar/källor
+    för öppna geografier, utan arter, koordinater, hemligheter, lokala sökvägar eller K38-läckage."""
+    _, ts = _skapa_superadmin(miljo)
+    stack = UtvStack(demo, miljo, tmp_path / "stack_lista", env={"FLODEN_MCP_UTVECKLINGSLAGE": "1"})
+    geo_rot = stack.mcp.app.projekt_skapa.geomapp
+
+    trafik_sha = "1" * 64
+    art_sha = "2" * 64
+    skydd_sha = "3" * 64
+    vader_sha = "4" * 64
+    korrupt_sha = "5" * 64
+    stangd_sha = "6" * 64
+
+    # 1. Öppen geografi med trafik.json, artlista.json, skyddad_natur och vader_luft + 25 varningar.
+    t_dir = geo_rot / "_lager" / trafik_sha
+    t_dir.mkdir(parents=True)
+    (t_dir / "trafik.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": "floden-trafik-lager/v1",
+                "karna_3011": [-212461.09, 6411565.29, -207461.09, 6416565.29],
+                "utsnitt_3011": [-213461.09, 6410565.29, -206461.09, 6417565.29],
+                "antal_lankar": 393,
+                "antal_med_adt": 283,
+                "antal_utan_adt": 110,
+                "antal_osakra": 5,
+                "kalla": "Trafikverket Öppet API (NVDB)",
+                "licens": "CC0-1.0",
+                "skapat": "2026-11-30T10:40:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    a_dir = geo_rot / "_lager" / art_sha
+    a_dir.mkdir(parents=True)
+    (a_dir / "artlista.json").write_text(
+        json.dumps(
+            {
+                "format": "floden-ekologi-artfynd-publika/v1",
+                "karna_3011": [-212461.09, 6411565.29, -207461.09, 6416565.29],
+                "antal_publika_fynd": 412,
+                "antal_unika_arter": 37,
+                "antal_rodlistade_arter": 19,
+                "antal_fridlysta_arter": 8,
+                "antal_skyddsklassade_filtrerade": 14,
+                "osl_begransning": True,
+                "osl_varning": "Skyddsklassade arter visas aldrig med koordinater (OSL 20 kap. 1 §).",
+                "kalla": "SLU Artdatabanken SOS (publika fynd)",
+                "licens": "CC-BY-4.0",
+                "arter": [
+                    {
+                        "taxon_id": 100001,
+                        "svenskt_namn": "HemligSkyddadOrkide_TEST",
+                        "vetenskapligt_namn": "Orchis secretus",
+                        "antal_fynd": 1,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Stor geojson-fil som aldrig får läsas av utv_geografi_lista
+    (a_dir / "publika_fynd.geojson").write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "geometry": {"type": "Point", "coordinates": [-210000.123, 6414000.456]},
+                        "properties": {"svenskt_namn": "KoordinatTestArt"},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    sn_dir = geo_rot / "_lager" / skydd_sha
+    sn_dir.mkdir(parents=True)
+    (sn_dir / "skrivbord_sammanfattning.json").write_text(
+        json.dumps(
+            {
+                "skyddade_omraden": {
+                    "antal": 4,
+                    "antal_natura2000": 2,
+                    "narmaste": {"namn": "Änggårdsbergen", "minsta_avstand_m": 0.0},
+                },
+                "skogliga_varden": {"antal": 6, "antal_nyckelbiotoper": 3},
+                "vmi": {"tillganglig": True, "antal_polygoner": 5},
+                "kalla": "Naturvårdsverket och Skogsstyrelsen",
+                "licens": "CC0",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    vl_dir = geo_rot / "_lager" / vader_sha
+    vl_dir.mkdir(parents=True)
+    (vl_dir / "vindros.json").write_text(
+        json.dumps(
+            {
+                "station_id": "71420",
+                "station_namn": "Göteborg A",
+                "kalla": "SMHI Öppna data",
+                "licens": "CC-BY-4.0",
+                "sektorer": [{} for _ in range(16)],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (vl_dir / "bakgrund_luft.json").write_text(json.dumps({"tillganglig": True}), encoding="utf-8")
+
+    # Skriv öppet manifest för goteborg-test@v2
+    v2_mapp = geo_rot / "goteborg-test" / "v2"
+    v2_mapp.mkdir(parents=True)
+    (v2_mapp / "oppenhet.toml").write_text(
+        'kontrakt = "floden-oppenhet/v1"\noppen = true\nlicens = "CC0-1.0"\n', encoding="utf-8"
+    )
+    varningar_25 = [
+        "Trafik: 110 av 393 väglänkar saknar ÅDT",
+        "Fel mot /Users/hemlig/data/privat.gpkg med token sk-ant-secret123456 och epost user@example.test",
+    ] + [f"Varning nr {i}" for i in range(3, 26)]
+    (v2_mapp / "manifest.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": "floden-geografi/v1",
+                "id": "goteborg-test",
+                "version": "v2",
+                "status": "publicerad",
+                "namn": "Göteborg test",
+                "kommun": "goteborg",
+                "karna_3011": [-212461.09, 6411565.29, -207461.09, 6416565.29],
+                "gransen_3011": [-213461.09, 6410565.29, -206461.09, 6417565.29],
+                "oppen_for_mcp": True,
+                "parametrar": {"byggnadskalla": "filpaket"},
+                "kvalitetsgrind": {"godkand": True},
+                "kallor": {
+                    "trafik": {
+                        "kalla": "Trafikverket Öppet API (NVDB)",
+                        "licens": "CC0-1.0",
+                        "sokvag": "/srv/secret/local.gpkg",
+                    },
+                    "artfynd_publika": {
+                        "kalla": "SLU Artdatabanken SOS",
+                        "licens": "CC-BY-4.0",
+                        "api_nyckel": "sk-ant-never-expose",
+                    },
+                },
+                "lager": {
+                    "k1_rutnat": {"lagring": "s3", "antal_rutor": 100},
+                    "trafik": {"sha256": trafik_sha},
+                    "artfynd_publika": {"sha256": art_sha},
+                    "skyddad_natur": {"sha256": skydd_sha},
+                    "vader_luft": {"sha256": vader_sha, "ar": 2024, "station_avstand_km": 1.4},
+                },
+                "varningar": varningar_25,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 2. Öppen geografi med korrupt trafik.json och saknad artlista.json (ska inte krascha)
+    k_dir = geo_rot / "_lager" / korrupt_sha
+    k_dir.mkdir(parents=True)
+    (k_dir / "trafik.json").write_text("{trasig json", encoding="utf-8")
+    v1_mapp = geo_rot / "goteborg-test" / "v1"
+    v1_mapp.mkdir(parents=True)
+    (v1_mapp / "oppenhet.toml").write_text(
+        'kontrakt = "floden-oppenhet/v1"\noppen = true\nlicens = "CC0-1.0"\n', encoding="utf-8"
+    )
+    (v1_mapp / "manifest.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": "floden-geografi/v1",
+                "id": "goteborg-test",
+                "version": "v1",
+                "status": "arkiverad",
+                "namn": "Göteborg test",
+                "kommun": "goteborg",
+                "karna_3011": [-212461.09, 6411565.29, -207461.09, 6416565.29],
+                "gransen_3011": [-213461.09, 6410565.29, -206461.09, 6417565.29],
+                "oppen_for_mcp": True,
+                "parametrar": {"byggnadskalla": "filpaket"},
+                "lager": {
+                    "trafik": {"sha256": korrupt_sha, "antal_lankar": 10, "antal_med_adt": 4},
+                    "artfynd_publika": {"sha256": "7" * 64, "antal_publika_fynd": 0},
+                },
+                "varningar": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 3. Stängd K38-geografi (stockholm-test@v1) med lager — får ALDRIG exponeras!
+    s_dir = geo_rot / "_lager" / stangd_sha
+    s_dir.mkdir(parents=True)
+    (s_dir / "trafik.json").write_text(
+        json.dumps({"antal_lankar": 999, "kalla": "STANGD_TRAFIK_HEMLIG"}), encoding="utf-8"
+    )
+    sthlm_mapp = geo_rot / "stockholm-test" / "v1"
+    sthlm_mapp.mkdir(parents=True)
+    (sthlm_mapp / "oppenhet.toml").write_text(
+        'kontrakt = "floden-oppenhet/v1"\noppen = false\nlicens = "intern"\n', encoding="utf-8"
+    )
+    (sthlm_mapp / "manifest.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": "floden-geografi/v1",
+                "id": "stockholm-test",
+                "version": "v1",
+                "status": "publicerad",
+                "namn": "Stockholm hemlig",
+                "kommun": "stockholm",
+                "karna_3011": [153400.0, 6577750.0, 153900.0, 6578250.0],
+                "gransen_3011": [153000.0, 6577000.0, 154000.0, 6579000.0],
+                "oppen_for_mcp": False,
+                "parametrar": {"byggnadskalla": "lokal_fil"},
+                "kallor": {"byggnader": {"kalla": "lokal_fil", "stangd": True}},
+                "lager": {"trafik": {"sha256": stangd_sha}},
+                "varningar": ["HEMLIG_STHLM_VARNING"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with TestClient(stack.skydd, base_url="http://floden.test") as klient:
+        sess = _initiera(klient, {"Authorization": f"Bearer {ts}"})
+        fel, text, gl = anropa_verktyg(klient, sess, "utv_geografi_lista", {})
+        assert not fel, text
+
+    assert gl["dolda_icke_oppna_geografier"] == 1
+    by_ref = {g["ref"]: g for g in gl["mappade_geografier"]}
+    assert set(by_ref) == {"goteborg-test@v1", "goteborg-test@v2"}
+
+    v2 = by_ref["goteborg-test@v2"]
+    assert v2["lager_nycklar"] == [
+        "artfynd_publika",
+        "k1_rutnat",
+        "skyddad_natur",
+        "trafik",
+        "vader_luft",
+    ]
+    assert v2["varningar_totalt"] == 25
+    assert len(v2["varningar"]) == 20
+    assert v2["varningar"][0] == "Trafik: 110 av 393 väglänkar saknar ÅDT"
+    assert "/Users/hemlig" not in v2["varningar"][1]
+    assert "sk-ant-secret123456" not in v2["varningar"][1]
+    assert "user@example.test" not in v2["varningar"][1]
+    assert "[sokvag]" in v2["varningar"][1]
+    assert "[redigerad-token]" in v2["varningar"][1]
+    assert "[redigerad-epost]" in v2["varningar"][1]
+
+    assert "sokvag" not in v2["kallor"]["trafik"]
+    assert "api_nyckel" not in v2["kallor"]["artfynd_publika"]
+    assert v2["kallor"]["trafik"]["kalla"] == "Trafikverket Öppet API (NVDB)"
+
+    ls = v2["lager_sammanfattningar"]
+    assert ls["trafik"] == {
+        "sha256": trafik_sha,
+        "antal_lankar": 393,
+        "antal_med_adt": 283,
+        "antal_utan_adt": 110,
+        "antal_osakra": 5,
+        "kalla": "Trafikverket Öppet API (NVDB)",
+        "licens": "CC0-1.0",
+        "skapat": "2026-11-30T10:40:00Z",
+    }
+    assert ls["artfynd_publika"] == {
+        "sha256": art_sha,
+        "antal_publika_fynd": 412,
+        "antal_unika_arter": 37,
+        "antal_rodlistade_arter": 19,
+        "antal_fridlysta_arter": 8,
+        "antal_skyddsklassade_filtrerade": 14,
+        "osl_begransning": True,
+        "osl_varning": "Skyddsklassade arter visas aldrig med koordinater (OSL 20 kap. 1 §).",
+        "kalla": "SLU Artdatabanken SOS (publika fynd)",
+        "licens": "CC-BY-4.0",
+    }
+    assert ls["skyddad_natur"]["antal_skyddade_omraden"] == 4
+    assert ls["skyddad_natur"]["antal_natura2000"] == 2
+    assert ls["skyddad_natur"]["antal_nyckelbiotoper"] == 3
+    assert ls["skyddad_natur"]["vmi_tillganglig"] is True
+    assert ls["vader_luft"]["station_id"] == "71420"
+    assert ls["vader_luft"]["har_bakgrund_luft"] is True
+
+    # Korrupt trafik.json och saknad artlista.json faller tillbaka graciöst utan krasch
+    v1 = by_ref["goteborg-test@v1"]
+    assert v1["lager_sammanfattningar"]["trafik"]["antal_lankar"] == 10
+    assert "fel" in v1["lager_sammanfattningar"]["trafik"]
+    assert v1["lager_sammanfattningar"]["artfynd_publika"]["antal_publika_fynd"] == 0
+
+    # Hårda säkerhetskontroller över hela MCP-svaret:
+    dump = json.dumps(gl, ensure_ascii=False)
+    for forbjudet in (
+        "HemligSkyddadOrkide_TEST",
+        "Orchis secretus",
+        "KoordinatTestArt",
+        "-210000.123",
+        "6414000.456",
+        "sk-ant-never-expose",
+        "sk-ant-secret123456",
+        "/srv/secret/local.gpkg",
+        "stockholm",
+        "STANGD_TRAFIK_HEMLIG",
+        "HEMLIG_STHLM_VARNING",
+        "Änggårdsbergen",
+    ):
+        assert forbjudet not in dump, f"Känsligt värde läckte i utv_geografi_lista: {forbjudet!r}"
+    assert "utsnitt_3011" not in json.dumps(ls)
+    assert "arter" not in ls["artfynd_publika"]
