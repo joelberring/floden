@@ -445,9 +445,10 @@ _UPPDRAG: Final[dict[str, str]] = {
         "Skriv rapportens sammanfattning i två eller tre stycken: vad beräkningen visar, vad "
         "förslaget förändrar jämfört med i dag och vad som behöver utredas vidare. Ta bara med det "
         "viktigaste och använd högst ett fåtal tal. Peka i varje stycke bara ut de två till fyra "
-        "påståenden (stoder) du faktiskt sammanfattar, så att område, tidsförbehåll och eventuella "
-        "nollöverlapp (t.ex. 0 m² skyddat område) blir exakta. Undvik långa utläggningar om "
-        "plan- och bygglagen."
+        "påståenden (stoder) du faktiskt sammanfattar, så att område, nyckelförbehåll (t.ex. "
+        "statisk fyllning vid regnets slut, mulen himmel för VSC, potentiell livsmiljö av okänd "
+        "kvalitet samt skillnad mellan planområde och buffert) och eventuella nollöverlapp (t.ex. "
+        "0 m² skyddat område) blir exakta. Undvik långa utläggningar om plan- och bygglagen."
     ),
     "resultat": (
         "Skriv kapitlet Resultat som löpande text. Redovisa vad beräkningen visar, plats för plats "
@@ -479,8 +480,10 @@ _UPPDRAG_LAGE_IDAG: Final[dict[str, str]] = {
         "i dag (rapporten redovisar enbart läget i dag utan ritförslag och jämför inget förslag "
         "mot i dag) och vad som behöver utredas vidare. Ta bara med det viktigaste och använd "
         "högst ett fåtal tal. Peka i varje stycke bara ut de två till fyra påståenden (stoder) du "
-        "faktiskt sammanfattar, så att område, tidsförbehåll och eventuella nollöverlapp (t.ex. "
-        "0 m² skyddat område) blir exakta. Undvik långa utläggningar om plan- och bygglagen."
+        "faktiskt sammanfattar, så att område, nyckelförbehåll (t.ex. statisk fyllning vid "
+        "regnets slut, mulen himmel för VSC, potentiell livsmiljö av okänd kvalitet samt skillnad "
+        "mellan planområde och buffert) och eventuella nollöverlapp (t.ex. 0 m² skyddat område) "
+        "blir exakta. Undvik långa utläggningar om plan- och bygglagen."
     ),
     "analys": (
         "Skriv kapitlet Analys som löpande text. Redogör tydligt för varje påstående i "
@@ -527,10 +530,13 @@ ett regns namn eller en tabellhänvisning; den får du återge exakt som den st�
 och behover_fordjupas) samt – för Sammanfattning, Analys och Diskussion – i \
 krav_och_utgangspunkter. Inga egna slutsatser om orsaker, risker, åtgärder eller lämplighet. \
 Ange för varje mått exakt vilket område eller vilken yta det gäller enligt påståendet och \
-dess belägg (t.ex. hela beräkningsområdet, projektets polygon, markytan eller bufferten), \
+dess belägg (t.ex. hela beräkningsområdet, projektets polygon, markytan, planområdet eller \
+bufferten; för skyddad natur och artfynd ska du noga skilja på vad som gäller inom \
+planområdet, inom bufferten och poster som filtrerats bort utan koordinater), \
 och ge inte ett vilseledande intryck (nämn t.ex. att överlappet med skyddade områden är \
 noll om du tar upp registrerade skyddade områden). Lägg aldrig till allmänna modellfakta \
 (till exempel statisk fyllning, regnets slut, genererade fasadpunkter eller flöde över kant) \
+eller påhittade regnbeskrivningar (som "fast regndjup") \
 i ett stycke om de inte uttryckligen står i de påståenden stycket bygger på. Om \
 enbart_lage_idag är true finns inget ritat förslag.
 3. Behåll förbehållen. Om ett påstående säger att något är en skiss, schablonvikter, ett \
@@ -548,7 +554,8 @@ användas i ett stycke som bygger på påståendet som har belägget.
 7. Följ ämnets exakta fackord: skriv alltid "vattendjup" för skyfall (aldrig "vattennivå", \
 "vattenyta", "vattenytans" eller "nivå" – inte heller vid återgivning av saknat_underlag); \
 skriv alltid "VSC" eller "vertikal himmelskomponent vid fasadpunkt" (aldrig "dagsljusfaktor", \
-"dagsljusfaktorn" eller "DF"), skriv aldrig "sol på fasad", "sol vid fönster" eller \
+"dagsljusfaktorn" eller "DF") och ange "under mulen himmel" när VSC behandlas; skriv aldrig \
+"sol på fasad", "sol vid fönster" eller \
 "sammanhängande" soltid för marksol, och skilj på medelvärde och största värde; skriv alltid \
 "potentiell livsmiljö, okänd kvalitet" för ekologiska habitat (aldrig "livsmiljö" eller \
 "livsmiljön" utan ordet "potentiell" direkt före) och påstå aldrig att arter finns eller \
@@ -573,21 +580,26 @@ beräkningen prövar eller uppfyller lagen,
 b) utelämnar eller försvagar ett förbehåll så att bilden blir fel eller vilseledande (t.ex. \
 antyder överlapp när överlappet är noll, eller förväxlar buffert och planområde). I Resultat \
 och Analys ska varje påståendes väsentliga förbehåll (skiss, antagande, osäkert, datum/tid, \
-område) framgå; i Sammanfattning och Diskussion är det tillåtet att sammanfatta det \
-viktigaste översiktligt med ett fåtal tal och övergripande skissförbehåll utan att upprepa \
-varje bital eller detaljförbehåll ur varje stöd,
+område) framgå; i Sammanfattning och Diskussion får skribenten sammanfatta huvuddragen \
+översiktligt med ett fåtal tal: utelämnade bital, exakta datum, buffertmått eller enskilda \
+delresultat ur stoder är inget skäl att underkänna så länge övergripande skissförbehåll \
+(t.ex. okänd kvalitet, saknat fältunderlag, exkluderade skyddsklassade arter) finns med och \
+texten inte ger en vilseledande bild,
 c) bedömer om ett krav eller riktvärde uppfylls, eller kallar något godkänt, lämpligt, \
 säkerställt eller riskfritt,
 d) säger emot ett påstående eller förväxlar platser, lägen (före och efter, eller enbart läget \
-i dag) eller mått,
+i dag – när enbart_lage_idag är true avser scenario 'fore' och 'i nuläget' just läget i dag \
+utan ritförslag, vilket får skrivas som 'i läget i dag' eller 'i nuläget') eller mått,
 e) i Resultat eller Analys säger sig bygga på ett påstående utan att återge vad påståendet \
 säger i sak (i Sammanfattning och Diskussion räcker det att huvuddragen återges korrekt utan \
 att varje enskilt påstående i stoder återberättas fullständigt).
 
-Godkänn annars. Språklig stil bedömer du inte. Skribenten får aldrig skriva siffror utanför \
-{{matt:...}}-platshållare: ett siffervärde som bara står i beläggets metadata (t.ex. en tröskel \
-'≥ 0,2 m' i belagg.vad/statistik) utan egen platshållare ska återges med ord (t.ex. 'vald \
-tröskel') och får inte krävas som siffra. Var konkret och kort i anmärkningen.
+Godkänn annars. Språklig stil bedömer du inte. Programmet har redan kontrollerat att alla \
+siffror i skribentens text kommer från godkända {{matt:...}}-platshållare (du ser den ifyllda \
+texten). Underkänn alltså aldrig ett tal som står i ett påstående eller dess belägg för att \
+det skulle sakna platshållare – men kräv heller aldrig att skribenten skriver ut siffror som \
+bara finns i beläggets metadata (t.ex. en tröskel '≥ 0,2 m' i belagg.vad/statistik) när \
+skribenten använder ord som 'vald tröskel'. Var konkret och kort i anmärkningen.
 
 Svara med enbart JSON i den här formen, utan text före eller efter:
 {"stycken": [{"nr": 1, "godkand": true, "anmarkning": ""}]}"""
@@ -641,6 +653,7 @@ def granskarprompt(
     r: Rapport, kapitel: str, stycken: Sequence[Resonemangsstycke]
 ) -> tuple[str, str]:
     alla = {p.pastaende_id: p for p in kapitelpastaenden(r)[kapitel]}
+    fragor = dict(r.katalog.get("fragor", {}))
     rader = []
     for i, s in enumerate(stycken, start=1):
         bygger_pa: list[dict[str, Any]] = []
@@ -648,7 +661,12 @@ def granskarprompt(
             p_obj = alla.get(pid)
             if p_obj is None:
                 continue
-            post: dict[str, Any] = {"id": pid, "pastaende": p_obj.fylld_text()}
+            post: dict[str, Any] = {
+                "id": pid,
+                "fraga": str(dict(fragor.get(p_obj.fraga_id, {})).get("fraga", "")),
+                "status": p_obj.status,
+                "pastaende": p_obj.fylld_text(),
+            }
             if p_obj.belagg:
                 post["belagg"] = [
                     {
@@ -657,6 +675,7 @@ def granskarprompt(
                         "statistik": b.statistik,
                         "tid": b.tidsdefinition,
                         "plats": b.mottagare,
+                        "lage": list(b.scenarier),
                     }
                     for b in p_obj.belagg
                 ]
@@ -776,7 +795,7 @@ def tolka_granskning(text: str, antal: int) -> list[str]:
             continue
         nr, ok = s.get("nr"), s.get("godkand")
         if isinstance(nr, int) and isinstance(ok, bool):
-            sedda[nr] = (ok, " ".join(str(s.get("anmarkning") or "").split())[:400])
+            sedda[nr] = (ok, " ".join(str(s.get("anmarkning") or "").split())[:1000])
     fel = []
     for nr in range(1, antal + 1):
         if nr not in sedda:
