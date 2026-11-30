@@ -563,3 +563,86 @@ def test_a10_tidsgrans_s_avbryter_mellan_jobb_och_bevarar_tidigare_i_cache(
         assert res.sammanstallning["sammanfattning"]["att_kora"] == 2
     finally:
         _avregistrera("vatten.test_a10_tidsgrans")
+
+
+def test_forhandsgranska_ekologi_natverk_omsamplar_nar_cellstorlek_utelamnas(
+    tmp_path: Path,
+) -> None:
+    """När cellstorlek_m=None och NMD > 250 000 celler speglar _ekologi_detaljer _kor_natverk:
+    celler <= 250 000, tid < 300 s, och fläckar räknas på det omsamplade rastret."""
+    # 650×650 celler à 10 m = 422 500 celler (> 250 000): motsvarar 500 m K1-ruta + 3 km buffert.
+    n = 650
+    nmd_arr = np.full((n, n), 42, dtype=np.uint8)  # öppen mark med vegetation
+    # 14 distinkta barrskogsfläckar (NMD 111, >= 0.5 ha = >= 50 celler à 10 m / 13 à 20 m)
+    for r_i in range(2):
+        for c_i in range(7):
+            r0 = 40 + r_i * 250
+            c0 = 40 + c_i * 80
+            nmd_arr[r0 : r0 + 10, c0 : c0 + 10] = 111  # 100×100 m = 1 ha
+
+    nmd_fil = tmp_path / "nmd_650.tif"
+    skriv_geotiff(
+        nmd_fil,
+        nmd_arr,
+        x_min=150_000.0 - 3000.0,
+        y_max=6_580_000.0 + 3500.0,
+        pixelstorlek=10.0,
+    )
+    bas = _skapa_k1_v2_ruta(tmp_path / "k1_500", x_min=150_000.0, y_min=6_580_000.0, n=50, dx=10.0)
+    cache = ResultatCache(tmp_path / "cache_oms")
+
+    # 1. cellstorlek_m utelämnad -> auto-omsampling 10 m -> 20 m (325×325 = 105 625 celler)
+    fraga_auto = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "eko-auto-omsampling",
+            "scenarier": {"bas": {"bas": str(bas)}},
+            "analyser": [
+                {
+                    "id": "konn",
+                    "losare": "ekologi.konnektivitet",
+                    "parametrar": {"natverk": "barrskog-nacka"},
+                    "indata": {"nmd": str(nmd_fil)},
+                }
+            ],
+        },
+        tmp_path,
+    )
+    res_auto = forhandsgranska(
+        planera(fraga_auto, cache),
+        ram_grans_mb=2200.0,
+        tid_grans_s=300.0,
+    )
+    assert res_auto.godkand is True, res_auto.hinder
+    jobb_auto = res_auto.jobb[0]
+    assert jobb_auto.uppskattat_celler == 325 * 325
+    assert jobb_auto.uppskattat_celler <= 250_000
+    assert jobb_auto.uppskattad_tid_s <= 225.0
+    assert jobb_auto.uppskattad_tid_s < 300.0
+    assert jobb_auto.ekologi_flackar == 14
+
+    # 2. Uttrycklig cellstorlek_m = 10.0 behåller 422 500 celler och nekas av celltak & tidsgräns.
+    fraga_fin = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "eko-explicit-10m",
+            "scenarier": {"bas": {"bas": str(bas)}},
+            "analyser": [
+                {
+                    "id": "konn",
+                    "losare": "ekologi.konnektivitet",
+                    "parametrar": {"natverk": "barrskog-nacka", "cellstorlek_m": 10.0},
+                    "indata": {"nmd": str(nmd_fil)},
+                }
+            ],
+        },
+        tmp_path,
+    )
+    res_fin = forhandsgranska(
+        planera(fraga_fin, cache),
+        ram_grans_mb=2200.0,
+        tid_grans_s=300.0,
+    )
+    assert res_fin.godkand is False
+    assert res_fin.jobb[0].uppskattat_celler == 650 * 650
+    assert any("celltaket" in h for h in res_fin.hinder)

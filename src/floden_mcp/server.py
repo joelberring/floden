@@ -37,6 +37,7 @@ from mcp_types import INVALID_PARAMS, CallToolResult, ImageContent, TextContent
 from pydantic import Field
 
 from floden_mcp import MCP_VERSION
+from floden_mcp.analys_verktyg import ANALYS_SKRIVVERKTYG, registrera_analysverktyg
 from floden_mcp.dataklass import DataKlass, Policy, PolicyNekad, hogsta
 from floden_mcp.karna_api import PROJEKT_ID, FlodenFel, FlodenTjanst
 from floden_mcp.korlogg import Korlogg, KorloggFel, hash_av, nu, rensa_text
@@ -271,6 +272,7 @@ SKRIVVERKTYG = frozenset(
         "rapport_kontrollera",
         "rapport_exportera",
     }
+    | ANALYS_SKRIVVERKTYG
 )
 """Verktyg som skriver (scenarier, frågor, körningar, rapporter, kontroll, export): rollen utredare krävs.
 Alla andra verktyg läser och kräver minst lasare. Verktyg utan `projekt`-argument (körningar,
@@ -1399,6 +1401,11 @@ def bygg_server(
     ) -> dict[str, Any]:
         return tjanst.jamfor(korning_id, omrade)
 
+    registrera_analysverktyg(
+        verktyg=verktyg,
+        tjanst=tjanst,
+        oppenhet=oppenhet,
+    )
     _registrera_rapportverktyg(
         server,
         verktyg,
