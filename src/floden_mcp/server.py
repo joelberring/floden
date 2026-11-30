@@ -299,6 +299,7 @@ def bygg_server(
     tillatna_resursrotter: Sequence[str | Path] | None = None,
     behorighet: Behorighet | None = None,
     oppenhet: Oppenhet | None = None,
+    ai_skicka: Any = None,
 ) -> MCPServer:
     """Skapar MCP-servern. `policy` standard: bara `oppet`; `logg` standard: data/lokal/mcp.
 
@@ -1399,7 +1400,14 @@ def bygg_server(
         return tjanst.jamfor(korning_id, omrade)
 
     _registrera_rapportverktyg(
-        server, verktyg, rapporter, tillstand, behorighet, oppenhet, klass_for_projekt
+        server,
+        verktyg,
+        rapporter,
+        tillstand,
+        behorighet,
+        oppenhet,
+        klass_for_projekt,
+        ai_skicka=ai_skicka,
     )
     _registrera_resurser(server, tjanst)
     if utvecklingslage_aktivt(env):
@@ -1469,6 +1477,8 @@ def _registrera_rapportverktyg(
     behorighet: Behorighet | None = None,
     oppenhet: Oppenhet | None = None,
     klass_for_projekt: Callable[[DataKlass, str | None], DataKlass] | None = None,
+    *,
+    ai_skicka: Any = None,
 ) -> None:
     """Rapportverktygen (R1): frågekatalog, skissrapport, påståenden med belägg, kontroll, export."""
     RapportId = Annotated[str, Field(description="Rapport-id från rapport_skapa (r-<12 hex>).")]
@@ -1513,7 +1523,10 @@ def _registrera_rapportverktyg(
     def bestallning_skapa(
         syfte: Annotated[str, Field(description="Vad ska underlaget hjälpa till att avgöra?")],
         amnen: Annotated[
-            list[str], Field(description=f"Ämnen: {', '.join(BESTALLNINGSAMNEN)}. Dagsljus och sol hör ihop.")
+            list[str],
+            Field(
+                description=f"Ämnen: {', '.join(BESTALLNINGSAMNEN)}, eller 'samlad' / flera ämnen för en samlad rapport. Dagsljus och sol hör ihop; buller är spärrat."
+            ),
         ],
         skede: Annotated[str, Field(description=f"{' eller '.join(SKEDEN)}.")] = "skiss",
         mottagare_roll: Annotated[
@@ -1568,11 +1581,11 @@ def _registrera_rapportverktyg(
     @verktyg(
         "rapport_skapa",
         "Skapar ett skissunderlag (nivå 1: sållning, inte bedömning mot krav) för ett ämne ("
-        "'skyfall', 'dagsljus', 'ekologi' eller 'luft', se bestallning_skapa; buller har ingen skissrapport: "
+        "'skyfall', 'dagsljus', 'ekologi', 'luft' eller 'samlad' för flera ämnen; buller har ingen skissrapport: "
         "det är spärrat eftersom Nord2000 inte är konformt) över en eller flera klara körningar. Floden ritar kartor (före, efter, "
         "skillnad; samma takmask som webben; luft har ingen karta), hämtar metodernas valideringsstatus och väljer frågor "
-        "ur katalogen. Luft bygger på lösaren luft.mkn: MKN-intervall för PM10 ur en given timserie och en angiven "
-        "bakgrund, en analys per serie (före och efter är två analyser). Svaret listar beläggsadresser du kan använda i pastaende_lagg_till.",
+        "ur katalogen. Med ai_resonemang=true fylls påståenden i automatiskt vid behov och serverns språkmodell skriver "
+        "löptexten när funktionen är aktiverad för sessionen. Svaret listar beläggsadresser du kan använda i pastaende_lagg_till.",
     )
     def rapport_skapa(
         korningar: Annotated[
@@ -1589,7 +1602,14 @@ def _registrera_rapportverktyg(
         ] = None,
         amne: Annotated[
             str | None,
-            Field(description="'skyfall' (förval), 'dagsljus' (dagsljus och sol), 'ekologi' eller 'luft'."),
+            Field(description="'skyfall' (förval), 'dagsljus' (dagsljus och sol), 'ekologi', 'luft' eller 'samlad'."),
+        ] = None,
+        amnen: Annotated[
+            list[str] | None,
+            Field(
+                description="Delämnen vid samlad rapport (t.ex. ['skyfall', 'ekologi', 'luft']); "
+                "utelämnat när amne='samlad' väljer alla körbara ämnen i projektet."
+            ),
         ] = None,
         bestallning_id: Annotated[
             str | None,
@@ -1625,52 +1645,142 @@ def _registrera_rapportverktyg(
                 "spårbar riskkarta över översvämmade ytor)."
             ),
         ] = None,
+        ai_resonemang: Annotated[
+            bool,
+            Field(
+                description="Om true körs AI-skrivet resonemang (när funktionen är tillgänglig för "
+                "sessionen) efter att påståenden lagts till; vid fel faller rapporten tillbaka till fast malltext."
+            ),
+        ] = False,
+        auto_pastaenden: Annotated[
+            bool | None,
+            Field(
+                description="Fyll i påståenden automatiskt ur referensflödet (standard: görs automatiskt "
+                "när ai_resonemang=true och rapporten saknar påståenden)."
+            ),
+        ] = None,
         projekt: Projekt = PROJEKT_ID,
         modell: Modell = None,
         roll: Roll = None,
     ) -> dict[str, Any]:
-        amne_val = amne if amne or bestallning_id else "skyfall"
-        if not korningar:
-            from rapport.korningsval import UnderlagFel, korningar_for, valj_korning
-            from rapport.skissrapport import RapportFel
+        from rapport.korningsval import (
+            UnderlagFel,
+            korningar_for,
+            korningar_for_samlad,
+            valj_korning,
+        )
+        from rapport.samlad import (
+            AMNESORDNING,
+            KORBARA_AMNEN,
+            PREFIX_TILL_AMNE,
+            aktiva_amnen,
+            ar_buller_amne,
+            buller_avvisningsmeddelande,
+            buller_sparr_info,
+        )
+        from rapport.skissrapport import RapportFel
 
-            amne_k = amne_val
-            best_obj = None
-            if bestallning_id:
-                best_obj = rapporter.bestallningar.las(bestallning_id)
-                if amne_k is None:
-                    amne_k = best_obj.rapportamne
-            vald_id: str | None = None
-            if best_obj is not None and best_obj.scenario is not None and str(amne_k) != "luft":
-                scen_krav = best_obj.scenario
-                for kand in korningar_for(rapporter, projekt, str(amne_k)):
-                    kid_k = str(kand["korning_id"])
-                    try:
-                        res_k = rapporter.kalla._resultat(kid_k)  # noqa: SLF001
-                    except Exception:  # noqa: BLE001
-                        continue
-                    if any(
-                        j.get("fore") == scen_krav["fore"] and j.get("efter") in scen_krav["efter"]
-                        for j in res_k.get("jamforelser", [])
-                    ):
-                        vald_id = kid_k
-                        break
-            if vald_id is None:
+        if amne is not None and ar_buller_amne(amne):
+            raise RapportFel(buller_avvisningsmeddelande())
+        valda_delamnen: tuple[str, ...] = ()
+        if amnen is not None:
+            if not amnen:
+                raise RapportFel("Ange minst ett ämne i 'amnen'.")
+            if any(ar_buller_amne(a) for a in amnen):
+                raise RapportFel(buller_avvisningsmeddelande())
+            norm = ["dagsljus" if a == "sol" else str(a).strip() for a in amnen]
+            for a in norm:
+                if a != "samlad" and a not in KORBARA_AMNEN:
+                    raise RapportFel(
+                        f"Okänt ämne '{a}'. Välj bland: {', '.join(KORBARA_AMNEN)} eller 'samlad'."
+                    )
+            valda_delamnen = tuple(a for a in AMNESORDNING if a in norm and a != "samlad")
+            har_samlad = "samlad" in norm or len(valda_delamnen) > 1
+            amne_fr_lista = "samlad" if har_samlad else valda_delamnen[0]
+            if amne is not None and amne != "samlad" and amne != amne_fr_lista:
+                raise RapportFel(f"Fälten 'amne' ({amne}) och 'amnen' ({amnen}) stämmer inte överens.")
+            amne_val: str | None = "samlad" if (amne == "samlad" or har_samlad) else amne_fr_lista
+        else:
+            amne_val = amne if amne or bestallning_id else "skyfall"
+
+        best_obj = rapporter.bestallningar.las(bestallning_id) if bestallning_id else None
+        if best_obj is not None:
+            from rapport.bestallning import AMNE_TILL_RAPPORTAMNE
+
+            best_domaner = {
+                AMNE_TILL_RAPPORTAMNE[a]
+                for a in best_obj.amnen
+                if a in AMNE_TILL_RAPPORTAMNE
+            }
+            if amne_val is None:
+                amne_val = best_obj.rapportamne
+            elif amne_val == "samlad":
+                if valda_delamnen and set(valda_delamnen) != best_domaner:
+                    raise RapportFel(
+                        f"Beställningen gäller ämnena {', '.join(sorted(best_domaner))}, "
+                        f"inte {', '.join(valda_delamnen)}."
+                    )
+            elif amne_val != best_obj.rapportamne:
+                raise RapportFel(
+                    f"Beställningen gäller ämnet '{best_obj.rapportamne}', inte '{amne_val}'."
+                )
+
+        if not korningar:
+            amne_k = amne_val or "skyfall"
+            if amne_k == "samlad":
+                delamnen_k = valda_delamnen
+                if not delamnen_k and best_obj is not None:
+                    best_norm = {"dagsljus" if a == "sol" else a for a in best_obj.amnen}
+                    delamnen_k = tuple(a for a in AMNESORDNING if a in best_norm)
                 try:
-                    vald_id = str(
-                        valj_korning(rapporter, projekt, str(amne_k), scenario=forslag)["korning_id"]
+                    valda_samlad = korningar_for_samlad(
+                        rapporter, projekt, amnen=delamnen_k or None, scenario=forslag
                     )
                 except UnderlagFel as exc:
                     raise RapportFel(str(exc)) from exc
-            korningar = [vald_id]
+                korningar = [str(v["korning_id"]) for v in valda_samlad.values()]
+            else:
+                vald_id: str | None = None
+                if best_obj is not None and best_obj.scenario is not None and str(amne_k) != "luft":
+                    scen_krav = best_obj.scenario
+                    for kand in korningar_for(rapporter, projekt, str(amne_k)):
+                        kid_k = str(kand["korning_id"])
+                        try:
+                            res_k = rapporter.kalla._resultat(kid_k)  # noqa: SLF001
+                        except Exception:  # noqa: BLE001
+                            continue
+                        if any(
+                            j.get("fore") == scen_krav["fore"] and j.get("efter") in scen_krav["efter"]
+                            for j in res_k.get("jamforelser", [])
+                        ):
+                            vald_id = kid_k
+                            break
+                if vald_id is None:
+                    try:
+                        vald_id = str(
+                            valj_korning(rapporter, projekt, str(amne_k), scenario=forslag)["korning_id"]
+                        )
+                    except UnderlagFel as exc:
+                        raise RapportFel(str(exc)) from exc
+                korningar = [vald_id]
+
+        fragor_val = fragor
+        if fragor_val is None and bestallning_id is None and amne_val == "samlad" and valda_delamnen:
+            fragor_val = [
+                f.id
+                for f in rapporter.katalog.sok()
+                if PREFIX_TILL_AMNE.get(f.id[:2]) in valda_delamnen
+            ] or None
+
         r = rapporter.skapa(
             projekt=projekt,
             amne=amne_val,
+            amnen=list(valda_delamnen) if valda_delamnen else None,
             bestallning=bestallning_id,
             korningar=korningar,
             niva=niva,
             titel=titel,
-            fragor=fragor,
+            fragor=fragor_val,
             villkor=villkor,
             mottagare=mottagare or [],
             ai_stod=True,
@@ -1679,7 +1789,31 @@ def _registrera_rapportverktyg(
             av=tillstand.session_id,
             installningar=installningar,
         )
-        return {
+        vill_auto = auto_pastaenden is True or (
+            ai_resonemang and not r.pastaenden and auto_pastaenden is not False
+        )
+        if vill_auto:
+            from rapport.webbflode import pastaenden_for
+
+            for kw in pastaenden_for(rapporter, r):
+                rapporter.lagg_till_pastaende(
+                    r.rapport_id, forfattare="referensflode", av=tillstand.session_id, **kw
+                )
+        ai_status: dict[str, Any] | None = None
+        if ai_resonemang:
+            from rapport.aiklient import kor_ai_resonemang
+
+            ai_status = kor_ai_resonemang(
+                rapporter,
+                r.rapport_id,
+                konto=rapporter.tjanst.app.konto,
+                konto_id=tillstand.konto,
+                av=tillstand.session_id,
+                skicka=ai_skicka,
+            )
+            r = rapporter.hamta(r.rapport_id)
+
+        svar_ut: dict[str, Any] = {
             **sammanfattning(r, rapporter.arkiv),
             "installningar": r.installningar.till_dict(),
             "underlag": [
@@ -1700,6 +1834,12 @@ def _registrera_rapportverktyg(
                 "ja, kan_inte_avgoras. Varje fråga behöver minst ett påstående före export."
             ),
         }
+        if r.amne == "samlad":
+            svar_ut["aktiva_amnen"] = list(aktiva_amnen(r))
+            svar_ut["buller_sparrad"] = buller_sparr_info()
+        if ai_status is not None:
+            svar_ut["ai_resonemang"] = ai_status
+        return svar_ut
 
     @verktyg(
         "rapport_installningar",
@@ -2221,6 +2361,16 @@ def _rapport_svar(rapporter: RapportTjanst, rapport_id: str) -> dict[str, Any]:
             pd["fylld_text"] = None
             pd["fel"] = str(exc)
     d["sammanfattning"] = sammanfattning(r, rapporter.arkiv)
+    res_d = d.get("resonemang")
+    d["ai_resonemang"] = (
+        None
+        if not isinstance(res_d, Mapping)
+        else {
+            "skribent": res_d.get("skribent"),
+            "granskare": res_d.get("granskare"),
+            "kapitel": list((res_d.get("kapitel") or {}).keys()),
+        }
+    )
     return d
 
 

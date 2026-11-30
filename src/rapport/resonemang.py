@@ -62,7 +62,7 @@ PROMPTVERSION: Final = "1"
 MAX_STYCKEN: Final = 8
 MAX_TECKEN: Final = 1800
 MAX_FORSOK: Final = 2
-MAX_TOKEN_PER_ANROP: Final = 8000
+MAX_TOKEN_PER_ANROP: Final = 16_384
 STANDARD_MAX_TOKEN: Final = 150_000
 """Tak för summan av in- och uttoken per rapport. Nås taket skrivs resten med mallen."""
 
@@ -242,18 +242,36 @@ def fyllt(stycke: Resonemangsstycke, r: Rapport, kapitel: str) -> str:
     return fyll_text(stycke.text, _belagg_for(stycke, tillatna))
 
 
-def styckefel(r: Rapport, kapitel: str, stycken: Sequence[Resonemangsstycke]) -> list[str]:
+def max_stycken_for(r: Rapport, kapitel: str | None = None) -> int:
+    """Högsta tillåtna antal stycken i ett kapitel (skalar per domän i samlade täckande kapitel)."""
+    if getattr(r, "amne", None) == "samlad" and kapitel in _TACKANDE:
+        from rapport.samlad import aktiva_amnen
+
+        return MAX_STYCKEN * max(1, len(aktiva_amnen(r)))
+    return MAX_STYCKEN
+
+
+def styckefel(
+    r: Rapport,
+    kapitel: str,
+    stycken: Sequence[Resonemangsstycke],
+    *,
+    krav_tackning: bool = True,
+    max_stycken: int | None = None,
+    tacknings_urval: Sequence[Pastaende] | None = None,
+) -> list[str]:
     """Alla regler ett kapitel ska klara. Tom lista = texten får användas."""
     from rapport.skisskontroll import mattfel, sprakfel  # cirkulär import undviks
 
     namn = KAPITELNAMN[kapitel]
     ps = kapitelpastaenden(r)[kapitel]
     tillatna = {p.pastaende_id: p for p in ps}
+    tillaten_max = max_stycken_for(r, kapitel) if max_stycken is None else max_stycken
     fel: list[str] = []
     if not stycken:
         return [f"{namn}: inga stycken."]
-    if len(stycken) > MAX_STYCKEN:
-        fel.append(f"{namn}: {len(stycken)} stycken, högst {MAX_STYCKEN}.")
+    if len(stycken) > tillaten_max:
+        fel.append(f"{namn}: {len(stycken)} stycken, högst {tillaten_max}.")
     burna: set[str] = set()
     for i, s in enumerate(stycken, start=1):
         var = f"{namn}, stycke {i}"
@@ -307,15 +325,16 @@ def styckefel(r: Rapport, kapitel: str, stycken: Sequence[Resonemangsstycke]) ->
             if "belägget" in f and "saknar" in f:
                 continue
             fel.append(f.replace(f"{var} (resonemang)", var))
-    if kapitel in _TACKANDE:
-        saknas = [p.pastaende_id for p in ps if p.pastaende_id not in burna]
+    if krav_tackning and kapitel in _TACKANDE:
+        urval = list(tacknings_urval) if tacknings_urval is not None else ps
+        saknas = [p.pastaende_id for p in urval if p.pastaende_id not in burna]
         if saknas:
             fel.append(
                 f"{namn}: påståendena {', '.join(saknas)} bärs inte av något stycke. Varje "
                 "påstående i kapitlet ska återges i sak."
             )
         # Att ett stycke säger sig bygga på ett påstående räcker inte: påståendets tal ska synas.
-        for p in ps:
+        for p in urval:
             if p.pastaende_id not in burna:
                 continue
             try:
@@ -372,12 +391,15 @@ def _vardetext(b: Belagg) -> str:
     return formatera_tal(b.varde, b.enhet, standardsteg(b.enhet, b.varde, b.upplosning))
 
 
-def underlag(r: Rapport, kapitel: str) -> dict[str, Any]:
+def underlag(
+    r: Rapport, kapitel: str, *, pastaenden_urval: Sequence[Pastaende] | None = None
+) -> dict[str, Any]:
     """Faktaunderlaget som skickas till modellen för ett kapitel. Bara det som redan står i
     rapportens påståenden, plus kravtexterna. Inga projektnamn, inga personer, inga rådata."""
     fragor = dict(r.katalog.get("fragor", {}))
     pastaenden = []
-    for p in kapitelpastaenden(r)[kapitel]:
+    kalla_ps = kapitelpastaenden(r)[kapitel] if pastaenden_urval is None else pastaenden_urval
+    for p in kalla_ps:
         pastaenden.append(
             {
                 "id": p.pastaende_id,
@@ -496,13 +518,24 @@ def prompthash() -> str:
 
 
 def skribentprompt(
-    r: Rapport, kapitel: str, anmarkningar: Sequence[str] = (), forra: str | None = None
+    r: Rapport,
+    kapitel: str,
+    anmarkningar: Sequence[str] = (),
+    forra: str | None = None,
+    *,
+    pastaenden_urval: Sequence[Pastaende] | None = None,
+    max_stycken: int | None = None,
 ) -> tuple[str, str]:
+    eff_max = MAX_STYCKEN if max_stycken is None else max_stycken
     delar = [
         f"Uppdrag: {_UPPDRAG[kapitel]}",
-        f"Högst {MAX_STYCKEN} stycken, vart och ett högst {MAX_TECKEN} tecken.",
+        f"Högst {eff_max} stycken, vart och ett högst {MAX_TECKEN} tecken.",
         "Underlag (JSON):",
-        json.dumps(underlag(r, kapitel), ensure_ascii=False, indent=1),
+        json.dumps(
+            underlag(r, kapitel, pastaenden_urval=pastaenden_urval),
+            ensure_ascii=False,
+            indent=1,
+        ),
     ]
     if anmarkningar:
         delar += [
@@ -541,11 +574,49 @@ def granskarprompt(
 
 
 _JSON_RE: Final[re.Pattern[str]] = re.compile(r"\{.*\}", re.S)
+_KODSTAKET_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$", re.S | re.IGNORECASE
+)
 
 
 def tolka_json(text: str) -> dict[str, Any]:
-    """Modellens svar som JSON-objekt. Tål kodstaket och text runt omkring."""
-    m = _JSON_RE.search(text or "")
+    """Modellens svar som JSON-objekt. Tål kodstaket och text med `{...}` runt omkring."""
+    ra = (text or "").strip()
+    if not ra:
+        raise ResonemangFel("Svaret innehåller ingen JSON.")
+    avskalat = ra
+    m_staket = _KODSTAKET_RE.match(ra)
+    if m_staket is not None:
+        avskalat = m_staket.group(1).strip()
+    try:
+        direkt = json.loads(avskalat)
+    except ValueError:
+        direkt = None
+    if isinstance(direkt, dict):
+        return direkt
+
+    dekoder = json.JSONDecoder()
+    kandidater: list[dict[str, Any]] = []
+    for kalla in (avskalat, ra):
+        pos = 0
+        while True:
+            idx = kalla.find("{", pos)
+            if idx < 0:
+                break
+            try:
+                obj, _ = dekoder.raw_decode(kalla, idx)
+            except ValueError:
+                pos = idx + 1
+                continue
+            if isinstance(obj, dict):
+                if "stycken" in obj:
+                    return obj
+                kandidater.append(obj)
+            pos = idx + 1
+    if kandidater:
+        return kandidater[0]
+
+    m = _JSON_RE.search(ra)
     if m is None:
         raise ResonemangFel("Svaret innehåller ingen JSON.")
     try:
@@ -648,48 +719,105 @@ def skriv(
         tut += max(0, int(svar.tokens_ut))
         return svar
 
+    def _delar_for_kapitel(kap: str, ps_lista: list[Pastaende]) -> list[list[Pastaende]]:
+        if getattr(r, "amne", None) != "samlad" or kap not in _TACKANDE:
+            return [ps_lista]
+        from rapport.samlad import AMNESORDNING, PREFIX_TILL_AMNE
+
+        per_doman: dict[str, list[Pastaende]] = {}
+        ovriga: list[Pastaende] = []
+        for p in ps_lista:
+            dom = PREFIX_TILL_AMNE.get(p.fraga_id[:2])
+            if dom in AMNESORDNING:
+                per_doman.setdefault(dom, []).append(p)
+            else:
+                ovriga.append(p)
+        grupper = [per_doman[d] for d in AMNESORDNING if per_doman.get(d)]
+        if ovriga:
+            if grupper:
+                grupper[-1].extend(ovriga)
+            else:
+                grupper.append(ovriga)
+        return grupper or [ps_lista]
+
     for kap in KAPITEL:
         if not any(p.belagg for p in per_kapitel[kap]):
             continue  # inget att skriva om; mallen har en egen mening för det
-        anm: list[str] = []
-        forra: str | None = None
-        klart = False
-        forsok = 0
-        while forsok < MAX_FORSOK and not klart:
-            if tin + tut >= max_token:
-                avvisade[kap] = "kostnadstaket för rapporten nåddes"
+        delar = _delar_for_kapitel(kap, per_kapitel[kap])
+        del_stycken: list[Resonemangsstycke] = []
+        kap_misslyckad = False
+        for chunk_ps in delar:
+            anm: list[str] = []
+            forra: str | None = None
+            klart = False
+            forsok = 0
+            while forsok < MAX_FORSOK and not klart:
+                if tin + tut >= max_token:
+                    avvisade[kap] = "kostnadstaket för rapporten nåddes"
+                    kap_misslyckad = True
+                    break
+                forsok += 1
+                try:
+                    svar = fraga(
+                        skribent,
+                        *skribentprompt(
+                            r,
+                            kap,
+                            anm,
+                            forra,
+                            pastaenden_urval=chunk_ps if len(delar) > 1 else None,
+                            max_stycken=MAX_STYCKEN,
+                        ),
+                    )
+                except ModellFel as exc:
+                    if anrop == 0:
+                        raise
+                    avvisade[kap] = f"anropet till språkmodellen misslyckades ({exc})"
+                    kap_misslyckad = True
+                    break
+                forra = svar.text
+                try:
+                    stycken = tolka_stycken(svar.text)
+                    anm = styckefel(
+                        r,
+                        kap,
+                        stycken,
+                        max_stycken=MAX_STYCKEN,
+                        tacknings_urval=chunk_ps if len(delar) > 1 else None,
+                    )
+                except ResonemangFel as exc:
+                    anm = [str(exc)]
+                    continue
+                if anm:
+                    continue
+                try:
+                    gsvar = fraga(granskare, *granskarprompt(r, kap, stycken))
+                except ModellFel as exc:
+                    avvisade[kap] = f"granskningen kunde inte göras ({exc})"
+                    kap_misslyckad = True
+                    break
+                anm = tolka_granskning(gsvar.text, len(stycken))
+                granskning.append(
+                    {"kapitel": kap, "forsok": forsok, "godkand": not anm, "anmarkningar": anm[:8]}
+                )
+                if not anm:
+                    del_stycken.extend(stycken)
+                    klart = True
+            if not klart:
+                if kap not in avvisade:
+                    avvisade[kap] = (
+                        "texten klarade inte reglerna eller granskningen: " + "; ".join(anm[:3])
+                    )
+                kap_misslyckad = True
                 break
-            forsok += 1
-            try:
-                svar = fraga(skribent, *skribentprompt(r, kap, anm, forra))
-            except ModellFel as exc:
-                if anrop == 0:
-                    raise
-                avvisade[kap] = f"anropet till språkmodellen misslyckades ({exc})"
-                break
-            forra = svar.text
-            try:
-                stycken = tolka_stycken(svar.text)
-                anm = styckefel(r, kap, stycken)
-            except ResonemangFel as exc:
-                anm = [str(exc)]
-                continue
-            if anm:
-                continue
-            try:
-                gsvar = fraga(granskare, *granskarprompt(r, kap, stycken))
-            except ModellFel as exc:
-                avvisade[kap] = f"granskningen kunde inte göras ({exc})"
-                break
-            anm = tolka_granskning(gsvar.text, len(stycken))
-            granskning.append(
-                {"kapitel": kap, "forsok": forsok, "godkand": not anm, "anmarkningar": anm[:8]}
-            )
-            if not anm:
-                kapitel[kap] = stycken
-                klart = True
-        if not klart and kap not in avvisade:
-            avvisade[kap] = "texten klarade inte reglerna eller granskningen: " + "; ".join(anm[:3])
+        if not kap_misslyckad:
+            samlade_fel = styckefel(r, kap, tuple(del_stycken))
+            if samlade_fel:
+                avvisade[kap] = "texten klarade inte reglerna eller granskningen: " + "; ".join(
+                    samlade_fel[:3]
+                )
+            else:
+                kapitel[kap] = tuple(del_stycken)
     return Resonemang(
         kapitel=kapitel,
         pastaenden_sha256=pastaendehash(r),

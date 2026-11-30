@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from buller.optimering import valj_bullerskarmar_k
 from luft.kanslighet import kor_monoton_mkn_intervall
@@ -87,8 +88,8 @@ def test_faltmatningstabell_mkn_rad_och_bullertabell() -> None:
     assert "| 1 | S1 |" in btab["markdown"]
 
 
-def test_skapa_r2_fleromans_sammanfattning_alla_fyra_domaner() -> None:
-    """Samlad R2-sammanfattning ska inkludera exakt de domäner som har beräknade indata."""
+def test_skapa_r2_fleromans_sammanfattning_hard_sparr_pa_buller_och_nya_domaner() -> None:
+    """Samlad R2-sammanfattning hårdspärrar buller och tar enbart domäner med indata."""
     p = BifurkationsPunkt(
         nod_id=3,
         primar_ut_till_id=1,
@@ -118,20 +119,92 @@ def test_skapa_r2_fleromans_sammanfattning_alla_fyra_domaner() -> None:
         k=1,
         riktvarde_db=55.0,
     )
+    # Hård spärr: buller med NORD2000_KONFORM=False / RAPPORT_SPARRAD=True vägrar alltid bullerdata
+    with pytest.raises(ValueError, match="Nord2000|spärrat"):
+        skapa_r2_fleromans_sammanfattning("Demokvarteret", bullerskarmar=val)
+    with pytest.raises(ValueError, match="Nord2000|spärrat"):
+        skapa_r2_fleromans_sammanfattning("Demokvarteret", inkludera_buller=True)
+
     sam = skapa_r2_fleromans_sammanfattning(
         "Demokvarteret",
         bifurkationer=[p],
         andel_2d_yta=0.25,
         svf_intervall=(0.42, 0.51),
         mkn_intervall=[("Gård syd", iv)],
-        bullerskarmar=val,
+        ekologi_konnektivitet={"eca_m2": 12_500.0, "pc": 0.00123, "antal_flackar": 4},
+        ekologi_skrivbord={
+            "skyddade_omraden": {"antal": 2, "antal_overlappar_karna": 1},
+            "skogliga_varden": {"antal": 3, "antal_overlappar_karna": 0},
+            "artfynd_publika": {
+                "antal_publika_fynd": 5,
+                "antal_unika_arter": 2,
+                "antal_rodlistade_arter": 2,
+                "antal_fridlysta_arter": 1,
+                "antal_skyddsklassade_filtrerade": 1,
+            },
+            # Koordinater i indata ska aldrig nå R2-sammanfattningen
+            "features": [{"geometry": {"coordinates": [123456.0, 6543210.0]}}],
+        },
+        gyf_resultat={"gyf": 0.64, "riktmarke": 0.60, "eko_effektiv_area_m2": 1280.0},
+        utci_resultat={
+            "statistik": {
+                "utci_medel_c": 29.4,
+                "utci_p90_c": 33.1,
+                "utci_max_c": 36.2,
+                "t_mrt_medel_c": 44.5,
+                "andel_stark_varmestress": 0.18,
+            },
+            "metodstatus": "skiss",
+        },
+        luft_skiss_resultat={
+            "metodstatus": "skiss",
+            "no2_kemi_metod": "fotostationar_no_o3_no2",
+            "emissionskalla": {"sha256": "deadbeef"},
+            "totalt": {
+                "no2_arsmedel_ug_m3": 19.4,
+                "pm10_arsmedel_ug_m3": 23.8,
+                "pm10_dygn_90_4_ug_m3": 34.2,
+            },
+        },
+        luft_halt_underlag=[
+            {
+                "analys": "halt",
+                "scenario": "fore",
+                "amne": "NOx",
+                "max_arsmedel_ug_m3": 14.25,
+                "fil_sha256": "a1",
+            }
+        ],
+        luft_vindkomfort_underlag=[
+            {
+                "analys": "vk",
+                "scenario": "fore",
+                "kriterium": "nen8100",
+                "komfortklass_max": 2.0,
+                "forstarkning_max": 1.35,
+                "fil_sha256": "b2",
+            }
+        ],
     )
     assert sam["format"] == "floden-r2-sammanfattning/v1"
-    assert set(sam["domaner"].keys()) == {"skyfall", "dagsljus", "luft", "buller"}
+    assert set(sam["domaner"].keys()) == {"skyfall", "dagsljus", "ekologi", "gyf", "utci", "luft"}
+    assert "buller" not in sam["domaner"]
+    assert sam["sparrade_domaner"]["buller"]["sparrad"] is True
     assert "25,0 %" in sam["markdown"]
     assert "0,42–0,51" in sam["markdown"]
     assert "Gård syd" in sam["markdown"]
-    assert "| 1 | Skärm A |" in sam["markdown"]
+    assert "Skärm A" not in sam["markdown"]
+    assert "dBA" not in sam["markdown"]
+    assert "123456" not in json.dumps(sam)
+    assert sam["domaner"]["gyf"]["uppfyller_mal"] is True
+    assert sam["domaner"]["utci"]["utci_medel_c"] == 29.4
+    assert sam["domaner"]["luft"]["luft_skiss"]["totalt"]["no2_arsmedel_ug_m3"] == 19.4
+    assert sam["domaner"]["luft"]["halt"][0]["max_arsmedel_ug_m3"] == 14.25
+    assert sam["domaner"]["luft"]["vindkomfort"][0]["forstarkning_max"] == 1.35
+
+    # Utelämnade domäner fabriceras aldrig
+    minimal = skapa_r2_fleromans_sammanfattning("Endast skyfall", andel_2d_yta=0.1)
+    assert set(minimal["domaner"].keys()) == {"skyfall"}
 
 
 def test_exportera_q2_underlag_pa_a9(tmp_path: Path) -> None:

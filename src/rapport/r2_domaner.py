@@ -246,6 +246,51 @@ def bygg_bullerskarm_tabell(
     }
 
 
+def _fin(v: Any) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return None
+    f = float(v)
+    return f if math.isfinite(f) else None
+
+
+def _rensa_skrivbord_r2(skrivbord: Mapping[str, Any]) -> dict[str, Any]:
+    """Extraherar enbart OSL-säkra aggregerade räknevärden ur `ekologi_skrivbord` (0 koordinater)."""
+    from data_inlasning.artdatabanken import OSL_VARNING
+
+    skydd_ra = skrivbord.get("skyddade_omraden")
+    skydd: Mapping[str, Any] = skydd_ra if isinstance(skydd_ra, Mapping) else {}
+    skog_ra = skrivbord.get("skogliga_varden")
+    skog: Mapping[str, Any] = skog_ra if isinstance(skog_ra, Mapping) else {}
+    art_ra = skrivbord.get("artfynd_publika")
+    art: Mapping[str, Any] = art_ra if isinstance(art_ra, Mapping) else {}
+    return {
+        "skyddade_omraden": {
+            "antal": int(skydd.get("antal") or 0),
+            "antal_overlappar_karna": int(skydd.get("antal_overlappar_karna") or 0),
+        },
+        "skogliga_varden": {
+            "antal": int(skog.get("antal") or 0),
+            "antal_overlappar_karna": int(skog.get("antal_overlappar_karna") or 0),
+        },
+        "artfynd_publika": (
+            {
+                "antal_publika_fynd": int(art.get("antal_publika_fynd") or 0),
+                "antal_unika_arter": int(art.get("antal_unika_arter") or 0),
+                "antal_rodlistade_arter": int(art.get("antal_rodlistade_arter") or 0),
+                "antal_fridlysta_arter": int(art.get("antal_fridlysta_arter") or 0),
+                "antal_skyddsklassade_filtrerade": int(
+                    art.get("antal_skyddsklassade_filtrerade") or 0
+                ),
+                "osl_begransning": True,
+                "osl_varning": str(art.get("osl_varning") or OSL_VARNING),
+            }
+            if art
+            else None
+        ),
+        "osl_varning": str(skrivbord.get("osl_varning") or OSL_VARNING),
+    }
+
+
 def skapa_r2_fleromans_sammanfattning(
     projektnamn: str,
     *,
@@ -255,13 +300,39 @@ def skapa_r2_fleromans_sammanfattning(
     mkn_intervall: Sequence[tuple[str, MknIntervallResultat]] | None = None,
     bullerskarmar: Sequence[BullerSkarmVal] | None = None,
     buller_riktvarde_db: float = 55.0,
+    inkludera_buller: bool = False,
+    ekologi_konnektivitet: Mapping[str, Any] | None = None,
+    ekologi_skrivbord: Mapping[str, Any] | None = None,
+    gyf_resultat: Mapping[str, Any] | None = None,
+    utci_resultat: Mapping[str, Any] | None = None,
+    luft_mkn_belagg: Sequence[tuple[str, Mapping[str, Belagg]]] | None = None,
+    luft_skiss_resultat: Mapping[str, Any] | None = None,
+    luft_halt_underlag: Sequence[Mapping[str, Any]] | None = None,
+    luft_vindkomfort_underlag: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Bygger en samlad deterministisk R2-sammanfattning över upp till fyra fysikdomäner.
+    """Bygger en samlad deterministisk R2-sammanfattning över körbara domäner.
 
     Endast domäner med faktiskt uppmätta/beräknade indata tas med; inga tal gissas eller
-    interpoleras fram.
+    interpoleras fram. Buller är hårt spärrat så länge `NORD2000_KONFORM` är `False` eller
+    `RAPPORT_SPARRAD` är `True` (`buller_spar()`).
     """
+    from buller.losare_k21 import NORD2000_KONFORM, RAPPORT_SPARRAD
+
+    sparr = buller_spar()
+    buller_ar_sparrat = sparr is not None or RAPPORT_SPARRAD or not NORD2000_KONFORM
+    if (bullerskarmar is not None or inkludera_buller) and buller_ar_sparrat:
+        raise ValueError(
+            sparr
+            or "Buller är spärrat för rapport (NORD2000_KONFORM=False / RAPPORT_SPARRAD=True)."
+        )
+
     domaner: dict[str, Any] = {}
+    sparrade_domaner: dict[str, Any] = {}
+    if buller_ar_sparrat:
+        sparrade_domaner["buller"] = {
+            "sparrad": True,
+            "skal": sparr or "Buller är spärrat för rapport (Nord2000 ej konform).",
+        }
     md: list[str] = [f"# Samlad R2-sammanfattning – {projektnamn}"]
 
     if bifurkationer is not None or andel_2d_yta is not None:
@@ -296,15 +367,187 @@ def skapa_r2_fleromans_sammanfattning(
             f"**{_tal(svf_min, 2)}–{_tal(svf_max, 2)}**"
         )
 
-    if mkn_intervall:
-        mkn_rader = [bygg_mkn_intervallrad(plats, iv) for plats, iv in mkn_intervall]
-        domaner["luft"] = {"mkn_platser": mkn_rader}
-        md.append("\n## Luftkvalitet och MKN")
-        for rad in mkn_rader:
-            d_min, d_max = rad["dygn_over_50_intervall"]
+    if ekologi_konnektivitet is not None or ekologi_skrivbord is not None:
+        eko_del: dict[str, Any] = {}
+        md.append("\n## Ekologi")
+        if ekologi_konnektivitet is not None:
+            eca_m2 = _fin(ekologi_konnektivitet.get("eca_m2"))
+            pc = _fin(ekologi_konnektivitet.get("pc"))
+            flackar_ra = ekologi_konnektivitet.get("antal_flackar")
+            flackar = int(flackar_ra) if isinstance(flackar_ra, int) and not isinstance(flackar_ra, bool) else None
+            delta_eca = _fin(ekologi_konnektivitet.get("delta_eca_m2"))
+            konn_ut = {
+                "eca_m2": eca_m2,
+                "pc": pc,
+                "antal_flackar": flackar,
+                "delta_eca_m2": delta_eca,
+            }
+            eko_del["konnektivitet"] = konn_ut
+            if eca_m2 is not None:
+                md.append(f"- Ekvivalent sammanhängande habitatarea (ECA): **{_tal(eca_m2, 0)} m²**")
+            if pc is not None:
+                md.append(f"- Konnektivitetsindex (PC): **{_tal(pc, 5)}**")
+            if flackar is not None:
+                md.append(f"- Antal habitatfläckar: **{flackar} st**")
+            if delta_eca is not None:
+                md.append(f"- Förändring i ECA: **{_tal(delta_eca, 0)} m²**")
+        if ekologi_skrivbord is not None:
+            skriv = _rensa_skrivbord_r2(ekologi_skrivbord)
+            eko_del["ekoskrivbord"] = skriv
             md.append(
-                f"- **{rad['plats']}**: {d_min}–{d_max} dygn/år > 50 µg/m³ – {rad['status_text']}"
+                f"- Skyddade områden inom buffert: **{skriv['skyddade_omraden']['antal']} st** "
+                f"({skriv['skyddade_omraden']['antal_overlappar_karna']} överlappar kärnan)"
             )
+            md.append(
+                f"- Skogliga naturvärden inom buffert: **{skriv['skogliga_varden']['antal']} st**"
+            )
+            art = skriv["artfynd_publika"]
+            if art is not None:
+                md.append(
+                    f"- Publika artfynd (SLU Artdatabanken): **{art['antal_publika_fynd']} fynd**, "
+                    f"**{art['antal_unika_arter']} unika arter** "
+                    f"({art['antal_skyddsklassade_filtrerade']} skyddsklassade filtrerade)"
+                )
+            md.append(f"- OSL-begränsning: {skriv['osl_varning']}")
+        domaner["ekologi"] = eko_del
+
+    if gyf_resultat is not None:
+        gyf_v = _fin(gyf_resultat.get("gyf"))
+        rikt_v = _fin(gyf_resultat.get("riktmarke"))
+        eko_yta = _fin(gyf_resultat.get("eko_effektiv_area_m2"))
+        uppfyller = (
+            bool(gyf_resultat["uppfyller_mal"])
+            if "uppfyller_mal" in gyf_resultat and gyf_resultat["uppfyller_mal"] is not None
+            else (gyf_v >= rikt_v if (gyf_v is not None and rikt_v is not None) else None)
+        )
+        metodst = str(gyf_resultat.get("metodstatus") or "skiss")
+        domaner["gyf"] = {
+            "gyf": gyf_v,
+            "riktmarke": rikt_v,
+            "uppfyller_mal": uppfyller,
+            "eko_effektiv_area_m2": eko_yta,
+            "metodstatus": metodst,
+        }
+        md.append(f"\n## Grönytefaktor (GYF, metodstatus: {metodst})")
+        if gyf_v is not None:
+            md.append(f"- GYF: **{_tal(gyf_v, 2)}**" + (f" (riktmärke **{_tal(rikt_v, 2)}**)" if rikt_v is not None else ""))
+        if eko_yta is not None:
+            md.append(f"- Ekoeffektiv yta: **{_tal(eko_yta, 0)} m²**")
+
+    if utci_resultat is not None:
+        st_block = (
+            utci_resultat["statistik"]
+            if isinstance(utci_resultat.get("statistik"), Mapping)
+            else utci_resultat
+        )
+        utci_medel = _fin(st_block.get("utci_medel_c"))
+        utci_p90 = _fin(st_block.get("utci_p90_c"))
+        utci_max = _fin(st_block.get("utci_max_c"))
+        tmrt_medel = _fin(st_block.get("t_mrt_medel_c"))
+        stark_andel = _fin(st_block.get("andel_stark_varmestress"))
+        metodst_u = str(utci_resultat.get("metodstatus") or "skiss")
+        domaner["utci"] = {
+            "utci_medel_c": utci_medel,
+            "utci_p90_c": utci_p90,
+            "utci_max_c": utci_max,
+            "t_mrt_medel_c": tmrt_medel,
+            "andel_stark_varmestress": stark_andel,
+            "metodstatus": metodst_u,
+        }
+        md.append(f"\n## Termiskt mikroklimat (UTCI, metodstatus: {metodst_u})")
+        if utci_medel is not None:
+            md.append(f"- UTCI medel: **{_tal(utci_medel, 1)} °C**")
+        if utci_p90 is not None:
+            md.append(f"- UTCI p90: **{_tal(utci_p90, 1)} °C**")
+        if utci_max is not None:
+            md.append(f"- UTCI max: **{_tal(utci_max, 1)} °C**")
+        if tmrt_medel is not None:
+            md.append(f"- Medelstrålningstemperatur T_mrt: **{_tal(tmrt_medel, 1)} °C**")
+
+    if mkn_intervall or luft_mkn_belagg or luft_skiss_resultat or luft_halt_underlag or luft_vindkomfort_underlag:
+        luft_del: dict[str, Any] = {}
+        md.append("\n## Luftkvalitet och vind")
+        if mkn_intervall:
+            mkn_rader = [bygg_mkn_intervallrad(plats, iv) for plats, iv in mkn_intervall]
+            luft_del["mkn_platser"] = mkn_rader
+            for rad in mkn_rader:
+                d_min, d_max = rad["dygn_over_50_intervall"]
+                md.append(
+                    f"- **{rad['plats']}**: {d_min}–{d_max} dygn/år > 50 µg/m³ – {rad['status_text']}"
+                )
+        if luft_mkn_belagg:
+            mkn_tab = bygg_mkn_tabell_fran_belagg(luft_mkn_belagg)
+            luft_del["mkn_belagg"] = mkn_tab
+            md.append("")
+            md.append(mkn_tab["markdown"])
+        if luft_skiss_resultat is not None:
+            tot_ra = luft_skiss_resultat.get("totalt")
+            tot: Mapping[str, Any] = tot_ra if isinstance(tot_ra, Mapping) else {}
+            emk_ra = luft_skiss_resultat.get("emissionskalla")
+            emk: Mapping[str, Any] = emk_ra if isinstance(emk_ra, Mapping) else {}
+            no2_ar = _fin(tot.get("no2_arsmedel_ug_m3"))
+            pm10_ar = _fin(tot.get("pm10_arsmedel_ug_m3"))
+            pm10_d = _fin(tot.get("pm10_dygn_90_4_ug_m3"))
+            metodst_l = str(luft_skiss_resultat.get("metodstatus") or "skiss")
+            luft_del["luft_skiss"] = {
+                "totalt": {
+                    "no2_arsmedel_ug_m3": no2_ar,
+                    "pm10_arsmedel_ug_m3": pm10_ar,
+                    "pm10_dygn_90_4_ug_m3": pm10_d,
+                },
+                "no2_kemi_metod": luft_skiss_resultat.get("no2_kemi_metod"),
+                "emissionskalla_sha256": emk.get("sha256"),
+                "metodstatus": metodst_l,
+            }
+            md.append(f"- Luft-skiss (metodstatus: {metodst_l}):")
+            if no2_ar is not None:
+                md.append(f"  - Total NO₂ årsmedel: **{_tal(no2_ar, 1)} µg/m³**")
+            if pm10_ar is not None:
+                md.append(f"  - Total PM10 årsmedel: **{_tal(pm10_ar, 1)} µg/m³**")
+            if pm10_d is not None:
+                md.append(f"  - Total PM10 dygn (90,4-percentil): **{_tal(pm10_d, 1)} µg/m³**")
+        if luft_halt_underlag:
+            halt_poster: list[dict[str, Any]] = [
+                {
+                    "analys": h.get("analys"),
+                    "scenario": h.get("scenario"),
+                    "amne": h.get("amne"),
+                    "max_arsmedel_ug_m3": _fin(h.get("max_arsmedel_ug_m3")),
+                    "fil_sha256": h.get("fil_sha256"),
+                    "metodstatus": str(h.get("metodstatus") or "skiss"),
+                }
+                for h in luft_halt_underlag
+            ]
+            luft_del["halt"] = halt_poster
+            for h in halt_poster:
+                max_ars = h["max_arsmedel_ug_m3"]
+                if isinstance(max_ars, float):
+                    md.append(
+                        f"- 3D-spridning (`luft.halt`, {h['analys']}/{h['scenario']}, {h['amne']}): "
+                        f"max årsmedel **{_tal(max_ars, 2)} µg/m³**"
+                    )
+        if luft_vindkomfort_underlag:
+            vk_poster: list[dict[str, Any]] = [
+                {
+                    "analys": v.get("analys"),
+                    "scenario": v.get("scenario"),
+                    "kriterium": v.get("kriterium"),
+                    "komfortklass_max": _fin(v.get("komfortklass_max")),
+                    "forstarkning_max": _fin(v.get("forstarkning_max")),
+                    "fil_sha256": v.get("fil_sha256"),
+                    "metodstatus": str(v.get("metodstatus") or "skiss"),
+                }
+                for v in luft_vindkomfort_underlag
+            ]
+            luft_del["vindkomfort"] = vk_poster
+            for v in vk_poster:
+                forst_max = v["forstarkning_max"]
+                if isinstance(forst_max, float):
+                    md.append(
+                        f"- Vindkomfort (`luft.vindkomfort`, {v['analys']}/{v['scenario']}): "
+                        f"max vindförstärkning **{_tal(forst_max, 2)}**"
+                    )
+        domaner["luft"] = luft_del
 
     if bullerskarmar is not None:
         tabell = bygg_bullerskarm_tabell(bullerskarmar, riktvarde_db=buller_riktvarde_db)
@@ -316,5 +559,6 @@ def skapa_r2_fleromans_sammanfattning(
         "format": "floden-r2-sammanfattning/v1",
         "projektnamn": projektnamn,
         "domaner": domaner,
+        "sparrade_domaner": sparrade_domaner,
         "markdown": "\n".join(md) + "\n",
     }

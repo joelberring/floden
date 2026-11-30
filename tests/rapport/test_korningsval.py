@@ -120,19 +120,35 @@ def test_feltext_hanvisar_till_steg_2_nar_korning_saknas() -> None:
     assert "steg 3" not in str(ei2.value)
 
 
-def test_luft_mkn_utan_jamforelser_slapps_igenom_och_ekologi_kraver_jamforelser() -> None:
-    """W-B7: luft.mkn har aldrig [[jamforelser]] men ska väljas; ekologi utan jämförelse avvisas."""
+def test_luft_mkn_och_ekologi_lage_idag_slapps_igenom_medan_trasig_ekologi_avvisas() -> None:
+    """luft.mkn utan [[jamforelser]] och giltig ekologi lage_idag ska väljas; ekologi utan antaganden avvisas."""
     rt = _fejk_rt(
         korningar=[
             {"korning_id": "k-luft-demo", "status": "klar", "skapad": "2026-11-25T10:00:00Z"},
             {"korning_id": "k-luft-egen", "status": "klar", "skapad": "2026-11-25T11:00:00Z"},
+            {"korning_id": "k-eko-trasig", "status": "klar", "skapad": "2026-11-25T13:00:00Z"},
             {"korning_id": "k-eko-nulage", "status": "klar", "skapad": "2026-11-25T12:00:00Z"},
             {"korning_id": "k-eko-jfr", "status": "klar", "skapad": "2026-11-25T09:00:00Z"},
         ],
         poster={
             "k-luft-demo": {"korning_id": "k-luft-demo", "fraga_id": "demo-luft", "amne": "luft", "jamforelser": [], "scenarier": ["bas"]},
             "k-luft-egen": {"korning_id": "k-luft-egen", "fraga_id": "luft-egen", "amne": "luft", "jamforelser": [], "scenarier": ["bas"]},
-            "k-eko-nulage": {"korning_id": "k-eko-nulage", "fraga_id": "lage-idag-ekologi", "amne": "ekologi", "jamforelser": [], "scenarier": ["fore"]},
+            "k-eko-trasig": {
+                "korning_id": "k-eko-trasig",
+                "fraga_id": "lage-idag-ekologi-trasig",
+                "amne": "ekologi",
+                "jamforelser": [],
+                "scenarier": ["fore"],
+                "antaganden": [],
+            },
+            "k-eko-nulage": {
+                "korning_id": "k-eko-nulage",
+                "fraga_id": "lage-idag-ekologi",
+                "amne": "ekologi",
+                "jamforelser": [],
+                "scenarier": ["fore"],
+                "antaganden": ["Habitatnätverk Tallskog"],
+            },
             "k-eko-jfr": {
                 "korning_id": "k-eko-jfr",
                 "fraga_id": "api-ekologi-1",
@@ -145,6 +161,7 @@ def test_luft_mkn_utan_jamforelser_slapps_igenom_och_ekologi_kraver_jamforelser(
         underlag={
             "k-luft-demo": {"slag": "demo", "scenario": None},
             "k-luft-egen": {"slag": "egen", "scenario": None},
+            "k-eko-trasig": {"slag": "lage_idag", "scenario": None},
             "k-eko-nulage": {"slag": "lage_idag", "scenario": None},
             "k-eko-jfr": {"slag": "egen", "scenario": None},
         },
@@ -154,5 +171,37 @@ def test_luft_mkn_utan_jamforelser_slapps_igenom_och_ekologi_kraver_jamforelser(
     assert valj_korning(rt, "proj-1", "luft")["korning_id"] == "k-luft-egen"
 
     eko_lista = korningar_for(rt, "proj-1", "ekologi")
-    assert [x["korning_id"] for x in eko_lista] == ["k-eko-jfr"]
+    assert [x["korning_id"] for x in eko_lista] == ["k-eko-jfr", "k-eko-nulage"]
     assert valj_korning(rt, "proj-1", "ekologi")["korning_id"] == "k-eko-jfr"
+
+    # Utan jämförelse väljs giltigt läge idag, medan körning utan antaganden fortsatt nekas
+    rt_bara_nulage = _fejk_rt(
+        korningar=[
+            {"korning_id": "k-eko-trasig", "status": "klar", "skapad": "2026-11-25T13:00:00Z"},
+            {"korning_id": "k-eko-nulage", "status": "klar", "skapad": "2026-11-25T12:00:00Z"},
+        ],
+        poster={
+            "k-eko-trasig": {
+                "korning_id": "k-eko-trasig",
+                "fraga_id": "lage-idag-ekologi-trasig",
+                "amne": "ekologi",
+                "jamforelser": [],
+                "scenarier": ["fore"],
+                "antaganden": [],
+            },
+            "k-eko-nulage": {
+                "korning_id": "k-eko-nulage",
+                "fraga_id": "lage-idag-ekologi",
+                "amne": "ekologi",
+                "jamforelser": [],
+                "scenarier": ["fore"],
+                "antaganden": ["Habitatnätverk Tallskog"],
+            },
+        },
+        underlag={
+            "k-eko-trasig": {"slag": "lage_idag", "scenario": None},
+            "k-eko-nulage": {"slag": "lage_idag", "scenario": None},
+        },
+    )
+    assert [x["korning_id"] for x in korningar_for(rt_bara_nulage, "proj-1", "ekologi")] == ["k-eko-nulage"]
+    assert valj_korning(rt_bara_nulage, "proj-1", "ekologi")["korning_id"] == "k-eko-nulage"

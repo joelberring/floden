@@ -708,6 +708,54 @@ class RapportTjanst:
                 return None, avgr
         return None, None
 
+    def _hitta_projektmapp_for_korning(
+        self, korning_id: str, projekt: str | None = None
+    ) -> Path | None:
+        """Löser upp projektets mapp på disk för en körning (None för demokvarteret / okänt)."""
+        fragor = getattr(self.tjanst, "fragor", None)
+        app = getattr(self.tjanst, "app", None)
+        proj_rotter: list[Path] = []
+        for kand in (
+            getattr(fragor, "projektrot", None) if fragor is not None else None,
+            getattr(app, "projektmapp", None) if app is not None else None,
+        ):
+            if kand is not None:
+                p = Path(kand)
+                if p.is_dir() and p not in proj_rotter:
+                    proj_rotter.append(p)
+        if not proj_rotter:
+            return None
+
+        projekt_id: str | None = None
+        if fragor is not None and hasattr(fragor, "korning_eller_none"):
+            try:
+                k_obj = fragor.korning_eller_none(korning_id)
+                if k_obj is not None and getattr(k_obj, "projekt_id", None):
+                    projekt_id = str(k_obj.projekt_id)
+            except Exception:  # noqa: BLE001
+                projekt_id = None
+        if not projekt_id:
+            projekt_id = projekt
+        if not projekt_id or projekt_id == "demokvarteret":
+            return None
+
+        for proj_rot in proj_rotter:
+            for fil in sorted(proj_rot.glob("*/projekt.json")):
+                try:
+                    d = json.loads(fil.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                pid = d.get("register_id") or d.get("projekt_id")
+                if (
+                    pid == projekt_id
+                    or d.get("projekt_id") == projekt_id
+                    or fil.parent.name == projekt_id
+                ):
+                    return fil.parent
+        return None
+
     def _forbered_ekologi_skrivbord(
         self, korning_id: str, utmapp: Path, *, projekt: str | None = None
     ) -> None:
@@ -722,26 +770,57 @@ class RapportTjanst:
 
         if not utmapp.is_dir():
             return
-        skrivbord_mapp = utmapp / "ekologi_skrivbord"
-        skydd_mal = skrivbord_mapp / SKRIVBORD_SAMMANFATTNING_FIL
-        art_mal = skrivbord_mapp / ARTLISTA_FIL
-        if skydd_mal.is_file() and art_mal.is_file():
-            return
-
         manifest_fil, avgr = self._hitta_geografi_manifest_for_korning(korning_id, projekt=projekt)
         if manifest_fil is None:
             return
         try:
+            aktuell_sha = sha256_fil(manifest_fil)
+        except OSError:
+            return
+
+        skrivbord_mapp = utmapp / "ekologi_skrivbord"
+        skydd_mal = skrivbord_mapp / SKRIVBORD_SAMMANFATTNING_FIL
+        art_mal = skrivbord_mapp / ARTLISTA_FIL
+
+        def _ar_aktuell(fil: Path) -> bool:
+            if not fil.is_file():
+                return False
+            try:
+                dok = json.loads(fil.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+            return isinstance(dok, dict) and dok.get("manifest_sha256") == aktuell_sha
+
+        if _ar_aktuell(skydd_mal) and _ar_aktuell(art_mal):
+            return
+
+        try:
             underlag = las_ekologi_skrivbord(manifest_fil, karna_3011=avgr)
         except (GeografiFel, OSError, ValueError):
             return
+        try:
+            if underlag.skyddad_natur_sha256 is None and skydd_mal.is_file() and not skydd_mal.is_symlink():
+                skydd_mal.unlink(missing_ok=True)
+            if (
+                (underlag.artfynd_sha256 is None or underlag.artlista is None)
+                and art_mal.is_file()
+                and not art_mal.is_symlink()
+            ):
+                art_mal.unlink(missing_ok=True)
+        except OSError:
+            return
         if underlag.skyddad_natur_sha256 is None and underlag.artfynd_sha256 is None:
+            return
+
+        skydd_ok = underlag.skyddad_natur_sha256 is None or _ar_aktuell(skydd_mal)
+        art_ok = underlag.artfynd_sha256 is None or underlag.artlista is None or _ar_aktuell(art_mal)
+        if skydd_ok and art_ok:
             return
 
         geo_rot = manifest_fil.resolve().parents[2]
         try:
             skrivbord_mapp.mkdir(parents=True, exist_ok=True)
-            if underlag.skyddad_natur_sha256 is not None and not skydd_mal.is_file():
+            if underlag.skyddad_natur_sha256 is not None and not _ar_aktuell(skydd_mal):
                 lagrad_fil = lager_mapp(geo_rot, underlag.skyddad_natur_sha256) / SKRIVBORD_SAMMANFATTNING_FIL
                 bas_dok: dict[str, Any] = {}
                 if lagrad_fil.is_file():
@@ -764,13 +843,59 @@ class RapportTjanst:
                     json.dumps(sam_dok, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                     encoding="utf-8",
                 )
-            if underlag.artfynd_sha256 is not None and underlag.artlista is not None and not art_mal.is_file():
+            if (
+                underlag.artfynd_sha256 is not None
+                and underlag.artlista is not None
+                and not _ar_aktuell(art_mal)
+            ):
+                # Kopierar endast koordinatfri artlista.json (aldrig publika_fynd.geojson).
+                art_ut = {
+                    **dict(underlag.artlista),
+                    "geografi": underlag.ref,
+                    "manifest_sha256": underlag.manifest_sha256,
+                    "lager_sha256": underlag.artfynd_sha256,
+                }
                 art_mal.write_text(
-                    json.dumps(underlag.artlista, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                    json.dumps(art_ut, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                     encoding="utf-8",
                 )
         except OSError:
             return
+
+    def _forbered_gyf_utci(
+        self,
+        korning_id: str,
+        utmapp: Path,
+        *,
+        amne: str,
+        projekt: str | None = None,
+        scenario: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Hydrerar projektsparade GYF- (`ekologi`) eller UTCI-resultat (`dagsljus`) till körningens `utmapp`."""
+        if not utmapp.is_dir() or amne not in ("ekologi", "dagsljus"):
+            return
+        pm = self._hitta_projektmapp_for_korning(korning_id, projekt=projekt)
+        if pm is None:
+            return
+        from webb.analys_lagring import hamta_scenariedokument_for_hydrering
+
+        doman = "gyf" if amne == "ekologi" else "utci"
+        filnamn = "gyf.json" if amne == "ekologi" else "utci.json"
+        dok_per_scen = hamta_scenariedokument_for_hydrering(pm, doman, scenario=scenario)
+        if not dok_per_scen:
+            return
+        for scen_nyckel, dok in dok_per_scen.items():
+            mal = utmapp / doman / scen_nyckel / filnamn
+            text = json.dumps(dok, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+            try:
+                if mal.is_file() and not mal.is_symlink():
+                    bef = mal.read_text(encoding="utf-8")
+                    if bef == text:
+                        continue
+                mal.parent.mkdir(parents=True, exist_ok=True)
+                mal.write_text(text, encoding="utf-8")
+            except OSError:
+                continue
 
     def _geografi_koordinater(
         self, korning_id: str, projekt: str | None = None
@@ -834,7 +959,12 @@ class RapportTjanst:
         scenario: Mapping[str, Any] | None = None,
         *,
         projekt: str | None = None,
+        amnen_filter: Sequence[str] | None = None,
     ) -> dict[str, Any]:
+        if amne == "samlad":
+            return self._korningspost_samlad(
+                korning_id, scenario, projekt=projekt, amnen_filter=amnen_filter
+            )
         try:
             status = self.tjanst.korning_status(korning_id)
         except FlodenFel as exc:
@@ -906,6 +1036,9 @@ class RapportTjanst:
             from rapport.gyf_utci_belagg import gyf_antaganden
 
             self._forbered_ekologi_skrivbord(korning_id, utmapp, projekt=projekt)
+            self._forbered_gyf_utci(
+                korning_id, utmapp, amne="ekologi", projekt=projekt, scenario=scenario
+            )
             antaganden = ekologiantaganden(
                 self.kalla,
                 korning_id,
@@ -924,6 +1057,9 @@ class RapportTjanst:
         if amne == "dagsljus":
             from rapport.gyf_utci_belagg import utci_antaganden
 
+            self._forbered_gyf_utci(
+                korning_id, utmapp, amne="dagsljus", projekt=projekt, scenario=scenario
+            )
             utci_ant = utci_antaganden(utmapp)
             if utci_ant:
                 antaganden = list(dict.fromkeys([*antaganden, *utci_ant]))
@@ -969,6 +1105,141 @@ class RapportTjanst:
             post["osaker_data"] = osaker_info
         return post
 
+    def _korningspost_samlad(
+        self,
+        korning_id: str,
+        scenario: Mapping[str, Any] | None = None,
+        *,
+        projekt: str | None = None,
+        amnen_filter: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Bygger körningspost för en samlad rapport (kan bära ett eller flera ämnen ur samma körning)."""
+        from rapport.luftbelagg import LUFT_LOSARE
+        from rapport.samlad import AMNESORDNING, amne_for_tabell_losare
+
+        try:
+            status = self.tjanst.korning_status(korning_id)
+        except FlodenFel as exc:
+            raise RapportFel(str(exc)) from exc
+        if status["status"] != "klar":
+            raise RapportFel(
+                f"Körningen '{korning_id}' är inte klar (status {status['status']}); vänta med "
+                "vanta innan rapporten skapas."
+            )
+        res = self.kalla._resultat(korning_id)  # noqa: SLF001
+        tillatna = (
+            {"dagsljus" if a == "sol" else a for a in amnen_filter}
+            if amnen_filter
+            else set(AMNESORDNING)
+        )
+        funna_amnen = {
+            a_amne
+            for t in res.get("tabeller", ())
+            if (a_amne := amne_for_tabell_losare(str(t.get("losare", "")))) in tillatna
+        }
+        if not funna_amnen:
+            raise RapportFel(
+                f"Körningen '{korning_id}' har ingen körbar analys för den samlade rapporten."
+            )
+        analyser = [
+            t
+            for t in res["tabeller"]
+            if amne_for_tabell_losare(str(t.get("losare", ""))) in funna_amnen
+        ]
+        utmapp = self.kalla.utmapp(korning_id)
+        manifest = json.loads((utmapp / "run.json").read_text(encoding="utf-8"))
+        jamforelser: list[dict[str, Any]] = []
+        for j in res["jamforelser"]:
+            if not any(j["analys"] == t["analys"] for t in analyser):
+                continue
+            if scenario is not None:
+                if j["fore"] == scenario["fore"] and j["efter"] in scenario["efter"]:
+                    jamforelser.append({k: j[k] for k in ("namn", "analys", "utdata", "fore", "efter", "troskel")})
+            else:
+                jamforelser.append({k: j[k] for k in ("namn", "analys", "utdata", "fore", "efter", "troskel")})
+        if scenario is not None and not jamforelser and res.get("jamforelser"):
+            # Om körningen har jämförelser men ingen matchar beställningens scenario: behåll läget idag bara om ren nulägeskörning.
+            pass
+        koord = self._geografi_koordinater(korning_id, projekt=projekt)
+        antaganden: list[str] = []
+        spatial_analyser = [
+            t["analys"]
+            for t in analyser
+            if amne_for_tabell_losare(str(t.get("losare", ""))) in ("skyfall", "dagsljus")
+        ]
+        if spatial_analyser:
+            antaganden.extend(_antaganden(res, spatial_analyser, koordinater=koord))
+        if "ekologi" in funna_amnen:
+            from rapport.ekologibelagg import ekologiantaganden, skrivbord_antaganden
+            from rapport.gyf_utci_belagg import gyf_antaganden
+
+            self._forbered_ekologi_skrivbord(korning_id, utmapp, projekt=projekt)
+            self._forbered_gyf_utci(
+                korning_id, utmapp, amne="ekologi", projekt=projekt, scenario=scenario
+            )
+            eko_ant = ekologiantaganden(
+                self.kalla,
+                korning_id,
+                {
+                    t["analys"]: sorted({r["scenario"] for r in t["rader"]})
+                    for t in analyser
+                    if t["losare"] == "ekologi.konnektivitet"
+                },
+            )
+            antaganden.extend([*eko_ant, *gyf_antaganden(utmapp), *skrivbord_antaganden(utmapp)])
+        if "dagsljus" in funna_amnen:
+            from rapport.gyf_utci_belagg import utci_antaganden
+
+            self._forbered_gyf_utci(
+                korning_id, utmapp, amne="dagsljus", projekt=projekt, scenario=scenario
+            )
+            antaganden.extend(utci_antaganden(utmapp))
+        if "luft" in funna_amnen:
+            from rapport.luftbelagg import luftantaganden
+
+            antaganden.extend(
+                luftantaganden(
+                    self.kalla,
+                    korning_id,
+                    {
+                        t["analys"]: sorted({r["scenario"] for r in t["rader"]})
+                        for t in analyser
+                        if t["losare"] == LUFT_LOSARE
+                    },
+                )
+            )
+        skalnot = _skalfelsantagande(koord)
+        if skalnot:
+            antaganden.append(skalnot)
+        osaker_info = _sammanfatta_osaker_data_i_korning(
+            utmapp, getattr(self.tjanst, "fragor", None), korning_id, res
+        )
+        if osaker_info is not None:
+            antaganden.append(str(osaker_info["notis"]))
+        post: dict[str, Any] = {
+            "korning_id": korning_id,
+            "fraga_id": res["fraga_id"],
+            "beskrivning": res["beskrivning"],
+            "kodversion": manifest.get("kodversion"),
+            "manifest": "run.json",
+            "manifest_sha256": sha256_fil(utmapp / "run.json"),
+            "start": manifest.get("start"),
+            "analyser": [
+                {
+                    "analys": t["analys"],
+                    "losare": t["losare"],
+                    "scenarier": sorted({r["scenario"] for r in t["rader"]}),
+                }
+                for t in analyser
+            ],
+            "jamforelser": jamforelser,
+            "antaganden": list(dict.fromkeys(antaganden)),
+            "scenarier": [s["id"] for s in res["scenarier"]],
+        }
+        if osaker_info is not None:
+            post["osaker_data"] = osaker_info
+        return post
+
     def _metoder(
         self, korningar: Sequence[Mapping[str, Any]], *, amne: str | None = None
     ) -> list[dict[str, Any]]:
@@ -1000,7 +1271,7 @@ class RapportTjanst:
                 utmapp = self.kalla.utmapp(str(k["korning_id"]))
             except BelaggFel:
                 continue
-            if amne in (None, "ekologi") and GYF_LOSARE not in losare and hitta_gyf_scenarier(utmapp):
+            if amne in (None, "ekologi", "samlad") and GYF_LOSARE not in losare and hitta_gyf_scenarier(utmapp):
                 st = self.tjanst.metodstatus(GYF_LOSARE)
                 losare[GYF_LOSARE] = {
                     "losare": GYF_LOSARE,
@@ -1010,7 +1281,7 @@ class RapportTjanst:
                     "underlag": st["underlag"],
                     "anmarkning": st.get("anmarkning") or st.get("motivering"),
                 }
-            if amne in (None, "dagsljus") and UTCI_LOSARE not in losare and hitta_utci_scenarier(utmapp):
+            if amne in (None, "dagsljus", "samlad") and UTCI_LOSARE not in losare and hitta_utci_scenarier(utmapp):
                 st = self.tjanst.metodstatus(UTCI_LOSARE)
                 losare[UTCI_LOSARE] = {
                     "losare": UTCI_LOSARE,
@@ -1331,16 +1602,31 @@ class RapportTjanst:
         *,
         skyfall_troskel_m: float | None = None,
     ) -> list[Karta]:
+        from rapport.samlad import amne_for_korning, amne_for_tabell_losare
+
         mapp = self.arkiv.rapportmapp(rapport_id) / "kartor"
         mapp.mkdir(parents=True, exist_ok=True)
         ut: list[Karta] = []
         gjorda_bas: set[tuple[Any, ...]] = set()
         sedda_id: set[str] = set()
+        skyfall_korningar: list[Mapping[str, Any]] = []
         for k in korningar:
             res = self.kalla._resultat(k["korning_id"])  # noqa: SLF001
             losare_per_analys = {a["analys"]: a["losare"] for a in k["analyser"]}
+            k_amnen = {
+                a_amne
+                for a in k["analyser"]
+                if (a_amne := amne_for_tabell_losare(str(a.get("losare", "")))) is not None
+            }
+            if "skyfall" in k_amnen or amne == "skyfall":
+                skyfall_korningar.append(k)
             if k["jamforelser"]:
                 for j in k["jamforelser"]:
+                    j_amne = (
+                        amne_for_tabell_losare(losare_per_analys.get(j["analys"], ""))
+                        if amne == "samlad"
+                        else amne
+                    ) or amne_for_korning(k)
                     utsnitt = kartutsnitt(res, j)
                     for typ, scen in (("bas", j["fore"]), ("scenario", j["efter"]), ("skillnad", j["efter"])):
                         if typ == "bas":
@@ -1356,7 +1642,7 @@ class RapportTjanst:
                                 continue
                             gjorda_bas.add(nyckel)
                         rubrik = kartrubrik_text(
-                            amne, typ, scen, j["fore"], j["efter"], roll=str(j.get("utdata") or "")
+                            j_amne, typ, scen, j["fore"], j["efter"], roll=str(j.get("utdata") or "")
                         )
                         try:
                             png, meta = self.tjanst.karta(
@@ -1389,7 +1675,7 @@ class RapportTjanst:
                                 fil=fil,
                                 png_sha256=str(meta["png_sha256"]),
                                 bildtext=bildtext_lagrad(
-                                    amne,
+                                    j_amne,
                                     typ,
                                     j,
                                     meta,
@@ -1420,7 +1706,7 @@ class RapportTjanst:
                                             else EKOLOGI_ENHET
                                         )
                                     }
-                                    if amne == "ekologi"
+                                    if j_amne == "ekologi"
                                     else {}
                                 )
                                 | {
@@ -1433,29 +1719,32 @@ class RapportTjanst:
 
             # Läget idag (inga jämförelser): rendera nulägeskartor för ämnets primära resultatraster
             # så att nulägesrapporter alltid har kartfigurer enligt t.ex. SK-12 / SO-15.
-            tillatna_roller = _PRIMAR_KARTROLL.get(amne)
-            if tillatna_roller is None:
-                continue
-            kandidatlager = [
-                la
-                for la in res.get("lager", [])
-                if la.get("analys") in losare_per_analys
-                and la.get("typ") != "skillnad"
-                and la.get("primar")
-                and la.get("roll") in tillatna_roller
-            ]
-            if not kandidatlager:
-                kandidatlager = [
-                    la
-                    for la in res.get("lager", [])
-                    if la.get("analys") in losare_per_analys
-                    and la.get("typ") != "skillnad"
-                    and la.get("roll") in tillatna_roller
-                ]
+            kandidatlager = []
+            for la in res.get("lager", []):
+                a_id = la.get("analys")
+                if a_id not in losare_per_analys or la.get("typ") == "skillnad":
+                    continue
+                la_amne = (
+                    amne_for_tabell_losare(losare_per_analys.get(str(a_id), ""))
+                    if amne == "samlad"
+                    else amne
+                )
+                roller = _PRIMAR_KARTROLL.get(la_amne or "")
+                if roller is None or la.get("roll") not in roller:
+                    continue
+                kandidatlager.append(la)
+            primara = [la for la in kandidatlager if la.get("primar")]
+            if primara:
+                kandidatlager = primara
             baslager = [la for la in kandidatlager if la.get("typ") == "bas"]
             valda_lager = baslager or kandidatlager
             for la in valda_lager:
                 analys = str(la["analys"])
+                la_amne = (
+                    amne_for_tabell_losare(losare_per_analys.get(analys, ""))
+                    if amne == "samlad"
+                    else amne
+                ) or amne_for_korning(k)
                 roll = str(la["roll"])
                 scen = str(la["scenario"])
                 typ = str(la["typ"])
@@ -1471,7 +1760,7 @@ class RapportTjanst:
                 if nyckel in gjorda_bas:
                     continue
                 gjorda_bas.add(nyckel)
-                rubrik = _nulagesrubrik(amne)
+                rubrik = _nulagesrubrik(la_amne)
                 try:
                     png, meta = self.tjanst.karta(
                         k["korning_id"],
@@ -1503,7 +1792,7 @@ class RapportTjanst:
                         fil=fil,
                         png_sha256=str(meta["png_sha256"]),
                         bildtext=bildtext_lagrad(
-                            amne,
+                            la_amne,
                             "bas",
                             j_bas,
                             meta,
@@ -1524,16 +1813,21 @@ class RapportTjanst:
                             )
                         }
                         | {key: meta[key] for key in ("kartmotor", "figurstil") if key in meta}
-                        | ({"enhet": EKOLOGI_ENHET} if amne == "ekologi" else {})
+                        | ({"enhet": EKOLOGI_ENHET} if la_amne == "ekologi" else {})
                         | {
                             "utsnitt": utsnitt,
                             "rubrik": rubrik,
                         },
                     )
                 )
-        if amne == "skyfall" and skyfall_troskel_m is not None:
+        if skyfall_troskel_m is not None and (amne == "skyfall" or (amne == "samlad" and skyfall_korningar)):
             ut.extend(
-                self._troskelkartor(rapport_id, korningar, float(skyfall_troskel_m), sedda_id=sedda_id)
+                self._troskelkartor(
+                    rapport_id,
+                    skyfall_korningar if amne == "samlad" else korningar,
+                    float(skyfall_troskel_m),
+                    sedda_id=sedda_id,
+                )
             )
         return ut
 
@@ -1542,6 +1836,7 @@ class RapportTjanst:
         *,
         projekt: str,
         amne: str | None = None,
+        amnen: Sequence[str] | None = None,
         korningar: Sequence[str],
         niva: int = 1,
         titel: str | None = None,
@@ -1560,6 +1855,16 @@ class RapportTjanst:
 
         `bestallning` (K30, objekt eller id) styr ämne, frågor, scenario och ingress; då anges
         varken `amne` eller `fragor` (de kommer ur beställningen)."""
+        from rapport.bestallning import AMNE_TILL_RAPPORTAMNE
+        from rapport.samlad import (
+            KORBARA_AMNEN,
+            RAPPORTAMNEN,
+            amne_for_korning,
+            ar_buller_amne,
+            buller_avvisningsmeddelande,
+            korning_amnen,
+        )
+
         best: Bestallning | None = None
         if bestallning is not None:
             try:
@@ -1580,16 +1885,56 @@ class RapportTjanst:
                 raise RapportFel(
                     f"Beställningen gäller projektet '{best.projekt}', inte '{projekt}'."
                 )
-            if amne is not None and amne != best.rapportamne:
+            best_domaner = {
+                AMNE_TILL_RAPPORTAMNE[a]
+                for a in best.amnen
+                if a in AMNE_TILL_RAPPORTAMNE
+            }
+            if amnen is not None and any(ar_buller_amne(a) for a in amnen):
                 raise RapportFel(
-                    f"Beställningen gäller ämnet '{best.rapportamne}', inte '{amne}'."
+                    f"Ämnet 'buller' har ingen skissrapport: {buller_avvisningsmeddelande()}"
+                )
+            req_amnen = [a for a in amnen if a != "samlad"] if amnen is not None else None
+            req_domaner = (
+                {AMNE_TILL_RAPPORTAMNE.get(a, a) for a in req_amnen}
+                if req_amnen
+                else set()
+            )
+            if amne is not None:
+                if amne == "samlad":
+                    if req_domaner:
+                        if req_domaner != best_domaner:
+                            raise RapportFel(
+                                f"Beställningen gäller ämnena {', '.join(sorted(best_domaner))}, "
+                                f"inte {', '.join(sorted(req_domaner))}."
+                            )
+                    elif best.rapportamne != "samlad" and best.rapportamne not in KORBARA_AMNEN:
+                        raise RapportFel(
+                            f"Beställningen gäller ämnet '{best.rapportamne}', inte '{amne}'."
+                        )
+                elif amne != best.rapportamne or (req_domaner and req_domaner != best_domaner):
+                    raise RapportFel(
+                        f"Beställningen gäller ämnet '{best.rapportamne}', inte '{amne}'."
+                    )
+            elif req_domaner and req_domaner != best_domaner:
+                raise RapportFel(
+                    f"Beställningen gäller ämnena {', '.join(sorted(best_domaner))}, "
+                    f"inte {', '.join(sorted(req_domaner))}."
                 )
             if fragor:
                 raise RapportFel(
                     "Frågorna kommer ur beställningen; ange inte fragor när bestallning anges."
                 )
-            amne = best.rapportamne
+            if amne is None:
+                amne = best.rapportamne
             fragor = list(best.urval)
+            amnen = req_amnen or list(best.amnen)
+        elif amnen is not None:
+            if any(ar_buller_amne(a) for a in amnen):
+                raise RapportFel(
+                    f"Ämnet 'buller' har ingen skissrapport: {buller_avvisningsmeddelande()}"
+                )
+            amnen = [a for a in amnen if a != "samlad"] or None
         if amne is None:
             raise RapportFel("Ange ämne (amne) eller en beställning (bestallning).")
         if niva != 1:
@@ -1597,25 +1942,46 @@ class RapportTjanst:
                 "Bara nivå 1 (skissunderlag) finns i R1. Nivå 2 (publicerbart planunderlag med "
                 "metodnotis och ansvarig utredare) kommer i R3."
             )
-        if amne not in AMNEN_NIVA1:
-            extra = ""
-            if amne == "buller":
-                from rapport.r2_domaner import buller_spar
-
-                extra = f" Spärrat: {buller_spar() or 'inget skäl kvar; rapportmall saknas'}"
+        if ar_buller_amne(amne) or (amnen and any(ar_buller_amne(a) for a in amnen)):
             raise RapportFel(
-                f"Ämnet '{amne}' har ingen skissrapport än. Finns: {', '.join(AMNEN_NIVA1)} "
-                f"(ordning: skyfall, dagsljus/sol, luft, buller).{extra}"
+                f"Ämnet 'buller' har ingen skissrapport: {buller_avvisningsmeddelande()}"
+            )
+        if amne not in RAPPORTAMNEN:
+            raise RapportFel(
+                f"Ämnet '{amne}' har ingen skissrapport än. Finns: {', '.join(RAPPORTAMNEN)}."
             )
         if not korningar:
             raise RapportFel("Ange minst en körning (korningar).")
         if not self.tjanst.rot.is_dir():
             raise RapportFel("Flodens rotmapp finns inte.")
         self.tjanst.kravs_rapportprojekt(projekt)
+        posts = [
+            self._korningspost(
+                k,
+                amne,
+                None if best is None else best.scenario,
+                projekt=projekt,
+                amnen_filter=amnen,
+            )
+            for k in dict.fromkeys(korningar)
+        ]
         prefix = AMNESPREFIX[amne]
         try:
             if fragor:
                 valda: list[Fraga] = [self.katalog.hamta(f) for f in fragor]
+            elif amne == "samlad":
+                mal_amnen = (
+                    tuple(dict.fromkeys("dagsljus" if a == "sol" else a for a in amnen))
+                    if amnen
+                    else tuple(
+                        dict.fromkeys(a for post in posts for a in korning_amnen(post))
+                    )
+                )
+                valda = [
+                    f
+                    for a_namn in mal_amnen
+                    for f in self.katalog.for_amne(a_namn, villkor=villkor)
+                ]
             else:
                 valda = self.katalog.for_amne(amne, villkor=villkor)
         except FragekatalogFel as exc:
@@ -1627,10 +1993,6 @@ class RapportTjanst:
                 )
         if not valda:
             raise RapportFel("Inga frågor ur katalogen matchar urvalet.")
-        posts = [
-            self._korningspost(k, amne, None if best is None else best.scenario, projekt=projekt)
-            for k in dict.fromkeys(korningar)
-        ]
         underlag_fn = getattr(self.tjanst.app, "korningsunderlag", None)
         for post in posts:
             # Vilket slags underlag körningen är (förslag, egen, demo): står i handlingsrutan (U2, K33 additivt).
@@ -1644,15 +2006,18 @@ class RapportTjanst:
             and posts
             and PROJEKTOMRADE_NAMN not in {m.namn for m in mott_lista}
         ):
-            kid0 = str(posts[0]["korning_id"])
-            proj_poly = self.kalla.projektomrade_polygon(kid0, projekt=projekt)
-            if proj_poly is not None:
-                try:
-                    res0 = self.kalla._resultat(kid0)  # noqa: SLF001
-                except BelaggFel:
-                    res0 = {}
-                if _overlappar_lager(proj_poly, res0):
-                    mott_lista.append(Mottagare(PROJEKTOMRADE_NAMN, proj_poly, "projektområdet"))
+            spatial_posts = [p for p in posts if amne_for_korning(p) != "luft"]
+            for p_sp in spatial_posts:
+                kid0 = str(p_sp["korning_id"])
+                proj_poly = self.kalla.projektomrade_polygon(kid0, projekt=projekt)
+                if proj_poly is not None:
+                    try:
+                        res0 = self.kalla._resultat(kid0)  # noqa: SLF001
+                    except BelaggFel:
+                        res0 = {}
+                    if _overlappar_lager(proj_poly, res0):
+                        mott_lista.append(Mottagare(PROJEKTOMRADE_NAMN, proj_poly, "projektområdet"))
+                        break
         mott = tuple(mott_lista)
         skapad = _nu()
         rid = (
@@ -1769,16 +2134,19 @@ class RapportTjanst:
             raise RapportFel(str(exc)) from exc
         if ny == r.installningar:
             return ny
+        from rapport.samlad import aktiva_amnen, korning_amnen
+
         andrade = [k for k, v in ny.till_dict().items() if r.installningar.till_dict()[k] != v]
         nya_kartor = r.kartor
-        if r.amne == "skyfall" and ny.skyfall_troskel_m != r.installningar.skyfall_troskel_m:
+        if "skyfall" in aktiva_amnen(r) and ny.skyfall_troskel_m != r.installningar.skyfall_troskel_m:
             bas_kartor = [k for k in r.kartor if k.typ != "troskel"]
             if ny.skyfall_troskel_m is not None:
                 sedda = {k.kart_id for k in bas_kartor}
+                sky_korningar = [kp for kp in r.korningar if "skyfall" in korning_amnen(kp)]
                 bas_kartor.extend(
                     self._troskelkartor(
                         rapport_id,
-                        r.korningar,
+                        sky_korningar or r.korningar,
                         float(ny.skyfall_troskel_m),
                         sedda_id=sedda,
                     )
@@ -1838,6 +2206,9 @@ class RapportTjanst:
             )
         if forfattare not in FORFATTARE:
             raise PastaendeFel(f"Okänd författare '{forfattare}'.")
+        from rapport.samlad import aktiva_amnen, auto_korning_for_belagg
+
+        aktiva = aktiva_amnen(r)
         hamtade = []
         korningar = [k["korning_id"] for k in r.korningar]
         for b in belagg:
@@ -1846,18 +2217,21 @@ class RapportTjanst:
             else:
                 adress, kid = str(b.get("adress", "")), b.get("korning_id")
             if kid is None:
-                if len(korningar) != 1:
-                    raise PastaendeFel(
-                        f"Belägget '{adress}' saknar korning_id och rapporten har flera körningar."
-                    )
-                kid = korningar[0]
+                if len(korningar) == 1:
+                    kid = korningar[0]
+                else:
+                    kid = auto_korning_for_belagg(r, adress)
+                    if kid is None:
+                        raise PastaendeFel(
+                            f"Belägget '{adress}' saknar korning_id och rapporten har flera körningar."
+                        )
             if kid not in korningar:
                 raise PastaendeFel(f"Körningen '{kid}' ingår inte i rapporten.")
-            if adress.startswith("gyf.") and r.amne != "ekologi":
+            if adress.startswith("gyf.") and "ekologi" not in aktiva:
                 raise PastaendeFel(
                     f"Belägget '{adress}' hör till ämnet ekologi, inte '{r.amne}'."
                 )
-            if adress.startswith("utci.") and r.amne != "dagsljus":
+            if adress.startswith("utci.") and "dagsljus" not in aktiva:
                 raise PastaendeFel(
                     f"Belägget '{adress}' hör till ämnet dagsljus, inte '{r.amne}'."
                 )
@@ -2221,12 +2595,7 @@ class RapportTjanst:
 
     def adresser(self, r: Rapport) -> list[str]:
         """Beläggsadresser som går att använda i rapporten (jämförelser, mätvärden, mottagare)."""
-        from rapport.belaggskalla import (
-            JAMFORELSEMATT,
-            MATTKATALOG,
-            OMRADESSTATISTIK,
-            VATTEN_MATVARDEN,
-        )
+        from rapport.samlad import aktiva_amnen
 
         if r.amne == "dagsljus":
             return self._adresser_dagsljus(r)
@@ -2234,15 +2603,48 @@ class RapportTjanst:
             return self._adresser_ekologi(r)
         if r.amne == "luft":
             return self._adresser_luft(r)
+        if r.amne == "samlad":
+            aktiva = aktiva_amnen(r)
+            ut: list[str] = []
+            if "skyfall" in aktiva:
+                ut += self._adresser_skyfall(r)
+            if "dagsljus" in aktiva:
+                ut += self._adresser_dagsljus(r)
+            if "ekologi" in aktiva:
+                ut += self._adresser_ekologi(r)
+            if "luft" in aktiva:
+                ut += self._adresser_luft(r)
+            return list(dict.fromkeys(ut))
+        return self._adresser_skyfall(r)
+
+    def _adresser_skyfall(self, r: Rapport) -> list[str]:
+        from rapport.belaggskalla import (
+            JAMFORELSEMATT,
+            MATTKATALOG,
+            OMRADESSTATISTIK,
+            VATTEN_MATVARDEN,
+        )
+
         ut: list[str] = []
         inst = getattr(r, "installningar", None)
         tr_aktiv = inst is not None and getattr(inst, "skyfall_troskel_m", None) is not None
         for k in r.korningar:
             kid = str(k["korning_id"])
+            vatten_analyser = {
+                str(a["analys"])
+                for a in k["analyser"]
+                if str(a.get("losare", "")).startswith("vatten.")
+            }
+            if r.amne == "samlad" and not vatten_analyser:
+                continue
             for j in k["jamforelser"]:
+                if r.amne == "samlad" and str(j.get("analys")) not in vatten_analyser:
+                    continue
                 ut += [f"jamforelse.{j['namn']}.{m}" for m in JAMFORELSEMATT]
             for a in k["analyser"]:
                 losare = str(a.get("losare", ""))
+                if r.amne == "samlad" and not losare.startswith("vatten."):
+                    continue
                 katalog_nycklar = [
                     n.removeprefix("matvarde:")
                     for (los, n) in MATTKATALOG
@@ -2276,6 +2678,8 @@ class RapportTjanst:
                             ]
             for m in r.mottagare:
                 for j in k["jamforelser"]:
+                    if r.amne == "samlad" and str(j.get("analys")) not in vatten_analyser:
+                        continue
                     for s in (j["fore"], j["efter"]):
                         ut += [
                             f"omrade.{m.namn}.{j['analys']}.{s}.{j['utdata']}.{st}"
@@ -2447,7 +2851,11 @@ class RapportTjanst:
         projekt_max_okning_m: float | None = None
         projekt_yta_minskning_m2: float | None = None
         projekt_cellstorlek_m = 1.0
-        vald_troskel_m: float | None = r.installningar.skyfall_troskel_m if r.amne == "skyfall" else None
+        from rapport.samlad import aktiva_amnen, amne_for_karta, korning_for_amne
+
+        aktiva = aktiva_amnen(r)
+        skyfall_aktiv = "skyfall" in aktiva
+        vald_troskel_m: float | None = r.installningar.skyfall_troskel_m if skyfall_aktiv else None
         vald_troskel_fore: TroskelMatning | None = None
         vald_troskel_efter: TroskelMatning | None = None
         schakt_artefakt: SchaktArtefakt | None = None
@@ -2463,7 +2871,7 @@ class RapportTjanst:
             rutor = _k1_rutor_for(fragor, kid, scen)
             terrang = _las_terrang_mosaik(rutor, la, h, b)
             baskarta = _las_baskarta_linjer(rutor)
-            floden = _las_flodesvagar(fragor, kid, scen) if r.amne == "skyfall" else []
+            floden = _las_flodesvagar(fragor, kid, scen) if skyfall_aktiv else []
             poly = _projektpolygon_ring(fragor, kid)
             if poly is None and proj_m_glob is not None:
                 poly = list(proj_m_glob.polygon)
@@ -2477,8 +2885,8 @@ class RapportTjanst:
             return ut_k
 
         # Beräkna skyfalls-trösklar, projektpåverkan, schaktflagga & lågpunkter ur första skyfallskörningen
-        if r.amne == "skyfall":
-            kp0 = r.korningar[0]
+        if skyfall_aktiv:
+            kp0 = korning_for_amne(r, "skyfall") or r.korningar[0]
             kid0 = str(kp0["korning_id"])
             proj_poly = (
                 proj_m_glob.polygon
@@ -2757,8 +3165,9 @@ class RapportTjanst:
             byggnader = None
             if res.get("byggnader"):
                 byggnader = res["byggnader"]["scenarier"].get(sc_kontext)
+            k_amne = amne_for_karta(r, k)
             vatten_mask: NDArray[np.bool_] | None = None
-            if r.amne == "skyfall" and hasattr(self.tjanst, "_vatten_mask_for_lager"):
+            if k_amne == "skyfall" and hasattr(self.tjanst, "_vatten_mask_for_lager"):
                 with contextlib.suppress(Exception):
                     vm = self.tjanst._vatten_mask_for_lager(k.korning_id, la, (h, b))  # noqa: SLF001
                     if vm is not None:
@@ -2797,9 +3206,9 @@ class RapportTjanst:
                 undertitel=undertitel,
                 byggnader=byggnader,
                 baskarta=ktx["baskarta"],
-                flodesvagar=ktx["floden"] if k.typ != "skillnad" else [],
+                flodesvagar=ktx["floden"] if (k_amne == "skyfall" and k.typ != "skillnad") else [],
                 projektpolygon=ktx["projektpolygon"],
-                markorer=markorer_dict if r.amne == "skyfall" else None,
+                markorer=markorer_dict if k_amne == "skyfall" else None,
                 skiss=skiss,
                 run_hash=run_hash,
                 karta_max_px=520 if ar_par else 680,
@@ -2812,7 +3221,7 @@ class RapportTjanst:
             detalj_nyckel = (k.korning_id, k.analys)
             skall_detalj = (
                 detalj_nyckel not in gjorda_detalj
-                and r.amne in ("skyfall", "dagsljus")
+                and k_amne in ("skyfall", "dagsljus")
                 and (k.typ == "scenario" or (k.typ == "bas" and not kp_post.get("jamforelser")))
             )
             if skall_detalj:
@@ -2831,10 +3240,10 @@ class RapportTjanst:
                     do_sub = _beskar_osaker_data(osak, (h, b), la, det_box)
                     det_rubrik = (
                         f"Detaljkarta: största vattendjup {scenarionamn(sc_kontext)} förslaget"
-                        if r.amne == "skyfall" and k.typ == "scenario"
+                        if k_amne == "skyfall" and k.typ == "scenario"
                         else (
                             "Detaljkarta: största vattendjup (läget idag)"
-                            if r.amne == "skyfall"
+                            if k_amne == "skyfall"
                             else f"Detaljkarta: soltimmar ({scenarionamn(sc_kontext)})"
                         )
                     )
@@ -2851,9 +3260,9 @@ class RapportTjanst:
                         undertitel="Inzoomning runt förslag och närområde (+40 m kontext)",
                         byggnader=byggnader,
                         baskarta=ktx["baskarta"],
-                        flodesvagar=ktx["floden"],
+                        flodesvagar=ktx["floden"] if k_amne == "skyfall" else [],
                         projektpolygon=ktx["projektpolygon"],
-                        markorer=markorer_dict if r.amne == "skyfall" else None,
+                        markorer=markorer_dict if k_amne == "skyfall" else None,
                         skiss=skiss,
                         run_hash=run_hash,
                         karta_max_px=720,
@@ -2863,7 +3272,7 @@ class RapportTjanst:
                         "Inzoomad detaljkarta kring förslagsbyggnader och projektområde "
                         "(+40 m omgivande kontext) med vägkanter, höjdkurvor, byggnader och "
                         "markerade lågpunkter. Norr uppåt; skalstock i kartan."
-                        if r.amne == "skyfall"
+                        if k_amne == "skyfall"
                         else "Inzoomad detaljkarta kring förslagsbyggnader och gårdsrum "
                         "(+40 m omgivande kontext). Norr uppåt; skalstock i kartan."
                     )
@@ -2879,7 +3288,7 @@ class RapportTjanst:
 
             # Automatisk tvärsektion genom djupaste lågpunkt (P1) / nya byggnaden för skyfall
             if (
-                r.amne == "skyfall"
+                k_amne == "skyfall"
                 and k.analys not in gjorda_sektion
                 and ktx["terrang"] is not None
                 and (k.typ == "scenario" or (k.typ == "bas" and not kp_post.get("jamforelser")))

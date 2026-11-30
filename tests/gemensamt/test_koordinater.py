@@ -13,6 +13,7 @@ from gemensamt.koordinater import (
     EPSG_LANTMATERIET,
     HOJDSYSTEM,
     KoordinatFel,
+    _cachad_pyproj_transformer,
     skapa_transformator_till_3011,
     transformera_till_3011,
 )
@@ -49,6 +50,7 @@ class TestKoordinater(unittest.TestCase):
                 raise ImportError("No module named 'pyproj'")
             return riktig_import(name, globals_, locals_, fromlist, level)
 
+        _cachad_pyproj_transformer.cache_clear()
         with (
             patch.dict(sys.modules, {"pyproj": None}),
             patch("builtins.__import__", side_effect=mock_import),

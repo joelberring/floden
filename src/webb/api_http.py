@@ -607,7 +607,13 @@ def hantera_http(
                 "utredare"
                 if verb == "POST"
                 and ren_analys
-                in ("/api/analys/ekologi", "/api/analys/buller", "/api/analys/luft_skiss")
+                in (
+                    "/api/analys/ekologi",
+                    "/api/analys/buller",
+                    "/api/analys/luft_skiss",
+                    "/api/analys/gyf",
+                    "/api/analys/varmestress",
+                )
                 else "lasare"
             )
             kontroll = app.konto.kraver_projektbehorighet(

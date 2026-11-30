@@ -350,3 +350,151 @@ def test_svf_mark_i_antagandelistan_oversatts_till_svensk_etikett(m: Miljo) -> N
         assert i == 1 or f"Sida {i} ({antal})" in s
         kropp = _kropps_text_utan_ram(s, dok.sidhuvud, dok.sidfot)
         assert len(kropp) > 10, f"Tom PDF-sida {i}/{antal}"
+
+
+def test_ekologi_lage_idag_och_karna_klipp_samt_manifest_cache_uppdatering(
+    m: Miljo, tmp_path: Path, skrivbord_i_demo_ekologi: Path
+) -> None:
+    """Verifierar ekologi lage_idag (9/9 kontroll + OSL), artfynd-klipp mot projektkärna och cache-invalidering."""
+    from data_inlasning.artdatabanken import ArtfyndResultat, PubliktArtfynd, sammanfatta_artlista
+    from geografi.ekologi_skrivbord import (
+        PUBLIKA_FYND_FIL,
+        bygg_artfynd_publika_lager,
+        las_ekologi_skrivbord,
+    )
+    from geografi.modell import KONTRAKT_GEOGRAFI, skriv_manifest
+    from rapport.webbflode import ekologi_pastaenden
+
+    # 1. Ekologi lage_idag utan scenario (ingen jämförelse) med skrivbordslager klarar 9/9 och exporterar utan koordinater
+    best = m.rt.bestallning_skapa(
+        syfte="Skissa ekologi och skyddad natur i läget idag",
+        amnen=["ekologi"],
+        projekt="demokvarteret",
+    )
+    r_lage = m.rt.skapa(projekt="demokvarteret", korningar=["demo-ekologi"], ai_stod=False, bestallning=best)
+    # Simulera ren lage_idag-körningspost (inga jämförelser) för webbflödet
+    m.andra(r_lage, lambda d: d["korningar"][0].__setitem__("jamforelser", []))
+    r_lage = m.rt.hamta(r_lage.rapport_id)
+    for kw in ekologi_pastaenden(m.rt, r_lage, demo=True):
+        m.rt.lagg_till_pastaende(r_lage.rapport_id, forfattare="referensflode", **kw)
+    kontroll = m.rt.kontrollera(r_lage.rapport_id)
+    assert kontroll["godkand"], kontroll
+    assert len(kontroll["punkter"]) == 9
+
+    pdf_fil = m.rt.exportera(r_lage.rapport_id, "pdf")
+    _, sidor = _text_pdf(pdf_fil)
+    pdf_txt = _norm(" ".join(sidor))
+    assert "Skrivbordskontroll av skydd och naturvärden (skiss)" in pdf_txt
+    assert _norm(OSL_VARNING) in pdf_txt
+    assert not re.search(r"\b641\d{4}(?:[.,]\d+)?\b", pdf_txt)
+    assert not re.search(r"\b-?21\d{4}(?:[.,]\d+)?\b", pdf_txt)
+    assert "skyddad_art_hemlig" not in pdf_txt
+
+    # 2. las_ekologi_skrivbord klipper artfynd_publika till projektets kärna + buffert
+    geo_rot = tmp_path / "geo"
+    geo_karna = (1000.0, 2000.0, 2000.0, 3000.0)
+    proj_karna = (1100.0, 2100.0, 1200.0, 2200.0)
+    fynd = (
+        PubliktArtfynd(
+            taxon_id=101,
+            svenskt_namn="Nära art",
+            vetenskapligt_namn="Propinqua sp.",
+            rodlistekategori="NT",
+            fridlyst=False,
+            fyndar=2024,
+            osakerhet_m=10.0,
+            e_m=1150.0,
+            n_m=2150.0,
+        ),
+        PubliktArtfynd(
+            taxon_id=202,
+            svenskt_namn="Avlägsen art",
+            vetenskapligt_namn="Remota sp.",
+            rodlistekategori="VU",
+            fridlyst=True,
+            fyndar=2023,
+            osakerhet_m=10.0,
+            e_m=2900.0,
+            n_m=2900.0,
+        ),
+    )
+    art_res = ArtfyndResultat(
+        karna_3011=geo_karna,
+        buffert_m=500.0,
+        start_ar=2016,
+        slut_ar=2026,
+        fynd=fynd,
+        artlista=sammanfatta_artlista(fynd, geo_karna),
+        antal_skyddsklassade_filtrerade=3,
+        antal_bortfiltrerade_ej_prioriterade=0,
+        kalla_sha256="abc123",
+    )
+    lager_d, kallor_d, _ = bygg_artfynd_publika_lager(
+        geo_rot,
+        tmp_path / "bygge_art",
+        geo_karna,
+        resultat=art_res,
+        villkor_kontrollerade=True,
+    )
+    mf1, sha1 = skriv_manifest(
+        geo_rot,
+        {
+            "kontrakt": KONTRAKT_GEOGRAFI,
+            "id": "gbg-test",
+            "version": "v1",
+            "kommun": "goteborg",
+            "karna_3011": list(geo_karna),
+            "gransen_3011": [0.0, 0.0, 4000.0, 4000.0],
+            "lager": {"artfynd_publika": lager_d},
+            "kallor": {"artfynd_publika": kallor_d},
+            "oppen_for_mcp": True,
+        },
+    )
+    klippt = las_ekologi_skrivbord(mf1, karna_3011=proj_karna)
+    assert klippt.artlista is not None
+    assert klippt.artlista["antal_publika_fynd"] == 1
+    assert klippt.artlista["antal_unika_arter"] == 1
+    assert klippt.artlista["antal_skyddsklassade_filtrerade"] == 3
+    assert [a["svenskt_namn"] for a in klippt.artlista["arter"]] == ["Nära art"]
+    art_json = json.dumps(klippt.artlista, ensure_ascii=False)
+    for kord in ("1150", "2150", "2900"):
+        assert kord not in art_json
+
+    # 3. _forbered_ekologi_skrivbord uppdaterar stale cache när manifest_sha256 ändras och kopierar aldrig publika_fynd.geojson
+    utmapp_test = tmp_path / "ut_cache"
+    (utmapp_test / "ekologi_skrivbord").mkdir(parents=True)
+    (utmapp_test / "ekologi_skrivbord" / ARTLISTA_FIL).write_text(
+        json.dumps({"manifest_sha256": "gammal-sha", "format": FORMAT_ARTFYND_PUBLIKA}),
+        encoding="utf-8",
+    )
+    m.rt._hitta_geografi_manifest_for_korning = lambda _kid, projekt=None: (mf1, proj_karna)  # type: ignore[method-assign]
+    try:
+        m.rt._forbered_ekologi_skrivbord("demo-ekologi", utmapp_test, projekt="gbg-proj")
+    finally:
+        del m.rt._hitta_geografi_manifest_for_korning  # type: ignore[misc]
+    uppd_art = json.loads((utmapp_test / "ekologi_skrivbord" / ARTLISTA_FIL).read_text(encoding="utf-8"))
+    assert uppd_art["manifest_sha256"] == sha1
+    assert uppd_art["antal_publika_fynd"] == 1
+    assert not (utmapp_test / "ekologi_skrivbord" / PUBLIKA_FYND_FIL).exists()
+
+    # 4. När geografin uppdateras utan artfynd_publika rensas inaktuell artlista.json bort
+    mf2, _ = skriv_manifest(
+        geo_rot,
+        {
+            "kontrakt": KONTRAKT_GEOGRAFI,
+            "id": "gbg-test",
+            "version": "v2",
+            "kommun": "goteborg",
+            "karna_3011": list(geo_karna),
+            "gransen_3011": [0.0, 0.0, 4000.0, 4000.0],
+            "lager": {},
+            "kallor": {},
+            "oppen_for_mcp": True,
+        },
+    )
+    m.rt._hitta_geografi_manifest_for_korning = lambda _kid, projekt=None: (mf2, proj_karna)  # type: ignore[method-assign]
+    try:
+        m.rt._forbered_ekologi_skrivbord("demo-ekologi", utmapp_test, projekt="gbg-proj")
+    finally:
+        del m.rt._hitta_geografi_manifest_for_korning  # type: ignore[misc]
+    assert not (utmapp_test / "ekologi_skrivbord" / ARTLISTA_FIL).exists()

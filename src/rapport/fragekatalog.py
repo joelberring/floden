@@ -27,15 +27,17 @@ AMNESPREFIX: Final[dict[str, tuple[str, ...]]] = {
     "dagsljus": ("DL", "SO"),
     "ekologi": ("EK",),
     "luft": ("LU",),
+    "samlad": ("SK", "DL", "SO", "EK", "LU"),
     "buller": ("BU",),
 }
 """Rapportämne -> frågornas id-prefix. Rapportämnet `dagsljus` omfattar katalogens områden
-`dagsljus` (DL) och `solstudier` (SO). Skissrapport finns för skyfall (R1), dagsljus, ekologi och luft (R2)."""
+`dagsljus` (DL) och `solstudier` (SO). Skissrapport finns för skyfall (R1), dagsljus, ekologi, luft och samlad (R2)."""
 AMNESOMRADEN: Final[dict[str, tuple[str, ...]]] = {
     "skyfall": ("skyfall",),
     "dagsljus": ("dagsljus", "solstudier"),
     "ekologi": ("ekologi",),
     "luft": ("luft",),
+    "samlad": ("skyfall", "dagsljus", "solstudier", "ekologi", "luft"),
     "buller": ("buller",),
 }
 """Rapportämne -> katalogens `omrade`."""

@@ -314,3 +314,266 @@ def test_las_kommunal_trafik_fil_csv_och_geojson_matchning_med_osakerhet(tmp_pat
     assert direkt[0].gatunamn == "Linnégatan"
     assert direkt[0].adt_fordon_dygn == 12300.0
     assert direkt[0].vaghallare == "kommunal"
+
+
+def test_trafikverket_quadtree_sub_tiling_goteborg_och_deduplicering() -> None:
+    """Delar upp 8x8 km Göteborgsyta i 4 kvadranter, deduplicerar gränslänkar och klipper."""
+    import xml.etree.ElementTree as ET
+
+    from shapely.geometry import box
+
+    # goteborg-centrum kärna [-212461.09, 6411565.29, -207461.09, 6416565.29] + 1.5 km buffert
+    gbg_extent = (-213961.09, 6410065.29, -205961.09, 6418065.29)
+    mid_e = 0.5 * (gbg_extent[0] + gbg_extent[2])  # -209961.09
+    mid_n = 0.5 * (gbg_extent[1] + gbg_extent[3])  # 6414065.29
+
+    # 12 väglänkar: SV, SO, NV, NO, gränsöverskridande med/utan ID samt länk utanför yttre bbox.
+    def _post(
+        link_id: str | None, pts_3011: list[tuple[float, float]], namn: str
+    ) -> dict[str, object]:
+        obj: dict[str, object] = {
+            "StreetName": namn,
+            "SpeedLimit": 50,
+            "Geometry": {"SWEREF99TM": _linje_3011_till_3006_wkt(pts_3011)},
+        }
+        if link_id is not None:
+            obj["LinkId"] = link_id
+        return obj
+
+    sv1 = (-213500.0, 6410500.0), (-212500.0, 6410500.0)
+    sv2 = (-213000.0, 6411000.0), (-212000.0, 6411000.0)
+    sv3 = (-213200.0, 6411500.0), (-212200.0, 6411500.0)
+    so1 = (-209000.0, 6410500.0), (-208000.0, 6410500.0)
+    so2 = (-209000.0, 6411200.0), (-208000.0, 6411200.0)
+    nv1 = (-213500.0, 6415000.0), (-212500.0, 6415000.0)
+    nv2 = (-213000.0, 6416000.0), (-212000.0, 6416000.0)
+    no1 = (-209000.0, 6415000.0), (-208000.0, 6415000.0)
+    no2 = (-209000.0, 6416000.0), (-208000.0, 6416000.0)
+    # Gränsöverskridande över mittlinjen e = -209961.09
+    kors_id = (mid_e - 400.0, mid_n - 500.0), (mid_e + 400.0, mid_n - 500.0)
+    kors_utan_id = (mid_e - 300.0, mid_n + 500.0), (mid_e + 300.0, mid_n + 500.0)
+    # Sträcker sig utanför yttre gräns i NO
+    yttre = (-206500.0, 6417000.0), (-205000.0, 6417000.0)
+
+    alla_poster: list[tuple[LineString, dict[str, object]]] = []
+    for lid, pts, namn in (
+        ("sv_1", list(sv1), "SV 1"),
+        ("sv_2", list(sv2), "SV 2"),
+        ("sv_3", list(sv3), "SV 3"),
+        ("so_1", list(so1), "SO 1"),
+        ("so_2", list(so2), "SO 2"),
+        ("nv_1", list(nv1), "NV 1"),
+        ("nv_2", list(nv2), "NV 2"),
+        ("no_1", list(no1), "NO 1"),
+        ("no_2", list(no2), "NO 2"),
+        ("kors_med_id", list(kors_id), "Allén"),
+        (None, list(kors_utan_id), "Namnlös Bro"),
+        ("yttre_1", list(yttre), "Utfart"),
+    ):
+        pts_3006 = [transformera(e, n, EPSG_INTERN, EPSG_LANTMATERIET) for e, n in pts]
+        alla_poster.append((LineString(pts_3006), _post(lid, pts, namn)))
+
+    queried_boxes: list[tuple[float, float, float, float]] = []
+
+    def fake_hamtare(_url: str, body: bytes, _headers: Mapping[str, str]) -> bytes:
+        rot = ET.fromstring(body.decode("utf-8"))
+        q = rot.find("QUERY")
+        assert q is not None
+        limit_val = int(q.attrib["limit"])
+        within = q.find("FILTER/WITHIN")
+        assert within is not None
+        p0_str, p1_str = within.attrib["value"].split(",")
+        e0_q, n0_q = (float(v) for v in p0_str.strip().split())
+        e1_q, n1_q = (float(v) for v in p1_str.strip().split())
+        queried_boxes.append((e0_q, n0_q, e1_q, n1_q))
+        q_box = box(e0_q, n0_q, e1_q, n1_q)
+        traffar = [post for geom, post in alla_poster if geom.intersects(q_box)][:limit_val]
+        return json.dumps({"RESPONSE": {"RESULT": [{"RoadData": traffar}]}}).encode("utf-8")
+
+    lankar = hamta_trafikverket_vagnat(
+        gbg_extent,
+        api_nyckel="tv-test-key",
+        hamtare=fake_hamtare,
+        limit=5,
+    )
+
+    # 1 yttre anrop (fick 5 == limit) + 4 kvadranter (alla < 5)
+    assert len(queried_boxes) == 5
+    assert len(lankar) == 12
+
+    per_id = {lk.lank_id: lk for lk in lankar}
+    assert "kors_med_id" in per_id
+    # Gränsöverskridande länk får inte delas vid mid_e och inte dupliceras!
+    kors_lank = per_id["kors_med_id"]
+    assert kors_lank.koordinater_3011[0][0] == pytest.approx(mid_e - 400.0, abs=0.05)
+    assert kors_lank.koordinater_3011[-1][0] == pytest.approx(mid_e + 400.0, abs=0.05)
+
+    # ID-lös gränsöverskridande länk får ett enda unikt nvdb_*-ID utan kollision och är odelad!
+    idlosa = [lk for lk in lankar if lk.gatunamn == "Namnlös Bro"]
+    assert len(idlosa) == 1
+    assert idlosa[0].lank_id.startswith("nvdb_")
+    assert idlosa[0].koordinater_3011[0][0] == pytest.approx(mid_e - 300.0, abs=0.05)
+    assert idlosa[0].koordinater_3011[-1][0] == pytest.approx(mid_e + 300.0, abs=0.05)
+
+    # Yttre länk klipps mot yttre bbox e_max = -205961.09
+    max_e = max(e for e, _ in per_id["yttre_1"].koordinater_3011)
+    assert max_e == pytest.approx(gbg_extent[2], abs=0.05)
+
+
+def test_trafikverket_oaterkallig_grans_ger_tydligt_fel_utan_nyckellackage() -> None:
+    """Om även minsta delruta når limit kastas tydligt DataInlasningFel utan API-nyckel."""
+    hemlig_raw = "  tv-secret-key-999  "
+    hemlig_strip = hemlig_raw.strip()
+    wkt = _linje_3011_till_3006_wkt([(-210000.0, 6414000.0), (-209900.0, 6414000.0)])
+
+    def alltid_full(_url: str, _body: bytes, _headers: Mapping[str, str]) -> bytes:
+        poster = [
+            {
+                "LinkId": f"id_{i}",
+                "Geometry": {"SWEREF99TM": wkt},
+                "ErrorHint": hemlig_strip,
+            }
+            for i in range(5)
+        ]
+        return json.dumps({"RESPONSE": {"RESULT": [{"RoadData": poster}]}}).encode("utf-8")
+
+    with pytest.raises(DataInlasningFel) as exc_info:
+        hamta_trafikverket_vagnat(
+            (-213961.09, 6410065.29, -205961.09, 6418065.29),
+            api_nyckel=hemlig_raw,
+            hamtare=alltid_full,
+            limit=5,
+            max_djup=1,
+        )
+    msg = str(exc_info.value)
+    assert "trunkerades" in msg
+    assert "limit=5" in msg
+    assert "djup=1" in msg
+    assert hemlig_strip not in msg
+    assert hemlig_raw not in msg
+
+    # Även min_rut_m-gräns ska utlösa tydligt fel
+    with pytest.raises(DataInlasningFel, match="trunkerades"):
+        hamta_trafikverket_vagnat(
+            (-210040.0, 6414000.0, -210000.0, 6414040.0),
+            api_nyckel=hemlig_strip,
+            hamtare=alltid_full,
+            limit=5,
+            max_djup=6,
+            min_rut_m=50.0,
+        )
+
+
+def test_trafikverket_klippta_linkid_over_rutor_skarvas_och_garanterar_unika_lank_id() -> None:
+    """Delruteklippta fragment med samma LinkId skarvas eller disambigueras för unika lank_id."""
+    import xml.etree.ElementTree as ET
+
+    gbg_extent = (-213961.09, 6410065.29, -205961.09, 6418065.29)
+    mid_e = 0.5 * (gbg_extent[0] + gbg_extent[2])  # -209961.09
+    mid_n = 0.5 * (gbg_extent[1] + gbg_extent[3])  # 6414065.29
+
+    # 1. L_CLIP: angränsande fragment mellan SV och SO (vänd riktning + 0.002 m glapp)
+    wkt_clip_sv = _linje_3011_till_3006_wkt(
+        [(mid_e - 300.0, mid_n - 500.0), (mid_e, mid_n - 500.0)]
+    )
+    wkt_clip_so_rev = _linje_3011_till_3006_wkt(
+        [(mid_e + 300.0, mid_n - 500.0), (mid_e + 0.002, mid_n - 500.0)]
+    )
+
+    # 2. L_DISJOINT: två åtskilda fragment med samma LinkId -> ska ge #0 och #1
+    wkt_disj_sv = _linje_3011_till_3006_wkt(
+        [(mid_e - 400.0, mid_n - 700.0), (mid_e - 200.0, mid_n - 700.0)]
+    )
+    wkt_disj_so = _linje_3011_till_3006_wkt(
+        [(mid_e + 200.0, mid_n - 700.0), (mid_e + 400.0, mid_n - 700.0)]
+    )
+
+    # 3. L_ATTR_DIFF: två fragment med olika hastighet/attribut -> ska ge #0 och #1
+    wkt_attr_nv = _linje_3011_till_3006_wkt(
+        [(mid_e - 200.0, mid_n + 700.0), (mid_e, mid_n + 700.0)]
+    )
+    wkt_attr_no = _linje_3011_till_3006_wkt(
+        [(mid_e, mid_n + 700.0), (mid_e + 200.0, mid_n + 700.0)]
+    )
+
+    # 4. L_DUP_REV: identisk geometri i omvänd riktning från två rutor -> ska kollapsa till 1
+    wkt_dup_fwd = _linje_3011_till_3006_wkt(
+        [(mid_e - 100.0, mid_n + 200.0), (mid_e + 100.0, mid_n + 200.0)]
+    )
+    wkt_dup_rev = _linje_3011_till_3006_wkt(
+        [(mid_e + 100.0, mid_n + 200.0), (mid_e - 100.0, mid_n + 200.0)]
+    )
+
+    def _tv_post(link_id: str, namn: str, hast: int, wkt: str) -> dict[str, object]:
+        return {
+            "LinkId": link_id,
+            "StreetName": namn,
+            "SpeedLimit": hast,
+            "Geometry": {"SWEREF99TM": wkt},
+        }
+
+    def fake_hamtare(_url: str, body: bytes, _headers: Mapping[str, str]) -> bytes:
+        rot = ET.fromstring(body.decode("utf-8"))
+        within = rot.find("QUERY/FILTER/WITHIN")
+        assert within is not None
+        p0_str, p1_str = within.attrib["value"].split(",")
+        e0_q, n0_q = (float(v) for v in p0_str.strip().split())
+        e1_q, n1_q = (float(v) for v in p1_str.strip().split())
+        # Rotanrop (> 6 km i 3006) returnerar >= limit=3 poster för att utlösa kvadträd
+        if (e1_q - e0_q) > 6000.0:
+            poster = [
+                _tv_post("L_CLIP", "Skarvgatan", 50, wkt_clip_sv),
+                _tv_post("L_DISJOINT", "Avbrottsgatan", 40, wkt_disj_sv),
+                _tv_post("L_DUP_REV", "Dubbelgatan", 50, wkt_dup_fwd),
+            ]
+            return json.dumps({"RESPONSE": {"RESULT": [{"RoadData": poster}]}}).encode("utf-8")
+
+        mid_3006_e, mid_3006_n = transformera(mid_e, mid_n, EPSG_INTERN, EPSG_LANTMATERIET)
+        ar_vast = e1_q <= mid_3006_e + 500.0
+        ar_syd = n1_q <= mid_3006_n + 500.0
+        if ar_vast and ar_syd:  # SV
+            poster = [
+                _tv_post("L_CLIP", "Skarvgatan", 50, wkt_clip_sv),
+                _tv_post("L_DISJOINT", "Avbrottsgatan", 40, wkt_disj_sv),
+            ]
+        elif (not ar_vast) and ar_syd:  # SO
+            poster = [
+                _tv_post("L_CLIP", "Skarvgatan", 50, wkt_clip_so_rev),
+                _tv_post("L_DISJOINT", "Avbrottsgatan", 40, wkt_disj_so),
+            ]
+        elif ar_vast and (not ar_syd):  # NV
+            poster = [
+                _tv_post("L_ATTR_DIFF", "Skyltgatan", 30, wkt_attr_nv),
+                _tv_post("L_DUP_REV", "Dubbelgatan", 50, wkt_dup_fwd),
+            ]
+        else:  # NO
+            poster = [
+                _tv_post("L_ATTR_DIFF", "Skyltgatan", 50, wkt_attr_no),
+                _tv_post("L_DUP_REV", "Dubbelgatan", 50, wkt_dup_rev),
+            ]
+        return json.dumps({"RESPONSE": {"RESULT": [{"RoadData": poster}]}}).encode("utf-8")
+
+    lankar = hamta_trafikverket_vagnat(
+        gbg_extent,
+        api_nyckel="tv-clip-key",
+        hamtare=fake_hamtare,
+        limit=3,
+    )
+
+    assert len({lk.lank_id for lk in lankar}) == len(lankar)
+    per_id = {lk.lank_id: lk for lk in lankar}
+
+    # L_CLIP ska vara sammanskarvad till en enda sammanhängande länk med full längd (600 m)
+    assert "L_CLIP" in per_id
+    clip_linje = LineString(per_id["L_CLIP"].koordinater_3011)
+    assert clip_linje.length == pytest.approx(600.0, abs=0.1)
+
+    # L_DUP_REV ska kollapsa identiska omvända koordinatsekvenser till en enda länk
+    assert "L_DUP_REV" in per_id
+    assert LineString(per_id["L_DUP_REV"].koordinater_3011).length == pytest.approx(200.0, abs=0.1)
+
+    # L_DISJOINT och L_ATTR_DIFF ska behålla båda delgeometrierna med disambiguerade unika ID:n
+    assert "L_DISJOINT#0" in per_id and "L_DISJOINT#1" in per_id
+    assert "L_ATTR_DIFF#0" in per_id and "L_ATTR_DIFF#1" in per_id
+    hast_diff = {per_id["L_ATTR_DIFF#0"].hastighet_km_h, per_id["L_ATTR_DIFF#1"].hastighet_km_h}
+    assert hast_diff == {30.0, 50.0}

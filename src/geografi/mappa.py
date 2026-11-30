@@ -1122,8 +1122,11 @@ def mappa_geografi(
                     har_trafik_underlag = True
                     skriv(f"Trafik (Trafikverket NVDB): {len(trafik_lankar)} väglänkar hämtade.")
                 except (DataInlasningFel, OSError) as exc:
+                    fel_txt = str(exc).replace(tv_nyckel, "***")
+                    if tv_nyckel.strip():
+                        fel_txt = fel_txt.replace(tv_nyckel.strip(), "***")
                     _lagg_till_varning(
-                        f"Trafikverket Öppet API misslyckades ({exc}); fortsätter utan NVDB-trafik."
+                        f"Trafikverket Öppet API misslyckades ({fel_txt}); fortsätter utan NVDB-trafik."
                     )
                     skriv(f"VARNING: {varningar[-1]}")
 
@@ -1407,6 +1410,8 @@ def mappa_geografi(
                 )
             except (ArtdatabankenFel, DataInlasningFel, OSError) as exc:
                 fel_txt = str(exc).replace(art_nyckel, "***")
+                if art_nyckel.strip():
+                    fel_txt = fel_txt.replace(art_nyckel.strip(), "***")
                 _lagg_till_varning(
                     f"SLU Artdatabanken SOS misslyckades ({fel_txt}); fortsätter utan lager.artfynd_publika."
                 )

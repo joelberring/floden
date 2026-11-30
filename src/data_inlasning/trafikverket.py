@@ -155,7 +155,11 @@ def _sanera_feltext(text: str, hemlighet: str | None) -> str:
     """Tar bort eventuell API-nyckel ur felmeddelanden innan de lyfts vidare."""
     if not hemlighet:
         return text
-    return text.replace(hemlighet, "***")
+    rensad = text.replace(hemlighet, "***")
+    strippad = hemlighet.strip()
+    if strippad and strippad != hemlighet:
+        rensad = rensad.replace(strippad, "***")
+    return rensad
 
 
 def _validera_bbox_3011(bbox: Rektangel) -> Rektangel:
@@ -616,13 +620,8 @@ def _tolka_tv_post(
     return ut
 
 
-def tolka_trafikverket_svar(
-    svar: Mapping[str, Any],
-    *,
-    bbox_3011: Rektangel | None = None,
-) -> list[TrafikLank]:
-    """Tolkar JSON-svar från Trafikverket Open API v2 (`RESPONSE.RESULT`) till `TrafikLank`."""
-    bbox_box = box(*_validera_bbox_3011(bbox_3011)) if bbox_3011 is not None else None
+def _extrahera_tv_ra_poster(svar: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Validerar Trafikverket-svar (`RESPONSE.RESULT`) och returnerar råa poster i svarsordning."""
     resp = svar.get("RESPONSE")
     if not isinstance(resp, Mapping):
         raise DataInlasningFel("Trafikverket-svar saknar objektet 'RESPONSE'.")
@@ -630,8 +629,7 @@ def tolka_trafikverket_svar(
     if not isinstance(resultat, list):
         raise DataInlasningFel("Trafikverket-svar saknar listan 'RESPONSE.RESULT'.")
 
-    lankar: list[TrafikLank] = []
-    idx = 0
+    ra_poster: list[Mapping[str, Any]] = []
     for block in resultat:
         if not isinstance(block, Mapping):
             continue
@@ -642,13 +640,184 @@ def tolka_trafikverket_svar(
             if nyckel == "INFO" or not isinstance(poster, list):
                 continue
             for post in poster:
-                if not isinstance(post, Mapping):
-                    continue
-                lankar.extend(_tolka_tv_post(post, idx, bbox_box))
-                idx += 1
+                if isinstance(post, Mapping):
+                    ra_poster.append(post)
+    return ra_poster
+
+
+def _tv_post_unik_nyckel(post: Mapping[str, Any]) -> tuple[str, str]:
+    """Deterministisk dedupliceringsnyckel för en rå NVDB-post över delrutor."""
+    props_norm: dict[str, Any] = {_normalisera_kolumnnyckel(str(k)): v for k, v in post.items()}
+    bas_id = _ren_str(
+        _hamta_falt(
+            props_norm,
+            ("lank_id", "linkid", "rlid", "elementid", "roadgeometryid", "id", "objectid"),
+        )
+    )
+    if bas_id is not None:
+        geom_obj = (
+            post.get("Geometry") if post.get("Geometry") is not None else post.get("geometry")
+        )
+        canon_geom = (
+            json.dumps(geom_obj, sort_keys=True, ensure_ascii=False, default=str)
+            if geom_obj is not None
+            else ""
+        )
+        return (bas_id, canon_geom)
+    canon_post = json.dumps(dict(post), sort_keys=True, ensure_ascii=False, default=str)
+    return ("", canon_post)
+
+
+def tolka_trafikverket_svar(
+    svar: Mapping[str, Any],
+    *,
+    bbox_3011: Rektangel | None = None,
+) -> list[TrafikLank]:
+    """Tolkar JSON-svar från Trafikverket Open API v2 (`RESPONSE.RESULT`) till `TrafikLank`."""
+    bbox_box = box(*_validera_bbox_3011(bbox_3011)) if bbox_3011 is not None else None
+    ra_poster = _extrahera_tv_ra_poster(svar)
+
+    lankar: list[TrafikLank] = []
+    for idx, post in enumerate(ra_poster):
+        lankar.extend(_tolka_tv_post(post, idx, bbox_box))
 
     lankar.sort(key=lambda lk: (lk.lank_id, lk.koordinater_3011))
     return lankar
+
+
+def _kompatibla_tv_attribut(a: TrafikLank, b: TrafikLank) -> bool:
+    return (
+        a.gatunamn == b.gatunamn
+        and a.vagnummer == b.vagnummer
+        and a.vaghallare == b.vaghallare
+        and a.hastighet_km_h == b.hastighet_km_h
+        and a.korfalt == b.korfalt
+        and a.adt_fordon_dygn == b.adt_fordon_dygn
+        and a.andel_tung_pct == b.andel_tung_pct
+        and a.matar == b.matar
+        and a.adt_kalla == b.adt_kalla
+        and a.osaker == b.osaker
+    )
+
+
+def _kanonisk_koordinat_nyckel(
+    pts: tuple[tuple[float, float], ...],
+) -> tuple[tuple[float, float], ...]:
+    rev = tuple(reversed(pts))
+    return pts if pts <= rev else rev
+
+
+def _forsok_skarva_linjer(
+    a: tuple[tuple[float, float], ...],
+    b: tuple[tuple[float, float], ...],
+    *,
+    tol_m: float = 1.0e-2,
+) -> tuple[tuple[float, float], ...] | None:
+    if math.hypot(a[-1][0] - b[0][0], a[-1][1] - b[0][1]) <= tol_m:
+        return a + b[1:]
+    if math.hypot(b[-1][0] - a[0][0], b[-1][1] - a[0][1]) <= tol_m:
+        return b + a[1:]
+    if math.hypot(a[-1][0] - b[-1][0], a[-1][1] - b[-1][1]) <= tol_m:
+        return a + tuple(reversed(b))[1:]
+    if math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1]) <= tol_m:
+        return tuple(reversed(b)) + a[1:]
+    return None
+
+
+def _sla_samman_och_gor_unika_lankar(lankar: Sequence[TrafikLank]) -> list[TrafikLank]:
+    """Deduplicerar, skarvar delrutor och garanterar unika `lank_id` utan geometriförlust."""
+    grupper: dict[str, list[TrafikLank]] = {}
+    for lk in lankar:
+        grupper.setdefault(lk.lank_id, []).append(lk)
+
+    sammanslagna_grupper: dict[str, list[TrafikLank]] = {}
+    for orig_id in sorted(grupper):
+        grupp = grupper[orig_id]
+        if len(grupp) == 1:
+            sammanslagna_grupper[orig_id] = list(grupp)
+            continue
+
+        ordnad = sorted(
+            grupp,
+            key=lambda lk: (
+                _kanonisk_koordinat_nyckel(lk.koordinater_3011),
+                lk.koordinater_3011,
+            ),
+        )
+        unika: list[TrafikLank] = []
+        for lk in ordnad:
+            k_pts = _kanonisk_koordinat_nyckel(lk.koordinater_3011)
+            if any(
+                _kompatibla_tv_attribut(u, lk)
+                and _kanonisk_koordinat_nyckel(u.koordinater_3011) == k_pts
+                for u in unika
+            ):
+                continue
+            unika.append(lk)
+
+        skarvade = list(unika)
+        andrad = True
+        while andrad and len(skarvade) > 1:
+            andrad = False
+            i = 0
+            while i < len(skarvade) and not andrad:
+                j = i + 1
+                while j < len(skarvade):
+                    if _kompatibla_tv_attribut(skarvade[i], skarvade[j]):
+                        ny_geom = _forsok_skarva_linjer(
+                            skarvade[i].koordinater_3011,
+                            skarvade[j].koordinater_3011,
+                        )
+                        if ny_geom is not None:
+                            skarvade[i] = replace(skarvade[i], koordinater_3011=ny_geom)
+                            skarvade.pop(j)
+                            andrad = True
+                            break
+                    j += 1
+                i += 1
+
+        sammanslagna_grupper[orig_id] = skarvade
+
+    ut: list[TrafikLank] = []
+    sedda_lank_ids: set[str] = set()
+
+    # Reservera först rena enstaka grupper så deras ursprungliga lank_id behålls orörda.
+    for orig_id in sorted(sammanslagna_grupper):
+        grupp = sammanslagna_grupper[orig_id]
+        if len(grupp) == 1:
+            lid = orig_id
+            nr = 0
+            while lid in sedda_lank_ids:
+                lid = f"{orig_id}#{nr}"
+                nr += 1
+            sedda_lank_ids.add(lid)
+            lk = grupp[0]
+            ut.append(lk if lk.lank_id == lid else replace(lk, lank_id=lid))
+
+    # Disambiguera deterministiskt när flera disjunkta/oförenliga delar delar samma bas-ID.
+    for orig_id in sorted(sammanslagna_grupper):
+        grupp = sammanslagna_grupper[orig_id]
+        if len(grupp) <= 1:
+            continue
+        grupp_sort = sorted(
+            grupp,
+            key=lambda lk: (
+                lk.koordinater_3011,
+                lk.gatunamn or "",
+                lk.adt_fordon_dygn if lk.adt_fordon_dygn is not None else -1.0,
+            ),
+        )
+        nr = 0
+        for lk in grupp_sort:
+            lid = f"{orig_id}#{nr}"
+            while lid in sedda_lank_ids:
+                nr += 1
+                lid = f"{orig_id}#{nr}"
+            sedda_lank_ids.add(lid)
+            nr += 1
+            ut.append(replace(lk, lank_id=lid))
+
+    return ut
 
 
 def hamta_trafikverket_vagnat(
@@ -661,8 +830,14 @@ def hamta_trafikverket_vagnat(
     schemaversion: str = "1",
     limit: int = 5000,
     timeout_s: float = STANDARD_TIMEOUT_S,
+    max_djup: int = 6,
+    min_rut_m: float = 50.0,
 ) -> list[TrafikLank]:
     """Hämtar NVDB-väglänkar från Trafikverket Open API v2 och omprojicerar till EPSG:3011.
+
+    Vid svar som når `limit` delas sökytan deterministiskt upp i ett kvadträd (SV, SO, NV, NO)
+    tills varje delruta ryms under `limit`, varefter råposter dedupliceras och klipps en gång
+    mot yttre `bbox_3011`. Om även minsta delruta träffar `limit` kastas `DataInlasningFel`.
 
     Säkerhetsinvarianter:
     - Strikt HTTPS + värd-allowlist (`api.trafikinfo.trafikverket.se`).
@@ -673,46 +848,109 @@ def hamta_trafikverket_vagnat(
     ren_nyckel = api_nyckel.strip() if isinstance(api_nyckel, str) else ""
     if not ren_nyckel:
         raise DataInlasningFel("Trafikverket API-nyckel saknas eller är tom.")
+    if isinstance(limit, bool) or int(limit) < 1:
+        raise DataInlasningFel(f"limit måste vara >= 1, fick {limit!r}.")
+    if isinstance(max_djup, bool) or int(max_djup) < 0:
+        raise DataInlasningFel(f"max_djup måste vara >= 0, fick {max_djup!r}.")
+    eff_min_rut_m = float(min_rut_m)
+    if not math.isfinite(eff_min_rut_m) or eff_min_rut_m <= 0.0:
+        raise DataInlasningFel(f"min_rut_m måste vara > 0, fick {min_rut_m!r}.")
 
+    eff_limit = int(limit)
+    eff_max_djup = int(max_djup)
     bbox_ok = _validera_bbox_3011(bbox_3011)
-    xml_kropp = bygg_trafikverket_xml_fraga(
-        bbox_ok,
-        api_nyckel=ren_nyckel,
-        objekttyp=objekttyp,
-        schemaversion=schemaversion,
-        limit=limit,
-    )
     headers = {
         "Content-Type": "text/xml; charset=utf-8",
         "Accept": "application/json",
     }
 
-    try:
-        if hamtare is not None:
-            ra_svar = hamtare(url, xml_kropp, headers)
-        else:
-            ra_svar = _standard_post_hamtare(url, xml_kropp, headers, timeout_s=timeout_s)
-    except DataInlasningFel as exc:
-        raise DataInlasningFel(_sanera_feltext(str(exc), ren_nyckel)) from None
-    except Exception as exc:  # noqa: BLE001 - skydda så nyckeln aldrig läcker i oväntade undantag
-        raise DataInlasningFel(
-            _sanera_feltext(f"Trafikverket Open API-anrop misslyckades: {exc}", ren_nyckel)
-        ) from None
+    samlade_poster: list[Mapping[str, Any]] = []
+    sedda_nycklar: set[tuple[str, str]] = set()
 
-    if not isinstance(ra_svar, bytes | bytearray):
-        raise DataInlasningFel("Trafikverket-hämtare måste returnera bytes.")
+    def _hamta_ruta(tile_bbox: Rektangel, djup: int) -> None:
+        xml_kropp = bygg_trafikverket_xml_fraga(
+            tile_bbox,
+            api_nyckel=ren_nyckel,
+            objekttyp=objekttyp,
+            schemaversion=schemaversion,
+            limit=eff_limit,
+        )
+        try:
+            if hamtare is not None:
+                ra_svar = hamtare(url, xml_kropp, headers)
+            else:
+                ra_svar = _standard_post_hamtare(url, xml_kropp, headers, timeout_s=timeout_s)
+        except DataInlasningFel as exc:
+            raise DataInlasningFel(_sanera_feltext(str(exc), ren_nyckel)) from None
+        except Exception as exc:  # noqa: BLE001 - skydda så nyckeln aldrig läcker i oväntade undantag
+            raise DataInlasningFel(
+                _sanera_feltext(f"Trafikverket Open API-anrop misslyckades: {exc}", ren_nyckel)
+            ) from None
+
+        if not isinstance(ra_svar, bytes | bytearray):
+            raise DataInlasningFel("Trafikverket-hämtare måste returnera bytes.")
+        try:
+            tolkat = json.loads(bytes(ra_svar).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise DataInlasningFel(
+                _sanera_feltext(
+                    f"Kunde inte tolka JSON-svar från Trafikverket API: {exc}",
+                    ren_nyckel,
+                )
+            ) from None
+        if not isinstance(tolkat, dict):
+            raise DataInlasningFel("Trafikverket Open API-svar måste vara ett JSON-objekt.")
+
+        try:
+            ra_poster = _extrahera_tv_ra_poster(tolkat)
+        except DataInlasningFel as exc:
+            raise DataInlasningFel(_sanera_feltext(str(exc), ren_nyckel)) from None
+
+        if len(ra_poster) >= eff_limit:
+            e0, n0, e1, n1 = tile_bbox
+            bredd = e1 - e0
+            hojd = n1 - n0
+            if djup >= eff_max_djup or bredd <= eff_min_rut_m or hojd <= eff_min_rut_m:
+                raise DataInlasningFel(
+                    _sanera_feltext(
+                        f"Trafikverket Open API-svaret trunkerades vid limit={eff_limit} "
+                        f"(fick {len(ra_poster)} poster) i delruta vid djup={djup}, "
+                        f"storlek={bredd:.1f}x{hojd:.1f} m, bbox_3011={tile_bbox!r}.",
+                        ren_nyckel,
+                    )
+                )
+            em = 0.5 * (e0 + e1)
+            nm = 0.5 * (n0 + n1)
+            for delruta in (
+                (e0, n0, em, nm),  # SV
+                (em, n0, e1, nm),  # SO
+                (e0, nm, em, n1),  # NV
+                (em, nm, e1, n1),  # NO
+            ):
+                _hamta_ruta(delruta, djup + 1)
+            return
+
+        for post in ra_poster:
+            nyckel = _tv_post_unik_nyckel(post)
+            if nyckel not in sedda_nycklar:
+                sedda_nycklar.add(nyckel)
+                samlade_poster.append(post)
+
+    _hamta_ruta(bbox_ok, 0)
+
+    outer_bbox_box = box(*bbox_ok)
+    lankar: list[TrafikLank] = []
     try:
-        tolkat = json.loads(bytes(ra_svar).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise DataInlasningFel(
-            _sanera_feltext(f"Kunde inte tolka JSON-svar från Trafikverket API: {exc}", ren_nyckel)
-        ) from None
-    if not isinstance(tolkat, dict):
-        raise DataInlasningFel("Trafikverket Open API-svar måste vara ett JSON-objekt.")
-    try:
-        return tolka_trafikverket_svar(tolkat, bbox_3011=bbox_ok)
+        for idx, post in enumerate(samlade_poster):
+            lankar.extend(_tolka_tv_post(post, idx, outer_bbox_box))
     except DataInlasningFel as exc:
         raise DataInlasningFel(_sanera_feltext(str(exc), ren_nyckel)) from None
+
+    lankar = _sla_samman_och_gor_unika_lankar(lankar)
+    if len({lk.lank_id for lk in lankar}) != len(lankar):
+        raise DataInlasningFel("Internt fel: duplicerade lank_id kvarstår efter sammanslagning.")
+    lankar.sort(key=lambda lk: (lk.lank_id, lk.koordinater_3011))
+    return lankar
 
 
 # ------------------------------------------------------------------ 2. Lastkajen-filinläsare

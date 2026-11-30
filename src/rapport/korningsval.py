@@ -71,10 +71,10 @@ def korningar_for(rt: RapportTjanst, projekt: str, amne: str) -> list[dict[str, 
         u = app.korningsunderlag(kid)
         har_jamforelser = bool(post["jamforelser"])
         # Luft (`luft.mkn`) har före och efter som separata analyser, aldrig [[jamforelser]].
-        # Läget idag (nuläge utan ritförslag) stöds för ämnen som har nulägesrapport (skyfall, dagsljus m.fl.),
-        # men inte för ekologi vars kontroll kräver före, efter och skillnad (samt giltig ekologi.json/nätverk).
+        # Läget idag (nuläge utan ritförslag) stöds för ämnen som har nulägesrapport (skyfall, dagsljus,
+        # ekologi m.fl. när körningen har giltiga antaganden och scenarier).
         if amne != "luft" and not har_jamforelser and (
-            u["slag"] != "lage_idag" or not post["scenarier"] or amne == "ekologi"
+            u["slag"] != "lage_idag" or not post["scenarier"]
         ):
             continue
         if amne == "ekologi" and "antaganden" in post and not post["antaganden"]:
@@ -144,3 +144,62 @@ def valj_korning(
         "Kör en beräkning i steg 2 (Karta & analys) först.",
         409,
     )
+
+
+def korningar_for_samlad(
+    rt: RapportTjanst,
+    projekt: str,
+    amnen: list[str] | tuple[str, ...] | None = None,
+    *,
+    scenario: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Väljer en klar körning per körbart ämne för en samlad rapport.
+
+    Om `amnen` är `None` upptäcks projektets körbara ämnen automatiskt; saknas något enskilt ämne
+    utelämnas det (men om inga körbara ämnen alls finns kastas `UnderlagFel(409)`). Om `amnen` är
+    uttryckligen angivet krävs en klar körning för varje begärt ämne.
+    """
+    from rapport.samlad import AMNESORDNING, ar_buller_amne, buller_avvisningsmeddelande
+
+    if amnen is not None:
+        if any(ar_buller_amne(a) for a in amnen):
+            raise UnderlagFel(buller_avvisningsmeddelande(), 400)
+        norm: list[str] = []
+        for a in amnen:
+            na = "dagsljus" if a == "sol" else a
+            if na not in AMNESORDNING:
+                raise UnderlagFel(f"Okänt ämne '{a}' för samlad rapport.", 400)
+            if na not in norm:
+                norm.append(na)
+        mal = [a for a in AMNESORDNING if a in norm]
+        strikt = True
+    else:
+        mal = list(AMNESORDNING)
+        strikt = False
+
+    if scenario is not None and not rt.tjanst.app.kartverktyg.finns_scenario(projekt, scenario):
+        raise UnderlagFel(f"Förslaget '{scenario}' finns inte i projektet.", 404)
+
+    valda: dict[str, dict[str, Any]] = {}
+    for a in mal:
+        sc_a = None if a == "luft" else scenario
+        try:
+            valda[a] = valj_korning(rt, projekt, a, scenario=sc_a)
+        except UnderlagFel as exc:
+            if exc.status == 409 and sc_a is not None:
+                try:
+                    valda[a] = valj_korning(rt, projekt, a)
+                    continue
+                except UnderlagFel as exc2:
+                    if strikt:
+                        raise exc2 from exc
+                    continue
+            if strikt:
+                raise
+    if not valda:
+        raise UnderlagFel(
+            "Det finns inga klara beräkningar för något körbart ämne i projektet. "
+            "Kör beräkningar i steg 2 (Karta & analys) först.",
+            409,
+        )
+    return valda

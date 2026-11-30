@@ -50,14 +50,13 @@ MOTTAGARTEXT: Final[dict[str, str]] = {
     "byggaktor": "byggaktör",
     "granskare": "granskare",
 }
-BESTALLNINGSAMNEN: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "sol", "ekologi", "luft", "buller")
+BESTALLNINGSAMNEN: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "sol", "ekologi", "luft")
 _AMNE_OMRADE: Final[dict[str, str]] = {
     "skyfall": "skyfall",
     "dagsljus": "dagsljus",
     "sol": "solstudier",
     "ekologi": "ekologi",
     "luft": "luft",
-    "buller": "buller",
 }
 AMNE_TILL_RAPPORTAMNE: Final[dict[str, str]] = {
     "skyfall": "skyfall",
@@ -65,9 +64,8 @@ AMNE_TILL_RAPPORTAMNE: Final[dict[str, str]] = {
     "sol": "dagsljus",
     "ekologi": "ekologi",
     "luft": "luft",
-    "buller": "buller",
 }
-"""Beställningens ämne -> rapportens ämne (dagsljus och sol hör till samma rapport)."""
+"""Beställningens ämne -> rapportens ämne (dagsljus och sol hör till samma rapport; flera olika ger 'samlad')."""
 ROLL_TYPER: Final[dict[str, tuple[str, ...] | None]] = {
     "planhandlaggare": None,
     "byggaktor": (
@@ -121,6 +119,9 @@ class Bestallning:
 
     @property
     def rapportamne(self) -> str:
+        unika = {AMNE_TILL_RAPPORTAMNE[a] for a in self.amnen if a in AMNE_TILL_RAPPORTAMNE}
+        if len(unika) > 1:
+            return "samlad"
         return AMNE_TILL_RAPPORTAMNE[self.amnen[0]]
 
     def till_dict(self) -> dict[str, Any]:
@@ -270,14 +271,15 @@ def skapa_bestallning(
     amnen_t = tuple(dict.fromkeys(amnen))
     if not amnen_t:
         raise BestallningFel(f"Ange minst ett ämne ({', '.join(BESTALLNINGSAMNEN)}).")
+    from rapport.samlad import ar_buller_amne, buller_avvisningsmeddelande
+
+    if any(ar_buller_amne(a) for a in amnen_t):
+        raise BestallningFel(buller_avvisningsmeddelande())
+    if amnen_t == ("samlad",):
+        amnen_t = BESTALLNINGSAMNEN
     for a in amnen_t:
         if a not in BESTALLNINGSAMNEN:
             raise BestallningFel(f"Okänt ämne '{a}'. Tillåtna: {', '.join(BESTALLNINGSAMNEN)}.")
-    if len({AMNE_TILL_RAPPORTAMNE[a] for a in amnen_t}) > 1:
-        raise BestallningFel(
-            "Ämnena hör till olika rapporter (dagsljus och sol kan vara i samma). Gör en "
-            "beställning per rapport."
-        )
     if isinstance(fragor, str | bytes) or not isinstance(fragor, Sequence):
         raise BestallningFel("fragor ska vara en lista med fråge-id, t.ex. ['SK-01'].")
     if isinstance(villkor, str | bytes) or not isinstance(villkor, Sequence):

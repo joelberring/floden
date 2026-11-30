@@ -162,3 +162,104 @@ def test_dygnstaket_stoppar_nasta_rapport(v: Varld, monkeypatch: pytest.MonkeyPa
     else:
         raise AssertionError("dygnstaket slog aldrig till")
     assert antal > 0
+
+
+def test_ovantat_fel_i_skriv_resonemang_faller_tillbaka_till_mall_utan_nyckellackage(
+    v: Varld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rapport.pastaende import PastaendeFel
+
+    _spara_nyckel(v)
+    v.app.rapportjobb.ai_skicka = Leverantor()
+
+    def kasta_pastaende(*args: object, **kwargs: object) -> object:
+        raise PastaendeFel(f"felaktigt påstående med {NYCKEL} och Bearer hemligtoken")
+
+    monkeypatch.setattr(v.app.rapportjobb.rt, "skriv_resonemang", kasta_pastaende)
+    s, d = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", KROPP)
+    assert s == 202
+    slut = v.vanta(v.anna, d)
+    assert slut["status"] == "klar" and slut["kontroll"]["exporterad"], slut
+    assert slut["ai"]["status"] == "mall"
+    assert NYCKEL not in json.dumps(slut)
+    assert "hemligtoken" not in json.dumps(slut)
+
+    def kasta_ovantat(*args: object, **kwargs: object) -> object:
+        raise RuntimeError(f"trasig intern kod {NYCKEL}")
+
+    monkeypatch.setattr(v.app.rapportjobb.rt, "skriv_resonemang", kasta_ovantat)
+    s2, d2 = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", KROPP)
+    assert s2 == 202
+    slut2 = v.vanta(v.anna, d2)
+    assert slut2["status"] == "klar" and slut2["kontroll"]["exporterad"], slut2
+    assert slut2["ai"]["status"] == "mall"
+    assert NYCKEL not in json.dumps(slut2)
+
+
+def test_avvisade_och_fel_fran_skriv_resonemang_rensas_fran_hemligheter(
+    v: Varld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    egen_nyckel = "egen-hemlig-nyckel-utan-sk-ant-prefix-9988"
+    h = {"Origin": "https://floden.test", **v.anna.csrf_headers()}
+    st, _, _ = v.anna.anrop(
+        "PUT",
+        "/konto/nycklar/anthropic",
+        headers=h,
+        kropp=json.dumps({"nyckel": egen_nyckel}).encode(),
+    )
+    assert st == 200
+    v.app.rapportjobb.ai_skicka = Leverantor()
+
+    def returnera_avvisad(*args: object, **kwargs: object) -> dict[str, object]:
+        return {
+            "status": "mall",
+            "kapitel": [],
+            "avvisade": {"resultat": f"fel med {egen_nyckel} och Bearer abc_secret_token"},
+            "fel": [f"fel med {egen_nyckel} och Bearer abc_secret_token"],
+            "skribent": SKRIBENT,
+            "granskare": GRANSKARE,
+            "tokens": {"in": 10, "ut": 5},
+        }
+
+    monkeypatch.setattr(v.app.rapportjobb.rt, "skriv_resonemang", returnera_avvisad)
+    s, d = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", KROPP)
+    assert s == 202
+    slut = v.vanta(v.anna, d)
+    assert slut["status"] == "klar" and slut["kontroll"]["exporterad"], slut
+    assert slut["ai"]["status"] == "mall"
+    hela = json.dumps(slut)
+    assert egen_nyckel not in hela
+    assert "abc_secret_token" not in hela
+    assert "resultat" in slut["ai"]["avvisade"]
+    assert slut["ai"]["orsak"] is not None
+
+
+def test_samlad_ai_resonemang_och_export_via_webb(v: Varld) -> None:
+    _spara_nyckel(v)
+    lev = Leverantor()
+    v.app.rapportjobb.ai_skicka = lev
+    s, d = v.json(
+        v.anna,
+        "POST",
+        f"/api/projekt/{DEMO}/rapporter",
+        {
+            "amne": "samlad",
+            "amnen": ["skyfall", "ekologi", "luft"],
+            "fragor": ["SK-01", "SK-06", "EK-08", "LU-01"],
+            "bestallning": {"syfte": "Samlad AI-sållning av skyfall, ekologi och luft"},
+            "ai_resonemang": True,
+        },
+    )
+    assert s == 202, d
+    slut = v.vanta(v.anna, d)
+    assert slut["status"] == "klar", slut
+    assert slut["kontroll"]["exporterad"] is True, slut
+    assert slut["ai"]["status"] == "skrivet", slut["ai"]
+    assert {"sammanfattning", "analys", "diskussion"}.issubset(set(slut["ai"]["kapitel"]))
+    assert NYCKEL not in json.dumps(slut)
+    assert lev.nycklar and all(k == NYCKEL for k in lev.nycklar)
+
+    st_pdf, _, pdf_bytes = v.http(v.anna, "GET", slut["lankar"]["pdf"])
+    assert st_pdf == 200 and pdf_bytes.startswith(b"%PDF")
+    pdf_txt = "".join((p.extract_text() or "") for p in pypdf.PdfReader(__import__("io").BytesIO(pdf_bytes)).pages)
+    assert INLEDNING in pdf_txt or "NORD2000_KONFORM" in pdf_txt

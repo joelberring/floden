@@ -51,6 +51,7 @@ TITEL: Final[dict[str, str]] = {
     "dagsljus": "Skissunderlag dagsljus och sol",
     "ekologi": "Skissunderlag ekologi: grön infrastruktur och spridningssamband",
     "luft": "Skissunderlag luft: PM10 mot miljökvalitetsnormen som intervall",
+    "samlad": "Samlat skissunderlag",
 }
 
 
@@ -303,6 +304,10 @@ def bildtext_sbk(
 
 def fragenamn(r: Rapport) -> str:
     """"skyfallsfrågorna", "dagsljus- och solfrågorna" …"""
+    if r.amne == "samlad":
+        from rapport.samlad import samlad_fragenamn
+
+        return samlad_fragenamn(r)
     if r.amne == "skyfall":
         return "skyfallsfrågorna"
     if r.amne == "ekologi":
@@ -318,11 +323,19 @@ def fragenamn(r: Rapport) -> str:
 
 
 def amnesnamn(r: Rapport) -> str:
+    if r.amne == "samlad":
+        from rapport.samlad import samlad_amnesnamn
+
+        return samlad_amnesnamn(r)
     return {"skyfall": "Skyfall", "dagsljus": "Dagsljus och sol", "ekologi": "Ekologi", "luft": "Luft"}[r.amne]
 
 
 def ingress(r: Rapport, sbk: bool, demo: bool) -> str:
     """Ingressen. Beställningen (K30) styr: syfte, mottagare och hur urvalet gjordes."""
+    if r.amne == "samlad":
+        from rapport.samlad import samlad_ingress
+
+        return samlad_ingress(r, sbk, demo)
     b = r.bestallning
     if r.amne == "skyfall" and b is None:
         if sbk:
@@ -414,6 +427,10 @@ def _urvalstext(r: Rapport, roll: str) -> str:
 
 
 def resultatintro(r: Rapport, sbk: bool, bilref: str) -> str:
+    if r.amne == "samlad":
+        from rapport.samlad import samlad_resultatintro
+
+        return samlad_resultatintro(r, sbk, bilref)
     har_jfr = any(bool(k.get("jamforelser")) for k in r.korningar)
     if r.amne == "luft":
         if sbk:
@@ -500,6 +517,10 @@ def resultatintro(r: Rapport, sbk: bool, bilref: str) -> str:
 
 def osakerhet(r: Rapport, sbk: bool, bilaga1: str) -> tuple[str, list[str]]:
     """Inledning och punkter under "Metod och osäkerhet" (utöver metodnotis och metodtabell)."""
+    if r.amne == "samlad":
+        from rapport.samlad import samlad_osakerhet
+
+        return samlad_osakerhet(r, sbk, bilaga1)
     if r.amne == "luft":
         if sbk:
             return "Resultatet ska läsas med följande begränsningar:", [
@@ -646,6 +667,10 @@ _KRAV_SLUT = (
 
 def krav(r: Rapport) -> tuple[str, ...]:
     """Kapitlet Krav och utgångspunkter (rapportmall v2): vad som ska uppnås, per ämne."""
+    if r.amne == "samlad":
+        from rapport.samlad import samlad_krav
+
+        return samlad_krav(r)
     return (*_KRAV.get(r.amne, ()), _KRAV_SLUT)
 
 

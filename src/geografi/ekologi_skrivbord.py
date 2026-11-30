@@ -27,6 +27,8 @@ from data_inlasning.artdatabanken import (
     OSL_VARNING,
     RODLISTEKATEGORIER,
     ArtfyndResultat,
+    PubliktArtfynd,
+    sammanfatta_artlista,
 )
 from data_inlasning.skyddad_natur import (
     SkogligtNaturvarde,
@@ -385,13 +387,27 @@ def bygg_artfynd_publika_lager(
         shutil.rmtree(mapp)
     mapp.mkdir(parents=True, exist_ok=True)
 
-    # Extra försvarslinje: avvisa ovillkorligt alla poster med osäkerhet >= 5000 m.
+    # Extra försvarslinje: avvisa ovillkorligt booleska värden, icke-ändliga koordinater samt osäkerhet < 0, >= 5000 m eller icke-ändlig.
     features: list[dict[str, Any]] = []
+    godkanda_fynd: list[PubliktArtfynd] = []
     extra_filtrerade = 0
     for f in resultat.fynd:
-        if f.osakerhet_m is not None and f.osakerhet_m >= MAX_TILLATEN_OSAKERHET_M:
+        if (
+            isinstance(f.e_m, bool)
+            or isinstance(f.n_m, bool)
+            or not (math.isfinite(f.e_m) and math.isfinite(f.n_m))
+        ):
             extra_filtrerade += 1
             continue
+        if f.osakerhet_m is not None and (
+            isinstance(f.osakerhet_m, bool)
+            or not math.isfinite(f.osakerhet_m)
+            or f.osakerhet_m < 0.0
+            or f.osakerhet_m >= MAX_TILLATEN_OSAKERHET_M
+        ):
+            extra_filtrerade += 1
+            continue
+        godkanda_fynd.append(f)
         features.append(f.som_geojson_feature())
 
     fc = {
@@ -404,6 +420,11 @@ def bygg_artfynd_publika_lager(
         encoding="utf-8",
     )
 
+    eff_artlista = (
+        sammanfatta_artlista(godkanda_fynd, karna_3011)
+        if extra_filtrerade > 0
+        else resultat.artlista
+    )
     antal_skyddade = resultat.antal_skyddsklassade_filtrerade + extra_filtrerade
     artlista_dok = {
         "format": FORMAT_ARTFYND_PUBLIKA,
@@ -412,15 +433,15 @@ def bygg_artfynd_publika_lager(
         "buffert_m": float(resultat.buffert_m),
         "period_ar": [resultat.start_ar, resultat.slut_ar],
         "antal_publika_fynd": len(features),
-        "antal_unika_arter": len(resultat.artlista),
+        "antal_unika_arter": len(eff_artlista),
         "antal_rodlistade_arter": sum(
-            1 for a in resultat.artlista if a.rodlistekategori in RODLISTEKATEGORIER
+            1 for a in eff_artlista if a.rodlistekategori in RODLISTEKATEGORIER
         ),
-        "antal_fridlysta_arter": sum(1 for a in resultat.artlista if a.fridlyst),
+        "antal_fridlysta_arter": sum(1 for a in eff_artlista if a.fridlyst),
         "antal_skyddsklassade_filtrerade": antal_skyddade,
         "osl_begransning": True,
         "osl_varning": OSL_VARNING,
-        "arter": [a.som_dict() for a in resultat.artlista],
+        "arter": [a.som_dict() for a in eff_artlista],
         "kalla_sha256": resultat.kalla_sha256,
         "licens": resultat.licens,
         "kalla": resultat.kalla,
@@ -444,7 +465,7 @@ def bygg_artfynd_publika_lager(
         "sha256": lg.sha256,
         "buffert_m": float(resultat.buffert_m),
         "antal_publika_fynd": len(features),
-        "antal_unika_arter": len(resultat.artlista),
+        "antal_unika_arter": len(eff_artlista),
         "antal_skyddsklassade_filtrerade": antal_skyddade,
         "osl_begransning": True,
         "filer": [{"fil": f, "sha256": s} for f, s in lg.filer],
@@ -779,16 +800,94 @@ def las_ekologi_skrivbord(
         if not al_fil.is_file() or not fynd_fil.is_file():
             raise GeografiFel(f"Lagret artfynd_publika i {ref} saknar {ARTLISTA_FIL} eller {PUBLIKA_FYND_FIL}.")
         artlista_dok: dict[str, Any] = json.loads(al_fil.read_text(encoding="utf-8"))
-        artlista = artlista_dok
         fynd_fc = json.loads(fynd_fil.read_text(encoding="utf-8"))
+        lagrad_karna = artlista_dok.get("karna_3011")
+        behover_klipp = (
+            karna_3011 is not None
+            and karna_box is not None
+            and (
+                not isinstance(lagrad_karna, list)
+                or len(lagrad_karna) != 4
+                or any(abs(float(lagrad_karna[i]) - float(karna_3011[i])) > 1e-3 for i in range(4))
+            )
+        )
+        if behover_klipp and karna_3011 is not None:
+            buffert_m = float(artlista_dok.get("buffert_m") or 1000.0)
+            sok_box = box(
+                karna_3011[0] - buffert_m,
+                karna_3011[1] - buffert_m,
+                karna_3011[2] + buffert_m,
+                karna_3011[3] + buffert_m,
+            )
+            klippta_fynd: list[PubliktArtfynd] = []
+            klippta_features: list[dict[str, Any]] = []
+            for feat in fynd_fc.get("features") or ():
+                if not isinstance(feat, Mapping):
+                    continue
+                geom_d = feat.get("geometry")
+                props_d = feat.get("properties")
+                if not isinstance(geom_d, Mapping) or not isinstance(props_d, Mapping):
+                    continue
+                koord = geom_d.get("coordinates")
+                if not isinstance(koord, Sequence) or len(koord) < 2:
+                    continue
+                try:
+                    e_m = float(koord[0])
+                    n_m = float(koord[1])
+                except (TypeError, ValueError):
+                    continue
+                if not (math.isfinite(e_m) and math.isfinite(n_m)):
+                    continue
+                if not sok_box.covers(Point(e_m, n_m)):
+                    continue
+                osak_ra = props_d.get("osakerhet_m")
+                osak_val = float(osak_ra) if isinstance(osak_ra, int | float) and not isinstance(osak_ra, bool) else None
+                klippta_fynd.append(
+                    PubliktArtfynd(
+                        taxon_id=int(props_d.get("taxon_id", 0)),
+                        svenskt_namn=str(props_d.get("svenskt_namn") or ""),
+                        vetenskapligt_namn=str(props_d.get("vetenskapligt_namn") or ""),
+                        rodlistekategori=(
+                            str(props_d["rodlistekategori"])
+                            if props_d.get("rodlistekategori") is not None
+                            else None
+                        ),
+                        fridlyst=bool(props_d.get("fridlyst", False)),
+                        fyndar=int(props_d.get("fyndar", 0)),
+                        osakerhet_m=osak_val,
+                        e_m=e_m,
+                        n_m=n_m,
+                    )
+                )
+                klippta_features.append(dict(feat))
+            eff_artlista = sammanfatta_artlista(klippta_fynd, karna_3011)
+            fynd_fc = {**fynd_fc, "features": klippta_features}
+            artlista = {
+                **artlista_dok,
+                "karna_3011": [float(v) for v in karna_3011],
+                "antal_publika_fynd": len(klippta_features),
+                "antal_unika_arter": len(eff_artlista),
+                "antal_rodlistade_arter": sum(
+                    1 for a in eff_artlista if a.rodlistekategori in RODLISTEKATEGORIER
+                ),
+                "antal_fridlysta_arter": sum(1 for a in eff_artlista if a.fridlyst),
+                "antal_skyddsklassade_filtrerade": int(
+                    artlista_dok.get("antal_skyddsklassade_filtrerade", 0)
+                ),
+                "osl_begransning": True,
+                "osl_varning": OSL_VARNING,
+                "arter": [a.som_dict() for a in eff_artlista],
+            }
+        else:
+            artlista = artlista_dok
         sammanfattning["artfynd_tillganglig"] = True
         sammanfattning["artfynd_publika"] = {
-            "antal_publika_fynd": int(artlista_dok.get("antal_publika_fynd", 0)),
-            "antal_unika_arter": int(artlista_dok.get("antal_unika_arter", 0)),
-            "antal_rodlistade_arter": int(artlista_dok.get("antal_rodlistade_arter", 0)),
-            "antal_fridlysta_arter": int(artlista_dok.get("antal_fridlysta_arter", 0)),
-            "antal_skyddsklassade_filtrerade": int(artlista_dok.get("antal_skyddsklassade_filtrerade", 0)),
-            "period_ar": artlista_dok.get("period_ar"),
+            "antal_publika_fynd": int(artlista.get("antal_publika_fynd", 0)),
+            "antal_unika_arter": int(artlista.get("antal_unika_arter", 0)),
+            "antal_rodlistade_arter": int(artlista.get("antal_rodlistade_arter", 0)),
+            "antal_fridlysta_arter": int(artlista.get("antal_fridlysta_arter", 0)),
+            "antal_skyddsklassade_filtrerade": int(artlista.get("antal_skyddsklassade_filtrerade", 0)),
+            "period_ar": artlista.get("period_ar"),
             "osl_begransning": True,
             "osl_varning": OSL_VARNING,
         }

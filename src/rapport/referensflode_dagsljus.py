@@ -41,7 +41,9 @@ class DagsljusKontekst:
 
 def kontekst_fran_rapport(rt: RapportTjanst, r: Rapport) -> DagsljusKontekst:
     """Läser analyser, scenarier och en ruta ur rapportens körning (inga tal)."""
-    k = r.korningar[0]
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "dagsljus") or r.korningar[0]
     sol = next((a["analys"] for a in k["analyser"] if a["losare"] == "dagsljus.soltimmar_mark"), None)
     if sol is None:
         raise ValueError("Körningen har ingen soltimmar-analys (dagsljus.soltimmar_mark).")

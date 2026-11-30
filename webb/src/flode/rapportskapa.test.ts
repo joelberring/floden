@@ -5,6 +5,7 @@ import { byggRapportJobbKropp } from "../api.ts";
 import type { KorningSlag, RapportAmne, RapportJobb } from "../types.ts";
 import {
   arPagaende,
+  behoverLuftForm,
   byggLuftIndata,
   byggRapportValForSkapa,
   fragorForAmne,
@@ -230,4 +231,117 @@ test("ai_resonemang skickas bara när det är valt", () => {
   const b = { syfte: "s", skede: "skiss" as const, mottagare_roll: "planhandlaggare" };
   assert.equal("ai_resonemang" in byggRapportJobbKropp("skyfall", b, {}), false);
   assert.equal(byggRapportJobbKropp("skyfall", b, { ai_resonemang: true }).ai_resonemang, true);
+});
+
+
+test("Samlad rapport och bullerspärr i panelen och i POST-kroppen", () => {
+  const sky = amne({ id: "skyfall", namn: "Skyfall", forval_korning: "k-sky", korningar: [KOR("k-sky", "forslag", "hus-a")] });
+  const eko = amne({ id: "ekologi", namn: "Ekologi", forval_korning: "k-eko", korningar: [KOR("k-eko", "forslag", "hus-a")] });
+  const samlad = amne({
+    id: "samlad",
+    namn: "Samlad rapport",
+    kan_skapas: true,
+    mall: true,
+    forval_korning: "k-sky",
+    korningar: [],
+    korbara_amnen: ["skyfall", "ekologi"],
+  });
+  const alla = [sky, eko, samlad];
+  const u = valjUnderlag(samlad, { slug: "hus-a", namn: "Hus A" }, new Set(["SK-01", "DL-01"]), KAT, false, alla, ["skyfall", "ekologi"]);
+  assert.deepEqual(u.val.amnen, ["skyfall", "ekologi"]);
+  assert.deepEqual(u.val.korningar, ["k-sky", "k-eko"]);
+  assert.deepEqual(u.val.fragor, ["SK-01"]);
+
+  const h = skapaPanelHtml({
+    projekt: "p",
+    underlag: u,
+    amnen: alla,
+    valt: "samlad",
+    best: FORVAL_BESTALLNING,
+    jobb: null,
+    fel: null,
+    samladAmnen: ["skyfall", "ekologi"],
+    korbaraAmnen: ["skyfall", "ekologi"],
+    bullerSparrad: {
+      sparrad: true,
+      namn: "Buller",
+      skal: "Buller är spärrat (NORD2000_KONFORM = False / RAPPORT_SPARRAD = True).",
+      nord2000_konform: false,
+      rapport_sparrad: true,
+    },
+  });
+  assert.match(h, /id="rp-buller-sparrad"[^>]*disabled/);
+  assert.match(h, /id="rp-samlad-val"/);
+  assert.match(h, /data-rp-samlad-amne="skyfall" checked/);
+  assert.match(h, /data-rp-samlad-amne="ekologi" checked/);
+  assert.match(h, /NORD2000_KONFORM = False/);
+
+  // Om användaren bockar av alla delämnen inaktiveras knappen.
+  const tomLage = knappLage(samlad, FORVAL_BESTALLNING, false, false, TOMT_LUFT_FORM, []);
+  assert.equal(tomLage.aktiv, false);
+
+  const valRes = byggRapportValForSkapa(samlad, u, TOMT_LUFT_FORM, 0.25, ["skyfall", "ekologi"]);
+  assert.equal(valRes.ok, true);
+  if (valRes.ok) {
+    const kropp = byggRapportJobbKropp("samlad", { syfte: "Samlad", skede: "skiss", mottagare_roll: "planhandlaggare" }, { ...valRes.val, ai_resonemang: true });
+    assert.equal(kropp.amne, "samlad");
+    assert.deepEqual(kropp.amnen, ["skyfall", "ekologi"]);
+    assert.deepEqual(kropp.korningar, ["k-sky", "k-eko"]);
+    assert.equal(kropp.skyfall_troskel_m, 0.25);
+    assert.equal(kropp.ai_resonemang, true);
+  }
+});
+
+test("Samlad rapport med luft vald blockeras inte av dolt #rp-luft-form (anvandNySerie=true)", () => {
+  const sky = amne({ id: "skyfall", namn: "Skyfall", forval_korning: "k-sky", korningar: [KOR("k-sky", "forslag", "hus-a")] });
+  const luft = amne({ id: "luft", namn: "Luft", forval_korning: "k-luft", korningar: [KOR("k-luft", "egen", null)] });
+  const samlad = amne({
+    id: "samlad",
+    namn: "Samlad rapport",
+    kan_skapas: true,
+    mall: true,
+    forval_korning: "k-sky",
+    korningar: [],
+    korbara_amnen: ["skyfall", "luft"],
+  });
+  const alla = [sky, luft, samlad];
+  const luftNyForm = { ...TOMT_LUFT_FORM, anvandNySerie: true };
+
+  assert.equal(behoverLuftForm(samlad, luftNyForm, ["skyfall", "luft"]), false);
+  assert.equal(behoverLuftForm(luft, luftNyForm), true);
+
+  const u = valjUnderlag(samlad, null, null, KAT, true, alla, ["skyfall", "luft"]);
+  assert.equal(u.saknasKorning, false);
+  assert.deepEqual(u.val.korningar, ["k-sky", "k-luft"]);
+
+  const lage = knappLage(samlad, FORVAL_BESTALLNING, false, u.saknasKorning, luftNyForm, ["skyfall", "luft"]);
+  assert.equal(lage.aktiv, true);
+
+  const html = skapaPanelHtml({
+    projekt: "p",
+    underlag: u,
+    amnen: alla,
+    valt: "samlad",
+    best: FORVAL_BESTALLNING,
+    jobb: null,
+    fel: null,
+    luftForm: luftNyForm,
+    samladAmnen: ["skyfall", "luft"],
+    korbaraAmnen: ["skyfall", "luft"],
+  });
+  assert.doesNotMatch(html, /id="rp-luft-form"/);
+  assert.doesNotMatch(html, /id="rp-skapa-knapp"[^>]*disabled/);
+
+  const valRes = byggRapportValForSkapa(samlad, u, luftNyForm, null, ["skyfall", "luft"]);
+  assert.equal(valRes.ok, true);
+  if (valRes.ok) {
+    assert.equal(valRes.val.luft, undefined);
+    const kropp = byggRapportJobbKropp(
+      "samlad",
+      { syfte: "Samlad", skede: "skiss", mottagare_roll: "planhandlaggare" },
+      { ...valRes.val, luft: { serie_fore_csv: "x", serie_efter_csv: null, bakgrund_ug_m3: 10 } },
+    );
+    assert.equal(kropp.luft, undefined);
+    assert.deepEqual(kropp.korningar, ["k-sky", "k-luft"]);
+  }
 });

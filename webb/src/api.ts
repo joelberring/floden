@@ -163,8 +163,20 @@ export function skapaProjekt(begaran: SkapaProjektBegaran): Promise<SkapaProjekt
 /** Ämnen som en rapport kan skapas för (med förklaring när den inte kan det). */
 export function hamtaRapportAmnen(
   projekt: string,
-): Promise<{ amnen: RapportAmne[]; ai?: RapportAiMojlighet }> {
-  return lasJson<{ amnen: RapportAmne[]; ai?: RapportAiMojlighet }>(`${API_BAS}/projekt/${encodeURIComponent(projekt)}/rapporter`);
+): Promise<{
+  amnen: RapportAmne[];
+  samlad?: RapportAmne;
+  korbara_amnen?: string[];
+  buller_sparrad?: import("./types.ts").BullerSparr;
+  ai?: RapportAiMojlighet;
+}> {
+  return lasJson<{
+    amnen: RapportAmne[];
+    samlad?: RapportAmne;
+    korbara_amnen?: string[];
+    buller_sparrad?: import("./types.ts").BullerSparr;
+    ai?: RapportAiMojlighet;
+  }>(`${API_BAS}/projekt/${encodeURIComponent(projekt)}/rapporter`);
 }
 
 export interface RapportJobbKropp {
@@ -172,6 +184,7 @@ export interface RapportJobbKropp {
   amnen?: string[];
   bestallning: RapportBestallningBegaran;
   korning_id?: string;
+  korningar?: string[];
   scenario?: string;
   fragor?: string[];
   luft?: LuftRapportIndata;
@@ -185,16 +198,23 @@ export function byggRapportJobbKropp(
   bestallning: RapportBestallningBegaran,
   val: RapportVal = {},
 ): RapportJobbKropp {
+  const amnenLista =
+    val.amnen && val.amnen.length > 0 ? val.amnen : amne === "luft" ? [amne] : undefined;
+  const tillatTroskel =
+    amne === "skyfall" || (amne === "samlad" && (!val.amnen || val.amnen.includes("skyfall")));
+  const harKorningar = Boolean(val.korningar && val.korningar.length > 0);
+  const medLuft = amne === "luft" ? val.luft : undefined;
   return {
     amne,
-    ...(amne === "luft" ? { amnen: [amne] } : {}),
+    ...(amnenLista ? { amnen: amnenLista } : {}),
     bestallning,
-    ...(val.korning_id && !val.luft ? { korning_id: val.korning_id } : {}),
-    ...(val.scenario && !val.luft ? { scenario: val.scenario } : {}),
+    ...(harKorningar ? { korningar: val.korningar } : {}),
+    ...(val.korning_id && !harKorningar && !medLuft ? { korning_id: val.korning_id } : {}),
+    ...(val.scenario && !medLuft ? { scenario: val.scenario } : {}),
     ...(val.fragor && val.fragor.length > 0 ? { fragor: val.fragor } : {}),
-    ...(val.luft ? { luft: val.luft } : {}),
+    ...(medLuft ? { luft: medLuft } : {}),
     ...(val.ai_resonemang ? { ai_resonemang: true } : {}),
-    ...(amne === "skyfall" && typeof val.skyfall_troskel_m === "number" && Number.isFinite(val.skyfall_troskel_m)
+    ...(tillatTroskel && typeof val.skyfall_troskel_m === "number" && Number.isFinite(val.skyfall_troskel_m)
       ? { skyfall_troskel_m: val.skyfall_troskel_m }
       : {}),
   };

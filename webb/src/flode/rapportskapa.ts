@@ -7,7 +7,15 @@
  */
 import { esc } from "../sidor.ts";
 import { formateraHogst } from "../tal.ts";
-import type { KorningSlag, LuftRapportIndata, RapportAiMojlighet, RapportAmne, RapportJobb, RapportVal } from "../types.ts";
+import type {
+  BullerSparr,
+  KorningSlag,
+  LuftRapportIndata,
+  RapportAiMojlighet,
+  RapportAmne,
+  RapportJobb,
+  RapportVal,
+} from "../types.ts";
 import { flodeAdress } from "./adress.ts";
 import type { FlodeFraga } from "./status.ts";
 import { MOTTAGARE, type Bestallning } from "./tillstand.ts";
@@ -15,6 +23,14 @@ import { troskelMinDjupM, type TroskelVal } from "./troskelval.ts";
 
 /** Rapportämnet → frågornas ämnen i frågeurvalet (dagsljus och sol ligger under Dagsljus). */
 const FRAGEAMNE: Record<string, string> = { skyfall: "skyfall", dagsljus: "dagsljus", ekologi: "ekologi", luft: "luft" };
+export const SAMLAD_AMNEN_ORDNING = ["skyfall", "dagsljus", "ekologi", "luft"] as const;
+const SAMLAD_ETIKETT: Record<string, string> = {
+  skyfall: "Skyfall",
+  dagsljus: "Dagsljus och sol",
+  ekologi: "Ekologi",
+  luft: "Luft",
+};
+const STANDARD_BULLER_SKAL = "Buller är spärrat för rapport (NORD2000_KONFORM = False / RAPPORT_SPARRAD = True).";
 const FRAGE_ID = /^[A-Z]{2}-\d{2,3}$/;
 
 /** Största tillåtna CSV-storlek (5 MB) enligt backendkontraktet för `luft`. */
@@ -83,8 +99,12 @@ export function harBefintligLuftKorning(amne: RapportAmne | undefined): boolean 
 }
 
 /** Sant när luftformuläret (CSV före/efter + bakgrundshalt) ska visas och valideras före submit. */
-export function behoverLuftForm(amne: RapportAmne | undefined, luftForm?: LuftFormTillstand | null): boolean {
-  if (!amne || amne.id !== "luft" || !amne.kan_skapas) return false;
+export function behoverLuftForm(
+  amne: RapportAmne | undefined,
+  luftForm?: LuftFormTillstand | null,
+  _samladAmnen?: ReadonlyArray<string>,
+): boolean {
+  if (!amne || !amne.kan_skapas || amne.id !== "luft") return false;
   return !harBefintligLuftKorning(amne) || Boolean(luftForm?.anvandNySerie);
 }
 
@@ -156,11 +176,15 @@ export function byggRapportValForSkapa(
   underlag: UnderlagVal,
   luftForm: LuftFormTillstand = TOMT_LUFT_FORM,
   skyfallTroskelM: number | null = null,
+  samladAmnen?: ReadonlyArray<string>,
 ): { ok: true; val: RapportVal } | { ok: false; fel: string } {
-  if (!behoverLuftForm(amne, luftForm)) {
+  const tillatTroskel =
+    amne?.id === "skyfall" ||
+    (amne?.id === "samlad" && (!samladAmnen || samladAmnen.length === 0 || samladAmnen.includes("skyfall")));
+  if (!behoverLuftForm(amne, luftForm, samladAmnen)) {
     const val: RapportVal = {
       ...underlag.val,
-      ...(amne?.id === "skyfall" && typeof skyfallTroskelM === "number" && Number.isFinite(skyfallTroskelM)
+      ...(tillatTroskel && typeof skyfallTroskelM === "number" && Number.isFinite(skyfallTroskelM)
         ? { skyfall_troskel_m: skyfallTroskelM }
         : {}),
     };
@@ -187,8 +211,10 @@ export function valjUnderlag(
   valda: ReadonlySet<string> | null,
   katalog: ReadonlyArray<FlodeFraga> | null,
   luftNySerie = false,
+  allaAmnen?: ReadonlyArray<RapportAmne>,
+  samladAmnen?: ReadonlyArray<string>,
 ): UnderlagVal {
-  const fragor = fragorForAmne(amne?.id ?? "", valda, katalog);
+  const fragor = fragorForAmne(amne?.id ?? "", valda, katalog, samladAmnen);
   const antal = formateraHogst(fragor.length, 0);
   const fragorText =
     fragor.length > 0
@@ -204,6 +230,60 @@ export function valjUnderlag(
     fragorText,
   };
   if (!amne || !amne.mall) return bas;
+  if (amne.id === "samlad") {
+    const aktiva = samladAmnen !== undefined ? [...samladAmnen] : [...(amne.korbara_amnen ?? [])];
+    if (aktiva.length === 0) {
+      return {
+        ...bas,
+        val: { ...bas.val, amnen: [] },
+        saknasKorning: true,
+        korningText: "Välj minst ett körbart ämne i den samlade rapporten.",
+      };
+    }
+    const korningar: string[] = [];
+    const delar: string[] = [];
+    let harEgen = false;
+    let harDemo = false;
+    for (const aId of aktiva) {
+      const sub = allaAmnen?.find((x) => x.id === aId);
+      const subKor = sub?.korningar ?? [];
+      const egen = forslag ? subKor.find((k) => k.scenario?.slug === forslag.slug) : undefined;
+      const valdK = egen ?? subKor.find((k) => k.korning_id === sub?.forval_korning) ?? subKor[0];
+      if (valdK) {
+        if (!korningar.includes(valdK.korning_id)) korningar.push(valdK.korning_id);
+        if (egen) harEgen = true;
+        if (valdK.slag === "demo") harDemo = true;
+        delar.push(`${SAMLAD_ETIKETT[aId] ?? aId} (${valdK.korning_id})`);
+      }
+    }
+    if (korningar.length === 0) {
+      return {
+        ...bas,
+        val: { ...bas.val, amnen: aktiva },
+        saknasKorning: true,
+        korningText: "Det finns ingen klar beräkning att bygga den samlade rapporten på.",
+      };
+    }
+    const varning =
+      forslag && !harEgen
+        ? `Förslaget ”${forslag.namn}” är inte beräknat för alla valda ämnen.${harDemo ? " Demokörningen används där eget underlag saknas." : ""}`
+        : null;
+    return {
+      ...bas,
+      val: {
+        ...bas.val,
+        amnen: aktiva,
+        ...(korningar.length > 0 ? { korningar } : {}),
+        ...(forslag && harEgen ? { scenario: forslag.slug } : {}),
+      },
+      slag: harEgen ? "forslag" : harDemo ? "demo" : "egen",
+      korningText:
+        delar.length > 0
+          ? `Samlad rapport över ${delar.join(", ")}. Buller ingår inte (spärrat).`
+          : `Samlad rapport över ${aktiva.map((a) => SAMLAD_ETIKETT[a] ?? a).join(", ")}. Buller ingår inte (spärrat).`,
+      varning,
+    };
+  }
   const kor = amne.korningar ?? [];
   if (amne.id === "luft" && amne.kan_skapas && (kor.length === 0 || !amne.forval_korning || luftNySerie)) {
     return {
@@ -247,8 +327,20 @@ export function fragorForAmne(
   amneId: string,
   valda: ReadonlySet<string> | null,
   katalog: ReadonlyArray<FlodeFraga> | null,
+  samladAmnen?: ReadonlyArray<string>,
 ): Array<{ id: string; text: string }> {
   if (!valda || !katalog) return [];
+  if (amneId === "samlad") {
+    const tillatna = new Set(
+      samladAmnen && samladAmnen.length > 0 ? samladAmnen : SAMLAD_AMNEN_ORDNING,
+    );
+    return katalog
+      .filter((f) => {
+        const a = f.amne === "sol" ? "dagsljus" : f.amne;
+        return tillatna.has(a) && valda.has(f.id) && FRAGE_ID.test(f.id);
+      })
+      .map((f) => ({ id: f.id, text: f.text }));
+  }
   const amne = FRAGEAMNE[amneId];
   return katalog.filter((f) => f.amne === amne && valda.has(f.id) && FRAGE_ID.test(f.id)).map((f) => ({ id: f.id, text: f.text }));
 }
@@ -327,14 +419,18 @@ export function knappLage(
   pagar: boolean,
   saknasKorning = false,
   luftForm?: LuftFormTillstand | null,
+  samladAmnen?: ReadonlyArray<string>,
 ): KnappLage {
   if (pagar) return { aktiv: false, text: "Rapporten skapas …" };
   if (!amne) return { aktiv: false, text: "Välj ett ämne." };
   if (!amne.kan_skapas) return { aktiv: false, text: amne.forklaring ?? "Rapporten kan inte skapas för det här ämnet än." };
+  if (amne.id === "samlad" && samladAmnen !== undefined && samladAmnen.length === 0) {
+    return { aktiv: false, text: "Välj minst ett körbart ämne i den samlade rapporten." };
+  }
   if (saknasKorning) {
     return { aktiv: false, text: "Det finns ingen beräkning att bygga rapporten på. Kör beräkningarna i steg 2 (Karta & analys) först." };
   }
-  if (behoverLuftForm(amne, luftForm)) {
+  if (behoverLuftForm(amne, luftForm, samladAmnen)) {
     const luftFel = valideraLuftIndata(luftForm ?? TOMT_LUFT_FORM);
     if (luftFel) return { aktiv: false, text: luftFel };
   }
@@ -401,6 +497,12 @@ export interface SkapaPanelIn {
   ai?: RapportAiMojlighet | null;
   aiVald?: boolean;
   skyfallTroskel?: TroskelVal;
+  /** Valda delämnen när `valt === "samlad"`. */
+  samladAmnen?: ReadonlyArray<string>;
+  /** Körbara delämnen i projektet. */
+  korbaraAmnen?: ReadonlyArray<string>;
+  /** Explicit bullerspärr från servern (`NORD2000_KONFORM = False`, `RAPPORT_SPARRAD = True`). */
+  bullerSparrad?: BullerSparr | null;
 }
 
 /** Valet att låta en språkmodell skriva löptexten. Säger alltid vad som skickas och vems nyckel som används. */
@@ -421,10 +523,27 @@ export function skapaPanelHtml(i: SkapaPanelIn): string {
   const amne = i.amnen.find((a) => a.id === i.valt);
   const pagar = arPagaende(i.jobb);
   const luftForm = i.luftForm ?? TOMT_LUFT_FORM;
-  const lage = knappLage(amne, i.best, pagar, i.underlag?.saknasKorning ?? false, luftForm);
-  const chips = i.amnen
-    .map((a) => `<button type="button" data-rp-amne="${esc(a.id)}" aria-pressed="${a.id === i.valt}"${a.kan_skapas ? "" : ' class="tom"'}${pagar ? " disabled" : ""}>${esc(a.namn)}</button>`)
-    .join("");
+  const lage = knappLage(amne, i.best, pagar, i.underlag?.saknasKorning ?? false, luftForm, i.samladAmnen);
+  const bullerSkal = i.bullerSparrad?.skal ?? STANDARD_BULLER_SKAL;
+  const bullerChip = `<button type="button" id="rp-buller-sparrad" data-rp-amne-sparrad="buller" class="tom" disabled aria-disabled="true" title="${esc(bullerSkal)}">Buller (spärrat)</button>`;
+  const chips =
+    i.amnen
+      .map((a) => `<button type="button" data-rp-amne="${esc(a.id)}" aria-pressed="${a.id === i.valt}"${a.kan_skapas ? "" : ' class="tom"'}${pagar ? " disabled" : ""}>${esc(a.namn)}</button>`)
+      .join("") + bullerChip;
+  const korbara = i.korbaraAmnen ?? amne?.korbara_amnen ?? i.amnen.filter((a) => a.id !== "samlad" && (a.korningar?.length ?? 0) > 0).map((a) => a.id);
+  const aktivaSamlad = new Set(i.samladAmnen ?? korbara);
+  const samladValHtml =
+    amne?.id === "samlad"
+      ? `<fieldset class="flode-fieldset" id="rp-samlad-val"${pagar ? " disabled" : ""}>
+          <legend>Ämnen i samlad rapport</legend>
+          ${korbara
+            .map(
+              (aId) => `<label class="ar-rapport-fragarad"><input type="checkbox" data-rp-samlad-amne="${esc(aId)}"${aktivaSamlad.has(aId) ? " checked" : ""} /><span>${esc(SAMLAD_ETIKETT[aId] ?? aId)}</span></label>`,
+            )
+            .join("")}
+          <label class="ar-rapport-fragarad flode-dampad"><input type="checkbox" disabled aria-disabled="true" /><span>Buller (buller.nord2000) – spärrad (${esc(bullerSkal)})</span></label>
+        </fieldset>`
+      : "";
   const forlopp = i.jobb
     ? `<div class="flode-forlopp" role="status" aria-live="polite">
         <progress max="100" value="${framsteg(i.jobb)}" aria-label="Förlopp"></progress>
@@ -444,8 +563,10 @@ export function skapaPanelHtml(i: SkapaPanelIn): string {
         }
       </div>`
     : "";
+  const skyfallAktivt =
+    amne?.id === "skyfall" || (amne?.id === "samlad" && aktivaSamlad.has("skyfall"));
   const skyfallTroskelHtml =
-    amne?.id === "skyfall" && amne.kan_skapas && i.skyfallTroskel
+    skyfallAktivt && amne?.kan_skapas && i.skyfallTroskel
       ? `<label class="flode-kryss ar-rp-troskel">
           <input type="checkbox" id="rp-skyfall-troskel"${i.skyfallTroskel.taMedIRapport ? " checked" : ""}${pagar ? " disabled" : ""} />
           <span>Ta med riskkarta för vattendjup ≥ ${esc(formateraHogst(troskelMinDjupM(i.skyfallTroskel) * 100, 1))} cm i rapporten</span>
@@ -455,6 +576,7 @@ export function skapaPanelHtml(i: SkapaPanelIn): string {
     <section class="flode-skapa" aria-labelledby="rp-skapa-rubrik">
       <h2 id="rp-skapa-rubrik" class="flode-liten-rubrik">Skapa rapport</h2>
       <div role="group" aria-label="Ämne" class="flode-chips">${chips}</div>
+      ${samladValHtml}
       ${amne && !amne.kan_skapas && !i.underlag?.saknasKorning ? `<p class="flode-ruta varning" id="rp-forklaring">${esc(amne.forklaring ?? "")}</p>` : ""}
       ${i.underlag && i.projekt && amne?.mall ? underlagHtml(i.projekt, i.underlag) : ""}
       ${skyfallTroskelHtml}

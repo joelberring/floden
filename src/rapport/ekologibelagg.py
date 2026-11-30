@@ -849,7 +849,9 @@ def ekologi_skrivbord_tabellrader(r: Rapport, tj: RapportTjanst) -> list[tuple[s
 
 def ekologi_nvi_checklista_rader(r: Rapport, tj: RapportTjanst) -> list[tuple[str, str, str, str]]:
     """Deterministiska tabellrader för 'Checklista inför fältinventering (NVI)' i ekologiska rapporter."""
-    if r.amne != "ekologi":
+    from rapport.samlad import aktiva_amnen
+
+    if "ekologi" not in aktiva_amnen(r):
         return []
     sam = _sammanfattning_fran_rapport(r, tj) or {
         "skyddad_natur_tillganglig": False,

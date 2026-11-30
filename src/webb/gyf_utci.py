@@ -1362,6 +1362,9 @@ def kor_gyf_analys(
     kartverktyg: KartverktygTjanst,
     projekt_tjanst: ProjektTjanst,
     payload: Mapping[str, Any],
+    *,
+    spara: bool = False,
+    projekt_mapp: Path | None = None,
 ) -> dict[str, Any]:
     """Deterministisk GYF-analys (med valfri före/efter-jämförelse) för `/api/analys/gyf`."""
     omrade_id = payload.get("omrade_id")
@@ -1539,7 +1542,7 @@ def kor_gyf_analys(
         aktiv_dict = efter_dict
         varningar = list(dict.fromkeys([*varningar, *jfr.varningar]))
 
-    return {
+    svar = {
         "format": FORMAT_GYF_WEBB,
         "koordinatsystem": KOORDINATSYSTEM_EPSG,
         "omrade_id": omrade_id,
@@ -1568,6 +1571,21 @@ def kor_gyf_analys(
             for p in profiler.values()
         ],
     }
+    if spara:
+        from webb.analys_lagring import spara_gyf_resultat
+
+        pm = projekt_mapp if projekt_mapp is not None else kartverktyg.projektmapp(omrade_id)
+        if pm is not None:
+            spara_gyf_resultat(
+                pm,
+                omrade_id=omrade_id,
+                scenario=scenario,
+                har_ritat=sc_pack is not None,
+                fore_dok=fore_dict,
+                efter_dok=efter_dict,
+                jamforelse=jamforelse_dict,
+            )
+    return svar
 
 
 # ------------------------------------------------------------------ Värmestress UTCI / T_mrt (U15)
@@ -1779,6 +1797,8 @@ def kor_varmestress_analys(
     payload: Mapping[str, Any],
     *,
     lager_cache: VarmestressLagerCache | None = None,
+    spara: bool = False,
+    projekt_mapp: Path | None = None,
 ) -> dict[str, Any]:
     """Deterministisk UTCI/T_mrt-analys ur K1 v2-geometri för `GET/POST /api/analys/varmestress`."""
     omrade_id = payload.get("omrade_id")
@@ -1794,11 +1814,11 @@ def kor_varmestress_analys(
         forval_id = forval_ra.strip()
 
     # Läs valfritt SMHI-väderlager (`lager.vader_luft`) om projektet hör till en geografi.
-    projekt_mapp = kartverktyg.projektmapp(omrade_id)
+    pm_laddad = projekt_mapp if projekt_mapp is not None else kartverktyg.projektmapp(omrade_id)
     vader_info: dict[str, Any] | None = None
-    if projekt_mapp is not None:
+    if pm_laddad is not None:
         with contextlib.suppress(FlodenWebbFel):
-            vader_info = hamta_projekt_vader_luft(projekt_mapp, geo_rot=kartverktyg.geomapp)
+            vader_info = hamta_projekt_vader_luft(pm_laddad, geo_rot=kartverktyg.geomapp)
 
     platsens_vader_ut: dict[str, Any] | None = None
     if vader_info is not None and vader_info.get("har_vader_luft"):
@@ -2284,23 +2304,24 @@ def kor_varmestress_analys(
 
     aktiv = efter_block if efter_block is not None else fore_block
     varningar = [*forval_varningar, *varningar]
-    return {
+    parametrar_ut = {
+        "t_luft_c": float(t_luft_c),
+        "relativ_fuktighet_pct": float(relativ_fuktighet_pct),
+        "vind_10m_m_s": float(vind_10m_m_s),
+        "sol_direkt_w_m2": float(sol_direkt_w_m2),
+        "sol_diffus_w_m2": float(sol_diffus_w_m2),
+        "solhojd_grad": float(solhojd_grad),
+        "solazimut_grad": float(solazimut_grad),
+        "antal_riktningar": int(antal_riktningar),
+    }
+    svar = {
         "format": FORMAT_VARMESTRESS_WEBB,
         "koordinatsystem": KOORDINATSYSTEM_EPSG,
         "omrade_id": omrade_id,
         "scenario": scenario,
         "forval": forval_id,
         "metodstatus": res_fore.metodstatus,
-        "parametrar": {
-            "t_luft_c": float(t_luft_c),
-            "relativ_fuktighet_pct": float(relativ_fuktighet_pct),
-            "vind_10m_m_s": float(vind_10m_m_s),
-            "sol_direkt_w_m2": float(sol_direkt_w_m2),
-            "sol_diffus_w_m2": float(sol_diffus_w_m2),
-            "solhojd_grad": float(solhojd_grad),
-            "solazimut_grad": float(solazimut_grad),
-            "antal_riktningar": int(antal_riktningar),
-        },
+        "parametrar": parametrar_ut,
         "platsens_vader": platsens_vader_ut,
         "geometri": {
             "cellstorlek_m": float(cell_eff_m),
@@ -2332,6 +2353,21 @@ def kor_varmestress_analys(
         },
         "varningar": list(dict.fromkeys(varningar)),
     }
+    if spara and pm_laddad is not None:
+        from webb.analys_lagring import spara_utci_resultat
+
+        spara_utci_resultat(
+            pm_laddad,
+            omrade_id=omrade_id,
+            scenario=scenario,
+            har_ritat=sc_pack is not None,
+            forval=forval_id,
+            parametrar=parametrar_ut,
+            fore_dok=varmestress_till_dict(res_fore),
+            efter_dok=varmestress_till_dict(res_efter) if res_efter is not None else None,
+            jamforelse=jfr_block,
+        )
+    return svar
 
 
 # ------------------------------------------------------------------ Väderlager & Luft-skisskedja
@@ -2606,6 +2642,7 @@ def kor_luft_skiss_analys(
     *,
     geo_rot: Path | str | None = None,
     manifest_fil: Path | str | None = None,
+    spara: bool = False,
 ) -> dict[str, Any]:
     """Deterministisk Luft-skissanalys som kopplar väglänkar, SMHI-vindros, bakgrund och emission.
 
@@ -2974,7 +3011,7 @@ def kor_luft_skiss_analys(
             "Urban bakgrund för PM₁₀ saknas: visar enbart lokalt trafiktillskott utan totalhalt."
         )
 
-    return {
+    svar = {
         "format": FORMAT_LUFT_SKISS_WEBB,
         "metodstatus": "skiss",
         "ar_schablon": ef_tabell.ar_schablon,
@@ -3031,3 +3068,17 @@ def kor_luft_skiss_analys(
         "per_segment": per_segment_ut,
         "varningar": list(dict.fromkeys(varningar)),
     }
+    if spara and projekt_mapp is not None:
+        from webb.analys_lagring import spara_luft_skiss_resultat
+
+        scen_ra = kropp.get("scenario")
+        scen_str = scen_ra if isinstance(scen_ra, str) else None
+        pid_ra = kropp.get("omrade_id") or kropp.get("projekt_id")
+        pid_str = pid_ra.strip() if isinstance(pid_ra, str) and pid_ra.strip() else None
+        spara_luft_skiss_resultat(
+            Path(projekt_mapp),
+            resultat=svar,
+            scenario=scen_str,
+            omrade_id=pid_str,
+        )
+    return svar

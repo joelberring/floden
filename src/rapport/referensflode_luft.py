@@ -14,10 +14,14 @@ Floden) och bakgrunden är ett antagande; båda står i texten.
 
 from __future__ import annotations
 
+import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from gemensamt.hash import sha256_fil
 from rapport.luftbelagg import LUFT_LOSARE, intervallrelation, luftlage
 
 if TYPE_CHECKING:
@@ -43,7 +47,9 @@ class LuftKontekst:
 
 def kontekst_fran_rapport(rt: RapportTjanst, r: Rapport) -> LuftKontekst:
     """Läser analyser, scenario och intervallets förhållande till gränsen ur rapportens körning (inga tal)."""
-    k = r.korningar[0]
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "luft") or r.korningar[0]
     rader: list[tuple[str, str]] = [
         (a["analys"], a["scenarier"][0]) for a in k["analyser"] if a["losare"] == LUFT_LOSARE and a["scenarier"]
     ]
@@ -218,4 +224,168 @@ def pastaenden(k: LuftKontekst, fragor: Sequence[str] | None = None) -> list[Map
     return [p for p in ut if valda is None or p["fraga_id"] in valda]
 
 
-__all__ = ["Lage", "LuftKontekst", "kontekst_fran_rapport", "pastaenden"]
+def _saker_run_json_filer(utmapp: Path | None) -> list[tuple[str, str, Path, dict[str, Any]]]:
+    """Läser verifierade `<analys>/<scenario>/run.json` i `utmapp` (avvisar symlänkar)."""
+    if utmapp is None or not utmapp.is_dir() or utmapp.is_symlink():
+        return []
+    utmapp_abs = utmapp.resolve()
+    ut: list[tuple[str, str, Path, dict[str, Any]]] = []
+    for run_fil in sorted(utmapp.glob("*/*/run.json")):
+        if run_fil.is_symlink() or not run_fil.is_file():
+            continue
+        try:
+            if not run_fil.resolve().is_relative_to(utmapp_abs):
+                continue
+            rel = run_fil.relative_to(utmapp).parts
+            if len(rel) != 3:
+                continue
+            dok = json.loads(run_fil.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(dok, Mapping):
+            ut.append((rel[0], rel[1], run_fil, dict(dok)))
+    return ut
+
+
+def _andligt(v: Any) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return None
+    f = float(v)
+    return f if math.isfinite(f) else None
+
+
+def las_luft_halt_underlag(utmapp: Path | None) -> list[dict[str, Any]]:
+    """Läser deterministiskt underlag för `luft.halt` ur körningens `run.json`-filer."""
+    ut: list[dict[str, Any]] = []
+    for analys, scen, run_fil, dok in _saker_run_json_filer(utmapp):
+        if dok.get("losare") != "luft.halt":
+            continue
+        par_ra = dok.get("parametrar")
+        par: Mapping[str, Any] = par_ra if isinstance(par_ra, Mapping) else {}
+        mv_ra = dok.get("matvarden")
+        mv: Mapping[str, Any] = mv_ra if isinstance(mv_ra, Mapping) else {}
+        ut.append(
+            {
+                "analys": analys,
+                "scenario": scen,
+                "losare": "luft.halt",
+                "metodstatus": "skiss",
+                "fil": run_fil.relative_to(utmapp).as_posix() if utmapp is not None else run_fil.name,
+                "fil_sha256": sha256_fil(run_fil),
+                "amne": str(par.get("amne") or "NOx"),
+                "max_arsmedel_ug_m3": _andligt(mv.get("max_arsmedel_ug_m3")),
+                "antal_linjer": int(mv["antal_linjer"])
+                if isinstance(mv.get("antal_linjer"), int)
+                and not isinstance(mv.get("antal_linjer"), bool)
+                else None,
+                "varningar": [str(w) for w in dok.get("varningar", ())],
+            }
+        )
+    return ut
+
+
+def las_luft_vindkomfort_underlag(utmapp: Path | None) -> list[dict[str, Any]]:
+    """Läser deterministiskt underlag för `luft.vindkomfort` ur körningens `run.json`-filer."""
+    ut: list[dict[str, Any]] = []
+    for analys, scen, run_fil, dok in _saker_run_json_filer(utmapp):
+        if dok.get("losare") != "luft.vindkomfort":
+            continue
+        par_ra = dok.get("parametrar")
+        par: Mapping[str, Any] = par_ra if isinstance(par_ra, Mapping) else {}
+        mv_ra = dok.get("matvarden")
+        mv: Mapping[str, Any] = mv_ra if isinstance(mv_ra, Mapping) else {}
+        ut.append(
+            {
+                "analys": analys,
+                "scenario": scen,
+                "losare": "luft.vindkomfort",
+                "metodstatus": "skiss",
+                "fil": run_fil.relative_to(utmapp).as_posix() if utmapp is not None else run_fil.name,
+                "fil_sha256": sha256_fil(run_fil),
+                "kriterium": str(mv.get("kriterium") or par.get("kriterium") or "nen8100"),
+                "komfortklass_max": _andligt(mv.get("komfortklass_max")),
+                "forstarkning_max": _andligt(mv.get("forstarkning_max")),
+                "z0_markyta_m": _andligt(mv.get("z0_markyta_m")),
+                "luftceller_rutnat": (
+                    int(mv["luftceller_rutnat"])
+                    if isinstance(mv.get("luftceller_rutnat"), int)
+                    and not isinstance(mv.get("luftceller_rutnat"), bool)
+                    else None
+                ),
+                "varningar": [str(w) for w in dok.get("varningar", ())],
+            }
+        )
+    return ut
+
+
+def las_luft_skiss_underlag(
+    projekt_mapp: Path | None, *, scenario: str | None = None
+) -> dict[str, Any] | None:
+    """Läser sparat projektresultat för `/api/analys/luft_skiss` (`floden-luft-skiss-webb/v1`)."""
+    from webb.analys_lagring import las_sparad_luft_skiss
+
+    dok = las_sparad_luft_skiss(projekt_mapp, nyckel=scenario)
+    if dok is None:
+        return None
+    return {
+        "format": str(dok.get("format") or "floden-luft-skiss-webb/v1"),
+        "metodstatus": str(dok.get("metodstatus") or "skiss"),
+        "scenario": dok.get("scenario"),
+        "no2_kemi_metod": dok.get("no2_kemi_metod"),
+        "nortrip_kord": bool(dok.get("nortrip_kord", False)),
+        "nortrip_antal_timmar": int(dok.get("nortrip_antal_timmar") or 0),
+        "antal_segment": int(dok.get("antal_segment") or 0),
+        "totalt": dict(dok.get("totalt") or {}),
+        "lokalt_tillskott": dict(dok.get("lokalt_tillskott") or {}),
+        "bakgrund": dict(dok.get("bakgrund") or {}),
+        "emissionskalla": dict(dok.get("emissionskalla") or {}),
+        "mkn_jamforelse": dict(dok.get("mkn_jamforelse") or {}),
+        "varningar": [str(w) for w in dok.get("varningar", ())],
+    }
+
+
+def sammanfatta_luft_underlag(
+    *,
+    utmapp: Path | None = None,
+    projekt_mapp: Path | None = None,
+    scenario: str | None = None,
+) -> dict[str, Any]:
+    """Sammanställer deterministiskt luftunderlag ur `luft.mkn`, `luft.halt`, `luft.vindkomfort` och `luft_skiss`."""
+    mkn_poster: list[dict[str, Any]] = []
+    for analys, scen, run_fil, dok in _saker_run_json_filer(utmapp):
+        if dok.get("losare") != LUFT_LOSARE:
+            continue
+        mv_ra = dok.get("matvarden")
+        mv: Mapping[str, Any] = mv_ra if isinstance(mv_ra, Mapping) else {}
+        mkn_poster.append(
+            {
+                "analys": analys,
+                "scenario": scen,
+                "losare": LUFT_LOSARE,
+                "fil": run_fil.relative_to(utmapp).as_posix() if utmapp is not None else run_fil.name,
+                "fil_sha256": sha256_fil(run_fil),
+                "lagst_antal_dygn": _andligt(mv.get("lagst_antal_dygn")),
+                "hogst_antal_dygn": _andligt(mv.get("hogst_antal_dygn")),
+                "arsmedel_lagst_ug_m3": _andligt(mv.get("arsmedel_lagst_ug_m3")),
+                "arsmedel_hogst_ug_m3": _andligt(mv.get("arsmedel_hogst_ug_m3")),
+                "max_dygn_ar_antal_dygn": _andligt(mv.get("max_dygn_ar_antal_dygn")),
+            }
+        )
+    return {
+        "mkn": mkn_poster,
+        "halt": las_luft_halt_underlag(utmapp),
+        "vindkomfort": las_luft_vindkomfort_underlag(utmapp),
+        "luft_skiss": las_luft_skiss_underlag(projekt_mapp, scenario=scenario),
+    }
+
+
+__all__ = [
+    "Lage",
+    "LuftKontekst",
+    "kontekst_fran_rapport",
+    "las_luft_halt_underlag",
+    "las_luft_skiss_underlag",
+    "las_luft_vindkomfort_underlag",
+    "pastaenden",
+    "sammanfatta_luft_underlag",
+]
