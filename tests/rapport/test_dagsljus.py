@@ -274,6 +274,18 @@ def test_dagsljusfel_vagras(m: Miljo, fraga: str, text: str, fel: str) -> None:
     with pytest.raises(PastaendeFel, match=fel):
         m.rt.lagg_till_pastaende(r.rapport_id, forfattare="ai", **kw)
 
+    if fraga == "SO-09":
+        # Negering vid citat av saknat underlag (inte / saknar sammanhängande tid) ska tillåtas
+        ok_kw = {
+            **kw,
+            "text": (
+                f"Direkt sol på marken är {{{{matt:{kw['belagg'][0]}}}}}; "
+                "underlaget saknar sammanhängande tid."
+            ),
+        }
+        p_ok = m.rt.lagg_till_pastaende(r.rapport_id, forfattare="ai", **ok_kw)
+        assert "saknar sammanhängande tid" in p_ok.text
+
 
 def test_sammanfattningsmeningen_hoppar_over_nollor() -> None:
     from rapport.skissmall import sammanfattningsmening
