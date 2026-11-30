@@ -473,6 +473,7 @@ def test_granskarprompt_och_lage_idag_uppdrag_speglar_underlag(m: Miljo) -> None
 
     g_json = json.loads(usr_g[usr_g.index("{") :])
     assert g_json["stycken"][0]["nr"] == 1
+    assert g_json["stycken"][0]["bygger_pa"][0]["belagg"]
     assert "krav_och_utgangspunkter" in g_json and g_json["krav_och_utgangspunkter"]
     assert g_json["enbart_lage_idag"] is False
 

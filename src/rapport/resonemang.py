@@ -61,7 +61,7 @@ _TACKANDE: Final[frozenset[str]] = frozenset({"resultat", "analys"})
 PROMPTVERSION: Final = "1"
 MAX_STYCKEN: Final = 8
 MAX_TECKEN: Final = 1800
-MAX_FORSOK: Final = 2
+MAX_FORSOK: Final = 3
 MAX_TOKEN_PER_ANROP: Final = 16_384
 STANDARD_MAX_TOKEN: Final = 150_000
 """Tak för summan av in- och uttoken per rapport. Nås taket skrivs resten med mallen."""
@@ -453,10 +453,12 @@ _UPPDRAG: Final[dict[str, str]] = {
         "står i påståendet. Tolka inte resultaten här; det görs i nästa kapitel."
     ),
     "analys": (
-        "Skriv kapitlet Analys som löpande text. Resonera om vad resultaten tyder på i "
-        "förhållande till kraven och utgångspunkterna, vad som talar för att en fråga behöver "
-        "utredas vidare och vad underlaget inte räcker till för. Varje påstående i underlaget ska "
-        "bäras av texten. Avgör inte om ett krav uppfylls."
+        "Skriv kapitlet Analys som löpande text. Redogör för vad resultaten visar, vilka "
+        "förbehåll och osäkerheter som gäller, vad som talar för att en fråga behöver utredas "
+        "vidare och vad underlaget inte räcker till för. Knyt bara an till krav och "
+        "utgångspunkter utan att påstå att ett enskilt mått prövar ett lagkrav eller föreskriver "
+        "en åtgärd. Varje påstående i underlaget ska bäras av texten. Avgör inte om ett krav "
+        "uppfylls."
     ),
     "diskussion": (
         "Skriv ett eller två stycken som inleder kapitlet Diskussion: vad resultaten sammantaget "
@@ -473,11 +475,13 @@ _UPPDRAG_LAGE_IDAG: Final[dict[str, str]] = {
         "ett fåtal tal."
     ),
     "analys": (
-        "Skriv kapitlet Analys som löpande text. Resonera om vad resultaten tyder på i "
-        "förhållande till kraven och utgångspunkterna, vad som talar för att en fråga behöver "
-        "utredas vidare och vad underlaget inte räcker till för. Varje påstående i underlaget ska "
-        "bäras av texten. Avgör inte om ett krav uppfylls. Rapporten redovisar enbart läget i dag "
-        "utan ritförslag; skriv inte om något förslag eller förändringar efter exploatering."
+        "Skriv kapitlet Analys som löpande text. Redogör för vad resultaten visar, vilka "
+        "förbehåll och osäkerheter som gäller, vad som talar för att en fråga behöver utredas "
+        "vidare och vad underlaget inte räcker till för. Knyt bara an till krav och "
+        "utgångspunkter utan att påstå att ett enskilt mått prövar ett lagkrav eller föreskriver "
+        "en åtgärd. Varje påstående i underlaget ska bäras av texten. Avgör inte om ett krav "
+        "uppfylls. Rapporten redovisar enbart läget i dag utan ritförslag; skriv inte om något "
+        "förslag eller förändringar efter exploatering."
     ),
     "diskussion": (
         "Skriv ett eller två stycken som inleder kapitlet Diskussion: vad resultaten sammantaget "
@@ -510,27 +514,34 @@ ett regns namn eller en tabellhänvisning; den får du återge exakt som den st�
 2. Påstå bara det som står i påståendena (inklusive deras fält forutsattning, saknat_underlag \
 och behover_fordjupas) samt – för Sammanfattning, Analys och Diskussion – i \
 krav_och_utgangspunkter. Inga egna slutsatser om orsaker, risker, åtgärder eller lämplighet. \
-Lägg aldrig till allmänna modellfakta (till exempel statisk fyllning, regnets slut, \
-genererade fasadpunkter eller flöde över kant) i ett stycke om de inte uttryckligen står i de \
-påståenden stycket bygger på. Om enbart_lage_idag är true finns inget ritat förslag.
+Ange för varje mått exakt vilket område eller vilken yta det gäller enligt påståendet och \
+dess belägg (t.ex. hela beräkningsområdet, projektets polygon, markytan eller bufferten), \
+och ge inte ett vilseledande intryck (nämn t.ex. att överlappet med skyddade områden är \
+noll om du tar upp registrerade skyddade områden). Lägg aldrig till allmänna modellfakta \
+(till exempel statisk fyllning, regnets slut, genererade fasadpunkter eller flöde över kant) \
+i ett stycke om de inte uttryckligen står i de påståenden stycket bygger på. Om \
+enbart_lage_idag är true finns inget ritat förslag.
 3. Behåll förbehållen. Om ett påstående säger att något är en skiss, schablonvikter, ett \
 antagande, tidig sållning, osäkert eller inte beräknat ska det framgå i din text.
 4. Det här är ett skissunderlag för tidig sållning. Bedöm aldrig om ett krav eller riktvärde \
-uppfylls, och skriv inte att något är godkänt, lämpligt, säkerställt, verifierat eller \
-riskfritt. Skriv vad beräkningen visar och om frågan behöver utredas vidare.
+uppfylls, och använd aldrig orden "lämplig", "olämplig", "godkänd", "godkänt", "klarar kravet", \
+"uppfyller kravet", "säkerställt", "verifierat" eller "riskfritt" – inte heller när du \
+återger plan- och bygglagen ur krav_och_utgangspunkter (skriv i stället "lokalisering med \
+hänsyn till översvämning"). Skriv vad beräkningen visar och om frågan behöver utredas vidare.
 5. Skriv saklig, enkel svenska i hela meningar och aktiv form. Ingen punktlista, ingen rubrik, \
 ingen fetstil, inga tankstreck som utfyllnad. Nämn inte frågornas eller påståendenas id, och \
 skriv inte om dig själv eller om hur texten kom till.
 6. Varje stycke anger i "stoder" id för de påståenden det bygger på. En platshållare får bara \
 användas i ett stycke som bygger på påståendet som har belägget.
 7. Följ ämnets exakta fackord: skriv alltid "vattendjup" för skyfall (aldrig "vattennivå", \
-"vattenyta", "vattenytans" eller "nivå"); skriv alltid "VSC" eller "vertikal himmelskomponent \
-vid fasadpunkt" (aldrig "dagsljusfaktor", "dagsljusfaktorn" eller "DF"), skriv aldrig "sol på \
-fasad", "sol vid fönster" eller "sammanhängande" soltid för marksol, och skilj på medelvärde \
-och största värde; skriv alltid "potentiell livsmiljö, okänd kvalitet" för ekologiska habitat \
-(aldrig "livsmiljö" eller "livsmiljön" utan ordet "potentiell" direkt före) och påstå aldrig att \
-arter finns eller häckar; ange för luft att haltbidraget är en given extern serie räknad \
-utanför Floden och att intervallet är en känslighet, inte en statistisk konfidens.
+"vattenyta", "vattenytans" eller "nivå" – inte heller vid återgivning av saknat_underlag); \
+skriv alltid "VSC" eller "vertikal himmelskomponent vid fasadpunkt" (aldrig "dagsljusfaktor", \
+"dagsljusfaktorn" eller "DF"), skriv aldrig "sol på fasad", "sol vid fönster" eller \
+"sammanhängande" soltid för marksol, och skilj på medelvärde och största värde; skriv alltid \
+"potentiell livsmiljö, okänd kvalitet" för ekologiska habitat (aldrig "livsmiljö" eller \
+"livsmiljön" utan ordet "potentiell" direkt före) och påstå aldrig att arter finns eller \
+häckar; ange för luft att haltbidraget är en given extern serie räknad utanför Floden och \
+att intervallet är en känslighet, inte en statistisk konfidens.
 
 Svara med enbart JSON i den här formen, utan text före eller efter:
 {"stycken": [{"text": "…", "stoder": ["p-001"]}]}"""
@@ -541,10 +552,10 @@ ur påståenden som ett beräkningsprogram har tagit fram. Din uppgift är att s
 säger mer eller annat än underlaget.
 
 Underkänn ett stycke om det
-a) påstår något som inte har stöd i påståendena det bygger på (inklusive deras forutsattning, \
-saknat_underlag och behover_fordjupas) eller – för kapitlen Sammanfattning, Analys och \
-Diskussion – i de bifogade krav_och_utgangspunkter (en orsak, en risk, en åtgärd, en uppgift \
-om platsen, en påhittad jämförelse),
+a) påstår något som inte har stöd i påståendena det bygger på (inklusive deras belagg, \
+forutsattning, saknat_underlag och behover_fordjupas) eller – för kapitlen Sammanfattning, \
+Analys och Diskussion – i de bifogade krav_och_utgangspunkter (en orsak, en risk, en åtgärd, \
+en uppgift om platsen, en påhittad jämförelse),
 b) utelämnar eller försvagar ett förbehåll som påståendet har (skiss, antagande, osäkert, inte \
 beräknat), eller ger ett vilseledande intryck (t.ex. antyder överlapp när överlappet är noll),
 c) bedömer om ett krav eller riktvärde uppfylls, eller kallar något godkänt, lämpligt, \
@@ -617,6 +628,16 @@ def granskarprompt(
             if p_obj is None:
                 continue
             post: dict[str, Any] = {"id": pid, "pastaende": p_obj.fylld_text()}
+            if p_obj.belagg:
+                post["belagg"] = [
+                    {
+                        "vad": b.storhet,
+                        "statistik": b.statistik,
+                        "tid": b.tidsdefinition,
+                        "plats": b.mottagare,
+                    }
+                    for b in p_obj.belagg
+                ]
             if p_obj.forutsattning:
                 post["forutsattning"] = p_obj.forutsattning
             if p_obj.saknat_underlag:
