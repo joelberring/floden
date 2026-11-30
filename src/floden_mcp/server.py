@@ -1704,8 +1704,26 @@ def _registrera_rapportverktyg(
             amne_val = amne if amne or bestallning_id else "skyfall"
 
         best_obj = rapporter.bestallningar.las(bestallning_id) if bestallning_id else None
-        if amne_val is None and best_obj is not None:
-            amne_val = best_obj.rapportamne
+        if best_obj is not None:
+            from rapport.bestallning import AMNE_TILL_RAPPORTAMNE
+
+            best_domaner = {
+                AMNE_TILL_RAPPORTAMNE[a]
+                for a in best_obj.amnen
+                if a in AMNE_TILL_RAPPORTAMNE
+            }
+            if amne_val is None:
+                amne_val = best_obj.rapportamne
+            elif amne_val == "samlad":
+                if valda_delamnen and set(valda_delamnen) != best_domaner:
+                    raise RapportFel(
+                        f"Beställningen gäller ämnena {', '.join(sorted(best_domaner))}, "
+                        f"inte {', '.join(valda_delamnen)}."
+                    )
+            elif amne_val != best_obj.rapportamne:
+                raise RapportFel(
+                    f"Beställningen gäller ämnet '{best_obj.rapportamne}', inte '{amne_val}'."
+                )
 
         if not korningar:
             amne_k = amne_val or "skyfall"
@@ -1757,6 +1775,7 @@ def _registrera_rapportverktyg(
         r = rapporter.skapa(
             projekt=projekt,
             amne=amne_val,
+            amnen=list(valda_delamnen) if valda_delamnen else None,
             bestallning=bestallning_id,
             korningar=korningar,
             niva=niva,

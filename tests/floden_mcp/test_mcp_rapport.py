@@ -362,3 +362,102 @@ def test_mcp_samlad_rapport_buller_sparr_och_ai_resonemang(
     assert not res_ut.is_error
     assert res_ut.structured_content["ai_resonemang"]["status"] == "mall"
     assert nyckel_konto not in json.dumps(res_ut.structured_content)
+
+
+def test_mcp_samlad_ett_amne_bestallning_och_amnen_filtrering(
+    demo: Demo, tmp_path: Path
+) -> None:
+    import shutil
+
+    from floden_mcp.dataklass import Policy
+    from floden_mcp.karna_api import FlodenTjanst
+    from floden_mcp.korlogg import Korlogg
+    from floden_mcp.server import bygg_server
+    from tests.floden_mcp.test_mcp import REPO
+    from webb.api import FlodenApiApp
+
+    rot = tmp_path / "mcp_samlad_fixar"
+    korn_mapp = rot / "korningar"
+    shutil.copytree(demo.rot / "korningar", korn_mapp)
+
+    # Skapa en verklig fleromradeskörning ('multi-sky-eko') genom att slå ihop demo-vatten + demo-ekologi
+    multi_mapp = korn_mapp / "multi-sky-eko"
+    shutil.copytree(korn_mapp / "demo-vatten", multi_mapp)
+    for post in (korn_mapp / "demo-ekologi" / "resultat").iterdir():
+        if post.is_dir() and not (multi_mapp / "resultat" / post.name).exists():
+            shutil.copytree(post, multi_mapp / "resultat" / post.name)
+    kj = json.loads((multi_mapp / "korning.json").read_text(encoding="utf-8"))
+    kj["korning_id"] = "multi-sky-eko"
+    (multi_mapp / "korning.json").write_text(
+        json.dumps(kj, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    sam_sky = json.loads((korn_mapp / "demo-vatten" / "resultat" / "sammanstallning.json").read_text(encoding="utf-8"))
+    sam_eko = json.loads((korn_mapp / "demo-ekologi" / "resultat" / "sammanstallning.json").read_text(encoding="utf-8"))
+    sam_multi = {
+        **sam_sky,
+        "jobb": [*sam_sky.get("jobb", []), *sam_eko.get("jobb", [])],
+        "jamforelser": [*sam_sky.get("jamforelser", []), *sam_eko.get("jamforelser", [])],
+    }
+    (multi_mapp / "resultat" / "sammanstallning.json").write_text(
+        json.dumps(sam_multi, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    m = Mcp(demo, rot)
+    m.app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor],
+        cachemapp=demo.rot / "cache",
+        korningsmapp=korn_mapp,
+        kartverktygsmapp=rot / "kartverktyg",
+        datamappar=[rot / "data"],
+        rapportmapp=rot / "rapporter",
+    )
+    m.app.fragor.demomapp = demo.varld
+    m.tjanst = FlodenTjanst(m.app, rot=REPO, mcp_mapp=rot / "mcp")
+    m.logg = Korlogg(rot / "mcp" / "korlogg.jsonl")
+    m.server = bygg_server(m.tjanst, policy=Policy(), logg=m.logg, miljo={"FLODEN_MCP_MODELL": "testmodell"})
+
+    b_sky = m.ok("bestallning_skapa", {"syfte": "Samlad 1-domän skyfall", "amnen": ["skyfall"]})
+    b_eko = m.ok("bestallning_skapa", {"syfte": "Samlad 1-domän ekologi", "amnen": ["ekologi"]})
+
+    # 1-domän samlad med matchande 1-domän beställning ska fungera
+    r_1 = m.ok(
+        "rapport_skapa",
+        {
+            "amne": "samlad",
+            "amnen": ["skyfall"],
+            "bestallning_id": b_sky["bestallning_id"],
+            "mottagare": [gardens_mottagare()],
+        },
+    )
+    assert r_1["amne"] == "samlad"
+    assert r_1["aktiva_amnen"] == ["skyfall"]
+    assert r_1["buller_sparrad"]["sparrad"] is True
+    assert all(f["id"].startswith("SK-") for f in r_1["fragor"])
+
+    # Mismatchad 1-domän beställning (ekologi vs amnen=['skyfall']) ska nekas direkt
+    fel = m.anropa(
+        "rapport_skapa",
+        {
+            "amne": "samlad",
+            "amnen": ["skyfall"],
+            "bestallning_id": b_eko["bestallning_id"],
+        },
+    )
+    assert fel.is_error and "Beställningen gäller" in fel.content[0].text
+
+    # Explicit fleromradeskörning + amne='samlad' + amnen=['skyfall'] ska filtreras till enbart skyfall
+    r_filt = m.ok(
+        "rapport_skapa",
+        {
+            "amne": "samlad",
+            "amnen": ["skyfall"],
+            "korningar": ["multi-sky-eko"],
+            "mottagare": [gardens_mottagare()],
+        },
+    )
+    assert r_filt["amne"] == "samlad"
+    assert r_filt["aktiva_amnen"] == ["skyfall"]
+    assert all(met["losare"].startswith("vatten.") for met in r_filt["metoder"])
+    assert all(f["id"].startswith("SK-") for f in r_filt["fragor"])

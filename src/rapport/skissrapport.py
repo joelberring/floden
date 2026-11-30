@@ -1855,7 +1855,9 @@ class RapportTjanst:
 
         `bestallning` (K30, objekt eller id) styr ämne, frågor, scenario och ingress; då anges
         varken `amne` eller `fragor` (de kommer ur beställningen)."""
+        from rapport.bestallning import AMNE_TILL_RAPPORTAMNE
         from rapport.samlad import (
+            KORBARA_AMNEN,
             RAPPORTAMNEN,
             amne_for_korning,
             ar_buller_amne,
@@ -1883,18 +1885,56 @@ class RapportTjanst:
                 raise RapportFel(
                     f"Beställningen gäller projektet '{best.projekt}', inte '{projekt}'."
                 )
-            if amne is not None and amne != best.rapportamne:
+            best_domaner = {
+                AMNE_TILL_RAPPORTAMNE[a]
+                for a in best.amnen
+                if a in AMNE_TILL_RAPPORTAMNE
+            }
+            if amnen is not None and any(ar_buller_amne(a) for a in amnen):
                 raise RapportFel(
-                    f"Beställningen gäller ämnet '{best.rapportamne}', inte '{amne}'."
+                    f"Ämnet 'buller' har ingen skissrapport: {buller_avvisningsmeddelande()}"
+                )
+            req_amnen = [a for a in amnen if a != "samlad"] if amnen is not None else None
+            req_domaner = (
+                {AMNE_TILL_RAPPORTAMNE.get(a, a) for a in req_amnen}
+                if req_amnen
+                else set()
+            )
+            if amne is not None:
+                if amne == "samlad":
+                    if req_domaner:
+                        if req_domaner != best_domaner:
+                            raise RapportFel(
+                                f"Beställningen gäller ämnena {', '.join(sorted(best_domaner))}, "
+                                f"inte {', '.join(sorted(req_domaner))}."
+                            )
+                    elif best.rapportamne != "samlad" and best.rapportamne not in KORBARA_AMNEN:
+                        raise RapportFel(
+                            f"Beställningen gäller ämnet '{best.rapportamne}', inte '{amne}'."
+                        )
+                elif amne != best.rapportamne or (req_domaner and req_domaner != best_domaner):
+                    raise RapportFel(
+                        f"Beställningen gäller ämnet '{best.rapportamne}', inte '{amne}'."
+                    )
+            elif req_domaner and req_domaner != best_domaner:
+                raise RapportFel(
+                    f"Beställningen gäller ämnena {', '.join(sorted(best_domaner))}, "
+                    f"inte {', '.join(sorted(req_domaner))}."
                 )
             if fragor:
                 raise RapportFel(
                     "Frågorna kommer ur beställningen; ange inte fragor när bestallning anges."
                 )
-            amne = best.rapportamne
+            if amne is None:
+                amne = best.rapportamne
             fragor = list(best.urval)
-            if amnen is None:
-                amnen = list(best.amnen)
+            amnen = req_amnen or list(best.amnen)
+        elif amnen is not None:
+            if any(ar_buller_amne(a) for a in amnen):
+                raise RapportFel(
+                    f"Ämnet 'buller' har ingen skissrapport: {buller_avvisningsmeddelande()}"
+                )
+            amnen = [a for a in amnen if a != "samlad"] or None
         if amne is None:
             raise RapportFel("Ange ämne (amne) eller en beställning (bestallning).")
         if niva != 1:

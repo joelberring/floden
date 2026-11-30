@@ -609,7 +609,7 @@ def lagg_till_samlad_luft_skiss(
     from rapport.skissmall import Tabell
 
     aktiva = aktiva_amnen(r)
-    if "luft" not in aktiva and r.amne != "samlad":
+    if "luft" not in aktiva:
         return
 
     pm: Path | None = None

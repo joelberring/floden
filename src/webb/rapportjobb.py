@@ -784,7 +784,7 @@ class RapportJobbTjanst:
             mojl = self.ai_mojlighet(konto_id)
             if not mojl["tillganglig"]:
                 raise FlodenWebbFel(str(mojl["forklaring"]), status_kod=409)
-        from rapport.bestallning import BestallningFel
+        from rapport.bestallning import AMNE_TILL_RAPPORTAMNE, BestallningFel
         from rapport.samlad import AMNESORDNING, amne_for_korning, korning_amnen
         from rapport.skissrapport import RapportFel
         from rapport.webbflode import saknad_mall
@@ -981,7 +981,18 @@ class RapportJobbTjanst:
                 "Rapporten för planunderlag finns inte än (R3). Välj skedet skiss; beräkningarna körs som vanligt.",
                 status_kod=409,
             )
-        if best.rapportamne != amne and not (amne == "samlad" and len(aktiva_amnen_val) <= 1):
+        best_domaner = {
+            AMNE_TILL_RAPPORTAMNE[a]
+            for a in best.amnen
+            if a in AMNE_TILL_RAPPORTAMNE
+        }
+        if amne == "samlad":
+            if best_domaner != set(aktiva_amnen_val):
+                raise FlodenWebbFel(
+                    f"Beställningens ämnen hör till {', '.join(sorted(best_domaner))}, inte {', '.join(aktiva_amnen_val)}.",
+                    status_kod=400,
+                )
+        elif best.rapportamne != amne:
             raise FlodenWebbFel(f"Beställningens ämnen hör till {best.rapportamne}, inte {amne}.", status_kod=400)
 
         jobb_id = "j-" + os.urandom(6).hex()
@@ -1181,9 +1192,15 @@ class RapportJobbTjanst:
             ):
                 inst_arg = {"skyfall_troskel_m": float(troskel_m)}
         korningar_lista = [str(k) for k in (p.get("korningar") or [p["korning_id"]])]
+        amnen_lista = (
+            [str(a) for a in p["amnen"]]
+            if isinstance(p.get("amnen"), list) and p["amnen"]
+            else None
+        )
         r = rt.skapa(
             projekt=projekt,
             amne=str(p["amne"]),
+            amnen=amnen_lista,
             korningar=korningar_lista,
             mottagare=mottagare_for(
                 projekt == "demokvarteret" and p["amne"] in ("skyfall", "dagsljus", "samlad")

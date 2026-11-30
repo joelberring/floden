@@ -371,3 +371,34 @@ def test_samlad_rapport_och_bullersparr_i_webb_api(v: Varld) -> None:
     rap = _rapport_json(v, slut["rapport_id"])
     assert rap["amne"] == "samlad"
     assert set(rap["fragor"]) == {"SK-01", "SK-06", "EK-01", "EK-08"}
+
+
+def test_samlad_rapport_ett_amne_och_bestallningsmismatch(v: Varld) -> None:
+    url = f"/api/projekt/{DEMO}/rapporter"
+
+    # 1-domän 'samlad' accepteras och slutförs hela vägen till 'klar'
+    s_en, d_en = v.json(
+        v.anna,
+        "POST",
+        url,
+        {"amne": "samlad", "amnen": ["skyfall"], "fragor": ["SK-01", "SK-06"]},
+    )
+    assert s_en == 202, d_en
+    assert d_en["amne"] == "samlad"
+    assert d_en["amnen"] == ["skyfall"]
+    slut_en = v.vanta(v.anna, d_en)
+    assert slut_en["status"] == "klar", slut_en
+    assert slut_en["kontroll"] == {"godkand": True, "antal_fel": 0, "exporterad": True}
+    rap_en = _rapport_json(v, slut_en["rapport_id"])
+    assert rap_en["amne"] == "samlad"
+    assert rap_en["fragor"] == ["SK-01", "SK-06"]
+
+    # Genuin mismatch mellan beställningens ämnen och valda delämnen stoppas synkront med 400
+    for bad in (
+        {"amne": "samlad", "amnen": ["skyfall"], "bestallning": {"amnen": ["ekologi"]}},
+        {"amne": "samlad", "amnen": ["skyfall"], "bestallning": {"amnen": ["skyfall", "ekologi"]}},
+        {"amne": "samlad", "bestallning": {"amnen": ["skyfall"]}},
+    ):
+        bs, bd = v.json(v.anna, "POST", url, bad)
+        assert bs == 400, (bad, bs, bd)
+        assert "Beställningens ämnen" in bd["fel"]

@@ -102,17 +102,10 @@ export function harBefintligLuftKorning(amne: RapportAmne | undefined): boolean 
 export function behoverLuftForm(
   amne: RapportAmne | undefined,
   luftForm?: LuftFormTillstand | null,
-  samladAmnen?: ReadonlyArray<string>,
+  _samladAmnen?: ReadonlyArray<string>,
 ): boolean {
-  if (!amne || !amne.kan_skapas) return false;
-  if (amne.id === "luft") {
-    return !harBefintligLuftKorning(amne) || Boolean(luftForm?.anvandNySerie);
-  }
-  if (amne.id === "samlad") {
-    const harLuft = !samladAmnen || samladAmnen.length === 0 || samladAmnen.includes("luft");
-    return harLuft && Boolean(luftForm?.anvandNySerie);
-  }
-  return false;
+  if (!amne || !amne.kan_skapas || amne.id !== "luft") return false;
+  return !harBefintligLuftKorning(amne) || Boolean(luftForm?.anvandNySerie);
 }
 
 /**
@@ -199,16 +192,6 @@ export function byggRapportValForSkapa(
   }
   const res = byggLuftIndata(luftForm);
   if (!res.ok) return res;
-  if (amne?.id === "samlad") {
-    const val: RapportVal = {
-      ...underlag.val,
-      luft: res.data,
-      ...(tillatTroskel && typeof skyfallTroskelM === "number" && Number.isFinite(skyfallTroskelM)
-        ? { skyfall_troskel_m: skyfallTroskelM }
-        : {}),
-    };
-    return { ok: true, val };
-  }
   const val: RapportVal = {
     ...(underlag.val.fragor && underlag.val.fragor.length > 0 ? { fragor: underlag.val.fragor } : {}),
     luft: res.data,
@@ -262,10 +245,6 @@ export function valjUnderlag(
     let harEgen = false;
     let harDemo = false;
     for (const aId of aktiva) {
-      if (aId === "luft" && luftNySerie) {
-        delar.push("Luft (ny extern timserie)");
-        continue;
-      }
       const sub = allaAmnen?.find((x) => x.id === aId);
       const subKor = sub?.korningar ?? [];
       const egen = forslag ? subKor.find((k) => k.scenario?.slug === forslag.slug) : undefined;
@@ -277,7 +256,7 @@ export function valjUnderlag(
         delar.push(`${SAMLAD_ETIKETT[aId] ?? aId} (${valdK.korning_id})`);
       }
     }
-    if (korningar.length === 0 && !(aktiva.includes("luft") && luftNySerie)) {
+    if (korningar.length === 0) {
       return {
         ...bas,
         val: { ...bas.val, amnen: aktiva },

@@ -289,3 +289,83 @@ def test_skissexport_marginal_och_saknad_figur_kraschar_inte(tmp_path: Path) -> 
         skriv_pdf(dok_saknad, tmp_path / "fel.pdf", tmp_path)
     with pytest.raises(RapportFel, match="saknas vid export"):
         skriv_word(dok_saknad, tmp_path / "fel.docx", tmp_path)
+
+
+def test_samlad_utesluten_luft_skippar_luft_skiss_och_1_doman_bestallning(
+    m: Miljo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rapport.skissmall import bygg_dokument, dokumentets_text
+    from webb.analys_lagring import spara_luft_skiss_resultat
+
+    # Skapa projektmapp med sparad luft_skiss i analys_resultat/luft_skiss/senaste.json
+    pm = tmp_path / "projekt_med_luft_skiss"
+    pm.mkdir()
+    spara_luft_skiss_resultat(
+        pm,
+        resultat={
+            "metodstatus": "skiss",
+            "totalt": {
+                "no2_arsmedel_ug_m3": 18.4,
+                "pm10_arsmedel_ug_m3": 14.2,
+                "pm10_dygn_90_4_ug_m3": 27.6,
+            },
+        },
+        omrade_id="demokvarteret",
+    )
+    monkeypatch.setattr(m.rt, "_hitta_projektmapp_for_korning", lambda kid, projekt=None: pm)
+
+    # 1. samlad utan 'luft' ska INTE ta med luft_skiss-tabellen
+    valda_utan = korningar_for_samlad(m.rt, "demokvarteret", amnen=["skyfall", "ekologi"])
+    r_utan = m.rt.skapa(
+        projekt="demokvarteret",
+        amne="samlad",
+        amnen=["skyfall", "ekologi"],
+        korningar=[str(v["korning_id"]) for v in valda_utan.values()],
+        fragor=["SK-01", "EK-08"],
+        mottagare=[gardens_mottagare()],
+        ai_stod=False,
+    )
+    assert aktiva_amnen(r_utan) == ("skyfall", "ekologi")
+    txt_utan = dokumentets_text(bygg_dokument(r_utan, m.rt))
+    assert "Kompletterande luft- och vindunderlag" not in txt_utan
+    assert "luft_skiss" not in txt_utan
+
+    # 2. samlad med 'luft' ska ta med luft_skiss-tabellen
+    valda_med = korningar_for_samlad(m.rt, "demokvarteret", amnen=["skyfall", "luft"])
+    r_med = m.rt.skapa(
+        projekt="demokvarteret",
+        amne="samlad",
+        amnen=["skyfall", "luft"],
+        korningar=[str(v["korning_id"]) for v in valda_med.values()],
+        fragor=["SK-01", "LU-01"],
+        mottagare=[gardens_mottagare()],
+        ai_stod=False,
+    )
+    assert aktiva_amnen(r_med) == ("skyfall", "luft")
+    txt_med = dokumentets_text(bygg_dokument(r_med, m.rt))
+    assert "Kompletterande luft- och vindunderlag (skiss)" in txt_med
+    assert "luft_skiss" in txt_med
+
+    # 3. skissrapport.skapa med 1-domän 'samlad' + 1-domän beställning och mismatch-skydd
+    b_sky = m.rt.bestallning_skapa(syfte="Endast skyfall", amnen=["skyfall"], projekt="demokvarteret")
+    b_eko = m.rt.bestallning_skapa(syfte="Endast ekologi", amnen=["ekologi"], projekt="demokvarteret")
+    r_en = m.rt.skapa(
+        projekt="demokvarteret",
+        amne="samlad",
+        amnen=["skyfall"],
+        korningar=["demo-vatten"],
+        bestallning=b_sky,
+        mottagare=[gardens_mottagare()],
+        ai_stod=False,
+    )
+    assert r_en.amne == "samlad"
+    assert aktiva_amnen(r_en) == ("skyfall",)
+    with pytest.raises(RapportFel, match="Beställningen gäller"):
+        m.rt.skapa(
+            projekt="demokvarteret",
+            amne="samlad",
+            amnen=["skyfall"],
+            korningar=["demo-vatten"],
+            bestallning=b_eko,
+            ai_stod=False,
+        )

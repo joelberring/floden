@@ -203,15 +203,16 @@ export function byggRapportJobbKropp(
   const tillatTroskel =
     amne === "skyfall" || (amne === "samlad" && (!val.amnen || val.amnen.includes("skyfall")));
   const harKorningar = Boolean(val.korningar && val.korningar.length > 0);
+  const medLuft = amne === "luft" ? val.luft : undefined;
   return {
     amne,
     ...(amnenLista ? { amnen: amnenLista } : {}),
     bestallning,
     ...(harKorningar ? { korningar: val.korningar } : {}),
-    ...(val.korning_id && !harKorningar && !val.luft ? { korning_id: val.korning_id } : {}),
-    ...(val.scenario && (!val.luft || amne === "samlad") ? { scenario: val.scenario } : {}),
+    ...(val.korning_id && !harKorningar && !medLuft ? { korning_id: val.korning_id } : {}),
+    ...(val.scenario && !medLuft ? { scenario: val.scenario } : {}),
     ...(val.fragor && val.fragor.length > 0 ? { fragor: val.fragor } : {}),
-    ...(val.luft ? { luft: val.luft } : {}),
+    ...(medLuft ? { luft: medLuft } : {}),
     ...(val.ai_resonemang ? { ai_resonemang: true } : {}),
     ...(tillatTroskel && typeof val.skyfall_troskel_m === "number" && Number.isFinite(val.skyfall_troskel_m)
       ? { skyfall_troskel_m: val.skyfall_troskel_m }
