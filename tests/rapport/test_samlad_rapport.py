@@ -216,10 +216,51 @@ def test_samlad_kontroll_kraver_disclaimers_och_ekologi_lage_idag(
     assert "buller" in alla_fel and "spärrat" in alla_fel
     assert "potentiell livsmiljö" in alla_fel
     assert "statistisk konfidens" in alla_fel
-    assert any("dB" in f for f in _bullertext(r_farsk, "buller är spärrat men 65 dBA står här"))
-    assert any("dB" in f for f in _bullertext(r_farsk, "buller är spärrat men 55dB står här"))
-    assert any("dB" in f for f in _bullertext(r_farsk, "buller är spärrat men 70 db står här"))
-    assert _bullertext(r_farsk, "buller är spärrat sha256 0123dbafefbc r-4dbafefabc12") == []
+    for buller_prov in (
+        "55 dB",
+        "55dB",
+        "55,4 dBA",
+        "55.4 dBA",
+        "65 dB(A)",
+        "60\u00a0dBC",
+        "70 db",
+        "70 DB",
+        "50dBa",
+        "50 dBa",
+        "50 dB(Z)",
+        "50 dBZ",
+        "50 dB(A) Lden",
+        "50 dB(Lden)",
+        "50dB(A)",
+        "50 dB(a)",
+        "50 db(a)",
+        "50 dba",
+        "50db(a)",
+        "50dba",
+        "50db",
+        "50DB",
+        "50 dBLden",
+        "50dBLden",
+        "55 dB.",
+        "55 dB,",
+        "55\ndB",
+        "55 dBC",
+        "55 dB(C)",
+        "55dBC",
+    ):
+        fel = _bullertext(r_farsk, f"buller är spärrat men {buller_prov} står här")
+        assert any("dB" in f for f in fel), f"Missade ljudnivåformat: {buller_prov!r}"
+    for id_prov in (
+        "0123dbafefbc",
+        "r-4dbafefabc12",
+        "luft-j-5dbaefabcdef",
+        "sha256 9876dBabcdef",
+        "r-1234dbca99",
+        "55dbafef",
+    ):
+        assert _bullertext(r_farsk, f"buller är spärrat {id_prov}") == [], (
+            f"Falskt utslag på ID/hash: {id_prov!r}"
+        )
 
 
 def test_samlad_ai_resonemang_grundad_och_export(m: Miljo) -> None:

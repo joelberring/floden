@@ -711,7 +711,7 @@ def _bullertext(r: Rapport, text: str) -> list[str]:
             "Den samlade rapporten anger inte uttryckligen att buller är spärrat och exkluderat."
         )
     if re.search(
-        r"\b\d+(?:[.,]\d+)?(?:\s*dB|\s+[dD][bB])(?:[ACZacz]|\([ACZacz]\))?(?![0-9A-Za-z_])",
+        r"(?<![0-9A-Za-z_-])\d+(?:[.,]\d+)?\s*[dD][bB](?:[Ll](?:_?[dD][eE][nN]|[aA][eE][qQ])?|[ACZacz]|\((?:[ACZacz]|[Ll](?:_?[dD][eE][nN]|[aA][eE][qQ]))\))?(?![0-9A-Za-z_])",
         text,
     ):
         fel.append(
