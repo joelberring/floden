@@ -447,8 +447,11 @@ _UPPDRAG: Final[dict[str, str]] = {
         "viktigaste och använd högst ett fåtal tal. Peka i varje stycke bara ut de två till fyra "
         "påståenden (stoder) du faktiskt sammanfattar, så att område, nyckelförbehåll (t.ex. "
         "statisk fyllning vid regnets slut, mulen himmel för VSC, potentiell livsmiljö av okänd "
-        "kvalitet samt skillnad mellan planområde och buffert) och eventuella nollöverlapp (t.ex. "
-        "0 m² skyddat område) blir exakta. Undvik långa utläggningar om plan- och bygglagen."
+        "kvalitet, ögonblicksbild av öppna registerdata samt skillnad mellan planområde och "
+        "buffert) och eventuella nollöverlapp (t.ex. 0 m² skyddat område) blir exakta. Om "
+        "ekologisk konnektivitet (ECA) nämns, ange även källans intervall eller håll "
+        "ekologidelen till överlapp, publika fynd och okänd kvalitet. Undvik långa utläggningar "
+        "om plan- och bygglagen."
     ),
     "resultat": (
         "Skriv kapitlet Resultat som löpande text. Redovisa vad beräkningen visar, plats för plats "
@@ -470,7 +473,9 @@ _UPPDRAG: Final[dict[str, str]] = {
         "påståendena behöver fördjupas i det fortsatta planarbetet och var osäkerheten och "
         "kunskapsluckorna (saknat_underlag) ligger. Peka bara ut de två till fem påståenden "
         "(stoder) du faktiskt stödjer dig på, och håll fast vid att detta är en tidig "
-        "skissållning. Metodens begränsningar räknas upp direkt efter din text; upprepa dem inte."
+        "skissållning. Fokusera på osäkerhet och fördjupningsbehov snarare än att räkna upp "
+        "sifferresultat; om ett enskilt mätvärde ändå nämns ska väsentliga förbehåll följa med. "
+        "Metodens begränsningar räknas upp direkt efter din text; upprepa dem inte."
     ),
 }
 
@@ -481,9 +486,12 @@ _UPPDRAG_LAGE_IDAG: Final[dict[str, str]] = {
         "mot i dag) och vad som behöver utredas vidare. Ta bara med det viktigaste och använd "
         "högst ett fåtal tal. Peka i varje stycke bara ut de två till fyra påståenden (stoder) du "
         "faktiskt sammanfattar, så att område, nyckelförbehåll (t.ex. statisk fyllning vid "
-        "regnets slut, mulen himmel för VSC, potentiell livsmiljö av okänd kvalitet samt skillnad "
-        "mellan planområde och buffert) och eventuella nollöverlapp (t.ex. 0 m² skyddat område) "
-        "blir exakta. Undvik långa utläggningar om plan- och bygglagen."
+        "regnets slut, mulen himmel för VSC, potentiell livsmiljö av okänd kvalitet, "
+        "ögonblicksbild av öppna registerdata samt skillnad mellan planområde och buffert) och "
+        "eventuella nollöverlapp (t.ex. 0 m² skyddat område) blir exakta. Om ekologisk "
+        "konnektivitet (ECA) nämns, ange även källans intervall eller håll ekologidelen till "
+        "överlapp, publika fynd och okänd kvalitet. Undvik långa utläggningar om plan- och "
+        "bygglagen."
     ),
     "analys": (
         "Skriv kapitlet Analys som löpande text. Redogör tydligt för varje påstående i "
@@ -500,7 +508,9 @@ _UPPDRAG_LAGE_IDAG: Final[dict[str, str]] = {
         "påståendena behöver fördjupas i det fortsatta planarbetet och var osäkerheten och "
         "kunskapsluckorna (saknat_underlag) ligger. Peka bara ut de två till fem påståenden "
         "(stoder) du faktiskt stödjer dig på, och håll fast vid att detta är en tidig "
-        "skissållning. Metodens begränsningar räknas upp direkt efter din text; upprepa dem inte. "
+        "skissållning. Fokusera på osäkerhet och fördjupningsbehov snarare än att räkna upp "
+        "sifferresultat; om ett enskilt mätvärde ändå nämns ska väsentliga förbehåll följa med. "
+        "Metodens begränsningar räknas upp direkt efter din text; upprepa dem inte. "
         "Rapporten redovisar enbart läget i dag utan ritförslag; tala inte om något förslag "
         "eller exploatering."
     ),
@@ -537,7 +547,9 @@ och ge inte ett vilseledande intryck (nämn t.ex. att överlappet med skyddade o
 noll om du tar upp registrerade skyddade områden). Lägg aldrig till allmänna modellfakta \
 (till exempel statisk fyllning, regnets slut, genererade fasadpunkter eller flöde över kant) \
 eller påhittade regnbeskrivningar (som "fast regndjup") \
-i ett stycke om de inte uttryckligen står i de påståenden stycket bygger på. Om \
+i ett stycke om de inte uttryckligen står i de påståenden stycket bygger på. När \
+krav_och_utgangspunkter återges får du inte ändra myndighets- eller prövningsbegrepp \
+(skriv t.ex. "bygglovet och det tekniska samrådet" exakt som i underlaget). Om \
 enbart_lage_idag är true finns inget ritat förslag.
 3. Behåll förbehållen. Om ett påstående säger att något är en skiss, schablonvikter, ett \
 antagande, tidig sållning, osäkert eller inte beräknat ska det framgå i din text.
@@ -571,20 +583,26 @@ ur påståenden som ett beräkningsprogram har tagit fram. Din uppgift är att s
 säger mer eller annat än underlaget.
 
 Underkänn ett stycke om det
-a) påstår något som inte har stöd i påståendena det bygger på (inklusive deras belagg, \
-forutsattning, saknat_underlag och behover_fordjupas) eller – för kapitlen Sammanfattning, \
-Analys och Diskussion – i de bifogade krav_och_utgangspunkter (en orsak, en risk, en åtgärd, \
-en uppgift om platsen, en påhittad jämförelse). Uppgifter som står i krav_och_utgangspunkter \
-får återges i Sammanfattning, Analys och Diskussion så länge stycket inte påstår att \
-beräkningen prövar eller uppfyller lagen,
+a) påstår något som inte har stöd i påståendena det bygger på (inklusive deras fält belagg \
+– inklusive vad, statistik, tid och plats, t.ex. 'mulen himmel' – samt forutsattning, \
+saknat_underlag och behover_fordjupas) eller – för kapitlen Sammanfattning, Analys och \
+Diskussion – i de bifogade krav_och_utgangspunkter (en orsak, en risk, en åtgärd, en uppgift \
+om platsen, en påhittad jämförelse). Uppgifter som står i krav_och_utgangspunkter får återges \
+i Sammanfattning, Analys och Diskussion så länge stycket inte påstår att beräkningen prövar \
+eller uppfyller lagen. Fältet behover_fordjupas kan vara 'ja', 'nej' eller 'kan_inte_avgoras': \
+när det är 'kan_inte_avgoras' är det korrekt och följer underlaget att skriva att det utifrån \
+skissen/underlaget inte går att avgöra om frågan behöver fördjupas,
 b) utelämnar eller försvagar ett förbehåll så att bilden blir fel eller vilseledande (t.ex. \
 antyder överlapp när överlappet är noll, eller förväxlar buffert och planområde). I Resultat \
 och Analys ska varje påståendes väsentliga förbehåll (skiss, antagande, osäkert, datum/tid, \
-område) framgå; i Sammanfattning och Diskussion får skribenten sammanfatta huvuddragen \
-översiktligt med ett fåtal tal: utelämnade bital, exakta datum, buffertmått eller enskilda \
-delresultat ur stoder är inget skäl att underkänna så länge övergripande skissförbehåll \
-(t.ex. okänd kvalitet, saknat fältunderlag, exkluderade skyddsklassade arter) finns med och \
-texten inte ger en vilseledande bild,
+område) framgå – en formulering som 'över beräkningsområdets kant' eller 'summa under regnet' \
+som direkt återger beläggets fält ska godkännas utan krav på extra ord som 'statisk' om de \
+inte står i det påståendet; i Sammanfattning och Diskussion får skribenten sammanfatta \
+huvuddragen översiktligt med ett fåtal tal: utelämnade bital, intervallgränser, exakta datum, \
+buffertmått, enskilda delresultat ur stoder eller detaljförbehåll (som statisk fyllning eller \
+ögonblicksbild) på ett enstaka översiktstal är inget skäl att underkänna så länge övergripande \
+skissförbehåll (t.ex. okänd kvalitet, saknat fältunderlag, exkluderade skyddsklassade arter) \
+finns med och texten inte ger en vilseledande bild,
 c) bedömer om ett krav eller riktvärde uppfylls, eller kallar något godkänt, lämpligt, \
 säkerställt eller riskfritt,
 d) säger emot ett påstående eller förväxlar platser, lägen (före och efter, eller enbart läget \
