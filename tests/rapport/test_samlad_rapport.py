@@ -257,6 +257,9 @@ def test_samlad_kontroll_kraver_disclaimers_och_ekologi_lage_idag(
         "sha256 9876dBabcdef",
         "r-1234dbca99",
         "55dbafef",
+        "indata 0123456789db",
+        "indata 012345678dba",
+        "indata 012345678dbc",
     ):
         assert _bullertext(r_farsk, f"buller är spärrat {id_prov}") == [], (
             f"Falskt utslag på ID/hash: {id_prov!r}"
