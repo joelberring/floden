@@ -434,3 +434,136 @@ def test_webben_listar_rapporter_och_ger_filer(m: Miljo, exporterad: dict[str, A
     assert m.app.hantera_forfragan("GET", f"/api/projekt/demokvarteret/rapporter/{rid}/fil/xls")[0] == 404
     assert m.app.hantera_forfragan("GET", "/api/projekt/demokvarteret/rapporter/r-000000000000/fil/pdf")[0] == 404
 
+
+# ------------------------------------------------------------------ kodversion & spårbarhet
+
+
+def test_ny_rapport_pinar_kartans_kodversion_och_klarar_ny_driftsattning(m: Miljo) -> None:
+    """Nya rapporter lagrar `k.meta['kodversion']` och klarar kontroll/export efter kodversionsbyte."""
+    orig_kod = m.tjanst._kodversion
+    m.tjanst._kodversion = "c079bc626ed5"
+    try:
+        r = m.full_rapport()
+        assert all(k.meta.get("kodversion") == "c079bc626ed5" for k in r.kartor)
+
+        # Simulera ny driftsättning med annan server-kodversion
+        m.tjanst._kodversion = "deadbeef0000"
+        kontroll = m.rt.kontrollera(r.rapport_id)
+        assert kontroll["godkand"] is True, kontroll
+        assert len(kontroll["punkter"]) == 9
+        assert all(p["godkand"] for p in kontroll["punkter"])
+        pdf = m.rt.exportera(r.rapport_id, "pdf")
+        assert pdf.is_file() and pdf.read_bytes().startswith(b"%PDF-")
+
+        # Tom/blank kodversion till karta() faller tillbaka till self.kodversion
+        _png, meta = m.tjanst.karta("demo-vatten", "skyfall", typ="bas", kodversion="   ")
+        assert meta["kodversion"] == "deadbeef0000"
+    finally:
+        m.tjanst._kodversion = orig_kod
+
+
+def test_manipulation_av_ny_rapport_png_eller_geotiff_stoppas(
+    m: Miljo,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Manipulation av sparad PNG (även med uppdaterad sha256) eller underliggande raster stoppas."""
+    import hashlib
+    import io
+
+    from PIL import Image
+
+    orig_kod = m.tjanst._kodversion
+    m.tjanst._kodversion = "c079bc626ed5"
+    try:
+        r = m.full_rapport()
+        m.tjanst._kodversion = "deadbeef0000"
+
+        # 1) Förändra en pixel i sparad PNG och uppdatera k.png_sha256 -> strikt sha256-spärr stoppar
+        fil = m.rt.arkiv.rapportmapp(r.rapport_id) / r.kartor[0].fil
+        orig_bytes = fil.read_bytes()
+        with Image.open(io.BytesIO(orig_bytes)) as im:
+            rgb = im.convert("RGB")
+            px = rgb.getpixel((10, 10))
+            assert isinstance(px, tuple)
+            rgb.putpixel((10, 10), (255 - px[0], px[1], px[2]))
+            buf = io.BytesIO()
+            rgb.save(buf, format="PNG")
+            tamper_bytes = buf.getvalue()
+        fil.write_bytes(tamper_bytes)
+        ny_sha = hashlib.sha256(tamper_bytes).hexdigest()
+
+        def uppdatera_sha(d: dict[str, Any]) -> None:
+            d["kartor"][0]["png_sha256"] = ny_sha
+
+        m.andra(r, uppdatera_sha)
+        assert any("ritas inte likadant ur körningen i dag" in f for f in m.fel(r, "sparbarhet"))
+
+        # Återställ fil & sha256, verifiera att kontrollen blir grön igen
+        fil.write_bytes(orig_bytes)
+        orig_sha = hashlib.sha256(orig_bytes).hexdigest()
+
+        def aterstall_sha(d: dict[str, Any]) -> None:
+            d["kartor"][0]["png_sha256"] = orig_sha
+
+        m.andra(r, aterstall_sha)
+        assert m.fel(r, "sparbarhet") == []
+
+        # 2) Ändra underliggande GeoTIFF/rasterdata -> strikt sha256-spärr stoppar
+        orig_lager_raster = m.app.fragor.lager_raster
+
+        def andrat_raster(kid: str, lager_id: str) -> dict[str, Any]:
+            res = dict(orig_lager_raster(kid, lager_id))
+            res["raster"] = res["raster"] + 0.5
+            return res
+
+        monkeypatch.setattr(m.app.fragor, "lager_raster", andrat_raster)
+        assert any("ritas inte likadant ur körningen i dag" in f for f in m.fel(r, "sparbarhet"))
+    finally:
+        m.tjanst._kodversion = orig_kod
+
+
+def test_aldre_rapport_utan_kodversion_klarar_ny_drift_men_stoppar_pixelmanipulation(m: Miljo) -> None:
+    """Äldre rapporter utan `k.meta['kodversion']` klarar kodversionsbyte men stoppar pixeländring utanför sidfoten."""
+    import hashlib
+    import io
+
+    from PIL import Image
+
+    orig_kod = m.tjanst._kodversion
+    m.tjanst._kodversion = "c079bc626ed5"
+    try:
+        r = m.full_rapport()
+
+        def ta_bort_kodversion(d: dict[str, Any]) -> None:
+            for k in d["kartor"]:
+                k["meta"].pop("kodversion", None)
+
+        m.andra(r, ta_bort_kodversion)
+
+        # Efter ny driftsättning ska äldre rapport passera kontrollen
+        m.tjanst._kodversion = "deadbeef0000"
+        kontroll = m.rt.kontrollera(r.rapport_id)
+        assert kontroll["godkand"] is True, kontroll
+
+        # Ändra en pixel utanför sidfotsfältet och uppdatera sha256 -> måste stoppas!
+        fil = m.rt.arkiv.rapportmapp(r.rapport_id) / r.kartor[0].fil
+        with Image.open(fil) as im:
+            rgb = im.convert("RGB")
+            px = rgb.getpixel((50, 50))
+            assert isinstance(px, tuple)
+            rgb.putpixel((50, 50), (255 - px[0], px[1], px[2]))
+            buf = io.BytesIO()
+            rgb.save(buf, format="PNG")
+            tamper_bytes = buf.getvalue()
+        fil.write_bytes(tamper_bytes)
+        ny_sha = hashlib.sha256(tamper_bytes).hexdigest()
+
+        def uppdatera_sha(d: dict[str, Any]) -> None:
+            d["kartor"][0]["png_sha256"] = ny_sha
+
+        m.andra(r, uppdatera_sha)
+        assert any("ritas inte likadant ur körningen i dag" in f for f in m.fel(r, "sparbarhet"))
+    finally:
+        m.tjanst._kodversion = orig_kod
+
+
