@@ -1334,8 +1334,12 @@ class FlodenTjanst:
         utsnitt: Sequence[float] | None = None,
         max_px: int = 900,
         rubrik: str | None = None,
+        kodversion: str | None = None,
     ) -> tuple[bytes, dict[str, Any]]:
         """Kartan som PNG. `rubrik` ersätter bildens förvalda rubrik (rapporternas klarspråk)."""
+        version = str(kodversion).strip() if kodversion is not None else ""
+        if not version:
+            version = self.kodversion
         res = self._resultat(korning_id)
         lager = self._lager_for(res, analys, roll)
         typ = typ.strip().lower()
@@ -1387,7 +1391,7 @@ class FlodenTjanst:
                 lager=la,
                 byggnader=byggnader,
                 korning_id=korning_id,
-                kodversion=self.kodversion,
+                kodversion=version,
                 skiss=status["status"] != "rapport",
                 utsnitt=omr,
                 max_px=max(300, min(int(max_px), 2000)),
@@ -1401,7 +1405,7 @@ class FlodenTjanst:
                 lager=la,
                 byggnader=byggnader,
                 korning_id=korning_id,
-                kodversion=self.kodversion,
+                kodversion=version,
                 skiss=status["status"] != "rapport",
                 utsnitt=omr,
                 max_px=max(300, min(int(max_px), 2000)),
@@ -1415,6 +1419,7 @@ class FlodenTjanst:
         fil.write_bytes(png)
         return png, {
             **meta,
+            "kodversion": version,
             "korning_id": korning_id,
             "lager_id": la["id"],
             "analys": analys,

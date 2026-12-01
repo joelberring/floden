@@ -20,10 +20,12 @@ godkänd och felmeddelanden. **Ett enda fel stoppar exporten** (`rapport.skissex
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from gemensamt.hash import sha256_fil
@@ -38,7 +40,7 @@ from rapport.pastaende import (
 )
 
 if TYPE_CHECKING:
-    from rapport.skissrapport import Rapport, RapportTjanst
+    from rapport.skissrapport import Karta, Rapport, RapportTjanst
 
 PUNKTER: Final[tuple[tuple[str, str], ...]] = (
     ("sparbarhet", "Spåra tal och figurer"),
@@ -475,6 +477,94 @@ def _jamfor_belagg(lagrat: Belagg, nu: Belagg, pid: str) -> list[str]:
     return fel
 
 
+def _aldre_karta_matchar_utom_sidfotsversion(
+    fil: Path,
+    png: bytes,
+    *,
+    r: Rapport,
+    k: Karta,
+    tj: RapportTjanst,
+    max_px: int,
+) -> bool:
+    """Bakåtkompatibel spårbarhetskontroll för äldre kartor utan lagrad `k.meta['kodversion']`.
+
+    Kräver oförändrad fil på disk (`sha256_fil(fil) == k.png_sha256`) och att den sparade PNG-bilden
+    är pixel-för-pixel identisk med dagens GeoTIFF-omritning överallt utom i det smala fältet
+    `<kodversion> · Ritad ur körningens GeoTIFF` i `rapport.figurer`s spårbarhetsfot.
+    """
+    if not fil.is_file() or sha256_fil(fil) != k.png_sha256:
+        return False
+
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    from rapport.figurer import _text_storlek, _typsnitt
+
+    with Image.open(fil) as im_sparat:
+        arr_sparat = np.asarray(im_sparat.convert("RGB"))
+    with Image.open(io.BytesIO(png)) as im_ny:
+        arr_ny = np.asarray(im_ny.convert("RGB"))
+
+    if arr_sparat.shape == arr_ny.shape:
+        total_h, total_w, _ = arr_ny.shape
+        marg_x = 26
+        marg_botten = 18
+        skiss = str(k.meta.get("metodstatus") or "skiss") != "rapport"
+        anm = (
+            "SKISS: metoden är inte klassad för formell rapport. "
+            "Ingen AI har räknat eller ritat talen."
+            if skiss
+            else "Ingen AI har räknat eller ritat talen."
+        )
+        mat_rit = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+        font_fot = _typsnitt("PublicSans-Regular.ttf", 11)
+        font_anm = _typsnitt("PublicSans-Italic.ttf", 10)
+        fot_txt_h = _text_storlek(mat_rit, "SWEREF 99 18 00", font_fot)[1]
+        anm_txt_h = _text_storlek(mat_rit, anm, font_anm)[1]
+        fot_y = total_h - marg_botten - (12 + fot_txt_h + 6 + anm_txt_h)
+        prefix = "SWEREF 99 18 00 · RH 2000 · Källa: Floden "
+        ex_fot = f"{prefix}0000000000000000 · Ritad ur körningens GeoTIFF"
+        cur_fot = f"{prefix}{tj.tjanst.kodversion} · Ritad ur körningens GeoTIFF"
+        ex_bbox = mat_rit.textbbox((0, 0), ex_fot, font=font_fot)
+        cur_bbox = mat_rit.textbbox((0, 0), cur_fot, font=font_fot)
+        y0 = max(0, fot_y + 8 + min(int(ex_bbox[1]), int(cur_bbox[1])) - 2)
+        y1 = min(total_h, fot_y + 8 + max(int(ex_bbox[3]), int(cur_bbox[3])) + 2)
+        x0 = max(0, marg_x + _text_storlek(mat_rit, prefix, font_fot)[0] - 4)
+        max_w = max(
+            _text_storlek(mat_rit, ex_fot, font_fot)[0],
+            _text_storlek(mat_rit, cur_fot, font_fot)[0],
+        )
+        x1 = min(total_w - marg_x, marg_x + max_w + 8)
+        diff = np.any(arr_sparat != arr_ny, axis=-1)
+        diff[y0:y1, x0:x1] = False
+        return not bool(np.any(diff))
+
+    # Smalt utsnitt där `min_bredd` i `rapport.figurer` påverkat bildbredden: pröva kända kandidater.
+    kandidater: list[str] = []
+    for kp in r.korningar:
+        if kp.get("korning_id") == k.korning_id:
+            kv = str(kp.get("kodversion") or "").strip()
+            if kv and kv not in kandidater and kv != tj.tjanst.kodversion:
+                kandidater.append(kv)
+    if "okand" not in kandidater and tj.tjanst.kodversion != "okand":
+        kandidater.append("okand")
+    for cand in kandidater:
+        cand_png, _meta = tj.tjanst.karta(
+            k.korning_id,
+            k.analys,
+            typ=k.typ,
+            scenario=k.scenario,
+            roll=k.meta.get("roll"),
+            utsnitt=k.meta.get("utsnitt"),
+            max_px=max_px,
+            rubrik=k.meta.get("rubrik"),
+            kodversion=cand,
+        )
+        if hashlib.sha256(cand_png).hexdigest() == k.png_sha256:
+            return True
+    return False
+
+
 def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
     from rapport.skissrapport import KART_PX
 
@@ -503,8 +593,15 @@ def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
         if not fil.is_file():
             fel.append(f"Kartan {k.kart_id}: filen {k.fil} saknas.")
             continue
-        if sha256_fil(fil) != k.png_sha256:
+        fil_ok = sha256_fil(fil) == k.png_sha256
+        if not fil_ok:
             fel.append(f"Kartan {k.kart_id}: filen har ändrats (sha256 stämmer inte).")
+        lagrad_kod = k.meta.get("kodversion")
+        pin_kod = (
+            lagrad_kod.strip()
+            if isinstance(lagrad_kod, str) and lagrad_kod.strip()
+            else None
+        )
         try:
             if k.typ == "troskel":
                 tr_v = k.meta.get("troskel_m")
@@ -529,11 +626,24 @@ def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
                     utsnitt=k.meta.get("utsnitt"),
                     max_px=KART_PX,
                     rubrik=k.meta.get("rubrik"),
+                    kodversion=pin_kod,
                 )
         except Exception as exc:  # FlodenFel / RapportFel / ValueError
             fel.append(f"Kartan {k.kart_id} kan inte ritas om ur körningen: {exc}")
             continue
-        if hashlib.sha256(png).hexdigest() != k.png_sha256:
+        if hashlib.sha256(png).hexdigest() != k.png_sha256 and not (
+            fil_ok
+            and k.typ != "troskel"
+            and pin_kod is None
+            and _aldre_karta_matchar_utom_sidfotsversion(
+                fil,
+                png,
+                r=r,
+                k=k,
+                tj=tj,
+                max_px=KART_PX,
+            )
+        ):
             fel.append(
                 f"Kartan {k.kart_id} ritas inte likadant ur körningen i dag (figuren har ersatts "
                 "eller körningen ändrats)."

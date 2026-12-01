@@ -1704,7 +1704,11 @@ class RapportTjanst:
                                         "roll",
                                     )
                                 }
-                                | {key: meta[key] for key in ("kartmotor", "figurstil") if key in meta}
+                                | {
+                                    key: meta[key]
+                                    for key in ("kartmotor", "figurstil", "kodversion")
+                                    if key in meta
+                                }
                                 | (
                                     {
                                         "enhet": (
@@ -1820,7 +1824,11 @@ class RapportTjanst:
                                 "roll",
                             )
                         }
-                        | {key: meta[key] for key in ("kartmotor", "figurstil") if key in meta}
+                        | {
+                            key: meta[key]
+                            for key in ("kartmotor", "figurstil", "kodversion")
+                            if key in meta
+                        }
                         | ({"enhet": EKOLOGI_ENHET} if la_amne == "ekologi" else {})
                         | {
                             "utsnitt": utsnitt,
