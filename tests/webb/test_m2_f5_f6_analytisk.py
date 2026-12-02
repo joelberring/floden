@@ -1242,4 +1242,6 @@ def test_f6_cx23_500_och_600_k9_efter_k180_dygnsprofil_under_5s(tmp_path: Path) 
         assert float(res["jamforelse"]["delta_utci_min_c"]) < -1.0
         assert res["lager"]["utci_c_efter"] is not None
         assert res["lager"]["utci_c_skillnad"] is not None
-        assert elapsed_s < 5.0, f"{n}×{n} K9 efter tog {elapsed_s:.3f} s (>= 5.0 s)"
+        tidsfaktor = max(1.0, float(os.environ.get("FLODEN_TIDSFAKTOR", "1.0")))
+        grans_s = 5.0 * tidsfaktor
+        assert elapsed_s < grans_s, f"{n}×{n} K9 efter tog {elapsed_s:.3f} s (>= {grans_s:.1f} s)"
