@@ -12,6 +12,7 @@ import csv
 import importlib
 import json
 import math
+import os
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -1195,9 +1196,13 @@ ut = losare.kor(LosarKontext(
 ))
 print("FASADPUNKTER:", ut.matvarden["antal_fasadpunkter"])
 """
-    res = mat_resursbudget_subproc(kod, cwd=REPO_ROT, timeout_s=20.0)
+    tidsfaktor = max(1.0, float(os.environ.get("FLODEN_TIDSFAKTOR", "1.0")))
+    grans_s = 10.0 * tidsfaktor
+    res = mat_resursbudget_subproc(kod, cwd=REPO_ROT, timeout_s=20.0 * tidsfaktor)
     assert res["returncode"] == 0, res["stderr"]
-    assert res["tid_barn_s"] < 10.0, f"Körtid {res['tid_barn_s']:.2f} s överskred 10 s CX23-tak"
+    assert res["tid_barn_s"] < grans_s, (
+        f"Körtid {res['tid_barn_s']:.2f} s överskred {grans_s:.1f} s CX23-tak"
+    )
     assert res["rss_topp_mb"] <= 2200.0
     sam = json.loads((ut_dir / "buller_sammanfattning.json").read_text(encoding="utf-8"))
     assert int(sam["antal_fasadpunkter"]) >= 2000

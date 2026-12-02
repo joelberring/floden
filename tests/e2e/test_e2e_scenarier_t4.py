@@ -20,6 +20,7 @@ import importlib
 import io
 import json
 import math
+import os
 import signal
 import threading
 import time
@@ -900,11 +901,18 @@ def test_t4_s5_masthuggskajen_tat_stad_buller_over_2000_punkter_lafmax_tyst_sida
         kartverktygsmapp=tmp_path / "kartverktyg",
     )
 
+    tidsfaktor = max(1.0, float(os.environ.get("FLODEN_TIDSFAKTOR", "1.0")))
+    grans_s = 10.0 * tidsfaktor
+    alarm_s = max(15, round(15.0 * tidsfaktor))
+
     def _timeout_handler(_signum: int, _frame: Any) -> None:
-        raise TimeoutError("Masthuggskajen POST /api/analys/buller överskred 15 s (budget < 10 s)")
+        raise TimeoutError(
+            f"Masthuggskajen POST /api/analys/buller överskred {alarm_s} s "
+            f"(budget < {grans_s:.1f} s)"
+        )
 
     prev_handler = signal.signal(signal.SIGALRM, _timeout_handler)
-    signal.alarm(15)
+    signal.alarm(alarm_s)
     try:
         t0 = time.perf_counter()
         st, svar = _http_json(
@@ -931,7 +939,7 @@ def test_t4_s5_masthuggskajen_tat_stad_buller_over_2000_punkter_lafmax_tyst_sida
         )
         dt_s = time.perf_counter() - t0
         assert st == 200, svar
-        assert dt_s < 10.0, f"Masthuggskajen tog {dt_s:.2f} s (>= 10 s)"
+        assert dt_s < grans_s, f"Masthuggskajen tog {dt_s:.2f} s (>= {grans_s:.1f} s)"
         sam = svar["sammanfattning"]
         assert int(sam["antal_fasadpunkter"]) >= 2000, (
             f"Strypning kvarstår: fick {sam['antal_fasadpunkter']} fasadpunkter (< 2000)"

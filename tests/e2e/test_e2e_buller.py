@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import os
 import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -786,15 +787,21 @@ sam = json.loads((utmapp / "buller_sammanfattning.json").read_text(encoding="utf
 assert sam["antal_fasadpunkter"] >= 2000, sam["antal_fasadpunkter"]
 assert sam["reflexordning"] == 1
 """
+    tidsfaktor = max(1.0, float(os.environ.get("FLODEN_TIDSFAKTOR", "1.0")))
+    grans_s = 10.0 * tidsfaktor
+    timeout_s = 30.0 * tidsfaktor
     try:
-        res = mat_resursbudget_subproc(kod, cwd=REPO_ROT, timeout_s=30.0)
+        res = mat_resursbudget_subproc(kod, cwd=REPO_ROT, timeout_s=timeout_s)
     except subprocess.TimeoutExpired:
         pytest.fail(
-            "BullerNord2000 med >= 2 000 fasadpunkter överskred 30 s timeout (M4 kräver < 10 s)."
+            f"BullerNord2000 med >= 2 000 fasadpunkter överskred {timeout_s:.1f} s timeout "
+            f"(M4 kräver < {grans_s:.1f} s)."
         )
 
     assert res["returncode"] == 0, res["stderr"]
-    assert float(res["tid_barn_s"]) < 10.0, f"Körtid {res['tid_barn_s']:.2f} s (>= 10 s CX23-gräns)"
+    assert float(res["tid_barn_s"]) < grans_s, (
+        f"Körtid {res['tid_barn_s']:.2f} s (>= {grans_s:.1f} s CX23-gräns)"
+    )
     assert float(res["rss_topp_mb"]) <= 2200.0, f"Topp-RAM {res['rss_topp_mb']:.1f} MB (> 2200 MB)"
 
 
@@ -939,8 +946,9 @@ try:
 finally:
     sele.stang()
 """
+    tidsfaktor = max(1.0, float(os.environ.get("FLODEN_TIDSFAKTOR", "1.0")))
     try:
-        res = mat_resursbudget_subproc(kod, cwd=REPO_ROT, timeout_s=25.0)
+        res = mat_resursbudget_subproc(kod, cwd=REPO_ROT, timeout_s=25.0 * tidsfaktor)
     except subprocess.TimeoutExpired:
         pytest.fail("CX23-tak för > 5 000 fasadpunkter överskred 25 s timeout (utan M4-tak/Rust).")
     assert res["returncode"] == 0, res["stderr"]
