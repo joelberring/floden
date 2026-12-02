@@ -24,9 +24,11 @@ from karna.resultatcache import ResultatCache
 from karna.utredning import fraga_fran_dict
 from testsvit.k1_io import las_geotiff, skriv_geotiff
 from webb.kartverktyg import (
+    _AUTO_2D_SUBGRID3_TROSKEL_CELLER,
     _AUTO_2D_SUBGRID_TROSKEL_CELLER,
     KartverktygTjanst,
     Mall,
+    _auto_2d_subgrid_faktor,
     _berakna_2d_celler,
 )
 
@@ -248,6 +250,10 @@ def test_kartverktyg_2d_fokus_och_auto_subgrid(tmp_path: Path) -> None:
     assert _berakna_2d_celler(mall, fokus=stort_fokus, subgrid_faktor=1) == 160_000
     assert _berakna_2d_celler(mall, fokus=stort_fokus, subgrid_faktor=2) == 40_000
     assert _AUTO_2D_SUBGRID_TROSKEL_CELLER == 120_000
+    assert _AUTO_2D_SUBGRID3_TROSKEL_CELLER == 250_000
+    assert _auto_2d_subgrid_faktor(120_000) is None
+    assert _auto_2d_subgrid_faktor(160_000) == 2
+    assert _auto_2d_subgrid_faktor(360_000) == 3
 
     tjanst = KartverktygTjanst.__new__(KartverktygTjanst)
     tjanst.max_2d_celler = 100_000  # < 160 000 (rått), men >= 40 000 (med auto subgrid_faktor=2)!
