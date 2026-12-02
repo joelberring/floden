@@ -107,7 +107,7 @@ def test_global_vattenlosare_med_fokus_laddar_bara_overlappande_rutor(tmp_path: 
         assert valda_ids == ["mm_150000_6580000", "mm_150010_6580000"]
         assert sorted(rid for rid, _ in jobb.nyckel_objekt["rutor"]) == valda_ids
 
-    # Kör statisk fyllning hela vägen: bara 2 rutor (20×40 px = 800 celler) får laddas och skrivas.
+    # Kör statisk fyllning: de 2 överlappande rutorna beskärs till fokus (12×18 = 216 celler).
     fraga_kor = fraga_fran_dict(
         {
             "kontrakt": "K20/v1",
@@ -126,9 +126,9 @@ def test_global_vattenlosare_med_fokus_laddar_bara_overlappande_rutor(tmp_path: 
     )
     res = kor_utredning(fraga_kor, cache, tmp_path / "ut_2r")
     djup, geo = las_geotiff(tmp_path / "ut_2r" / "skyfall" / "bas" / "max_djup.tif")
-    assert (geo.hojd, geo.bredd) == (20, 40)
-    assert djup.shape == (20, 40)
-    assert res.sammanstallning["jobb"][0]["matvarden"]["omraknade_celler"] == 800
+    assert (geo.hojd, geo.bredd) == (12, 18)
+    assert djup.shape == (12, 18)
+    assert res.sammanstallning["jobb"][0]["matvarden"]["omraknade_celler"] == 216
     assert res.sammanstallning["jobb"][0]["matvarden"]["volymfel_rel"] < 1e-12
 
     # Utan fokus faller global lösare tillbaka till samtliga 9 rutor.
@@ -198,7 +198,7 @@ def test_max_sankgraf_celler_miljovariabel_och_fail_fast(
     bas = _skapa_3x3_k1_rutnat(tmp_path)  # 9 rutor à 20×20 = 3 600 celler totalt, 800 för 2 rutor
     cache = ResultatCache(tmp_path / "cache")
 
-    # 2 rutor = 800 celler > 500 -> tydligt svenskt LosarFel innan bygg_sankgraf() körs.
+    # 2 fulla rutor (fokus som täcker båda rutorna = 800 celler > 500) -> tydligt svenskt LosarFel.
     monkeypatch.setenv("FLODEN_MAX_SANKGRAF_CELLER", "500")
     fraga_2r = fraga_fran_dict(
         {
@@ -209,7 +209,7 @@ def test_max_sankgraf_celler_miljovariabel_och_fail_fast(
                 {
                     "id": "skyfall",
                     "losare": "vatten.statisk_fyllning",
-                    "fokus": [150_002.0, 6_580_002.0, 150_012.0, 6_580_008.0],
+                    "fokus": [150_000.0, 6_580_000.0, 150_020.0, 6_580_010.0],
                     "parametrar": {"regn_mm": 60.0, "takvatten": False},
                 }
             ],
@@ -223,6 +223,27 @@ def test_max_sankgraf_celler_miljovariabel_och_fail_fast(
     assert "2 rutor" in msg
     assert "500 celler" in msg
     assert "FLODEN_MAX_SANKGRAF_CELLER" in msg
+
+    # Med snävare fokus (10×6 m = 240 celler) ryms körningen under 500, men stoppas av taket 200.
+    fraga_2r_snart = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "celltak-2r-snart",
+            "scenarier": {"bas": {"bas": str(bas)}},
+            "analyser": [
+                {
+                    "id": "skyfall",
+                    "losare": "vatten.statisk_fyllning",
+                    "fokus": [150_002.0, 6_580_002.0, 150_012.0, 6_580_008.0],
+                    "parametrar": {"regn_mm": 60.0, "takvatten": False},
+                }
+            ],
+        },
+        tmp_path,
+    )
+    monkeypatch.setenv("FLODEN_MAX_SANKGRAF_CELLER", "200")
+    with pytest.raises(LosarFel, match="240 celler.*2 rutor.*200 celler"):
+        kor_utredning(fraga_2r_snart, cache, tmp_path / "ut_fel_snart")
 
     # 1 ruta = 400 celler > 300 -> fail-fast även för enstaka stor ruta.
     monkeypatch.setenv("FLODEN_MAX_SANKGRAF_CELLER", "300")

@@ -60,6 +60,7 @@ class LosarKontext:
     beroenden: Mapping[str, BeroendeResultat]
     ruta: Ruta | None = None
     grannar: tuple[Ruta, ...] = ()
+    fokus: tuple[float, float, float, float] | None = None
 
     def rutor_att_lasa(self) -> tuple[Ruta, ...]:
         """Rutan själv följd av grannarna inom radien, eller hela scenariot om globalt."""

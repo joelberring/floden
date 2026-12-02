@@ -1243,6 +1243,72 @@ def _bygg_k1_kallkontext(
     }
 
 
+def _komplettera_nmd_recipienter(
+    slag_grund: np.ndarray[Any, Any] | None,
+    rec_mask: np.ndarray[Any, Any] | None,
+    *,
+    ruta: Ruta,
+    recipient_min_yta_m2: float = 2_500.0,
+    ytter_bbox_3011: tuple[float, float, float, float] | None = None,
+) -> np.ndarray[Any, Any] | None:
+    """Kompletterar `recipient_mask` över samlad vattenmask (`strandlinjer | NMD-vatten`).
+
+    Stora öppna vattendrag/hav ur NMD (`markslag == 8`, t.ex. Göta älv) som inte täcktes av
+    baskartans strandlinjekluster klassas som öppna recipienter (`HAV_NOD_ID`) när komponenten
+    ansluter till befintlig recipient, har yta >= `recipient_min_yta_m2` eller når domänens
+    ytterrand. Isolerade smådammar (< 2 500 m²) förblir stängda (`False`).
+    """
+    from scipy.ndimage import label as nd_label
+
+    from markmodell.hinder_oppningar import VATTEN
+
+    if slag_grund is None:
+        return rec_mask
+    vatten_mask = np.asarray(slag_grund == VATTEN, dtype=bool)
+    if not bool(np.any(vatten_mask)):
+        return rec_mask
+
+    ut_rec = (
+        np.array(rec_mask, dtype=bool, copy=True)
+        if rec_mask is not None
+        else np.zeros(vatten_mask.shape, dtype=bool)
+    )
+    etiketter, antal = nd_label(vatten_mask)
+    if antal == 0:
+        return ut_rec
+
+    px = float(ruta.upplosning_m)
+    min_celler = max(1, int(math.ceil(float(recipient_min_yta_m2) / (px * px))))
+    storlekar = np.bincount(etiketter.ravel(), minlength=antal + 1)
+
+    godkanda = np.zeros(antal + 1, dtype=bool)
+    godkanda[1:] = storlekar[1:] >= min_celler
+
+    if bool(np.any(ut_rec)):
+        traff_ids = np.unique(etiketter[ut_rec & vatten_mask])
+        godkanda[traff_ids[traff_ids > 0]] = True
+
+    if ytter_bbox_3011 is not None and vatten_mask.shape[0] > 0 and vatten_mask.shape[1] > 0:
+        e0, n0, e1, n1 = ruta.yttre_bbox
+        ye0, yn0, ye1, yn1 = ytter_bbox_3011
+        tol = 1.5 * px
+        if e0 <= ye0 + tol:
+            ids = np.unique(etiketter[:, 0])
+            godkanda[ids[ids > 0]] = True
+        if e1 >= ye1 - tol:
+            ids = np.unique(etiketter[:, -1])
+            godkanda[ids[ids > 0]] = True
+        if n0 <= yn0 + tol:
+            ids = np.unique(etiketter[-1, :])
+            godkanda[ids[ids > 0]] = True
+        if n1 >= yn1 - tol:
+            ids = np.unique(etiketter[0, :])
+            godkanda[ids[ids > 0]] = True
+
+    ut_rec |= godkanda[etiketter]
+    return ut_rec
+
+
 def _bygg_enskild_filpaket_ruta(
     ruta: Ruta,
     ut_rot: Path,
@@ -1334,6 +1400,13 @@ def _bygg_enskild_filpaket_ruta(
             else:
                 slag_grund = slag_grund.copy()
                 slag_grund[vmask] = VATTEN
+    rec_mask = _komplettera_nmd_recipienter(
+        slag_grund,
+        rec_mask,
+        ruta=ruta,
+        recipient_min_yta_m2=float(kontext.get("recipient_min_yta_m2", 2_500.0)),
+        ytter_bbox_3011=kontext.get("extent"),
+    )
     if rec_mask is None and strandlinjer and slag_grund is not None and bool(np.any(slag_grund == VATTEN)):
         rec_mask = np.zeros(z_ra.shape, dtype=bool)
 
