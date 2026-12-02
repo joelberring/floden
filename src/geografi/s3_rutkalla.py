@@ -39,7 +39,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from gemensamt.hash import sha256_fil
 from gemensamt.lokal_cache import (
@@ -110,13 +110,31 @@ class K38RutKallaNekad(S3RutKallaFel, K38SyncNekad):
     """K38 fail-closed-avvisning vid försök att strömma icke-öppen data från S3."""
 
 
+class _S3NyckelFn(Protocol):
+    def __call__(
+        self,
+        kommun: str,
+        rut_id: str,
+        filnamn: str,
+        *,
+        version: str | None = None,
+    ) -> str: ...
+
+
+def _cache_del_mappnamn(delnamn: str, s3_version: str | None) -> str:
+    """Returnerar lokalt cache-delnamn (`k1` för oversionerad S3, `k1_v6` för versionerad)."""
+    if not s3_version:
+        return delnamn
+    return f"{delnamn}_{s3_version}"
+
+
 @dataclass(frozen=True)
 class _DelSpec:
     namn: str
     kontrakt: str
     manifest_fil: str
     tillatna_filer: frozenset[str]
-    nyckel_fn: Callable[[str, str, str], str]
+    nyckel_fn: _S3NyckelFn
     kraver_mark_tif: bool = False
 
 
@@ -171,6 +189,7 @@ class _RutDelUppdrag:
     delnamn: str
     forvantad_del_sha256: str
     mal_mapp: Path
+    s3_version: str | None = None
 
     @property
     def etikett(self) -> str:
@@ -356,7 +375,7 @@ def _ladda_ner_och_committa(
     hamta_lagring: Callable[[], ObjektLagring],
 ) -> _RutDelUtfall:
     """Kontrollerar cache under per-ruta-lås, hämtar från S3 vid miss och committar atomiskt."""
-    las = _rut_del_las(uppdrag.mal_mapp.parents[2], uppdrag.kommun, uppdrag.rut_id, uppdrag.delnamn)
+    las = _rut_del_las(uppdrag.mal_mapp.parents[2], uppdrag.kommun, uppdrag.rut_id, uppdrag.mal_mapp.name)
     with las:
         cachad = _ar_giltig_cache(uppdrag, spec)
         if cachad is not None:
@@ -372,7 +391,9 @@ def _ladda_ner_och_committa(
         )
         try:
             tmp_abs = tmp_mapp.resolve()
-            man_nyckel = spec.nyckel_fn(uppdrag.kommun, uppdrag.rut_id, spec.manifest_fil)
+            man_nyckel = spec.nyckel_fn(
+                uppdrag.kommun, uppdrag.rut_id, spec.manifest_fil, version=uppdrag.s3_version
+            )
             tmp_man = tmp_mapp / spec.manifest_fil
             try:
                 obj.ladda_ner_fil(man_nyckel, tmp_man)
@@ -392,7 +413,9 @@ def _ladda_ner_och_committa(
 
             faktiska_haschar: list[tuple[str, str]] = []
             for filnamn, forv_sha in sorterade:
-                fil_nyckel = spec.nyckel_fn(uppdrag.kommun, uppdrag.rut_id, filnamn)
+                fil_nyckel = spec.nyckel_fn(
+                    uppdrag.kommun, uppdrag.rut_id, filnamn, version=uppdrag.s3_version
+                )
                 mal_fil = tmp_mapp / filnamn
                 if not mal_fil.resolve().is_relative_to(tmp_abs):
                     raise S3RutKallaFel(f"Säkerhetsfel: ogiltig målsökväg för {uppdrag.rut_id}/{filnamn}.")
@@ -762,6 +785,7 @@ def _materialisera_del_rot(
     kommun: str,
     poster: Sequence[RutPost],
     spec: _DelSpec,
+    s3_version: str | None = None,
 ) -> tuple[str, ...]:
     """Materialiserar utvalda rutor i `del_rot/<rut_id>/` (utan symlänkar och utan `*_manifest.json`)."""
     del_rot.mkdir(parents=True, exist_ok=True)
@@ -779,9 +803,10 @@ def _materialisera_del_rot(
             elif bef.is_dir():
                 shutil.rmtree(bef, ignore_errors=True)
 
+    cache_delnamn = _cache_del_mappnamn(spec.namn, s3_version)
     materialiserade: list[str] = []
     for post in sorted(poster, key=lambda p: p.rut_id):
-        kalla_mapp = s3_geo_rot / kommun / post.rut_id / spec.namn
+        kalla_mapp = s3_geo_rot / kommun / post.rut_id / cache_delnamn
         mal_mapp = del_rot / post.rut_id
         mal_mapp.mkdir(parents=True, exist_ok=True)
         aktiva_filer: set[str] = set()
@@ -1137,6 +1162,14 @@ def _skriv_horisont_meta(
     if forsta_json is None or not rutor_meta:
         return
 
+    forb_hor = (
+        manifest.get("forberakningar", {}).get("horisont", {})
+        if isinstance(manifest.get("forberakningar"), Mapping)
+        else {}
+    )
+    k1_dem_diff_godkand = isinstance(forb_hor, Mapping) and bool(
+        forb_hor.get("horisont_ateranvand_vid_dem_diff", False)
+    )
     meta_payload: dict[str, Any] = {
         "kontrakt": KONTRAKT_HORISONT_LAGER,
         "k1_sha256": k1_sha,
@@ -1145,6 +1178,7 @@ def _skriv_horisont_meta(
         "cellstorlek_m": float(forsta_json["cellstorlek_m"]),
         "omsampling": str(forsta_json.get("omsampling", "medel")),
         "vegetation": bool(forsta_json.get("vegetation", False)),
+        **({"k1_dem_diff_godkand": True} if k1_dem_diff_godkand else {}),
         "rutor": rutor_meta,
     }
     _skriv_json_atomiskt(horisont_rot / HORISONT_META_FIL, meta_payload)
@@ -1325,6 +1359,8 @@ def sakerstall_rutor_lokalt(
 
     uppdrag: list[_RutDelUppdrag] = []
     for delnamn, poster in (("k1", k1_poster), ("sankgraf_k2", sg_poster), ("horisont", hor_poster)):
+        del_version = index.s3_lager_versioner.get(delnamn)
+        cache_delnamn = _cache_del_mappnamn(delnamn, del_version)
         for post in poster:
             forv_sha = (
                 post.k1_sha256
@@ -1339,7 +1375,8 @@ def sakerstall_rutor_lokalt(
                     rut_id=post.rut_id,
                     delnamn=delnamn,
                     forvantad_del_sha256=forv_sha,
-                    mal_mapp=s3_geo_rot / kommun / post.rut_id / delnamn,
+                    mal_mapp=s3_geo_rot / kommun / post.rut_id / cache_delnamn,
+                    s3_version=del_version,
                 )
             )
 
@@ -1397,6 +1434,7 @@ def sakerstall_rutor_lokalt(
             kommun=kommun,
             poster=k1_poster,
             spec=_DEL_SPECAR["k1"],
+            s3_version=index.s3_lager_versioner.get("k1"),
         )
 
         sankgraf_k2_rot: Path | None = None
@@ -1409,6 +1447,7 @@ def sakerstall_rutor_lokalt(
                 kommun=kommun,
                 poster=sg_poster,
                 spec=_DEL_SPECAR["sankgraf_k2"],
+                s3_version=index.s3_lager_versioner.get("sankgraf_k2"),
             )
             _skriv_sankgraf_meta(
                 sankgraf_rot=sankgraf_k2_rot,
@@ -1428,6 +1467,7 @@ def sakerstall_rutor_lokalt(
                 kommun=kommun,
                 poster=hor_poster,
                 spec=_DEL_SPECAR["horisont"],
+                s3_version=index.s3_lager_versioner.get("horisont"),
             )
             _skriv_horisont_meta(
                 horisont_rot=horisont_rot,

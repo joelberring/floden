@@ -17,7 +17,7 @@ import os
 import re
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -182,6 +182,24 @@ class RutPost:
         return ut
 
 
+_TILLATNA_S3_LAGER_NYCKLAR: frozenset[str] = frozenset({"k1", "sankgraf_k2", "horisont"})
+
+
+def _validera_s3_lager_versioner(varde: Any) -> dict[str, str]:
+    if varde is None:
+        return {}
+    if not isinstance(varde, Mapping):
+        raise RutIndexFel("s3_lager_versioner i rutindex måste vara ett objekt.")
+    ut: dict[str, str] = {}
+    for nyckel, ver in sorted(varde.items()):
+        if not isinstance(nyckel, str) or nyckel not in _TILLATNA_S3_LAGER_NYCKLAR:
+            raise RutIndexFel(f"Ogiltigt lagernamn i s3_lager_versioner: {nyckel!r}.")
+        if ver is None:
+            continue
+        ut[nyckel] = _validera_segment(ver, f"s3_lager_versioner.{nyckel}")
+    return ut
+
+
 @dataclass(frozen=True)
 class RutIndex:
     """Katalog över S3-lagrade rutor i en stadsgeografi (`floden-rutindex/v1`)."""
@@ -192,6 +210,7 @@ class RutIndex:
     rutstorlek_m: float = 500.0
     s3_prefix: str = ""
     kontrakt: str = KONTRAKT_RUTINDEX
+    s3_lager_versioner: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.kontrakt != KONTRAKT_RUTINDEX:
@@ -207,6 +226,7 @@ class RutIndex:
         if storlek <= 0.0:
             raise RutIndexFel(f"rutstorlek_m måste vara > 0, fick {storlek}.")
         prefix = _validera_s3_prefix(self.s3_prefix, ren_kommun)
+        ren_lager_ver = _validera_s3_lager_versioner(self.s3_lager_versioner)
         if not isinstance(self.rutor, Mapping):
             raise RutIndexFel("Fältet 'rutor' i rutindex måste vara ett objekt.")
         ren_rutor: dict[str, RutPost] = {}
@@ -222,11 +242,12 @@ class RutIndex:
         object.__setattr__(self, "kommun", ren_kommun)
         object.__setattr__(self, "rutstorlek_m", storlek)
         object.__setattr__(self, "s3_prefix", prefix)
+        object.__setattr__(self, "s3_lager_versioner", ren_lager_ver)
         object.__setattr__(self, "rutor", ren_rutor)
 
     def till_dict(self) -> dict[str, Any]:
         """Serialiserar hela rutindexet enligt exakt `floden-rutindex/v1`-schema."""
-        return {
+        ut: dict[str, Any] = {
             "kontrakt": self.kontrakt,
             "kommun": self.kommun,
             "epsg": self.epsg,
@@ -234,6 +255,9 @@ class RutIndex:
             "s3_prefix": self.s3_prefix,
             "rutor": {rut_id: post.till_dict() for rut_id, post in sorted(self.rutor.items())},
         }
+        if self.s3_lager_versioner:
+            ut["s3_lager_versioner"] = dict(sorted(self.s3_lager_versioner.items()))
+        return ut
 
     def gransen_3011(self) -> Bbox3011 | None:
         """Omslutande bbox i EPSG:3011 över alla rutor i indexet, eller None om tomt."""
@@ -303,6 +327,7 @@ def las_rutindex(fil: str | Path, *, forvantad_sha256: str | None = None) -> Rut
         )
     rutstorlek_m = _validera_tal(raa.get("rutstorlek_m"), "rutstorlek_m")
     s3_prefix = _validera_s3_prefix(raa.get("s3_prefix"), kommun)
+    s3_lager_versioner = _validera_s3_lager_versioner(raa.get("s3_lager_versioner"))
 
     rutor_raw = raa.get("rutor")
     if not isinstance(rutor_raw, Mapping):
@@ -343,6 +368,7 @@ def las_rutindex(fil: str | Path, *, forvantad_sha256: str | None = None) -> Rut
         epsg=epsg,
         rutstorlek_m=rutstorlek_m,
         s3_prefix=s3_prefix,
+        s3_lager_versioner=s3_lager_versioner,
         rutor=poster,
     )
 

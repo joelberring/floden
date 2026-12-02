@@ -169,6 +169,8 @@ class StadsbatchKonfig:
     tvinga_omrakning: bool = False
     max_cache_rutor: int = STANDARD_FAS2_MAX_CACHE_RUTOR
     horisont_fran_version: str | None = None
+    versionerade_s3_nycklar: bool = False
+    tillat_horisont_vid_dem_diff: bool = False
 
 
 @dataclass(frozen=True)
@@ -361,11 +363,16 @@ def _alla_manifestfiler_finns(
     kommun_id: str,
     rut_id: str,
     sha_per_fil: Mapping[str, str],
-    nyckel_fn: Callable[[str, str, str], str],
+    nyckel_fn: Callable[..., str],
+    *,
+    version: str | None = None,
 ) -> bool:
     if not sha_per_fil:
         return False
-    return all(objektlagring.finns(nyckel_fn(kommun_id, rut_id, fil)) for fil in sha_per_fil)
+    return all(
+        objektlagring.finns(nyckel_fn(kommun_id, rut_id, fil, version=version))
+        for fil in sha_per_fil
+    )
 
 
 def _ladda_upp_json(
@@ -393,9 +400,10 @@ def _ladda_ner_k1_ruta_fran_s3(
     mal_mapp: Path,
     *,
     fil_filter: frozenset[str] | None = None,
+    version: str | None = None,
 ) -> Path:
     """Laddar ner en K1-rutas filer från S3 med SHA-256-verifiering mot `k1_manifest.json`."""
-    manifest_nyckel = k1_s3_nyckel(kommun_id, rut_id, K1_MANIFEST_FIL)
+    manifest_nyckel = k1_s3_nyckel(kommun_id, rut_id, K1_MANIFEST_FIL, version=version)
     fjarr, sha_per_fil = _las_fjarr_k1_manifest(objektlagring, manifest_nyckel)
     if fjarr is None or not sha_per_fil:
         raise StadsbatchFel(f"K1-manifest saknas i objektlagringen för {kommun_id}/{rut_id}.")
@@ -405,7 +413,7 @@ def _ladda_ner_k1_ruta_fran_s3(
             continue
         if fil_filter is not None and filnamn not in fil_filter:
             continue
-        nyckel = k1_s3_nyckel(kommun_id, rut_id, filnamn)
+        nyckel = k1_s3_nyckel(kommun_id, rut_id, filnamn, version=version)
         mal_fil = mal_mapp / filnamn
         objektlagring.ladda_ner_fil(nyckel, mal_fil)
         faktisk_sha = sha256_fil(mal_fil).lower()
@@ -439,12 +447,14 @@ class _Fas2LruRutCache:
         kommun_id: str,
         fil_filter: frozenset[str],
         max_rutor: int = STANDARD_FAS2_MAX_CACHE_RUTOR,
+        k1_version: str | None = None,
     ) -> None:
         self._rot = cache_rot
         self._rot.mkdir(parents=True, exist_ok=True)
         self._objektlagring = objektlagring
         self._kommun_id = kommun_id
         self._fil_filter = fil_filter
+        self._k1_version = k1_version
         self._max_rutor = max(1, int(max_rutor))
         self._poster: OrderedDict[str, tuple[Path, str]] = OrderedDict()
         self.s3_hamtningar = 0
@@ -474,6 +484,7 @@ class _Fas2LruRutCache:
                 rut_id,
                 tmp,
                 fil_filter=self._fil_filter,
+                version=self._k1_version,
             )
             if mal.exists():
                 shutil.rmtree(mal, ignore_errors=True)
@@ -1930,6 +1941,61 @@ def kor_stadsbatch(
         # -----------------------------------------------------------------
         # FAS 1: K1 v2 (med inbränd NMD) + Rust sankgraf_k2 -> S3 per ruta
         # -----------------------------------------------------------------
+        if konfig.tillat_horisont_vid_dem_diff and konfig.horisont_fran_version is None:
+            raise StadsbatchFel(
+                "--tillat-horisont-vid-dem-diff kräver --ateranvand-horisont <version>."
+            )
+        k1_s3_ver: str | None = konfig.version if konfig.versionerade_s3_nycklar else None
+        sg_s3_ver: str | None = konfig.version if konfig.versionerade_s3_nycklar else None
+
+        prior_hor_rutor: dict[str, str] = {}
+        prior_ver: str | None = None
+        prior_k1_s3_ver: str | None = None
+        prior_hor_s3_ver: str | None = None
+        if konfig.bygg_horisont and konfig.horisont_fran_version is not None:
+            prior_ver = str(konfig.horisont_fran_version).strip()
+            if not _VERSION_RE.match(prior_ver):
+                raise StadsbatchFel(
+                    f"Ogiltig horisont_fran_version '{konfig.horisont_fran_version}' (forvantade t.ex. 'v5')."
+                )
+            prior_idx_data: dict[str, Any] | None = None
+            lokal_prior_idx = versionsmapp(geo_rot, geografi_id, prior_ver) / RUTINDEX_FIL
+            if lokal_prior_idx.is_file():
+                prior_idx_data = json.loads(lokal_prior_idx.read_text(encoding="utf-8"))
+            else:
+                s3_prior_nyckel = (
+                    f"geografi/{kommun_id}/manifest/{geografi_id}/{prior_ver}/{RUTINDEX_FIL}"
+                )
+                try:
+                    if objektlagring.finns(s3_prior_nyckel):
+                        with tempfile.TemporaryDirectory(prefix="floden_hor_prior_") as tmp_d:
+                            lokal_idx = Path(tmp_d) / RUTINDEX_FIL
+                            objektlagring.ladda_ner_fil(s3_prior_nyckel, lokal_idx)
+                            prior_idx_data = json.loads(lokal_idx.read_text(encoding="utf-8"))
+                except (ObjektLagringFel, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise StadsbatchFel(
+                        f"Kunde inte läsa rutindex.json för --ateranvand-horisont='{prior_ver}': {exc}"
+                    ) from exc
+            if not isinstance(prior_idx_data, Mapping) or not isinstance(
+                prior_idx_data.get("rutor"), Mapping
+            ):
+                raise StadsbatchFel(
+                    f"Kunde inte hitta giltigt rutindex.json för --ateranvand-horisont='{prior_ver}'."
+                )
+            prior_lager_ver = prior_idx_data.get("s3_lager_versioner")
+            if isinstance(prior_lager_ver, Mapping):
+                p_k1_v = prior_lager_ver.get("k1")
+                if isinstance(p_k1_v, str) and p_k1_v.strip():
+                    prior_k1_s3_ver = p_k1_v.strip()
+                p_hor_v = prior_lager_ver.get("horisont")
+                if isinstance(p_hor_v, str) and p_hor_v.strip():
+                    prior_hor_s3_ver = p_hor_v.strip()
+            for p_rid, p_post in prior_idx_data["rutor"].items():
+                if isinstance(p_post, Mapping):
+                    p_sha = p_post.get("horisont_sha256")
+                    if isinstance(p_sha, str) and _SHA256_RE.match(p_sha.strip().lower()):
+                        prior_hor_rutor[str(p_rid)] = p_sha.strip().lower()
+
         skriv(f"Fas 1/3: K1 v2 + Rust sankgraf_k2 för {len(rutor)} rutor ({ref}) ...")
         fas1_info: dict[str, dict[str, Any]] = {}
         k1_byggda = 0
@@ -1940,19 +2006,37 @@ def kor_stadsbatch(
 
         for idx, ruta in enumerate(rutor, start=1):
             rut_id = _validera_segment_strikt(ruta.namn, "rut_id")
-            k1_man_nyckel = k1_s3_nyckel(kommun_id, rut_id, K1_MANIFEST_FIL)
+            k1_man_nyckel = k1_s3_nyckel(kommun_id, rut_id, K1_MANIFEST_FIL, version=k1_s3_ver)
             fjarr_k1, fjarr_k1_sha = _las_fjarr_k1_manifest(objektlagring, k1_man_nyckel)
-            fjarr_k1_sha_fore = (
-                _trad_hash_fran_filer(fjarr_k1.get("filer", [])) if fjarr_k1 is not None else None
-            )
-            fjarr_dsm_sha_fore = (
-                _dsm_hash_fran_filer(fjarr_k1.get("filer", [])) if fjarr_k1 is not None else None
-            )
+            if prior_ver is not None and prior_k1_s3_ver != k1_s3_ver:
+                prior_k1_man_nyckel = k1_s3_nyckel(
+                    kommun_id, rut_id, K1_MANIFEST_FIL, version=prior_k1_s3_ver
+                )
+                prior_fjarr_k1, _ = _las_fjarr_k1_manifest(objektlagring, prior_k1_man_nyckel)
+                fjarr_k1_sha_fore = (
+                    _trad_hash_fran_filer(prior_fjarr_k1.get("filer", []))
+                    if prior_fjarr_k1 is not None
+                    else None
+                )
+                fjarr_dsm_sha_fore = (
+                    _dsm_hash_fran_filer(prior_fjarr_k1.get("filer", []))
+                    if prior_fjarr_k1 is not None
+                    else None
+                )
+            else:
+                fjarr_k1_sha_fore = (
+                    _trad_hash_fran_filer(fjarr_k1.get("filer", [])) if fjarr_k1 is not None else None
+                )
+                fjarr_dsm_sha_fore = (
+                    _dsm_hash_fran_filer(fjarr_k1.get("filer", [])) if fjarr_k1 is not None else None
+                )
             fjarr_k1_giltig = (
                 not konfig.tvinga_omrakning
                 and fjarr_k1 is not None
                 and "mark.tif" in fjarr_k1_sha
-                and _alla_manifestfiler_finns(objektlagring, kommun_id, rut_id, fjarr_k1_sha, k1_s3_nyckel)
+                and _alla_manifestfiler_finns(
+                    objektlagring, kommun_id, rut_id, fjarr_k1_sha, k1_s3_nyckel, version=k1_s3_ver
+                )
             )
             if (
                 fjarr_k1_giltig
@@ -2010,7 +2094,7 @@ def kor_stadsbatch(
 
                     har_nan, nan_andel = _mat_nan_i_ruta(lokal_k1_mapp)
                     for filnamn, lokal_fil, sha, _ in lokala_k1:
-                        nyckel = k1_s3_nyckel(kommun_id, rut_id, filnamn)
+                        nyckel = k1_s3_nyckel(kommun_id, rut_id, filnamn, version=k1_s3_ver)
                         if fjarr_k1_sha.get(filnamn) == sha and objektlagring.finns(nyckel):
                             continue
                         objektlagring.ladda_upp_fil(lokal_fil, nyckel, sha256=sha)
@@ -2043,7 +2127,9 @@ def kor_stadsbatch(
                 sg_byggd = False
                 sg_fel: str | None = None
                 if konfig.bygg_sankgraf:
-                    sg_man_nyckel = sankgraf_k2_s3_nyckel(kommun_id, rut_id, SANKGRAF_K2_MANIFEST_FIL)
+                    sg_man_nyckel = sankgraf_k2_s3_nyckel(
+                        kommun_id, rut_id, SANKGRAF_K2_MANIFEST_FIL, version=sg_s3_ver
+                    )
                     fjarr_sg, fjarr_sg_sha = _las_fjarr_k1_manifest(objektlagring, sg_man_nyckel)
                     fjarr_sg_giltig = (
                         not konfig.tvinga_omrakning
@@ -2055,7 +2141,12 @@ def kor_stadsbatch(
                         and "antal_lovnoder" in fjarr_sg
                         and "max_sankvolym_m3" in fjarr_sg
                         and _alla_manifestfiler_finns(
-                            objektlagring, kommun_id, rut_id, fjarr_sg_sha, sankgraf_k2_s3_nyckel
+                            objektlagring,
+                            kommun_id,
+                            rut_id,
+                            fjarr_sg_sha,
+                            sankgraf_k2_s3_nyckel,
+                            version=sg_s3_ver,
                         )
                     )
                     if fjarr_sg_giltig and fjarr_sg is not None:
@@ -2064,7 +2155,11 @@ def kor_stadsbatch(
                     else:
                         if lokal_k1_mapp is None:
                             lokal_k1_mapp = _ladda_ner_k1_ruta_fran_s3(
-                                objektlagring, kommun_id, rut_id, rut_tmp / "k1_dl" / rut_id
+                                objektlagring,
+                                kommun_id,
+                                rut_id,
+                                rut_tmp / "k1_dl" / rut_id,
+                                version=k1_s3_ver,
                             )
                         filer_map = k1_filer(lokal_k1_mapp)
                         k1_data = las_k1(filer_map)
@@ -2084,7 +2179,9 @@ def kor_stadsbatch(
                                 sg_ut, SANKGRAF_K2_TILLATNA_FILER, rut_id=rut_id
                             )
                             for filnamn, lokal_fil, sha, _ in lokala_sg:
-                                nyckel = sankgraf_k2_s3_nyckel(kommun_id, rut_id, filnamn)
+                                nyckel = sankgraf_k2_s3_nyckel(
+                                    kommun_id, rut_id, filnamn, version=sg_s3_ver
+                                )
                                 if fjarr_sg_sha.get(filnamn) == sha and objektlagring.finns(nyckel):
                                     continue
                                 objektlagring.ladda_upp_fil(lokal_fil, nyckel, sha256=sha)
@@ -2152,49 +2249,20 @@ def kor_stadsbatch(
         # -----------------------------------------------------------------
         hor_byggda = 0
         hor_hoppade = 0
+        hor_dem_diff_rutor = 0
+        ateranvanda_platser: set[str] = set()
+        ateranvanda_rutor_meta: dict[str, tuple[dict[str, Any], dict[str, str]]] = {}
         hor_per_ruta: dict[str, tuple[str | None, bool]] = {}
+        hor_s3_ver_skriv: str | None = konfig.version if konfig.versionerade_s3_nycklar else None
+        hor_s3_ver_slut: str | None = hor_s3_ver_skriv
         paverkansradie_m = dagsljus_paverkansradie_med_cell_m(hojd_max_m, h_min_grader, dagsljus_cell_m)
 
-        prior_hor_rutor: dict[str, str] = {}
-        prior_ver: str | None = None
-        if konfig.bygg_horisont and konfig.horisont_fran_version is not None:
-            prior_ver = str(konfig.horisont_fran_version).strip()
-            if not _VERSION_RE.match(prior_ver):
-                raise StadsbatchFel(
-                    f"Ogiltig horisont_fran_version '{konfig.horisont_fran_version}' (forvantade t.ex. 'v5')."
-                )
-            prior_idx_data: dict[str, Any] | None = None
-            lokal_prior_idx = versionsmapp(geo_rot, geografi_id, prior_ver) / RUTINDEX_FIL
-            if lokal_prior_idx.is_file():
-                prior_idx_data = json.loads(lokal_prior_idx.read_text(encoding="utf-8"))
-            else:
-                s3_prior_nyckel = (
-                    f"geografi/{kommun_id}/manifest/{geografi_id}/{prior_ver}/{RUTINDEX_FIL}"
-                )
-                try:
-                    if objektlagring.finns(s3_prior_nyckel):
-                        with tempfile.TemporaryDirectory(prefix="floden_hor_prior_") as tmp_d:
-                            lokal_idx = Path(tmp_d) / RUTINDEX_FIL
-                            objektlagring.ladda_ner_fil(s3_prior_nyckel, lokal_idx)
-                            prior_idx_data = json.loads(lokal_idx.read_text(encoding="utf-8"))
-                except (ObjektLagringFel, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    raise StadsbatchFel(
-                        f"Kunde inte läsa rutindex.json för --ateranvand-horisont='{prior_ver}': {exc}"
-                    ) from exc
-            if not isinstance(prior_idx_data, Mapping) or not isinstance(
-                prior_idx_data.get("rutor"), Mapping
-            ):
-                raise StadsbatchFel(
-                    f"Kunde inte hitta giltigt rutindex.json för --ateranvand-horisont='{prior_ver}'."
-                )
-            for p_rid, p_post in prior_idx_data["rutor"].items():
-                if isinstance(p_post, Mapping):
-                    p_sha = p_post.get("horisont_sha256")
-                    if isinstance(p_sha, str) and _SHA256_RE.match(p_sha.strip().lower()):
-                        prior_hor_rutor[str(p_rid)] = p_sha.strip().lower()
+        if prior_ver is not None:
             skriv(
                 f"Fas 2/3: Återanvänder verifierad horisont (K={azimutriktningar}) från "
-                f"{geografi_id}@{prior_ver} ({len(prior_hor_rutor)} rutor i index) ..."
+                f"{geografi_id}@{prior_ver} ({len(prior_hor_rutor)} rutor i index"
+                + (", tillåt DEM-diff" if konfig.tillat_horisont_vid_dem_diff else "")
+                + ") ..."
             )
 
         if konfig.bygg_horisont:
@@ -2227,6 +2295,7 @@ def kor_stadsbatch(
                     kommun_id=kommun_id,
                     fil_filter=k1_fil_filter,
                     max_rutor=konfig.max_cache_rutor,
+                    k1_version=k1_s3_ver,
                 )
                 for idx, rut_id in enumerate(alla_ids_svep, start=1):
                     info = fas1_info[rut_id]
@@ -2243,32 +2312,66 @@ def kor_stadsbatch(
                         tid: str(fas1_info[tid]["k1_dsm_sha256"])
                         for tid in sorted((rut_id, *grann_ids))
                     }
-                    hor_man_nyckel = horisont_s3_nyckel(kommun_id, rut_id, HORISONT_MANIFEST_FIL)
+                    hor_man_nyckel = horisont_s3_nyckel(
+                        kommun_id, rut_id, HORISONT_MANIFEST_FIL, version=hor_s3_ver_skriv
+                    )
                     fjarr_hor, fjarr_hor_sha = _las_fjarr_k1_manifest(objektlagring, hor_man_nyckel)
-                    hor_params_match = (
-                        fjarr_hor is not None
-                        and "horisont.npz" in fjarr_hor_sha
-                        and "horisont.json" in fjarr_hor_sha
-                        and fjarr_hor.get("azimutriktningar") == azimutriktningar
-                        and float(fjarr_hor.get("hojd_max_m", -1.0)) == hojd_max_m
-                        and float(fjarr_hor.get("h_min_grader", -1.0)) == h_min_grader
-                        and float(fjarr_hor.get("cellstorlek_m", -1.0)) == dagsljus_cell_m
-                        and str(fjarr_hor.get("omsampling", "")) == konfig.omsampling
-                        and bool(fjarr_hor.get("vegetation", False)) == bool(konfig.vegetation)
-                        and _alla_manifestfiler_finns(
-                            objektlagring, kommun_id, rut_id, fjarr_hor_sha, horisont_s3_nyckel
+                    if prior_ver is not None and prior_hor_s3_ver != hor_s3_ver_skriv:
+                        prior_hor_man_nyckel = horisont_s3_nyckel(
+                            kommun_id, rut_id, HORISONT_MANIFEST_FIL, version=prior_hor_s3_ver
+                        )
+                        prior_fjarr_hor, prior_fjarr_hor_sha = _las_fjarr_k1_manifest(
+                            objektlagring, prior_hor_man_nyckel
+                        )
+                    else:
+                        prior_hor_man_nyckel = hor_man_nyckel
+                        prior_fjarr_hor, prior_fjarr_hor_sha = fjarr_hor, fjarr_hor_sha
+
+                    def _hor_params_matchar(
+                        hor_obj: dict[str, Any] | None,
+                        hor_sha_map: dict[str, str],
+                        hor_ver: str | None,
+                        *,
+                        akt_rut_id: str = rut_id,
+                    ) -> bool:
+                        return (
+                            hor_obj is not None
+                            and "horisont.npz" in hor_sha_map
+                            and "horisont.json" in hor_sha_map
+                            and hor_obj.get("azimutriktningar") == azimutriktningar
+                            and float(hor_obj.get("hojd_max_m", -1.0)) == hojd_max_m
+                            and float(hor_obj.get("h_min_grader", -1.0)) == h_min_grader
+                            and float(hor_obj.get("cellstorlek_m", -1.0)) == dagsljus_cell_m
+                            and str(hor_obj.get("omsampling", "")) == konfig.omsampling
+                            and bool(hor_obj.get("vegetation", False)) == bool(konfig.vegetation)
+                            and _alla_manifestfiler_finns(
+                                objektlagring,
+                                kommun_id,
+                                akt_rut_id,
+                                hor_sha_map,
+                                horisont_s3_nyckel,
+                                version=hor_ver,
+                            )
+                        )
+
+                    hor_params_match = _hor_params_matchar(fjarr_hor, fjarr_hor_sha, hor_s3_ver_skriv)
+                    prior_hor_params_match = (
+                        hor_params_match
+                        if prior_hor_s3_ver == hor_s3_ver_skriv
+                        else _hor_params_matchar(
+                            prior_fjarr_hor, prior_fjarr_hor_sha, prior_hor_s3_ver
                         )
                     )
                     dsm_matchar_for_carryover = False
-                    if fjarr_hor is not None:
-                        if "k1_dsm_grannar_sha256" in fjarr_hor:
+                    if prior_fjarr_hor is not None:
+                        if "k1_dsm_grannar_sha256" in prior_fjarr_hor:
                             dsm_matchar_for_carryover = (
-                                fjarr_hor.get("k1_dsm_sha256") == info["k1_dsm_sha256"]
-                                and fjarr_hor.get("k1_dsm_grannar_sha256")
+                                prior_fjarr_hor.get("k1_dsm_sha256") == info["k1_dsm_sha256"]
+                                and prior_fjarr_hor.get("k1_dsm_grannar_sha256")
                                 == forvantad_dsm_grann_sha
                             )
                         else:
-                            fjarr_k1_grannar = fjarr_hor.get("k1_grannar_sha256")
+                            fjarr_k1_grannar = prior_fjarr_hor.get("k1_grannar_sha256")
                             if isinstance(fjarr_k1_grannar, Mapping) and set(
                                 fjarr_k1_grannar
                             ) == set(forvantad_grann_sha):
@@ -2283,24 +2386,35 @@ def kor_stadsbatch(
                     if (
                         prior_ver is not None
                         and prior_sha is not None
-                        and hor_params_match
-                        and dsm_matchar_for_carryover
-                        and fjarr_hor is not None
-                        and _trad_hash_fran_filer(fjarr_hor.get("filer", [])) == prior_sha
+                        and prior_hor_params_match
+                        and (dsm_matchar_for_carryover or konfig.tillat_horisont_vid_dem_diff)
+                        and prior_fjarr_hor is not None
+                        and _trad_hash_fran_filer(prior_fjarr_hor.get("filer", [])) == prior_sha
                     ):
+                        if not dsm_matchar_for_carryover:
+                            hor_dem_diff_rutor += 1
+                        p_plats = str(prior_fjarr_hor.get("berakningsplats", "")).strip()
+                        if p_plats:
+                            ateranvanda_platser.add(p_plats)
                         if (
-                            fjarr_hor.get("k1_dsm_sha256") != info["k1_dsm_sha256"]
-                            or fjarr_hor.get("k1_dsm_grannar_sha256") != forvantad_dsm_grann_sha
+                            not konfig.versionerade_s3_nycklar
+                            and dsm_matchar_for_carryover
+                            and (
+                                prior_fjarr_hor.get("k1_dsm_sha256") != info["k1_dsm_sha256"]
+                                or prior_fjarr_hor.get("k1_dsm_grannar_sha256")
+                                != forvantad_dsm_grann_sha
+                            )
                         ):
-                            uppdaterad_hor = dict(fjarr_hor)
+                            uppdaterad_hor = dict(prior_fjarr_hor)
                             uppdaterad_hor["k1_dsm_sha256"] = info["k1_dsm_sha256"]
                             uppdaterad_hor["k1_dsm_grannar_sha256"] = forvantad_dsm_grann_sha
                             _ladda_upp_json(
                                 objektlagring,
-                                hor_man_nyckel,
+                                prior_hor_man_nyckel,
                                 uppdaterad_hor,
                                 filnamn=HORISONT_MANIFEST_FIL,
                             )
+                        ateranvanda_rutor_meta[rut_id] = (prior_fjarr_hor, prior_fjarr_hor_sha)
                         hor_per_ruta[rut_id] = (prior_sha, False)
                         hor_hoppade += 1
                         continue
@@ -2365,7 +2479,9 @@ def kor_stadsbatch(
                             hor_ut, HORISONT_TILLATNA_FILER, rut_id=rut_id
                         )
                         for filnamn, lokal_fil, sha, _ in lokala_hor:
-                            nyckel = horisont_s3_nyckel(kommun_id, rut_id, filnamn)
+                            nyckel = horisont_s3_nyckel(
+                                kommun_id, rut_id, filnamn, version=hor_s3_ver_skriv
+                            )
                             if fjarr_hor_sha.get(filnamn) == sha and objektlagring.finns(nyckel):
                                 continue
                             objektlagring.ladda_upp_fil(lokal_fil, nyckel, sha256=sha)
@@ -2410,6 +2526,41 @@ def kor_stadsbatch(
                         rut_cache.trimma()
                         if not konfig.behall_radata:
                             shutil.rmtree(hor_ut, ignore_errors=True)
+                if prior_ver is not None and hor_byggda == 0 and ateranvanda_rutor_meta:
+                    hor_s3_ver_slut = prior_hor_s3_ver
+                elif (
+                    konfig.versionerade_s3_nycklar
+                    and hor_byggda > 0
+                    and ateranvanda_rutor_meta
+                    and prior_hor_s3_ver != hor_s3_ver_skriv
+                ):
+                    for cp_rid, (cp_man, cp_sha_map) in sorted(ateranvanda_rutor_meta.items()):
+                        cp_tmp = fas2_rot / "hor_kopia" / cp_rid
+                        cp_tmp.mkdir(parents=True, exist_ok=True)
+                        try:
+                            for filnamn, sha in sorted(cp_sha_map.items()):
+                                kalla_nyckel = horisont_s3_nyckel(
+                                    kommun_id, cp_rid, filnamn, version=prior_hor_s3_ver
+                                )
+                                mal_nyckel = horisont_s3_nyckel(
+                                    kommun_id, cp_rid, filnamn, version=hor_s3_ver_skriv
+                                )
+                                if objektlagring.finns(mal_nyckel):
+                                    continue
+                                lokal_cp = cp_tmp / filnamn
+                                objektlagring.ladda_ner_fil(kalla_nyckel, lokal_cp)
+                                objektlagring.ladda_upp_fil(lokal_cp, mal_nyckel, sha256=sha)
+                            mal_man_nyckel = horisont_s3_nyckel(
+                                kommun_id, cp_rid, HORISONT_MANIFEST_FIL, version=hor_s3_ver_skriv
+                            )
+                            _ladda_upp_json(
+                                objektlagring,
+                                mal_man_nyckel,
+                                cp_man,
+                                filnamn=HORISONT_MANIFEST_FIL,
+                            )
+                        finally:
+                            shutil.rmtree(cp_tmp, ignore_errors=True)
             finally:
                 if not konfig.behall_radata:
                     shutil.rmtree(fas2_rot, ignore_errors=True)
@@ -2470,12 +2621,21 @@ def kor_stadsbatch(
                 f"{antal_godkanda_rutor} rutor är godkända."
             )
 
+        s3_lager_versioner: dict[str, str] = {}
+        if k1_s3_ver is not None:
+            s3_lager_versioner["k1"] = k1_s3_ver
+        if konfig.bygg_sankgraf and sg_s3_ver is not None:
+            s3_lager_versioner["sankgraf_k2"] = sg_s3_ver
+        if konfig.bygg_horisont and hor_s3_ver_slut is not None:
+            s3_lager_versioner["horisont"] = hor_s3_ver_slut
+
         rutindex_payload: dict[str, Any] = {
             "kontrakt": KONTRAKT_RUTINDEX,
             "kommun": kommun_id,
             "epsg": 3011,
             "rutstorlek_m": float(konfig.rutstorlek_m),
             "s3_prefix": s3_prefix,
+            **({"s3_lager_versioner": s3_lager_versioner} if s3_lager_versioner else {}),
             "rutor": {p.rut_id: p.till_rutindex_dict() for p in rut_poster},
         }
         vmapp = versionsmapp(geo_rot, geografi_id, konfig.version)
@@ -2542,6 +2702,16 @@ def kor_stadsbatch(
         antal_sg = sum(1 for p in rut_poster if p.sankgraf_k2_sha256 is not None)
         antal_hor = sum(1 for p in rut_poster if p.horisont_sha256 is not None)
 
+        if konfig.tillat_horisont_vid_dem_diff and hor_dem_diff_rutor > 0 and prior_ver is not None:
+            varningar.append(
+                f"Horisont (K={azimutriktningar}) återanvändes från {geografi_id}@{prior_ver} "
+                f"för {hor_dem_diff_rutor} rutor trots uppdaterad markmodell (t.ex. vatten-/brojustering)."
+            )
+        hor_plats = (
+            next(iter(ateranvanda_platser))
+            if (hor_byggda == 0 and len(ateranvanda_platser) == 1)
+            else plats
+        )
         manifest: dict[str, Any] = {
             "kontrakt": KONTRAKT_GEOGRAFI,
             "id": geografi_id,
@@ -2621,10 +2791,18 @@ def kor_stadsbatch(
                     "hojd_max_m": hojd_max_m,
                     "h_min_grader": h_min_grader,
                     "cellstorlek_m": dagsljus_cell_m,
-                    "berakningsplats": plats,
+                    "berakningsplats": hor_plats,
                     **(
                         {"horisont_fran_version": prior_ver}
                         if prior_ver is not None
+                        else {}
+                    ),
+                    **(
+                        {
+                            "horisont_ateranvand_vid_dem_diff": True,
+                            "horisont_dem_diff_rutor": hor_dem_diff_rutor,
+                        }
+                        if (konfig.tillat_horisont_vid_dem_diff and hor_dem_diff_rutor > 0)
                         else {}
                     ),
                 },

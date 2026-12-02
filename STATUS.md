@@ -2,6 +2,22 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-02 – Stadsgeografi S3 – Versionssäkra S3-nycklar & spårbar horisont-återanvändning över vatten-/bro-DEM-diff
+Gjort: Infört fleranvändarsäkra, oföränderliga versionsprefix i S3 för K1/sänkgraf/horisont samt explicit, spårbar horisont-återanvändning i både byggtid och runtime (`docs/DATAKONTRAKT.md` och `data/mcp/metodstatus.toml` oförändrade):
+- **Versionssäkra S3-nycklar (`src/geografi/s3_sync.py`, `src/geografi/rutindex.py`, `src/geografi/s3_rutkalla.py`, `src/geografi/stadsbatch.py`, `src/floden/cli.py`):** Valfritt `version`-segment (`geografi/<kommun>/<rut_id>/<version>/{k1,sankgraf_k2,horisont}/...`) och additivt `s3_lager_versioner` i `rutindex.json` (utelämnat för `v1..v5` så befintliga versioner är 100 % bakåtkompatibla). Lokal LRU-cache isolerar versionerade lager (`k1_v6` bredvid `k1`) så samtidiga användare på `@v5` och `@v6` aldrig krockar eller skriver över varandra.
+- **Explicit, reviderbar horisont-återanvändning (`--tillat-horisont-vid-dem-diff`):** Kräver `--ateranvand-horisont <ver>` (fail-closed annars), skriver aldrig över källversionens S3-manifest, bevarar `berakningsplats` (t.ex. `cuda_f32`), loggar `horisont_ateranvand_vid_dem_diff=true` + `horisont_dem_diff_rutor` i `manifest.json` och fortplantar `k1_dem_diff_godkand=true` till `horisont_meta.json` i `s3_rutkalla.py` så `dagsljus/floden_losare.py` ger 100 % runtime-träff på förberäknad GPU-horisont utan CPU-omräkning på CX23.
+- **Tester (`tests/geografi/test_stadsbatch_ateranvand_horisont.py`):** Nytt heltäckande test som verifierar path-traversal-skydd, orörda `v5`-objekt i S3, versionsprefix för `v6`, samtidig LRU-strömning av `v5` + `v6` och runtime-träff i `_hamta_forberaknad_horisont`.
+
+Mätt:
+- `.venv/bin/ruff check src tests/geografi/test_stadsbatch_ateranvand_horisont.py`: `0` anmärkningar; `.venv/bin/mypy --platform linux` på samtliga 6 ändrade moduler: `0` fel.
+- `.venv/bin/pytest -q tests/geografi/test_stadsbatch_ateranvand_horisont.py tests/geografi/test_s3_rutkalla_och_rutindex.py tests/geografi/test_sg2_stadsbatch_fysik.py tests/geografi/test_stadsbatch_gpu_och_nmd.py tests/e2e/test_e2e_korsfunktion_t3.py`: `46 passed, 0 failed`.
+- `.venv/bin/floden testsvit`: `18/18 GODKÄND` (`0,0000 %` volymfel).
+
+Öppet:
+- Driftsätta ändringen till CX23 via PR/CI, bygga och ladda upp `goteborg-centrum@v6` lokalt till S3 (med `--versionerade-s3-nycklar --ateranvand-horisont v5 --tillat-horisont-vid-dem-diff`), aktivera `@v6` på CX23 och köra om Göteborgsprojekten.
+
+Nästa: PR + CI -> merge till `main` -> live CX23-uppdatering -> lokalt `@v6`-bygge -> skarp omkörning av *Inom Vallgraven*, *Masthuggskajen* och *Slottsskogen* på `@v6`.
+
 ## 2026-12-02 – M7 – Konsoliderad Spår 1–6-sammanställning, Tier 5-härdning, R1 CX23-prestandamätning & E2E-verifiering
 Gjort: Slutfört leveranserna för Spår 1–6 (M1–M6), M7 Fas 1 (E2E-avstämning i `tests/e2e/` och R1 CX23-mätning) samt M7 Fas 2 Tier 5 adversariell täckningshärdning över cykel 1–4 (`NO REMAINING GAPS`) inför skarp driftsättning på CX23 (`https://floden.berring.se`; `docs/DATAKONTRAKT.md`, `data/mcp/metodstatus.toml` fortsatt `16/16 skiss`, `NORD2000_KONFORM = False` och `RAPPORT_SPARRAD = True` helt orörda):
 - **Spår 1 (M1 — Hydrologi & `@v6`-förberedelse):** Deterministiska öppna recipienter (`markslag = 8`, randanslutning / `>= 2 500 m²` / utpekat huvudvattendrag → `HAV_NOD_ID = -1` på RH 2000 med valbar `recipient_vattenniva_rh2000_m`, dokumenterat i `docs/BESLUT.md`), automatiska broöppningar i `oppningar.gpkg` (`kalla="baskarta_bro"`) utan NMD `HARDGJORT`-avklippning, vattenexkludering för `P1–P3`/schakt samt `--ateranvand-horisont` (`K=180`) i `src/geografi/stadsbatch.py`.
