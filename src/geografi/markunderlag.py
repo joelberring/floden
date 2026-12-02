@@ -113,9 +113,9 @@ def bygg_markunderlag(
             raise GeografiFel(f"VMI: {exc}") from exc
         lg = lagra(geo_rot, mapp)
         skriv_oppenhet_toml(
-            lg.mapp, oppen=villkor_kontrollerade, licens="se källan", kalla=VMI_KALLA,
+            lg.mapp, oppen=villkor_kontrollerade, licens="CC0", kalla=VMI_KALLA,
             anledning="VMI-villkoren är inte kontrollerade av Floden: stängt tills --villkor-kontrollerade."
-            if not villkor_kontrollerade else "Villkoren är kontrollerade (--villkor-kontrollerade).",
+            if not villkor_kontrollerade else "Naturvårdsverket VMI är CC0 och villkoren är kontrollerade (--villkor-kontrollerade).",
         )  # fmt: skip
         lager["vmi"] = {
             "sha256": lg.sha256, "buffert_m": buffert, "cell_m": 10.0, "alder": "äldre",
