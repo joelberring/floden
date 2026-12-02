@@ -2323,6 +2323,22 @@ def _registrera_geografi_och_projekt_tillagg(subparsers: Any) -> None:
             ),
         )
         fbs.add_argument(
+            "--versionerade-s3-nycklar",
+            action="store_true",
+            help=(
+                "Skriv K1/sankgraf_k2 (och ev. ny horisont) under versionsprefix "
+                "geografi/<kommun>/<rut_id>/<version>/... utan att röra tidigare versioner."
+            ),
+        )
+        fbs.add_argument(
+            "--tillat-horisont-vid-dem-diff",
+            action="store_true",
+            help=(
+                "Tillåt återanvändning av --ateranvand-horisont trots uppdaterad "
+                "terrang.tif (t.ex. vatten-/broöppningar); loggas öppet i manifest.json."
+            ),
+        )
+        fbs.add_argument(
             "--torrkor",
             action="store_true",
             help="Lista rutor och parametrar utan att bygga eller ladda upp.",
@@ -2699,6 +2715,10 @@ def _kor_geografi_forberakna_stad_kommando(args: argparse.Namespace) -> int:
             sb_kwargs["tvinga_omrakning"] = bool(args.tvinga_omrakning)
         if "horisont_fran_version" in tillgangliga_falt and args.ateranvand_horisont is not None:
             sb_kwargs["horisont_fran_version"] = str(args.ateranvand_horisont)
+        if "versionerade_s3_nycklar" in tillgangliga_falt:
+            sb_kwargs["versionerade_s3_nycklar"] = bool(args.versionerade_s3_nycklar)
+        if "tillat_horisont_vid_dem_diff" in tillgangliga_falt:
+            sb_kwargs["tillat_horisont_vid_dem_diff"] = bool(args.tillat_horisont_vid_dem_diff)
 
         sb_konfig = StadsbatchKonfig(**sb_kwargs)
         res = kor_stadsbatch(

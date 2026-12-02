@@ -210,30 +210,57 @@ def _validera_segment_strikt(varde: str, namn: str) -> str:
     return ren
 
 
-def k1_s3_nyckel(kommun: str, rut_id: str, filnamn: str) -> str:
-    """Returnerar säker objektnyckel `geografi/<kommun>/<rut_id>/k1/<filnamn>`."""
+def k1_s3_nyckel(
+    kommun: str,
+    rut_id: str,
+    filnamn: str,
+    *,
+    version: str | None = None,
+) -> str:
+    """Returnerar säker objektnyckel `geografi/<kommun>/<rut_id>/[<version>/]k1/<filnamn>`."""
     ren_kommun = _validera_segment_strikt(kommun, "kommun")
     ren_ruta = _validera_segment_strikt(rut_id, "rut_id")
     if filnamn not in K1_TILLATNA_FILER and filnamn != K1_MANIFEST_FIL:
         raise S3SyncFel(f"Filnamnet {filnamn!r} är inte tillåtet i K1 S3-synk.")
+    if version is not None:
+        ren_ver = _validera_segment_strikt(version, "version")
+        return geografi_nyckel(ren_kommun, ren_ruta, f"{ren_ver}/k1/{filnamn}")
     return geografi_nyckel(ren_kommun, ren_ruta, f"k1/{filnamn}")
 
 
-def sankgraf_k2_s3_nyckel(kommun: str, rut_id: str, filnamn: str) -> str:
-    """Returnerar säker objektnyckel `geografi/<kommun>/<rut_id>/sankgraf_k2/<filnamn>`."""
+def sankgraf_k2_s3_nyckel(
+    kommun: str,
+    rut_id: str,
+    filnamn: str,
+    *,
+    version: str | None = None,
+) -> str:
+    """Returnerar säker objektnyckel `geografi/<kommun>/<rut_id>/[<version>/]sankgraf_k2/<filnamn>`."""
     ren_kommun = _validera_segment_strikt(kommun, "kommun")
     ren_ruta = _validera_segment_strikt(rut_id, "rut_id")
     if filnamn not in SANKGRAF_K2_TILLATNA_FILER and filnamn != SANKGRAF_K2_MANIFEST_FIL:
         raise S3SyncFel(f"Filnamnet {filnamn!r} är inte tillåtet i sankgraf_k2 S3-synk.")
+    if version is not None:
+        ren_ver = _validera_segment_strikt(version, "version")
+        return geografi_nyckel(ren_kommun, ren_ruta, f"{ren_ver}/sankgraf_k2/{filnamn}")
     return geografi_nyckel(ren_kommun, ren_ruta, f"sankgraf_k2/{filnamn}")
 
 
-def horisont_s3_nyckel(kommun: str, rut_id: str, filnamn: str) -> str:
-    """Returnerar säker objektnyckel `geografi/<kommun>/<rut_id>/horisont/<filnamn>`."""
+def horisont_s3_nyckel(
+    kommun: str,
+    rut_id: str,
+    filnamn: str,
+    *,
+    version: str | None = None,
+) -> str:
+    """Returnerar säker objektnyckel `geografi/<kommun>/<rut_id>/[<version>/]horisont/<filnamn>`."""
     ren_kommun = _validera_segment_strikt(kommun, "kommun")
     ren_ruta = _validera_segment_strikt(rut_id, "rut_id")
     if filnamn not in HORISONT_TILLATNA_FILER and filnamn != HORISONT_MANIFEST_FIL:
         raise S3SyncFel(f"Filnamnet {filnamn!r} är inte tillåtet i horisont S3-synk.")
+    if version is not None:
+        ren_ver = _validera_segment_strikt(version, "version")
+        return geografi_nyckel(ren_kommun, ren_ruta, f"{ren_ver}/horisont/{filnamn}")
     return geografi_nyckel(ren_kommun, ren_ruta, f"horisont/{filnamn}")
 
 

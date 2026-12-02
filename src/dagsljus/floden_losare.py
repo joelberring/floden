@@ -746,12 +746,15 @@ def _hamta_forberaknad_horisont(
         genvag_match = False
         if not exakt_match:
             # Horisont-genväg: varje lokalt närvarande ruta (inkl. den egna rutan) måste
-            # matcha sin förberäknade K1-DSM-SHA256 exakt, och rutans koordinater ska stämma.
+            # finnas i `k1_rutor_sha256` med matchande K1-DSM-SHA256 (eller explicit godkänt
+            # DEM-undantag från publicerad S3-stadsgeografi, t.ex. vatten-/brojustering),
+            # och rutans koordinater ska stämma.
+            k1_dem_diff_godkand = bool(param_meta.get("k1_dem_diff_godkand", False))
             if egen_id not in forv_k1_sha:
                 return None
             if not set(aktuella_rutor_sha).issubset(forv_k1_sha):
                 return None
-            if any(
+            if not k1_dem_diff_godkand and any(
                 aktuella_rutor_sha[rid] != forv_k1_sha[rid]
                 for rid in aktuella_rutor_sha
             ):
@@ -765,7 +768,7 @@ def _hamta_forberaknad_horisont(
                         return None
                 except (TypeError, ValueError):
                     return None
-            genvag_match = not exakt_rutor
+            genvag_match = (not exakt_rutor) or k1_dem_diff_godkand
 
         if not rel_fil or ".." in rel_fil:
             return None
