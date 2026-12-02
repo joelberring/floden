@@ -238,6 +238,7 @@ class StatiskFyllning(Analyslosare):
             persistens_faktor=p["persistens_faktor"],
             takvatten=bool(p["takvatten"]),
             takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
+            fokus=kontext.fokus,
         )
         avt_raster, avt_info, varaktighet_s = avtappning_for_kontext(self.namn, kontext, geo)
         res = statisk_fyllning(
@@ -454,6 +455,7 @@ class Dynamik(Analyslosare):
             persistens_faktor=p["persistens_faktor"],
             takvatten=bool(p["takvatten"]),
             takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
+            fokus=kontext.fokus,
         )
         # Avtappningen i dynamiken behöver ingen varaktighet; den gäller hela förloppet.
         p_avt = dict(p)
@@ -1263,6 +1265,55 @@ def _las_takpolygoner_for_rutor(rutor: Sequence[Any]) -> tuple[Any, ...]:
     return tuple(sedda[bid] for bid in sorted(sedda))
 
 
+def _beskar_mosaik_till_fokus(
+    geo: Any,
+    mark_z: NDArray[np.float32],
+    osak_z: NDArray[np.float32] | None,
+    markslag: NDArray[np.uint8],
+    rec_mask: NDArray[np.bool_] | None,
+    fokus: tuple[float, float, float, float] | None,
+) -> tuple[
+    Any,
+    NDArray[np.float32],
+    NDArray[np.float32] | None,
+    NDArray[np.uint8],
+    NDArray[np.bool_] | None,
+]:
+    """Beskär en sammanfogad K1-mosaik deterministiskt till pixeljusterat snitt med `fokus`.
+
+    Förhindrar att en liten överlappning mot grannrutor (t.ex. 50 m buffert in i 4 grannrutor)
+    blåser upp minnes- och beräkningskravet för `vatten.dynamik` och `vatten.2d` flera gånger om.
+    """
+    if fokus is None:
+        return geo, mark_z, osak_z, markslag, rec_mask
+    fx0, fy0, fx1, fy1 = (float(c) for c in fokus)
+    px = float(geo.pixelstorlek_x)
+    py = float(geo.pixelstorlek_y)
+    hojd, bredd = mark_z.shape
+    if px <= 0.0 or py <= 0.0 or hojd <= 0 or bredd <= 0:
+        return geo, mark_z, osak_z, markslag, rec_mask
+
+    c0 = max(0, int(math.floor((fx0 - float(geo.x_min)) / px)))
+    c1 = min(bredd, int(math.ceil((fx1 - float(geo.x_min)) / px)))
+    r0 = max(0, int(math.floor((float(geo.y_max) - fy1) / py)))
+    r1 = min(hojd, int(math.ceil((float(geo.y_max) - fy0) / py)))
+    if c1 <= c0 or r1 <= r0 or (r0 == 0 and r1 == hojd and c0 == 0 and c1 == bredd):
+        return geo, mark_z, osak_z, markslag, rec_mask
+
+    ny_geo = replace(
+        geo,
+        bredd=int(c1 - c0),
+        hojd=int(r1 - r0),
+        x_min=float(geo.x_min) + float(c0) * px,
+        y_max=float(geo.y_max) - float(r0) * py,
+    )
+    ny_mark = np.ascontiguousarray(mark_z[r0:r1, c0:c1])
+    ny_osak = np.ascontiguousarray(osak_z[r0:r1, c0:c1]) if osak_z is not None else None
+    ny_slag = np.ascontiguousarray(markslag[r0:r1, c0:c1])
+    ny_rec = np.ascontiguousarray(rec_mask[r0:r1, c0:c1]) if rec_mask is not None else None
+    return ny_geo, ny_mark, ny_osak, ny_slag, ny_rec
+
+
 def _bygg_sankgraf_for_rutor(
     namn: str,
     rutor: Sequence[Any],
@@ -1270,6 +1321,7 @@ def _bygg_sankgraf_for_rutor(
     persistens_faktor: float | None,
     takvatten: bool,
     takvatten_andel_ledning: float,
+    fokus: tuple[float, float, float, float] | None = None,
 ) -> tuple[Any, Any, _SankgrafByggInfo]:
     """Bygger en global `SankGraf` för en eller flera K1-rutor (inkrementellt för 1 ruta)."""
     from lapp.kontrakt import LappFel
@@ -1284,7 +1336,7 @@ def _bygg_sankgraf_for_rutor(
 
     max_celler = max_sankgraf_celler()
     uppskattade = _uppskatta_mosaik_celler(rutor)
-    if uppskattade is not None:
+    if uppskattade is not None and not (len(rutor) > 1 and fokus is not None):
         kontrollera_sankgraf_celler(uppskattade, len(rutor), max_celler)
 
     if len(rutor) == 1:
@@ -1489,6 +1541,12 @@ def _bygg_sankgraf_for_rutor(
     glob_geo, glob_mark, glob_osak, glob_slag, brytlinjer, oppningar, glob_rec = (
         _las_sammanfogade_rutor_med_recipient(namn, rutor)
     )
+    if fokus is not None:
+        glob_geo, glob_mark, glob_osak_ny, glob_slag, glob_rec = _beskar_mosaik_till_fokus(
+            glob_geo, glob_mark, glob_osak, glob_slag, glob_rec, fokus
+        )
+        assert glob_osak_ny is not None
+        glob_osak = glob_osak_ny
     n_celler_flerrut = int(glob_mark.shape[0] * glob_mark.shape[1])
     kontrollera_sankgraf_celler(n_celler_flerrut, len(rutor), max_celler)
     try:
@@ -2171,6 +2229,10 @@ class TvadLokalTroghet(Analyslosare):
         geo, mark_z, _, markslag, brytlinjer, oppningar, rec_mask = (
             _las_sammanfogade_rutor_med_recipient(self.namn, kontext.scenario.rutor)
         )
+        if kontext.fokus is not None:
+            geo, mark_z, _, markslag, rec_mask = _beskar_mosaik_till_fokus(
+                geo, mark_z, None, markslag, rec_mask, kontext.fokus
+            )
         raa_markslag = markslag
         if oppningar:
             mark_z, markslag = _applicera_oppningar(mark_z, markslag, geo, oppningar)

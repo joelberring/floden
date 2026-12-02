@@ -282,8 +282,16 @@ def kontrollera_2d_cellgrans(
         )
 
 
-def _berakna_2d_celler(mall: Mall) -> int:
-    """Beräknar antal rasterceller i 2D-domänen ur K1-rutornas `mark.tif`-huvuden (O(1) utan pixelinläsning)."""
+_AUTO_2D_SUBGRID_TROSKEL_CELLER = 120_000
+
+
+def _berakna_2d_celler(
+    mall: Mall,
+    *,
+    fokus: Sequence[float] | None = None,
+    subgrid_faktor: int = 1,
+) -> int:
+    """Beräknar antal 2D-flödesceller ur K1-rutornas `mark.tif`-huvuden, ev. beskuret till `fokus`."""
     import rasterio
 
     if not mall.rutor:
@@ -309,16 +317,22 @@ def _berakna_2d_celler(mall: Mall) -> int:
             )
     if not geos:
         return 0
-    if len(geos) == 1:
-        return geos[0][5] * geos[0][6]
     px0 = min(g[4] for g in geos)
     if px0 <= 0.0:
-        return sum(g[5] * g[6] for g in geos)
-    x0 = min(g[0] for g in geos)
-    y0 = min(g[1] for g in geos)
-    x1 = max(g[2] for g in geos)
-    y1 = max(g[3] for g in geos)
-    return max(1, round((x1 - x0) / px0)) * max(1, round((y1 - y0) / px0))
+        raa_celler = sum(g[5] * g[6] for g in geos)
+    else:
+        x0 = min(g[0] for g in geos)
+        y0 = min(g[1] for g in geos)
+        x1 = max(g[2] for g in geos)
+        y1 = max(g[3] for g in geos)
+        if fokus is not None and len(fokus) == 4:
+            fx0, fy0, fx1, fy1 = (float(c) for c in fokus)
+            cx0, cy0, cx1, cy1 = max(x0, fx0), max(y0, fy0), min(x1, fx1), min(y1, fy1)
+            if cx1 > cx0 and cy1 > cy0:
+                x0, y0, x1, y1 = cx0, cy0, cx1, cy1
+        raa_celler = max(1, round((x1 - x0) / px0)) * max(1, round((y1 - y0) / px0))
+    sg = max(1, int(subgrid_faktor))
+    return max(1, math.ceil(raa_celler / (sg * sg)))
 
 
 def _avtappning(v: Any) -> float | None:
@@ -908,9 +922,15 @@ class KartverktygTjanst:
         self._caps: dict[str, dict[str, Any]] = {}
         self._terrang: dict[str, tuple[Any, list[tuple[np.ndarray[Any, Any], Any]]]] = {}
 
-    def _kontrollera_2d_grans(self, mall: Mall) -> None:
+    def _kontrollera_2d_grans(
+        self,
+        mall: Mall,
+        *,
+        fokus: Sequence[float] | None = None,
+        subgrid_faktor: int = 1,
+    ) -> None:
         """Stoppar för stora 2D-körningar innan K20 skrivs (`ValueError` -> HTTP 400)."""
-        antal = _berakna_2d_celler(mall)
+        antal = _berakna_2d_celler(mall, fokus=fokus, subgrid_faktor=subgrid_faktor)
         try:
             kontrollera_2d_cellgrans(antal, self.max_2d_celler)
         except ValueError as exc:
@@ -2371,7 +2391,6 @@ class KartverktygTjanst:
         losare_per_analys: dict[str, str] = {}
         for a in valda:
             if skyfall_metod == "2d" and a.losare in ("vatten.statisk_fyllning", "vatten.dynamik"):
-                self._kontrollera_2d_grans(m)
                 losare = "vatten.2d"
             elif dynamisk and a.losare == "vatten.statisk_fyllning":
                 losare = "vatten.dynamik"
@@ -2397,6 +2416,16 @@ class KartverktygTjanst:
                     post["parametrar"].pop("regntyp", None)
                 post["parametrar"]["rannsten_1d"] = "auto"
                 post["parametrar"].setdefault("anvand_rust", None)
+                eff_2d_fokus = a.fokus if a.fokus is not None else vatten_fokus
+                if "subgrid_faktor" not in post["parametrar"]:
+                    raa_2d_celler = _berakna_2d_celler(m, fokus=eff_2d_fokus, subgrid_faktor=1)
+                    if raa_2d_celler > _AUTO_2D_SUBGRID_TROSKEL_CELLER:
+                        post["parametrar"]["subgrid_faktor"] = 2
+                self._kontrollera_2d_grans(
+                    m,
+                    fokus=eff_2d_fokus,
+                    subgrid_faktor=int(post["parametrar"].get("subgrid_faktor", 1)),
+                )
             var_min = _effektiv_varaktighet_min(post["parametrar"], regn)
             eff_avt, eff_inf = _los_forluster(
                 losare,
@@ -2657,7 +2686,6 @@ class KartverktygTjanst:
         ut_analyser: list[dict[str, Any]] = []
         for a in valda:
             if skyfall_metod == "2d" and a.losare in ("vatten.statisk_fyllning", "vatten.dynamik"):
-                self._kontrollera_2d_grans(m)
                 losare = "vatten.2d"
             elif dynamisk and a.losare == "vatten.statisk_fyllning":
                 losare = "vatten.dynamik"
@@ -2680,6 +2708,16 @@ class KartverktygTjanst:
                     post["parametrar"].pop("regntyp", None)
                 post["parametrar"]["rannsten_1d"] = "auto"
                 post["parametrar"].setdefault("anvand_rust", None)
+                eff_2d_fokus = a.fokus if a.fokus is not None else vatten_fokus
+                if "subgrid_faktor" not in post["parametrar"]:
+                    raa_2d_celler = _berakna_2d_celler(m, fokus=eff_2d_fokus, subgrid_faktor=1)
+                    if raa_2d_celler > _AUTO_2D_SUBGRID_TROSKEL_CELLER:
+                        post["parametrar"]["subgrid_faktor"] = 2
+                self._kontrollera_2d_grans(
+                    m,
+                    fokus=eff_2d_fokus,
+                    subgrid_faktor=int(post["parametrar"].get("subgrid_faktor", 1)),
+                )
             var_min = _effektiv_varaktighet_min(post["parametrar"], regn)
             eff_avt, eff_inf = _los_forluster(
                 losare,

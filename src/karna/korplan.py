@@ -351,6 +351,21 @@ def planera(fraga: KorbarFraga, cache: ResultatCache) -> Plan:
                     "ruta": None if ruta is None else ruta.ruta_id,
                     "rutor": sorted([r.ruta_id, r.hash] for r in rutor),
                     "beroenden": {k: sorted(v) for k, v in sorted(ber.items())},
+                    **(
+                        {"fokus": [float(c) for c in analys.fokus]}
+                        if (
+                            radie is None
+                            and analys.fokus is not None
+                            and (
+                                losare.namn == "vatten.2d"
+                                or (
+                                    len(rutor) > 1
+                                    and losare.namn in ("vatten.statisk_fyllning", "vatten.dynamik")
+                                )
+                            )
+                        )
+                        else {}
+                    ),
                 }
                 nyckel = kanonisk_hash(objekt)
                 j = Jobb(
@@ -411,6 +426,7 @@ def _skriv_jobb_atomiskt_i_cache(j: Jobb, cache: ResultatCache, plan: Plan) -> N
             beroenden=_beroende_resultat(j, cache, plan),
             ruta=j.ruta,
             grannar=j.grannar,
+            fokus=j.analys.fokus,
         )
         t0 = time.perf_counter()
         resultat = j.losare.kor(kontext)
@@ -1013,8 +1029,14 @@ def forhandsgranska(
                     s_per_cell = 6.0e-5 * (az / 36.0)
             bytes_per_cell = ram_bytes_override / max(1, celler)
         elif losare == "vatten.2d" and synliga_rutor:
-            base_celler = max(1, round((ux1 - ux0) / dx_base)) * max(
-                1, round((uy1 - uy0) / dx_base)
+            bx0, by0, bx1, by1 = ux0, uy0, ux1, uy1
+            if j.analys.fokus is not None:
+                fx0, fy0, fx1, fy1 = j.analys.fokus
+                cx0, cy0, cx1, cy1 = max(bx0, fx0), max(by0, fy0), min(bx1, fx1), min(by1, fy1)
+                if cx1 > cx0 and cy1 > cy0:
+                    bx0, by0, bx1, by1 = cx0, cy0, cx1, cy1
+            base_celler = max(1, round((bx1 - bx0) / dx_base)) * max(
+                1, round((by1 - by0) / dx_base)
             )
             subgrid = max(1, int(j.parametrar.get("subgrid_faktor", 1)))
             celler = max(1, math.ceil(base_celler / (subgrid * subgrid)))
@@ -1023,11 +1045,23 @@ def forhandsgranska(
             bytes_per_cell = 280.0
             s_per_cell = 1.8e-4 * max(0.25, varakt_min / 60.0) / dx_eff
         elif losare == "vatten.dynamik" and synliga_rutor:
-            celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
+            bx0, by0, bx1, by1 = ux0, uy0, ux1, uy1
+            if len(synliga_rutor) > 1 and j.analys.fokus is not None:
+                fx0, fy0, fx1, fy1 = j.analys.fokus
+                cx0, cy0, cx1, cy1 = max(bx0, fx0), max(by0, fy0), min(bx1, fx1), min(by1, fy1)
+                if cx1 > cx0 and cy1 > cy0:
+                    bx0, by0, bx1, by1 = cx0, cy0, cx1, cy1
+            celler = max(1, round((bx1 - bx0) / dx_base)) * max(1, round((by1 - by0) / dx_base))
             bytes_per_cell = 200.0
             s_per_cell = 4.0e-5
         elif losare.startswith("vatten.") and synliga_rutor:
-            celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
+            bx0, by0, bx1, by1 = ux0, uy0, ux1, uy1
+            if len(synliga_rutor) > 1 and j.analys.fokus is not None:
+                fx0, fy0, fx1, fy1 = j.analys.fokus
+                cx0, cy0, cx1, cy1 = max(bx0, fx0), max(by0, fy0), min(bx1, fx1), min(by1, fy1)
+                if cx1 > cx0 and cy1 > cy0:
+                    bx0, by0, bx1, by1 = cx0, cy0, cx1, cy1
+            celler = max(1, round((bx1 - bx0) / dx_base)) * max(1, round((by1 - by0) / dx_base))
             bytes_per_cell = 160.0
             s_per_cell = 2.5e-5
         elif losare.startswith("luft.") and synliga_rutor:

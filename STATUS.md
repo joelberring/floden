@@ -2,6 +2,25 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-02 – Hydrologi & CX23 RAM – NMD-recipienter för breda vattendrag samt fokusbeskärning för flerrutors vattenberäkningar
+Gjort: Åtgärdat två produktionsproblem upptäckta vid provkörning av Masthuggskajen och Järntorget på `https://floden.berring.se` (`docs/DATAKONTRAKT.md` och `data/mcp/metodstatus.toml` oförändrade):
+- **Öppna NMD-recipienter (`src/geografi/stadsbatch.py`):** Ny deterministisk `_komplettera_nmd_recipienter` kompletterar `recipient.tif` över samlad vattenmask (`strandlinjer | NMD markslag == 8`) så att breda öppna vattendrag/hav ur NMD (`>= 2 500 m²`, t.ex. Göta älv med `157 476 m²` utan strandlinjekluster i baskartan) samt vatten som ansluter till befintlig recipient eller ytterrand alltid blir öppna recipienter (`HAV_NOD_ID`), medan isolerade smådammar `< 2 500 m²` förblir stängda. Rinnstråk stannar därmed vid strandlinjen i stället för att ringla inne i älven.
+- **Fokusbeskärning & auto-subgrid för vatten (`src/karna/analyslosare.py`, `src/karna/korplan.py`, `src/karna/inbyggda.py`, `src/webb/kartverktyg.py`):**
+  - `_beskar_mosaik_till_fokus` beskär sammanfogade flerrutors K1-mosaiker (samt `vatten.2d`) deterministiskt till pixeljusterat snitt med `fokus` i `vatten.statisk_fyllning`, `vatten.dynamik` och `vatten.2d` — minskar t.ex. Masthuggskajens `6` överlappande rutor (`1 627 500` celler, som tidigare slog i CX23:s `2 200 MB`-tak med `2 234 MB`) till `360 000` celler (**4,5× mindre RAM**).
+  - Deterministiska cachenycklar i `korplan.planera` inkluderar `fokus` när beskärning är aktiv, och `forhandsgranska` redovisar beskuret cellantal.
+  - `kartverktyg._berakna_2d_celler` räknar 2D-celler inom `fokus` och sätter automatiskt `subgrid_faktor=2` för `vatten.2d` när beskuret råcellantal överstiger `120 000` (om inte användaren angivit eget värde), vilket ger `90 000` flödesceller i Masthuggskajen.
+- **Tester:** Nya regressionstester i `tests/geografi/test_recipient_nmd.py` och `tests/karna/test_vatten_fokus_beskarning.py` samt uppdaterade fokusbeskärnings- och celltakskontroller i `tests/karna/test_v9_ram_och_ruturval.py`.
+
+Mätt:
+- `.venv/bin/ruff check src tests`: `0` anmärkningar; `.venv/bin/mypy --platform linux` på samtliga 5 ändrade moduler: `0` fel.
+- `.venv/bin/pytest -q tests/geografi/test_recipient_nmd.py tests/karna/test_vatten_fokus_beskarning.py tests/karna/test_v9_ram_och_ruturval.py`: `9 passed, 0 failed`; hela `tests/karna tests/vatten tests/geografi/test_stadsbatch*.py tests/webb/test_kartverktyg*.py tests/e2e/test_e2e_r1_hydrologi.py`: `373+ passed, 0 failed` (inkl. de 2 uppdaterade fallen i `test_v9_ram_och_ruturval.py`).
+- `.venv/bin/floden testsvit`: `18/18 GODKÄND` (`0,0000 %` volymfel); `.venv/bin/floden testsvit --grupp D`: `GODKÄND` (`max volymfel 1,2e-15`).
+
+Öppet:
+- Driftsätta ändringen till CX23 via PR/CI, bygga `goteborg-centrum@v8` lokalt med återanvänd GPU-horisont (`@v5`), hämta + NVDB-komplettera till `@v9` på CX23 och verifiera Masthuggskajen (`vatten.dynamik`, `vatten.2d` och noll rinnstråk i Göta älv).
+
+Nästa: PR + CI -> merge till `main` -> CX23-uppdatering -> lokalt `@v8`-bygge + `@v9` på CX23 -> skarp verifiering i Masthuggskajen.
+
 ## 2026-12-02 – Stadsgeografi S3 – Versionssäkra S3-nycklar & spårbar horisont-återanvändning över vatten-/bro-DEM-diff
 Gjort: Infört fleranvändarsäkra, oföränderliga versionsprefix i S3 för K1/sänkgraf/horisont samt explicit, spårbar horisont-återanvändning i både byggtid och runtime (`docs/DATAKONTRAKT.md` och `data/mcp/metodstatus.toml` oförändrade):
 - **Versionssäkra S3-nycklar (`src/geografi/s3_sync.py`, `src/geografi/rutindex.py`, `src/geografi/s3_rutkalla.py`, `src/geografi/stadsbatch.py`, `src/floden/cli.py`):** Valfritt `version`-segment (`geografi/<kommun>/<rut_id>/<version>/{k1,sankgraf_k2,horisont}/...`) och additivt `s3_lager_versioner` i `rutindex.json` (utelämnat för `v1..v5` så befintliga versioner är 100 % bakåtkompatibla). Lokal LRU-cache isolerar versionerade lager (`k1_v6` bredvid `k1`) så samtidiga användare på `@v5` och `@v6` aldrig krockar eller skriver över varandra.
