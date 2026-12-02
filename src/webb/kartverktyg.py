@@ -283,6 +283,16 @@ def kontrollera_2d_cellgrans(
 
 
 _AUTO_2D_SUBGRID_TROSKEL_CELLER = 120_000
+_AUTO_2D_SUBGRID3_TROSKEL_CELLER = 250_000
+
+
+def _auto_2d_subgrid_faktor(raa_celler: int) -> int | None:
+    """Väljer automatisk subgrid-faktor för 2D-skyfall på större ytor så att CX23-tid/RAM hålls."""
+    if raa_celler > _AUTO_2D_SUBGRID3_TROSKEL_CELLER:
+        return 3
+    if raa_celler > _AUTO_2D_SUBGRID_TROSKEL_CELLER:
+        return 2
+    return None
 
 
 def _berakna_2d_celler(
@@ -2419,8 +2429,9 @@ class KartverktygTjanst:
                 eff_2d_fokus = a.fokus if a.fokus is not None else vatten_fokus
                 if "subgrid_faktor" not in post["parametrar"]:
                     raa_2d_celler = _berakna_2d_celler(m, fokus=eff_2d_fokus, subgrid_faktor=1)
-                    if raa_2d_celler > _AUTO_2D_SUBGRID_TROSKEL_CELLER:
-                        post["parametrar"]["subgrid_faktor"] = 2
+                    auto_sg = _auto_2d_subgrid_faktor(raa_2d_celler)
+                    if auto_sg is not None:
+                        post["parametrar"]["subgrid_faktor"] = auto_sg
                 self._kontrollera_2d_grans(
                     m,
                     fokus=eff_2d_fokus,
@@ -2711,8 +2722,9 @@ class KartverktygTjanst:
                 eff_2d_fokus = a.fokus if a.fokus is not None else vatten_fokus
                 if "subgrid_faktor" not in post["parametrar"]:
                     raa_2d_celler = _berakna_2d_celler(m, fokus=eff_2d_fokus, subgrid_faktor=1)
-                    if raa_2d_celler > _AUTO_2D_SUBGRID_TROSKEL_CELLER:
-                        post["parametrar"]["subgrid_faktor"] = 2
+                    auto_sg = _auto_2d_subgrid_faktor(raa_2d_celler)
+                    if auto_sg is not None:
+                        post["parametrar"]["subgrid_faktor"] = auto_sg
                 self._kontrollera_2d_grans(
                     m,
                     fokus=eff_2d_fokus,

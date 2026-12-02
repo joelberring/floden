@@ -28,6 +28,9 @@ from sankgraf.typer import MARKSLAG_BYGGNAD, SankGraf
 _VOLYM_TOL_M3 = 1e-12
 _TID_TOL_S = 1e-12
 _STANDARD_ANTAL_SAMPEL = 120
+# Ovanför denna nodgräns loggas bara planerade tidpunkter (inte varje enskild händelse)
+# så att stora stadsgrafer (tusentals noder × tusentals händelser) undviker O(N²)-minnesexplosion.
+_MAX_HANDELSELOGG_NODER = 250
 
 
 @dataclass(frozen=True)
@@ -755,8 +758,11 @@ def _kor_handelsestyrd_karna(
                 _hantera_fulla_och_sammanslagningar(t_ny, nyfulla)
 
             if spara_tidsserie:
-                if utdata_tider_s is None:
-                    # Logga händelsetidpunkten och konsumera ev. matchande planerad tid
+                if (
+                    utdata_tider_s is None
+                    and len(cache.sorterade_noder) <= _MAX_HANDELSELOGG_NODER
+                ):
+                    # Små grafer: logga varje händelsetidpunkt och konsumera planerad tid
                     _logga_punkt(
                         t_ny,
                         volym,
@@ -770,6 +776,8 @@ def _kor_handelsestyrd_karna(
                     ):
                         nasta_plan_idx += 1
                 else:
+                    # Stora grafer (> _MAX_HANDELSELOGG_NODER) eller explicita utdata_tider_s:
+                    # behåll exakt händelsestyrd fysik men logga enbart vid planerade_tider.
                     while (
                         nasta_plan_idx < len(planerade_tider)
                         and planerade_tider[nasta_plan_idx] <= t_ny + _TID_TOL_S

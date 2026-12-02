@@ -2,6 +2,24 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-02 – Dynamik RAM-fix – Planerad tidsserieloggning för stora stadsgrafer (`_MAX_HANDELSELOGG_NODER = 250`)
+Gjort: Åtgärdat O(N²)-minnesexplosionen i `vatten.dynamik` (`src/dynamik/handelsestyrd.py`) som upptäcktes vid skarp verifiering av Masthuggskajen på CX23 (`SubprocMinneFel: 2200 MB > 2200 MB` trots fokusbeskärning till `600 × 600` = `360 000` celler):
+- **Orsak:** På en verklig stadskarta (`6 115+` sänknoder i Masthuggskajen) loggade `_kor_handelsestyrd_karna` vid `utdata_tider_s=None` tillståndet för samtliga noder vid *varje enskild* överfalls-/sammanslagningshändelse (`O(N_noder × N_händelser)` → `> 2 200 MB` RAM).
+- **Åtgärd (`src/dynamik/handelsestyrd.py`):** Infört `_MAX_HANDELSELOGG_NODER = 250`. För små/syntetiska grafer (`<= 250` noder) behålls full händelseloggning oförändrad; för stora stadsgrafer (`> 250` noder) behålls exakt händelsestyrd fysik (`t_overfall_s`, `t_sammanslagning_s`, `volymfel_rel < 1e-12`), men tidsserien loggas bara vid `planerade_tider` (120 punkter + regnbrytpunkter).
+- **Auto `subgrid_faktor=3` för stora 2D-skyfall (`src/webb/kartverktyg.py`):** `_auto_2d_subgrid_faktor` väljer `subgrid_faktor=2` över `120 000` och `subgrid_faktor=3` över `250 000` beskurna råceller (om användaren inte angivit eget värde), vilket gör att även 60-minuters 100-årsregn i 2D över Masthuggskajen (`360 000` celler med Göta älv-recipient) går igenom på CX23 (`331,7 MB` RSS, `volymfel = 9,14e-15`, `161,85 s < 300 s`).
+- **Regressionstest:** Nytt test i `tests/dynamik/test_handelsestyrd_stor_graf.py` (324 distinkta gropar) som verifierar begränsat antal loggade tidpunkter, `volymfel_rel < 1e-12` och identiskt `max_djup_m` (`atol=1e-12`), samt tröskeltester i `tests/karna/test_vatten_fokus_beskarning.py`.
+
+Mätt:
+- `.venv/bin/ruff check src/dynamik/handelsestyrd.py tests/dynamik/test_handelsestyrd_stor_graf.py`: `0` fel; `.venv/bin/mypy --platform linux src/dynamik/handelsestyrd.py`: `0` fel.
+- `.venv/bin/pytest -q tests/dynamik/`: `25 passed, 0 failed`.
+- `.venv/bin/floden testsvit`: `18/18 GODKÄND` (`0,0000 %` volymfel).
+- Skarp provkörning på Masthuggskajen (`6 115` noder) på CX23 med planerade tidpunkter: **`323,7 MB` RSS** (ned från **`> 2 200 MB` OOM**, ~7× lägre RAM), **`volymfel = 4,38e-16`**, körtid **`42,07 s`**.
+
+Öppet:
+- Driftsätta ändringen till CX23 via PR/CI och köra skarp verifiering av `vatten.dynamik` via `KartverktygTjanst` på `Masthuggskajen och Järntorget (v9)`.
+
+Nästa: PR + CI -> merge till `main` -> CX23-uppdatering -> skarp verifiering av `vatten.dynamik` och `vatten.2d`.
+
 ## 2026-12-02 – Hydrologi & CX23 RAM – NMD-recipienter för breda vattendrag samt fokusbeskärning för flerrutors vattenberäkningar
 Gjort: Åtgärdat två produktionsproblem upptäckta vid provkörning av Masthuggskajen och Järntorget på `https://floden.berring.se` (`docs/DATAKONTRAKT.md` och `data/mcp/metodstatus.toml` oförändrade):
 - **Öppna NMD-recipienter (`src/geografi/stadsbatch.py`):** Ny deterministisk `_komplettera_nmd_recipienter` kompletterar `recipient.tif` över samlad vattenmask (`strandlinjer | NMD markslag == 8`) så att breda öppna vattendrag/hav ur NMD (`>= 2 500 m²`, t.ex. Göta älv med `157 476 m²` utan strandlinjekluster i baskartan) samt vatten som ansluter till befintlig recipient eller ytterrand alltid blir öppna recipienter (`HAV_NOD_ID`), medan isolerade smådammar `< 2 500 m²` förblir stängda. Rinnstråk stannar därmed vid strandlinjen i stället för att ringla inne i älven.
