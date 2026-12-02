@@ -24,11 +24,13 @@ from __future__ import annotations
 import csv
 import hashlib
 import math
+import statistics
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from dagsljus.inomhus_sallning import klassificera_bre_209, salla_typrum_df
 from gemensamt.hash import sha256_fil
 from rapport.pastaende import Belagg
 
@@ -54,6 +56,13 @@ PUNKTMATT: Final[tuple[str, ...]] = (
     "vsc_min_procent",
     "vsc_medel_procent",
     "antal_under_grans",
+)
+VANINGSMATT: Final[tuple[str, ...]] = (
+    *PUNKTMATT,
+    "vsc_median_procent",
+    "andel_under_27_pct",
+    "andel_under_15_pct",
+    "andel_under_5_pct",
 )
 JAMFORMATT: Final[tuple[str, ...]] = (
     "antal_jamforbara",
@@ -83,6 +92,47 @@ class Fasadvarden:
     antal_utan_varde: int
     filer: tuple[str, ...]
     sha256: str
+    vaning: Mapping[str, int] = field(default_factory=dict)
+    byggnad_id: Mapping[str, str] = field(default_factory=dict)
+    vaderstreck: Mapping[str, str] = field(default_factory=dict)
+    vaningar: Mapping[int, Fasadvarden] = field(default_factory=dict)
+    antal_utan_varde_per_vaning: Mapping[int, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ByggnadExponering:
+    """Sammanfattning av fasadexponering (VSC & översiktlig typrumssållning) för en byggnad."""
+
+    byggnad_id: str
+    antal_punkter: int
+    varsta_vaning: int | None
+    vsc_min_procent: float
+    vsc_median_procent: float
+    vsc_medel_procent: float
+    andel_under_27_pct: float
+    andel_under_15_pct: float
+    andel_under_5_pct: float
+    bre_klass: str
+    bre_etikett: str
+    typrum_df_min_procent: float
+    typrum_df_median_procent: float
+    typrum_df_klass: str
+
+
+def _vaning_fran_rad(rad: Mapping[str, str], fid: str, rel: str) -> int | None:
+    raw = (rad.get("vaning") or "").strip()
+    if raw:
+        try:
+            v = int(raw)
+        except ValueError as exc:
+            raise FasadFel(f"{rel}: ogiltigt våningsnummer '{raw}' för {fid}.") from exc
+        if v < 1:
+            raise FasadFel(f"{rel}: våningsnummer måste vara >= 1, fick {v} för {fid}.")
+        return v
+    svans = fid.rsplit(":", 1)[-1].strip()
+    if svans.isdigit() and int(svans) >= 1:
+        return int(svans)
+    return None
 
 
 def las_fasadvarden(utmapp: Path, analys: str, scenario: str) -> Fasadvarden:
@@ -91,6 +141,11 @@ def las_fasadvarden(utmapp: Path, analys: str, scenario: str) -> Fasadvarden:
     if not filer:
         raise FasadFel(f"Inga vsc.csv för {analys}/{scenario} i körningen (är analysen VSC?).")
     vsc: dict[str, float] = {}
+    vaning_map: dict[str, int] = {}
+    byggnad_map: dict[str, str] = {}
+    vaderstreck_map: dict[str, str] = {}
+    per_vaning_vsc: dict[int, dict[str, float]] = {}
+    utan_per_vaning: dict[int, int] = {}
     utan = 0
     delar: list[str] = []
     for fil in filer:
@@ -107,17 +162,50 @@ def las_fasadvarden(utmapp: Path, analys: str, scenario: str) -> Fasadvarden:
                         f"{rel}: fasadpunkten {fid} finns i flera rutor (varje punkt ska ägas av "
                         "en ruta)."
                     )
+                v_nr = _vaning_fran_rad(rad, fid, rel)
                 if rad.get("status") != "ok" or not text:
                     utan += 1
+                    if v_nr is not None:
+                        utan_per_vaning[v_nr] = utan_per_vaning.get(v_nr, 0) + 1
                     continue
                 v = float(text)
                 if not math.isfinite(v):
                     raise FasadFel(f"{rel}: VSC för {fid} är inte ett ändligt tal.")
                 vsc[fid] = v
+                if v_nr is not None:
+                    vaning_map[fid] = v_nr
+                    per_vaning_vsc.setdefault(v_nr, {})[fid] = v
+                bid = (rad.get("byggnad_id") or "").strip()
+                if bid:
+                    byggnad_map[fid] = bid
+                vst = (rad.get("vaderstreck") or "").strip()
+                if vst:
+                    vaderstreck_map[fid] = vst
+    filer_rel = tuple(f.relative_to(utmapp).as_posix() for f in filer)
+    sha_tot = hashlib.sha256("\n".join(delar).encode("utf-8")).hexdigest()
+    vaningar_ut: dict[int, Fasadvarden] = {}
+    for k in sorted(per_vaning_vsc):
+        kv = per_vaning_vsc[k]
+        vaningar_ut[k] = Fasadvarden(
+            vsc=kv,
+            antal_utan_varde=utan_per_vaning.get(k, 0),
+            filer=filer_rel,
+            sha256=sha_tot,
+            vaning={fid: k for fid in kv},
+            byggnad_id={fid: byggnad_map[fid] for fid in kv if fid in byggnad_map},
+            vaderstreck={fid: vaderstreck_map[fid] for fid in kv if fid in vaderstreck_map},
+        )
     return Fasadvarden(
-        vsc, utan, tuple(f.relative_to(utmapp).as_posix() for f in filer),
-        hashlib.sha256("\n".join(delar).encode("utf-8")).hexdigest(),
-    )  # fmt: skip
+        vsc,
+        utan,
+        filer_rel,
+        sha_tot,
+        vaning=vaning_map,
+        byggnad_id=byggnad_map,
+        vaderstreck=vaderstreck_map,
+        vaningar=vaningar_ut,
+        antal_utan_varde_per_vaning=utan_per_vaning,
+    )
 
 
 def _kombinerad(*delar: Fasadvarden) -> str:
@@ -126,14 +214,18 @@ def _kombinerad(*delar: Fasadvarden) -> str:
     ).hexdigest()
 
 
-def punktmatt(v: Fasadvarden, matt: str) -> tuple[float, str, float, str, str]:
-    """(värde, enhet, upplösning, storhet, statistik) för ett mått på ett scenario."""
-    vals = list(v.vsc.values())
+def _berakna_fasadmatt(
+    vals: list[float],
+    antal_utan: int,
+    matt: str,
+    *,
+    tillatna: tuple[str, ...] = VANINGSMATT,
+) -> tuple[float, str, float, str, str]:
     if matt == "antal_punkter":
         return float(len(vals)), "st", 1.0, "antal fasadpunkter med beräknat VSC", "antal"
     if matt == "antal_utan_varde":
         return (
-            float(v.antal_utan_varde), "st", 1.0,
+            float(antal_utan), "st", 1.0,
             "antal fasadpunkter utan VSC (inuti hinder eller utanför data)", "antal",
         )  # fmt: skip
     if not vals:
@@ -148,13 +240,106 @@ def punktmatt(v: Fasadvarden, matt: str) -> tuple[float, str, float, str, str]:
             sum(vals) / len(vals), "%", 0.1, "vertikal himmelskomponent (VSC) vid fasad",
             "medelvärde över fasadpunkterna (inte viktat efter fasadlängd)",
         )  # fmt: skip
+    if matt == "vsc_median_procent":
+        return (
+            float(statistics.median(vals)), "%", 0.1, "vertikal himmelskomponent (VSC) vid fasad",
+            "median över fasadpunkterna (inte viktat efter fasadlängd)",
+        )  # fmt: skip
     if matt == "antal_under_grans":
         n = sum(1 for x in vals if x < BRE_VSC_GRANS_PROCENT)
         return (
             float(n), "st", 1.0,
             "antal fasadpunkter med VSC under BRE:s gräns (parametern grans_procent)", "antal",
         )  # fmt: skip
-    raise FasadFel(f"Okänt mått '{matt}'. Tillåtna: {', '.join(PUNKTMATT)}.")
+    if matt == "andel_under_27_pct":
+        pct = 100.0 * sum(1 for x in vals if x < 27.0) / len(vals)
+        return (
+            pct, "%", 0.1, "andel fasadpunkter med VSC under 27 % (BRE-gräns)",
+            "andel av fasadpunkterna med giltigt VSC",
+        )  # fmt: skip
+    if matt == "andel_under_15_pct":
+        pct = 100.0 * sum(1 for x in vals if x < 15.0) / len(vals)
+        return (
+            pct, "%", 0.1, "andel fasadpunkter med VSC under 15 % (starkt begränsad BRE-nivå)",
+            "andel av fasadpunkterna med giltigt VSC",
+        )  # fmt: skip
+    if matt == "andel_under_5_pct":
+        pct = 100.0 * sum(1 for x in vals if x < 5.0) / len(vals)
+        return (
+            pct, "%", 0.1, "andel fasadpunkter med VSC under 5 % (kritisk BRE-nivå)",
+            "andel av fasadpunkterna med giltigt VSC",
+        )  # fmt: skip
+    raise FasadFel(f"Okänt mått '{matt}'. Tillåtna: {', '.join(tillatna)}.")
+
+
+def punktmatt(v: Fasadvarden, matt: str) -> tuple[float, str, float, str, str]:
+    """(värde, enhet, upplösning, storhet, statistik) för ett mått på ett scenario."""
+    return _berakna_fasadmatt(list(v.vsc.values()), v.antal_utan_varde, matt)
+
+
+def vaningsmatt(v: Fasadvarden, vaning: int, matt: str) -> tuple[float, str, float, str, str]:
+    """(värde, enhet, upplösning, storhet, statistik) för en specifik våning i ett scenario."""
+    sub = v.vaningar.get(vaning)
+    if sub is None:
+        utan = v.antal_utan_varde_per_vaning.get(vaning, 0)
+        if matt == "antal_punkter":
+            return 0.0, "st", 1.0, "antal fasadpunkter med beräknat VSC", "antal"
+        if matt == "antal_utan_varde" and vaning in v.antal_utan_varde_per_vaning:
+            return (
+                float(utan), "st", 1.0,
+                "antal fasadpunkter utan VSC (inuti hinder eller utanför data)", "antal",
+            )  # fmt: skip
+        raise FasadFel(f"Inga fasadpunkter med VSC på våning {vaning}.")
+    return _berakna_fasadmatt(list(sub.vsc.values()), sub.antal_utan_varde, matt)
+
+
+def topp_utsatta_byggnader(
+    v: Fasadvarden, limit: int | None = 10
+) -> tuple[ByggnadExponering, ...]:
+    """Returnerar de mest utsatta byggnaderna sorterade efter lägsta VSC (sämst först)."""
+    per_bygg: dict[str, list[tuple[float, int | None]]] = {}
+    for fid, val in v.vsc.items():
+        bid = v.byggnad_id.get(fid, "").strip()
+        if not bid:
+            continue
+        per_bygg.setdefault(bid, []).append((val, v.vaning.get(fid)))
+    poster: list[ByggnadExponering] = []
+    for bid, punkter in per_bygg.items():
+        vals = [val for val, _vn in punkter]
+        n = len(vals)
+        v_min = min(vals)
+        v_med = float(statistics.median(vals))
+        v_medel = sum(vals) / n
+        varsta_vaning: int | None = None
+        for _val, vn in sorted(punkter, key=lambda x: (x[0], x[1] if x[1] is not None else 10**6)):
+            if vn is not None:
+                varsta_vaning = vn
+                break
+        bre = klassificera_bre_209(min(100.0, max(0.0, v_min)))
+        df_min = salla_typrum_df(min(100.0, max(0.0, v_min)))
+        df_med = salla_typrum_df(min(100.0, max(0.0, v_med)))
+        poster.append(
+            ByggnadExponering(
+                byggnad_id=bid,
+                antal_punkter=n,
+                varsta_vaning=varsta_vaning,
+                vsc_min_procent=v_min,
+                vsc_median_procent=v_med,
+                vsc_medel_procent=v_medel,
+                andel_under_27_pct=100.0 * sum(1 for x in vals if x < 27.0) / n,
+                andel_under_15_pct=100.0 * sum(1 for x in vals if x < 15.0) / n,
+                andel_under_5_pct=100.0 * sum(1 for x in vals if x < 5.0) / n,
+                bre_klass=bre.klass,
+                bre_etikett=bre.etikett,
+                typrum_df_min_procent=df_min.df_procent,
+                typrum_df_median_procent=df_med.df_procent,
+                typrum_df_klass=df_min.bre_etikett,
+            )
+        )
+    poster.sort(key=lambda b: (b.vsc_min_procent, b.vsc_median_procent, b.byggnad_id))
+    if limit is not None:
+        poster = poster[: max(0, int(limit))]
+    return tuple(poster)
 
 
 def jamformatt(
@@ -282,6 +467,19 @@ def fasad_belagg(
             scen: tuple[str, ...] = (scenario,)
             sha, filer = v.sha256, f"{analys}/{scenario}/*/vsc.csv"
             namnare, mott = _NAMNARE_PUNKTER, f"scenario {scenario}"
+            matt_kod = f"vsc:{matt}"
+        elif typ == "fasad" and len(delar) == 5 and delar[3].startswith("vaning_"):
+            _t, analys, scenario, vaning_del, matt = delar
+            k_str = vaning_del[len("vaning_") :]
+            if not k_str.isdigit() or int(k_str) < 1:
+                raise FasadFel(f"Ogiltig våningsangivelse '{vaning_del}' i adressen '{adress}'.")
+            vaning_nr = int(k_str)
+            v = las_fasadvarden(utmapp, analys, scenario)
+            varde, enhet, upp, storhet, stat = vaningsmatt(v, vaning_nr, matt)
+            scen = (scenario,)
+            sha, filer = v.sha256, f"{analys}/{scenario}/*/vsc.csv"
+            namnare, mott = _NAMNARE_PUNKTER, f"scenario {scenario}, våning {vaning_nr}"
+            matt_kod = f"vsc:vaning_{vaning_nr}:{matt}"
         elif typ == "fasadjamforelse" and len(delar) == 5:
             _t, analys, fore_id, efter_id, matt = delar
             fore = las_fasadvarden(utmapp, analys, fore_id)
@@ -291,9 +489,10 @@ def fasad_belagg(
             sha = _kombinerad(fore, efter)
             filer = f"{analys}/{fore_id}/*/vsc.csv + {analys}/{efter_id}/*/vsc.csv"
             namnare, mott = _NAMNARE_JFR, "hela beräkningsområdet"
+            matt_kod = f"vsc:{matt}"
         else:
             raise FasadFel(
-                f"Adressen '{adress}' ska vara fasad.<analys>.<scenario>.<mått>, "
+                f"Adressen '{adress}' ska vara fasad.<analys>.<scenario>[.vaning_<k>].<mått>, "
                 "fasad.<analys>.grans_procent|kvot eller "
                 "fasadjamforelse.<analys>.<fore>.<efter>.<mått>."
             )
@@ -319,7 +518,7 @@ def fasad_belagg(
         scenarier=scen,
         mottagare=mott,
         namnare=namnare,
-        matt=f"vsc:{matt}",
+        matt=matt_kod,
         storhet=storhet,
         enhet=enhet,
         tidsdefinition=_TID_VSC,
@@ -336,10 +535,14 @@ __all__ = [
     "JAMFORMATT",
     "PARAMETRAR",
     "PUNKTMATT",
+    "VANINGSMATT",
+    "ByggnadExponering",
     "FasadFel",
     "Fasadvarden",
     "fasad_belagg",
     "jamformatt",
     "las_fasadvarden",
     "punktmatt",
+    "topp_utsatta_byggnader",
+    "vaningsmatt",
 ]

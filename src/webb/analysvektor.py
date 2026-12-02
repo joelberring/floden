@@ -231,7 +231,11 @@ def flodesvagar_geojson(graf: SankGraf, min_yta_m2: float = STANDARD_MIN_YTA_M2)
 
 
 def vsc_geojson(csv_fil: Path) -> dict[str, Any]:
-    """Fasadpunkterna (vsc.csv) som punkter med VSC i procent (saknas där horisonten avskurits)."""
+    """Fasadpunkterna (vsc.csv) som punkter med VSC i procent och BRE-klasser/färger."""
+    from dagsljus.inomhus_sallning import salla_typrum_df
+    from rapport.figurer import FIGURSTILAR, klass_farg_for_varde
+
+    stil_obj = FIGURSTILAR["dagsljus_vsc_fasad"]
     poster: list[dict[str, Any]] = []
     totalt = 0
     with csv_fil.open("r", encoding="utf-8", newline="") as fh:
@@ -249,6 +253,17 @@ def vsc_geojson(csv_fil: Path) -> dict[str, Any]:
                 vsc: float | None = float(rad["vsc_procent"]) if rad.get("vsc_procent") else None
             except ValueError:
                 vsc = None
+            bre_klass: str | None = None
+            farg_hex: str | None = None
+            df_skiss: float | None = None
+            if vsc is not None and math.isfinite(vsc):
+                rgb, bre_klass = klass_farg_for_varde(vsc, "dagsljus_vsc_fasad")
+                farg_hex = f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+                if 0.0 <= vsc <= 100.0:
+                    df_skiss = _avrunda(salla_typrum_df(vsc).df_procent, 2)
+            vn_raw = str(rad.get("vaning") or "").strip()
+            vaning: int | None = int(vn_raw) if vn_raw.isdigit() else None
+            vaderstreck = (rad.get("vaderstreck") or "").strip() or None
             poster.append(
                 {
                     "type": "Feature",
@@ -259,11 +274,28 @@ def vsc_geojson(csv_fil: Path) -> dict[str, Any]:
                         "vsc_procent": None if vsc is None else _avrunda(vsc, 2),
                         "z_m": _avrunda(float(rad.get("z_m") or 0.0), 2),
                         "status": rad.get("status", ""),
+                        "bre_klass": bre_klass,
+                        "farg": farg_hex,
+                        "vaning": vaning,
+                        "vaderstreck": vaderstreck,
+                        "df_skiss_procent": df_skiss,
                     },
                 }
             )
+    tecken = [
+        {
+            "etikett": k.etikett,
+            "farg": f"#{k.farg[0]:02x}{k.farg[1]:02x}{k.farg[2]:02x}",
+            "min": k.min_varde,
+            "max": k.max_varde,
+        }
+        for k in stil_obj.klasser
+    ]
     return {
         "type": "FeatureCollection",
+        "stil": "dagsljus_vsc_fasad",
+        "enhet": stil_obj.enhet,
+        "teckenforklaring": tecken,
         "features": poster,
         "meta": {"antal_totalt": totalt, "visade": len(poster)},
     }

@@ -600,3 +600,26 @@ def test_terrang_validerar_projekt_aven_efter_cache(varld: Varld) -> None:
     assert varld.tjanst.terrang("demokvarteret") is not None
     with pytest.raises(FlodenWebbFel):
         varld.tjanst.terrang("okant_projekt")
+
+
+def test_fasad_fl3d_innehaller_vaning_och_typrum_df_skiss(varld: Varld) -> None:
+    """FL3D-fasadbufferten levererar typrums-DF (skiss), krävd glasandel och parametrar."""
+    from dagsljus.inomhus_sallning import STANDARD_TYPRUM_PARAMETRAR, salla_typrum_df
+
+    h, d = varld.buffert(f"{P}/fasad/demo-dagsljus/bas?analys=vsc")
+    assert h.get("metodstatus") == "skiss"
+    assert h.get("typrum_parametrar") == STANDARD_TYPRUM_PARAMETRAR
+    assert {"df_skiss", "df_skiss_min", "kravd_glasandel"} <= set(d)
+    for key in ("df_skiss", "df_skiss_min", "kravd_glasandel"):
+        assert len(d[key]) == h["antal"]
+    facit = _csv_vsc(varld, "bas")
+    for i in range(h["antal"]):
+        vsc_val = float(d["vsc"][i])
+        if np.isfinite(vsc_val):
+            ref = salla_typrum_df(vsc_val)
+            assert float(d["df_skiss"][i]) == pytest.approx(ref.df_procent, abs=1e-3)
+            assert float(d["df_skiss_min"][i]) == pytest.approx(ref.df_spann_min_procent, abs=1e-3)
+            assert float(d["kravd_glasandel"][i]) == pytest.approx(ref.nodvandig_glasandel, abs=1e-3)
+            break
+    assert len(facit) == h["antal"]
+

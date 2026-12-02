@@ -59,13 +59,16 @@ fn kor(args: &[String]) -> Result<(), String> {
         catch,
         egen,
         barriarer,
+        recipient,
     } = binar_io::las_indata(in_sokvag)?;
+    let rec_opt = recipient.as_deref();
 
     let mut skrivare = UtSkrivare::skapa(ut_sokvag)?;
 
     match lage {
         Lage::Komplett => {
-            let avr = karna::berakna_avrinningsomraden(hojd, bredd, &z, &aktiv, &barriarer)?;
+            let avr =
+                karna::berakna_avrinningsomraden(hojd, bredd, &z, &aktiv, &barriarer, rec_opt)?;
             let antal_lov = avr.antal_lov;
             let flow_to = avr.flow_to;
             let cell_till_nod = avr.cell_till_nod;
@@ -87,6 +90,7 @@ fn kor(args: &[String]) -> Result<(), String> {
                 drop(aktiv);
                 drop(z);
                 drop(barriarer);
+                drop(recipient);
                 skriv_granspar(&mut skrivare, &gp)?;
                 skrivare.avsluta(lage, hojd, bredd, antal_lov, gp.par_w.len(), gp.f_u.len())?;
             } else {
@@ -94,14 +98,17 @@ fn kor(args: &[String]) -> Result<(), String> {
                 drop(aktiv);
                 drop(z);
                 drop(barriarer);
+                drop(recipient);
                 skrivare.avsluta(lage, hojd, bredd, 0, 0, 0)?;
             }
         }
         Lage::Avrinning => {
-            let avr = karna::berakna_avrinningsomraden(hojd, bredd, &z, &aktiv, &barriarer)?;
+            let avr =
+                karna::berakna_avrinningsomraden(hojd, bredd, &z, &aktiv, &barriarer, rec_opt)?;
             drop(aktiv);
             drop(z);
             drop(barriarer);
+            drop(recipient);
             skrivare.skriv_i32_skiva(&avr.flow_to)?;
             skrivare.skriv_i32_skiva(&avr.cell_till_nod)?;
             skrivare.avsluta(lage, hojd, bredd, avr.antal_lov, 0, 0)?;
@@ -114,14 +121,17 @@ fn kor(args: &[String]) -> Result<(), String> {
             drop(aktiv);
             drop(z);
             drop(barriarer);
+            drop(recipient);
             skriv_granspar(&mut skrivare, &gp)?;
             skrivare.avsluta(lage, hojd, bredd, 0, gp.par_w.len(), gp.f_u.len())?;
         }
         Lage::Avrinningsnat => {
-            let res = avrinningsnat::fyll_och_riktning(hojd, bredd, &z, &aktiv, &barriarer)?;
+            let res =
+                avrinningsnat::fyll_och_riktning(hojd, bredd, &z, &aktiv, &barriarer, rec_opt)?;
             drop(aktiv);
             drop(z);
             drop(barriarer);
+            drop(recipient);
             let ordning_len = res.ordning.len();
             skrivare.skriv_i32_skiva(&res.flow_to)?;
             skrivare.skriv_i32_skiva(&res.ordning)?;
@@ -130,10 +140,12 @@ fn kor(args: &[String]) -> Result<(), String> {
         Lage::AvrinningsnatTillrinning => {
             let egen_vec = egen
                 .ok_or_else(|| "egen_yta saknas för körläge AVRINNINGSNAT_TILLRINNING.".to_string())?;
-            let res = avrinningsnat::fyll_och_riktning(hojd, bredd, &z, &aktiv, &barriarer)?;
+            let res =
+                avrinningsnat::fyll_och_riktning(hojd, bredd, &z, &aktiv, &barriarer, rec_opt)?;
             drop(aktiv);
             drop(z);
             drop(barriarer);
+            drop(recipient);
             let tillr = avrinningsnat::berakna_tillrinning(&res.flow_to, &res.ordning, &egen_vec)?;
             drop(egen_vec);
             let ordning_len = res.ordning.len();
@@ -374,6 +386,63 @@ mod tests {
         let flow_cell_12 = i32::from_le_bytes(ut_payload[12 * 4..13 * 4].try_into().expect("f12"));
         // Cell (2, 2) = 12 ska rinna österut till (2, 3) = 13, inte över kantstenen till rad 3.
         assert_eq!(flow_cell_12, 13);
+
+        let _ = fs::remove_file(&in_fil);
+        let _ = fs::remove_file(&ut_fil);
+    }
+
+    #[test]
+    fn flsg_v2_recipient_stannar_vid_strandlinje() {
+        // 5x5 skål med vall runt (z=2.0) och öppen recipient i mitten (r=2, c=2, z=0.0).
+        // Alla inre grannar ska rinna in i recipienten och få cell_till_nod == -1;
+        // recipienten ska ha flow_to == -1 och avrinningsnat ska avsluta vid recipienten.
+        let mut z = vec![2.0f32; 25];
+        for r in 1..4 {
+            for c in 1..4 {
+                z[r * 5 + c] = 1.0;
+            }
+        }
+        z[12] = 0.0;
+        let aktiv = vec![1u8; 25];
+        let mut recipient = vec![0u8; 25];
+        recipient[12] = 1;
+
+        let mut payload = Vec::new();
+        for &v in &z {
+            payload.extend_from_slice(&v.to_le_bytes());
+        }
+        payload.extend_from_slice(&aktiv);
+        payload.extend_from_slice(&recipient);
+
+        let crc = crc32_uppdatera(0, &payload);
+        let mut buf = Vec::with_capacity(HEADER_IN_BYTES as usize + payload.len());
+        buf.extend_from_slice(&MAGIC_IN);
+        buf.extend_from_slice(&crate::binar_io::FORMAT_VERSION_V2.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes()); // Komplett
+        buf.extend_from_slice(&0u32.to_le_bytes()); // f32
+        buf.extend_from_slice(&5u32.to_le_bytes());
+        buf.extend_from_slice(&5u32.to_le_bytes());
+        buf.extend_from_slice(&crc.to_le_bytes());
+        buf.extend_from_slice(&0u64.to_le_bytes());
+        buf.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        buf.extend_from_slice(&payload);
+
+        let in_fil = temp_sokvag("v2_rec_in");
+        let ut_fil = temp_sokvag("v2_rec_ut");
+        fs::write(&in_fil, &buf).expect("skriv v2_rec_in");
+
+        kor(&[
+            in_fil.to_string_lossy().into_owned(),
+            ut_fil.to_string_lossy().into_owned(),
+        ])
+        .expect("kor v2 komplett");
+
+        let ut_bytes = fs::read(&ut_fil).expect("läs v2_rec_ut");
+        let antal_lov = u32::from_le_bytes(ut_bytes[24..28].try_into().expect("lov"));
+        assert_eq!(antal_lov, 0);
+        let ut_payload = &ut_bytes[HEADER_UT_BYTES as usize..];
+        let flow_12 = i32::from_le_bytes(ut_payload[12 * 4..13 * 4].try_into().expect("f12"));
+        assert_eq!(flow_12, -1);
 
         let _ = fs::remove_file(&in_fil);
         let _ = fs::remove_file(&ut_fil);

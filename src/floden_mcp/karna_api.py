@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import math
 import re
 import statistics
@@ -42,6 +43,9 @@ from karna.utredning import FragaFel, fraga_fran_dict, las_fraga
 from webb.api import FlodenApiApp
 from webb.fel import FlodenWebbFel
 from webb.moduler import losarinfo, visningsnamn
+from webb.resultatlager import KONTROLLROLLER
+
+_LOGG = logging.getLogger(__name__)
 
 PROJEKT_ID = "demokvarteret"
 STANDARD_METODSTATUS = Path(__file__).resolve().parents[2] / "data" / "mcp" / "metodstatus.toml"
@@ -1218,13 +1222,15 @@ class FlodenTjanst:
         return None
 
     def _k1_rutor_for_korning(self, korning_id: str, la: Mapping[str, Any]) -> list[Path]:
-        """Hämtar K1-rutor med `markslag.tif` för en körning (för vattenmask `markslag == 8`)."""
+        """Hämtar K1-rutor med `markslag.tif` eller `recipient.tif` för en körning (för vatten-/recipientmask)."""
         sedda: list[Path] = []
         sett: set[Path] = set()
 
         def lagg_till(mapp: Path) -> None:
             ren = mapp.resolve()
-            if ren not in sett and (mapp / "markslag.tif").is_file():
+            if ren not in sett and (
+                (mapp / "markslag.tif").is_file() or (mapp / "recipient.tif").is_file()
+            ):
                 sett.add(ren)
                 sedda.append(mapp)
 
@@ -1252,14 +1258,18 @@ class FlodenTjanst:
                 fraga = las_fraga(fraga_fil)
                 for spec in fraga.scenarier.values():
                     bas = Path(spec.bas)
-                    if (bas / "markslag.tif").is_file():
+                    if (bas / "markslag.tif").is_file() or (bas / "recipient.tif").is_file():
                         lagg_till(bas)
                     elif bas.is_dir():
                         for barn in sorted(bas.iterdir()):
                             if barn.is_dir():
                                 lagg_till(barn)
-        except Exception:  # noqa: BLE001 - valfri visuell mask; faller tillbaka nedan
-            pass
+        except Exception as exc:  # noqa: BLE001 - valfri visuell/exkluderande mask; loggas och faller tillbaka nedan
+            _LOGG.warning(
+                "Kunde inte härleda K1-rutor för körning '%s' via körningsfiler (%s).",
+                korning_id,
+                exc,
+            )
 
         if not sedda:
             projekt_id = self.app.projekt_for_korning(korning_id)
@@ -1269,8 +1279,13 @@ class FlodenTjanst:
                     for mall in mallar.values():
                         for ruta in mall.rutor:
                             lagg_till(Path(ruta.mapp))
-                except Exception:  # noqa: BLE001 - valfri visuell mask
-                    pass
+                except Exception as exc:  # noqa: BLE001 - loggas i stället för tyst sväljning
+                    _LOGG.warning(
+                        "Kunde inte härleda K1-rutor för körning '%s' via projekt '%s' (%s).",
+                        korning_id,
+                        projekt_id,
+                        exc,
+                    )
         return sedda
 
     def _vatten_mask_for_lager(
@@ -1279,7 +1294,7 @@ class FlodenTjanst:
         la: Mapping[str, Any],
         raster_shape: tuple[int, int],
     ) -> NDArray[np.bool_] | None:
-        """Bygger boolesk mask för permanent vatten (`markslag == 8`) i lagrets cellrutnät."""
+        """Bygger boolesk mask för permanent vatten (`markslag == 8`) och öppna recipienter (`recipient.tif`)."""
         from testsvit.k1_io import las_geotiff
 
         rutor = self._k1_rutor_for_korning(korning_id, la)
@@ -1292,24 +1307,45 @@ class FlodenTjanst:
         ut = np.zeros((h, b), dtype=np.bool_)
         for mapp in rutor:
             fil = mapp / "markslag.tif"
-            if not fil.is_file():
+            rec_fil = mapp / "recipient.tif"
+            vatten: NDArray[np.bool_] | None = None
+            geo: Any = None
+            if fil.is_file():
+                try:
+                    arr, geo = las_geotiff(fil)
+                    vatten = np.asarray(arr) == MARKSLAG_VATTEN
+                except (OSError, ValueError) as exc:
+                    _LOGG.warning("Kunde inte läsa markslag.tif i '%s': %s", mapp, exc)
+                    vatten = None
+            if rec_fil.is_file():
+                try:
+                    rec_arr, rec_geo = las_geotiff(rec_fil)
+                    rec_mask = np.asarray(rec_arr, dtype=np.uint8) > 0
+                    if vatten is None:
+                        vatten = rec_mask
+                        geo = rec_geo
+                    elif rec_mask.shape == vatten.shape:
+                        vatten = vatten | rec_mask
+                except (OSError, ValueError) as exc:
+                    _LOGG.warning("Kunde inte läsa recipient.tif i '%s': %s", mapp, exc)
+            if vatten is None or geo is None:
                 continue
-            try:
-                arr, geo = las_geotiff(fil)
-            except (OSError, ValueError):
-                continue
-            vatten = np.asarray(arr) == MARKSLAG_VATTEN
-            if not bool(vatten.any()):
+            vatten_eff: NDArray[np.bool_] = vatten
+            if not bool(vatten_eff.any()):
                 continue
             f = px / float(geo.pixelstorlek_x)
             if f >= 1.0 - 1e-9 and abs(f - round(f)) <= 1e-6:
                 fi = round(f)
                 if fi > 1:
-                    hh, bb = (vatten.shape[0] // fi) * fi, (vatten.shape[1] // fi) * fi
-                    vatten = vatten[:hh, :bb].reshape(hh // fi, fi, bb // fi, fi).any(axis=(1, 3))
+                    hh, bb = (vatten_eff.shape[0] // fi) * fi, (vatten_eff.shape[1] // fi) * fi
+                    vatten_eff = (
+                        vatten_eff[:hh, :bb]
+                        .reshape(hh // fi, fi, bb // fi, fi)
+                        .any(axis=(1, 3))
+                    )
             elif f > 0.0 and abs((1.0 / f) - round(1.0 / f)) <= 1e-6:
                 up = round(1.0 / f)
-                vatten = np.repeat(np.repeat(vatten, up, axis=0), up, axis=1)
+                vatten_eff = np.repeat(np.repeat(vatten_eff, up, axis=0), up, axis=1)
             else:
                 continue
             c0f = (float(geo.x_min) - x_min) / px
@@ -1318,10 +1354,10 @@ class FlodenTjanst:
                 continue
             c0, r0 = round(c0f), round(r0f)
             rs, cs = max(0, r0), max(0, c0)
-            re, ce = min(h, r0 + vatten.shape[0]), min(b, c0 + vatten.shape[1])
+            re, ce = min(h, r0 + vatten_eff.shape[0]), min(b, c0 + vatten_eff.shape[1])
             if re <= rs or ce <= cs:
                 continue
-            ut[rs:re, cs:ce] |= vatten[rs - r0 : re - r0, cs - c0 : ce - c0]
+            ut[rs:re, cs:ce] |= vatten_eff[rs - r0 : re - r0, cs - c0 : ce - c0]
         return ut if bool(ut.any()) else None
 
     def karta(
@@ -1340,6 +1376,22 @@ class FlodenTjanst:
         version = str(kodversion).strip() if kodversion is not None else ""
         if not version:
             version = self.kodversion
+        if roll in ("vsc_fasad", "utci_c", "gyf", "luft_skiss") or analys in (
+            "utci_c",
+            "gyf",
+            "luft_skiss",
+        ):
+            return self._rendera_special_karta(
+                korning_id=korning_id,
+                analys=analys,
+                typ=typ,
+                scenario=scenario,
+                roll=str(roll or analys),
+                utsnitt=utsnitt,
+                max_px=max_px,
+                rubrik=rubrik,
+                version=version,
+            )
         res = self._resultat(korning_id)
         lager = self._lager_for(res, analys, roll)
         typ = typ.strip().lower()
@@ -1369,18 +1421,15 @@ class FlodenTjanst:
             sc = la["efter"] if la["typ"] == "skillnad" else la["scenario"]
             byggnader = res["byggnader"]["scenarier"].get(sc)
         status = self.metodstatus(losare) if losare else {"status": "skiss"}
-        ar_skyfall = (
-            str(la.get("doman") or "") == "vatten"
-            or losare.startswith("vatten.")
-            or str(la.get("roll") or "") == "max_djup"
-        )
+        roll_namn = str(la.get("roll") or "")
+        ar_tematisk = roll_namn not in KONTROLLROLLER and roll_namn != "osaker_data"
         vatten_mask = (
             self._vatten_mask_for_lager(
                 korning_id,
                 la,
                 (int(data["raster"].shape[0]), int(data["raster"].shape[1])),
             )
-            if ar_skyfall
+            if ar_tematisk
             else None
         )
         if vatten_mask is not None:
@@ -1442,6 +1491,438 @@ class FlodenTjanst:
                 mottagare="kartbild",
             ),
         }
+
+    def _rendera_special_karta(
+        self,
+        *,
+        korning_id: str,
+        analys: str,
+        typ: str,
+        scenario: str | None,
+        roll: str,
+        utsnitt: Sequence[float] | None,
+        max_px: int,
+        rubrik: str | None,
+        version: str,
+    ) -> tuple[bytes, dict[str, Any]]:
+        """Deterministisk PNG-rendering för VSC-fasad, UTCI, GYF och Luft-skiss (F5/F7)."""
+        import csv
+        import io
+        import math
+
+        import numpy as np
+        import rasterio
+
+        from rapport.figurer import FIGURSTILAR, rendera_kartfigur
+        from testsvit.k1_io import GeoTransformInfo
+        from webb.analys_lagring import las_sparad_gyf, las_sparad_luft_skiss, las_sparad_utci
+        from webb.gyf_utci import (
+            _fonster_for_mask,
+            _gyf_faktor_raster,
+            _ladda_projekt_geometri,
+            luft_skiss_vektorlager,
+        )
+
+        del utsnitt
+        eff_px = max(300, min(int(max_px), 2000))
+        res = self._resultat(korning_id)
+        k_obj = self.fragor.korning_eller_none(korning_id)
+
+        def _spara_och_svara(
+            png: bytes,
+            *,
+            lager_id: str,
+            scen_s: str,
+            typ_s: str,
+            enhet: str,
+            skala: str,
+            cell_m: float,
+            skalstock_m: float,
+            figurstil: str,
+            rubrik_ut: str,
+        ) -> tuple[bytes, dict[str, Any]]:
+            sha = hashlib.sha256(png).hexdigest()
+            mapp = self.mcp_mapp / "kartor"
+            mapp.mkdir(parents=True, exist_ok=True)
+            fil = mapp / f"{korning_id}_{lager_id.replace('.', '_')}_{sha[:12]}.png"
+            fil.write_bytes(png)
+            return png, {
+                "kodversion": version,
+                "korning_id": korning_id,
+                "lager_id": lager_id,
+                "analys": analys,
+                "roll": roll,
+                "typ": typ_s,
+                "scenario": scen_s,
+                "metodstatus": "skiss",
+                "png_sha256": sha,
+                "sparad_som": str(fil),
+                "norr": "uppat",
+                "skalstock_m": float(skalstock_m),
+                "enhet": enhet,
+                "skala": skala,
+                "cellstorlek_m": float(cell_m),
+                "figurstil": figurstil,
+                "rubrik": rubrik_ut,
+            }
+
+        if roll == "vsc_fasad":
+            if k_obj is None:
+                raise FlodenFel(f"Okänd körning '{korning_id}' för VSC-fasadkarta.", "okand")
+            scen_s = str(scenario or "bas")
+            csv_kandidater = [
+                k_obj.utmapp / analys / scen_s / "vsc.csv",
+                *sorted((k_obj.utmapp / analys / scen_s).glob("*/vsc.csv")),
+            ]
+            punkter: list[dict[str, float]] = []
+            for csv_fil in csv_kandidater:
+                if not csv_fil.is_file():
+                    continue
+                with csv_fil.open("r", encoding="utf-8", newline="") as fh:
+                    for rad in csv.DictReader(fh):
+                        try:
+                            e_m = float(rad["x_m"])
+                            n_m = float(rad["y_m"])
+                            vsc = float(rad["vsc_procent"])
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        if math.isfinite(e_m) and math.isfinite(n_m) and math.isfinite(vsc):
+                            punkter.append({"e_m": e_m, "n_m": n_m, "varde": vsc})
+            if not punkter:
+                raise FlodenFel(f"Inga VSC-fasadpunkter hittades för '{analys}/{scen_s}'.", "okand")
+
+            ref_lager = next(
+                (la for la in res.get("lager", []) if la.get("typ") != "skillnad"), None
+            )
+            geo: GeoTransformInfo | None = None
+            h, b = 100, 100
+            tak = None
+            vatten_mask = None
+            terrang = None
+            byggnader = None
+            if res.get("byggnader"):
+                byggnader = res["byggnader"].get("scenarier", {}).get(scen_s)
+            if ref_lager is not None:
+                try:
+                    ref_data = self.fragor.lager_raster(korning_id, str(ref_lager["id"]))
+                    ref_ras = np.asarray(ref_data["raster"], dtype=np.float64)
+                    h, b = ref_ras.shape
+                    utb = ref_lager["utbredning"]
+                    cell_m = float(ref_lager["pixelstorlek_m"])
+                    geo = GeoTransformInfo(
+                        bredd=b,
+                        hojd=h,
+                        x_min=float(utb["x_min"]),
+                        y_max=float(utb["y_max"]),
+                        pixelstorlek_x=cell_m,
+                        pixelstorlek_y=cell_m,
+                        epsg=3011,
+                        dtype="float32",
+                    )
+                    if ref_data.get("tak") is not None:
+                        tak = np.asarray(ref_data["tak"], dtype=bool)
+                    vm = self._vatten_mask_for_lager(korning_id, ref_lager, (h, b))
+                    if vm is not None:
+                        vatten_mask = np.asarray(vm, dtype=bool)
+                    rutor = self._k1_rutor_for_korning(korning_id, ref_lager)
+                    for r_mapp in rutor:
+                        tf = r_mapp / "terrang.tif"
+                        if tf.is_file() and h > 0 and b > 0:
+                            with rasterio.open(tf) as ds_t:
+                                t_raw = np.asarray(ds_t.read(1), dtype=np.float64)
+                                if t_raw.shape == (h, b):
+                                    terrang = t_raw
+                            break
+                except Exception:  # noqa: BLE001
+                    geo = None
+
+            if geo is None:
+                xs = [p["e_m"] for p in punkter]
+                ys = [p["n_m"] for p in punkter]
+                pad = 25.0
+                x_min_g, x_max_g = min(xs) - pad, max(xs) + pad
+                y_min_g, y_max_g = min(ys) - pad, max(ys) + pad
+                cell_g = max(1.0, max(x_max_g - x_min_g, y_max_g - y_min_g) / 120.0)
+                b = max(20, int(math.ceil((x_max_g - x_min_g) / cell_g)))
+                h = max(20, int(math.ceil((y_max_g - y_min_g) / cell_g)))
+                geo = GeoTransformInfo(
+                    bredd=b,
+                    hojd=h,
+                    x_min=float(x_min_g),
+                    y_max=float(y_max_g),
+                    pixelstorlek_x=float(cell_g),
+                    pixelstorlek_y=float(cell_g),
+                    epsg=3011,
+                    dtype="float32",
+                )
+
+            rubrik_ut = rubrik or f"Vertikal himmelskomponent på fasad (VSC) · {scen_s}"
+            duk = rendera_kartfigur(
+                np.full((h, b), np.nan, dtype=np.float64),
+                "dagsljus_vsc_fasad",
+                titel=rubrik_ut,
+                undertitel=f"Körning {korning_id} · EPSG:3011",
+                metodstatus="Skissunderlag",
+                geo=geo,
+                byggnad_mask=tak,
+                vatten_mask=vatten_mask,
+                byggnader_3011=byggnader,
+                markhojd_m=terrang,
+                punkter_3011=punkter,
+                run_hash=str(res.get("manifest_sha256") or ""),
+                kalla="Floden",
+                karta_max_px=eff_px,
+            )
+            buf = io.BytesIO()
+            duk.save(buf, format="PNG", optimize=True)
+            stil_v = FIGURSTILAR["dagsljus_vsc_fasad"]
+            skalstock = max(10.0, round((b * geo.pixelstorlek_x) / 4.0 / 10.0) * 10.0)
+            return _spara_och_svara(
+                buf.getvalue(),
+                lager_id=f"{analys}.{scen_s}.vsc_fasad",
+                scen_s=scen_s,
+                typ_s=typ,
+                enhet=stil_v.enhet,
+                skala=f"0–39+ {stil_v.enhet} (BRE)",
+                cell_m=float(geo.pixelstorlek_x),
+                skalstock_m=skalstock,
+                figurstil="dagsljus_vsc_fasad",
+                rubrik_ut=rubrik_ut,
+            )
+
+        # Projekt-analyser (`utci_c`, `gyf`, `luft_skiss`)
+        projekt_id = self.app.projekt_for_korning(korning_id)
+        if not projekt_id and k_obj is not None and getattr(k_obj, "projekt_id", None):
+            projekt_id = str(k_obj.projekt_id)
+        if not projekt_id:
+            raise FlodenFel(f"Körningen '{korning_id}' saknar projektkoppling för {roll}.", "okand")
+        pm = self.kv.projektmapp(projekt_id)
+        if pm is None:
+            raise FlodenFel(f"Projektmapp saknas för '{projekt_id}'.", "okand")
+        proj_geom = _ladda_projekt_geometri(
+            self.kv, self.app.projekt, projekt_id, krav_v2_terrang=False
+        )
+        avgr = self._projekt_avgransning_bbox(korning_id)
+        proj_poly = (
+            [
+                (avgr[0], avgr[1]),
+                (avgr[2], avgr[1]),
+                (avgr[2], avgr[3]),
+                (avgr[0], avgr[3]),
+                (avgr[0], avgr[1]),
+            ]
+            if avgr is not None
+            else None
+        )
+
+        def _sampla_bakgrund(
+            geo_mal: GeoTransformInfo,
+        ) -> tuple[Any, Any, Any]:
+            g = proj_geom.geo
+            y_u = geo_mal.y_max - (np.arange(geo_mal.hojd, dtype=np.float64) + 0.5) * float(
+                geo_mal.pixelstorlek_y
+            )
+            x_u = geo_mal.x_min + (np.arange(geo_mal.bredd, dtype=np.float64) + 0.5) * float(
+                geo_mal.pixelstorlek_x
+            )
+            rr = np.clip(
+                np.floor((g.y_max - y_u) / g.pixelstorlek_y).astype(np.int64),
+                0,
+                g.hojd - 1,
+            )
+            cc = np.clip(
+                np.floor((x_u - g.x_min) / g.pixelstorlek_x).astype(np.int64),
+                0,
+                g.bredd - 1,
+            )
+            rr_i, cc_i = np.ix_(rr, cc)
+            return (
+                np.asarray(proj_geom.markslag[rr_i, cc_i] == 8, dtype=bool),
+                np.asarray(proj_geom.bygg_mask[rr_i, cc_i], dtype=bool),
+                np.asarray(proj_geom.terrang_m[rr_i, cc_i], dtype=np.float64),
+            )
+
+        if roll == "utci_c":
+            sparad_u = las_sparad_utci(pm)
+            utci_scen = str(
+                scenario or (sparad_u.get("scenario") if sparad_u else None) or "nulage"
+            )
+            utci_tif = pm / "analys_resultat" / "utci" / utci_scen / "utci_c.tif"
+            if not utci_tif.is_file():
+                for cand in sorted((pm / "analys_resultat" / "utci").glob("*/utci_c.tif")):
+                    utci_tif = cand
+                    if scenario is None:
+                        utci_scen = cand.parent.name
+                    break
+            if not utci_tif.is_file():
+                raise FlodenFel(f"utci_c.tif saknas för projekt '{projekt_id}'.", "okand")
+            with rasterio.open(utci_tif) as ds:
+                utci_arr = np.asarray(ds.read(1), dtype=np.float64)
+                geo_u = GeoTransformInfo(
+                    bredd=int(ds.width),
+                    hojd=int(ds.height),
+                    x_min=float(ds.transform.c),
+                    y_max=float(ds.transform.f),
+                    pixelstorlek_x=float(ds.transform.a),
+                    pixelstorlek_y=float(abs(ds.transform.e)),
+                    epsg=3011,
+                    dtype="float32",
+                )
+            vatten_u, bygg_u, mark_u = _sampla_bakgrund(geo_u)
+            rubrik_ut = rubrik or f"Termisk komfort (UTCI, skiss) · {utci_scen}"
+            duk = rendera_kartfigur(
+                utci_arr,
+                "mikroklimat_utci",
+                titel=rubrik_ut,
+                undertitel=f"{pm.name} · EPSG:3011",
+                metodstatus="Skissunderlag",
+                geo=geo_u,
+                byggnad_mask=bygg_u,
+                vatten_mask=vatten_u,
+                projektpolygon_3011=proj_poly,
+                markhojd_m=mark_u,
+                kalla="Floden",
+                karta_max_px=eff_px,
+            )
+            buf = io.BytesIO()
+            duk.save(buf, format="PNG", optimize=True)
+            stil_u = FIGURSTILAR["mikroklimat_utci"]
+            skalstock = max(10.0, round((geo_u.bredd * geo_u.pixelstorlek_x) / 4.0 / 10.0) * 10.0)
+            return _spara_och_svara(
+                buf.getvalue(),
+                lager_id=f"analys.utci.{utci_scen}",
+                scen_s=utci_scen,
+                typ_s=typ,
+                enhet=stil_u.enhet,
+                skala=f"0–38+ {stil_u.enhet}",
+                cell_m=float(geo_u.pixelstorlek_x),
+                skalstock_m=skalstock,
+                figurstil="mikroklimat_utci",
+                rubrik_ut=rubrik_ut,
+            )
+
+        if roll == "gyf":
+            from ekologi.gyf import hamta_gyf_profil
+
+            sparad_g = las_sparad_gyf(pm)
+            if sparad_g is None:
+                raise FlodenFel(f"Sparad GYF-analys saknas för projekt '{projekt_id}'.", "okand")
+            gyf_scen = str(scenario or sparad_g.get("scenario") or "nulage")
+            gyf_profil = hamta_gyf_profil(str(sparad_g.get("profil") or "stockholm"))
+            r0, r1, c0, c1 = _fonster_for_mask(proj_geom.tomt_mask)
+            gyf_ras = _gyf_faktor_raster(
+                proj_geom.markslag[r0:r1, c0:c1],
+                proj_geom.tomt_mask[r0:r1, c0:c1],
+                gyf_profil,
+            )
+            geo_g = GeoTransformInfo(
+                bredd=c1 - c0,
+                hojd=r1 - r0,
+                x_min=float(proj_geom.geo.x_min + c0 * proj_geom.geo.pixelstorlek_x),
+                y_max=float(proj_geom.geo.y_max - r0 * proj_geom.geo.pixelstorlek_y),
+                pixelstorlek_x=float(proj_geom.geo.pixelstorlek_x),
+                pixelstorlek_y=float(proj_geom.geo.pixelstorlek_y),
+                epsg=3011,
+                dtype="float32",
+            )
+            vatten_g = np.asarray(proj_geom.markslag[r0:r1, c0:c1] == 8, dtype=bool)
+            bygg_g = np.asarray(proj_geom.bygg_mask[r0:r1, c0:c1], dtype=bool)
+            mark_g = np.asarray(proj_geom.terrang_m[r0:r1, c0:c1], dtype=np.float64)
+            rubrik_ut = rubrik or f"Grönytefaktor (GYF, skiss) · {gyf_scen}"
+            duk_g = rendera_kartfigur(
+                np.asarray(gyf_ras, dtype=np.float64),
+                "ekologi_gyf",
+                titel=rubrik_ut,
+                undertitel=f"{pm.name} · EPSG:3011",
+                metodstatus="Skissunderlag",
+                geo=geo_g,
+                byggnad_mask=bygg_g,
+                vatten_mask=vatten_g,
+                projektpolygon_3011=proj_poly,
+                markhojd_m=mark_g,
+                kalla="Floden",
+                karta_max_px=eff_px,
+            )
+            buf_g = io.BytesIO()
+            duk_g.save(buf_g, format="PNG", optimize=True)
+            skalstock_g = max(10.0, round(geo_g.bredd * geo_g.pixelstorlek_x / 4.0 / 10.0) * 10.0)
+            return _spara_och_svara(
+                buf_g.getvalue(),
+                lager_id=f"analys.gyf.{gyf_scen}",
+                scen_s=gyf_scen,
+                typ_s=typ,
+                enhet="0–1",
+                skala="0.0–1.0+ 0–1",
+                cell_m=float(geo_g.pixelstorlek_x),
+                skalstock_m=skalstock_g,
+                figurstil="ekologi_gyf",
+                rubrik_ut=rubrik_ut,
+            )
+
+        # roll == "luft_skiss"
+        sparad_l = las_sparad_luft_skiss(pm)
+        if sparad_l is None:
+            raise FlodenFel(f"Sparad Luft-skissanalys saknas för projekt '{projekt_id}'.", "okand")
+        vektor = sparad_l.get("vektorlager") or luft_skiss_vektorlager(sparad_l)
+        if not isinstance(vektor, Mapping) or not vektor.get("features"):
+            raise FlodenFel("Luft-skissanalys saknar väglänkar med koordinater.", "okand")
+        linjer_3011 = [
+            {
+                "koordinater": feat["geometry"]["coordinates"],
+                "varde": feat["properties"].get("no2_arsmedel_ug_m3"),
+            }
+            for feat in vektor["features"]
+            if isinstance(feat, Mapping)
+            and isinstance(feat.get("geometry"), Mapping)
+            and isinstance(feat.get("properties"), Mapping)
+        ]
+        luft_scen = str(scenario or sparad_l.get("scenario") or "nulage")
+        r0, r1, c0, c1 = _fonster_for_mask(proj_geom.tomt_mask)
+        geo_l = GeoTransformInfo(
+            bredd=c1 - c0,
+            hojd=r1 - r0,
+            x_min=float(proj_geom.geo.x_min + c0 * proj_geom.geo.pixelstorlek_x),
+            y_max=float(proj_geom.geo.y_max - r0 * proj_geom.geo.pixelstorlek_y),
+            pixelstorlek_x=float(proj_geom.geo.pixelstorlek_x),
+            pixelstorlek_y=float(proj_geom.geo.pixelstorlek_y),
+            epsg=3011,
+            dtype="float32",
+        )
+        vatten_l = np.asarray(proj_geom.markslag[r0:r1, c0:c1] == 8, dtype=bool)
+        bygg_l = np.asarray(proj_geom.bygg_mask[r0:r1, c0:c1], dtype=bool)
+        mark_l = np.asarray(proj_geom.terrang_m[r0:r1, c0:c1], dtype=np.float64)
+        rubrik_ut = rubrik or f"Kvävedioxidhalt längs vägnätet (NO₂, skiss) · {luft_scen}"
+        duk_l = rendera_kartfigur(
+            np.full((geo_l.hojd, geo_l.bredd), np.nan, dtype=np.float64),
+            "luft_no2",
+            titel=rubrik_ut,
+            undertitel=f"{pm.name} · EPSG:3011",
+            metodstatus="Skissunderlag",
+            geo=geo_l,
+            byggnad_mask=bygg_l,
+            vatten_mask=vatten_l,
+            projektpolygon_3011=proj_poly,
+            markhojd_m=mark_l,
+            fargade_linjer_3011=linjer_3011,
+            kalla="Floden",
+            karta_max_px=eff_px,
+        )
+        buf_l = io.BytesIO()
+        duk_l.save(buf_l, format="PNG", optimize=True)
+        skalstock_l = max(10.0, round(geo_l.bredd * geo_l.pixelstorlek_x / 4.0 / 10.0) * 10.0)
+        stil_l = FIGURSTILAR["luft_no2"]
+        return _spara_och_svara(
+            buf_l.getvalue(),
+            lager_id=f"analys.luft_skiss.{luft_scen}",
+            scen_s=luft_scen,
+            typ_s=typ,
+            enhet=stil_l.enhet,
+            skala=f"0–50+ {stil_l.enhet}",
+            cell_m=float(geo_l.pixelstorlek_x),
+            skalstock_m=skalstock_l,
+            figurstil="luft_no2",
+            rubrik_ut=rubrik_ut,
+        )
 
     # ------------------------------------------------------------------ metoder
 

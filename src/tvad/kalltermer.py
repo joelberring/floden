@@ -268,13 +268,16 @@ class SanktermTillstand:
         subgrid_faktor: int = 1,
     ) -> SanktermTillstand:
         """Termerna på lösarens rutnät. Vid subgrid aggregeras de fina rastren (ytviktat medel)."""
+        if subgrid_faktor < 1:
+            raise KalltermFel(f"subgrid_faktor måste vara >= 1, fick {subgrid_faktor}.")
 
         def till_rutnat(fin: NDArray[np.float64]) -> NDArray[np.float64]:
             if subgrid_faktor == 1:
                 if fin.shape != form:
                     raise KalltermFel(f"Termraster har form {fin.shape}, lösaren {form}.")
                 return np.asarray(fin, dtype=np.float64)
-            assert aktiv_area_fin is not None
+            if aktiv_area_fin is None:
+                raise KalltermFel("aktiv_area_fin krävs när subgrid_faktor > 1.")
             if fin.shape != aktiv_area_fin.shape:
                 raise KalltermFel(
                     f"Termraster har form {fin.shape}, fina rutnätet {aktiv_area_fin.shape}."

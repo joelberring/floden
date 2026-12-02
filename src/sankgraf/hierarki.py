@@ -27,6 +27,7 @@ from sankgraf.typer import (
     HAV_NOD_ID,
     MARKSLAG_BYGGNAD,
     MARKSLAG_HARDGJORT,
+    MARKSLAG_VATTEN,
     TYP_SANKA,
     TYP_SLUTSANKA,
     InstangtOmradeFel,
@@ -194,7 +195,10 @@ def _applicera_oppningar(
         slag_sub = ny_slag[rad0:rad1, kol0:kol1]
         botten = np.float32(opp.botten_rh2000)
         z_sub[mask] = np.minimum(z_sub[mask], botten)
-        slag_sub[mask & (slag_sub == MARKSLAG_BYGGNAD)] = np.uint8(MARKSLAG_HARDGJORT)
+        if opp.kalla == "baskarta_bro":
+            slag_sub[mask] = np.uint8(MARKSLAG_VATTEN)
+        else:
+            slag_sub[mask & (slag_sub == MARKSLAG_BYGGNAD)] = np.uint8(MARKSLAG_HARDGJORT)
 
     return ny_z, ny_slag
 
@@ -317,6 +321,8 @@ def _berakna_avrinningsomraden(
     mark_z: NDArray[np.float32],
     aktiv: NDArray[np.bool_],
     kantbarriarer: dict[tuple[int, int], float],
+    *,
+    recipient_mask: NDArray[np.bool_] | None = None,
 ) -> tuple[IndexArray, IndexArray, int]:
     """Beräknar 4-granne-brantaste lutning, lövsänkor och `cell_till_nod`.
 
@@ -326,6 +332,15 @@ def _berakna_avrinningsomraden(
     hojd, bredd = mark_z.shape
     n_celler = hojd * bredd
     idx_dtype: type[np.int32] | type[np.int64] = np.int32 if n_celler < _INT32_MAX else np.int64
+
+    rec_akt_2d: NDArray[np.bool_] | None = (
+        np.asarray(aktiv & recipient_mask, dtype=np.bool_)
+        if recipient_mask is not None
+        else None
+    )
+    rec_akt_flat: NDArray[np.bool_] | None = (
+        rec_akt_2d.ravel() if rec_akt_2d is not None else None
+    )
 
     # Float32->float64 är strikt ordningsbevarande för ändliga tal: undvik onödig 8-byte z64-kopia
     z_2d: NDArray[np.float32] | NDArray[np.float64] = (
@@ -361,6 +376,8 @@ def _berakna_avrinningsomraden(
     steg_offset = np.array([0, -bredd, bredd, -1, 1], dtype=idx_dtype)
     flow_to += steg_offset[dir_flat]
     flow_to[dir_flat == 0] = BYGGNAD_NOD_ID
+    if rec_akt_flat is not None:
+        flow_to[rec_akt_flat] = HAV_NOD_ID
     del dir_flat
 
     # Korrigera celler som gränsar till en kantbarriär
@@ -370,7 +387,7 @@ def _berakna_avrinningsomraden(
             berorda.add(u)
             berorda.add(v)
         for u in sorted(berorda):
-            if not aktiv_flat[u]:
+            if not aktiv_flat[u] or (rec_akt_flat is not None and rec_akt_flat[u]):
                 continue
             ur, uc = divmod(u, bredd)
             zu = float(z_flat[u])
@@ -394,6 +411,9 @@ def _berakna_avrinningsomraden(
     har_lagre = flow_to >= 0
     cell_till_nod: IndexArray = np.full(n_celler, BYGGNAD_NOD_ID, dtype=idx_dtype)
     besokt_platt = np.zeros(n_celler, dtype=bool)
+    if rec_akt_flat is not None:
+        cell_till_nod[rec_akt_flat] = HAV_NOD_ID
+        besokt_platt[rec_akt_flat] = True
     antal_lov = 0
 
     def _ar_rand(u_idx: int) -> bool:
@@ -407,7 +427,7 @@ def _berakna_avrinningsomraden(
         return kantbarriarer.get(nyckel, z_niv) <= z_niv
 
     # Hantera alla aktiva celler utan strikt lägre granne (plan, randutlopp och lövsänkor)
-    platt_kandidater = np.flatnonzero(aktiv_flat & ~har_lagre)
+    platt_kandidater = np.flatnonzero(aktiv_flat & ~har_lagre & ~besokt_platt)
     for start_u_np in platt_kandidater:
         start_u = int(start_u_np)
         if besokt_platt[start_u]:
@@ -423,8 +443,7 @@ def _berakna_avrinningsomraden(
         while ko:
             curr = ko.popleft()
             komponent.append(curr)
-            if har_lagre[curr] or _ar_rand(curr):
-                utlopp.append(curr)
+            har_utlopp_curr = bool(har_lagre[curr] or _ar_rand(curr))
 
             cr, cc = divmod(curr, bredd)
             for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
@@ -433,12 +452,16 @@ def _berakna_avrinningsomraden(
                     nxt = nr * bredd + nc
                     if (
                         aktiv_flat[nxt]
-                        and not besokt_platt[nxt]
                         and float(z_flat[nxt]) == z_f
                         and _tillganglig_platt_kant(curr, nxt, z_f)
                     ):
-                        besokt_platt[nxt] = True
-                        ko.append(nxt)
+                        if rec_akt_flat is not None and rec_akt_flat[nxt]:
+                            har_utlopp_curr = True
+                        elif not besokt_platt[nxt]:
+                            besokt_platt[nxt] = True
+                            ko.append(nxt)
+            if har_utlopp_curr:
+                utlopp.append(curr)
 
         if not utlopp:
             # Ingen lägre granne och ingen randcell -> sann lövsänka!
@@ -952,31 +975,42 @@ def _bygg_nodkurvor_nedifran_upp(
     return resultat
 
 
-def _instangda_etiketter(aktiv: NDArray[np.bool_]) -> tuple[NDArray[np.int32], list[int]]:
-    """Fyrgrannsetiketter för aktiva områden och de etiketter som inte når rasterkanten."""
+def _instangda_etiketter(
+    aktiv: NDArray[np.bool_],
+    recipient_mask: NDArray[np.bool_] | None = None,
+) -> tuple[NDArray[np.int32], list[int]]:
+    """Fyrgrannsetiketter och de etiketter som inte når rasterkanten eller öppen recipient."""
     from scipy import ndimage
 
     etiketter, antal = ndimage.label(aktiv)  # 4-grannskap är standard
     if antal == 0:
         return np.asarray(etiketter, dtype=np.int32), []
-    kant = {
+    oppna = {
         int(x)
         for x in np.unique(
             np.concatenate([etiketter[0], etiketter[-1], etiketter[:, 0], etiketter[:, -1]])
         )
     }
+    if recipient_mask is not None:
+        rec_akt = aktiv & np.asarray(recipient_mask, dtype=np.bool_)
+        if np.any(rec_akt):
+            oppna.update(int(x) for x in np.unique(etiketter[rec_akt]))
     return np.asarray(etiketter, dtype=np.int32), [
-        e for e in range(1, int(antal) + 1) if e not in kant
+        e for e in range(1, int(antal) + 1) if e not in oppna
     ]
 
 
-def hitta_instangda_omraden(aktiv: NDArray[np.bool_]) -> list[tuple[int, int, int]]:
-    """Fyrgrannsammanhängande aktiva områden som inte når rasterkanten.
+def hitta_instangda_omraden(
+    aktiv: NDArray[np.bool_],
+    *,
+    recipient_mask: NDArray[np.bool_] | None = None,
+) -> list[tuple[int, int, int]]:
+    """Fyrgrannsammanhängande aktiva områden som inte når rasterkanten eller öppen recipient.
 
     Returnerar (antal celler, rad, kolumn) för varje sådant område, största först. Sedan K2/v2
     blir ett område som omges av byggnader en slutsänka (se `bygg_sankgraf`).
     """
-    etiketter, instangda = _instangda_etiketter(aktiv)
+    etiketter, instangda = _instangda_etiketter(aktiv, recipient_mask=recipient_mask)
     if not instangda:
         return []
     antal_per = np.bincount(etiketter.ravel())
@@ -1005,6 +1039,8 @@ class SlutetOmrade:
 def slutna_omraden(
     eff_z: NDArray[np.float32],
     aktiv: NDArray[np.bool_],
+    *,
+    recipient_mask: NDArray[np.bool_] | None = None,
 ) -> tuple[NDArray[np.int32], list[SlutetOmrade]]:
     """Instängda områden med hinder, i etikettordning.
 
@@ -1016,7 +1052,7 @@ def slutna_omraden(
     """
     from scipy import ndimage
 
-    etiketter, instangda = _instangda_etiketter(aktiv)
+    etiketter, instangda = _instangda_etiketter(aktiv, recipient_mask=recipient_mask)
     if not instangda:
         return etiketter, []
     hojd, bredd = aktiv.shape
@@ -1068,6 +1104,7 @@ def bygg_sankgraf(
     oppningar: Sequence[OppningPost] = (),
     referensdjup_m: float = STANDARD_REFERENSDJUP_M,
     anvand_rust: bool | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
 ) -> SankGraf:
     """Bygger en komplett, ofiltrerad K2-sänkgraf med Fill–Spill–Merge-hierarki."""
     if mark_z.ndim != 2 or osakerhet_z.shape != mark_z.shape or markslag.shape != mark_z.shape:
@@ -1075,6 +1112,13 @@ def bygg_sankgraf(
             f"Oförenliga rasterformer: mark={mark_z.shape}, "
             f"osakerhet={osakerhet_z.shape}, markslag={markslag.shape}."
         )
+    rec_mask: NDArray[np.bool_] | None = None
+    if recipient_mask is not None:
+        rec_mask = np.asarray(recipient_mask, dtype=np.bool_)
+        if rec_mask.shape != mark_z.shape:
+            raise SankGrafFel(
+                f"recipient_mask har form {rec_mask.shape}, förväntade {mark_z.shape}."
+            )
     hojd, bredd = mark_z.shape
     if hojd != geo.hojd or bredd != geo.bredd:
         raise SankGrafFel(
@@ -1088,7 +1132,7 @@ def bygg_sankgraf(
     aktiv_flat = aktiv.ravel()
 
     # Områden som helt omges av byggnader blir slutsänkor (K2/v2); okänt hinder ger fel.
-    etiketter_tmp, slutna = slutna_omraden(eff_z, aktiv)
+    etiketter_tmp, slutna = slutna_omraden(eff_z, aktiv, recipient_mask=rec_mask)
     etiketter: NDArray[np.int32] | None = etiketter_tmp if slutna else None
     del etiketter_tmp
 
@@ -1104,15 +1148,24 @@ def bygg_sankgraf(
     if rust_program is not None:
         flow_to: IndexArray
         cell_till_nod_int: IndexArray
+        rust_kw: dict[str, Any] = {"binar": rust_program}
+        if rec_mask is not None:
+            rust_kw["recipient_mask"] = rec_mask
         flow_to, cell_till_nod_int, antal_lov, granspar_rust = kor_sankgraf_karna_rust(
             eff_z,
             aktiv,
             kantbarriarer,
-            binar=rust_program,
+            **rust_kw,
         )
     else:
+        py_kw: dict[str, Any] = {}
+        if rec_mask is not None:
+            py_kw["recipient_mask"] = rec_mask
         flow_to, cell_till_nod_int, antal_lov = _berakna_avrinningsomraden(
-            eff_z, aktiv, kantbarriarer
+            eff_z,
+            aktiv,
+            kantbarriarer,
+            **py_kw,
         )
 
     dx = float(geo.pixelstorlek_x)
@@ -1121,6 +1174,29 @@ def bygg_sankgraf(
 
     flow_to_i64 = np.asarray(flow_to, dtype=np.int64)
     del flow_to
+
+    hav_till_rec_2d: NDArray[np.bool_] | None = None
+    hav_till_rec_flat: NDArray[np.bool_] | None = None
+    if rec_mask is not None:
+        rec_akt_f = (aktiv & rec_mask).ravel()
+        hav_f = (np.asarray(cell_till_nod_int).ravel() == HAV_NOD_ID) & aktiv_flat
+        hav_till_rec_flat = np.zeros(hojd * bredd, dtype=bool)
+        if bool(np.any(hav_f)) and bool(np.any(rec_akt_f)):
+            ft_f = flow_to_i64.ravel()
+            ptr_h = np.arange(hojd * bredd, dtype=np.int64)
+            follow_h = hav_f & (ft_f >= 0)
+            ptr_h[follow_h] = ft_f[follow_h]
+            max_h_steg = int(math.ceil(math.log2(max(hojd * bredd, 2)))) + 2
+            for _ in range(max_h_steg):
+                ny_h = ptr_h[ptr_h]
+                if np.array_equal(ny_h, ptr_h):
+                    del ny_h
+                    break
+                ptr_h = ny_h
+            hav_till_rec_flat[hav_f] = rec_akt_f[ptr_h[hav_f]]
+            del ptr_h
+        hav_till_rec_2d = hav_till_rec_flat.reshape((hojd, bredd))
+
     flodesvagar = bygg_flodesvagar(
         eff_z,
         eff_slag,
@@ -1145,6 +1221,9 @@ def bygg_sankgraf(
             markslag=eff_slag,
             ut_lov_id={},
             overfall_celler={},
+            recipient_mask=rec_mask,
+            hav_till_recipient_mask=hav_till_rec_2d,
+            ut_till_recipient={},
         )
 
     # Vektoriserad gränsanalys utan Python-`par_kanter`-dict (eller färdig från Rust)
@@ -1191,6 +1270,7 @@ def bygg_sankgraf(
     osakerhet_karta: dict[int, float] = {}
     ut_till_karta: dict[int, int | None] = {i: None for i in range(antal_lov)}
     ut_lov_karta: dict[int, int | None] = {i: None for i in range(antal_lov)}
+    ut_till_rec_karta: dict[int, bool] = {}
     overfall_celler_karta: dict[int, tuple[tuple[int, int], ...]] = {}
 
     nasta_nod_id = antal_lov
@@ -1254,6 +1334,10 @@ def bygg_sankgraf(
             forald_karta[nod_id] = None
             ut_till_karta[nod_id] = ut_target
             ut_lov_karta[nod_id] = ut_target
+            if ut_target is None and hav_till_rec_flat is not None:
+                mal_cell = u_rep if cu_rep == HAV_NOD_ID else v_rep
+                if mal_cell >= 0 and hav_till_rec_flat[mal_cell]:
+                    ut_till_rec_karta[nod_id] = True
             overfall_celler_karta[nod_id] = sadel_rc_tup
 
             uf_parent[r_int] = 0
@@ -1401,6 +1485,9 @@ def bygg_sankgraf(
         markslag=eff_slag,
         ut_lov_id=ut_lov_karta,
         overfall_celler=overfall_celler_karta,
+        recipient_mask=rec_mask,
+        hav_till_recipient_mask=hav_till_rec_2d,
+        ut_till_recipient=ut_till_rec_karta,
     )
 
 

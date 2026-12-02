@@ -69,7 +69,7 @@ _PARAMETRAR = {
     "avtappning_omraden", "takvatten", "takvatten_andel_ledning",
     "rannsten_1d", "rannsten_korbana_sida",
     "enhet", "precision",
-    "vattenniva_rh2000_m",
+    "vattenniva_rh2000_m", "recipient_vattenniva_rh2000_m",
     "uppstroms_inflode",
     "max_fysikalisk_hastighet_m_s",
 }
@@ -132,8 +132,14 @@ def _regn(p: Mapping[str, Any]) -> tuple[list[float], list[float]]:
 
 
 def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[str, Any]:
-    k1 = las_k1({r: indata[r] for r in K1_ROLLER if r in indata})
+    indata_kor = {r: indata[r] for r in K1_ROLLER if r in indata}
+    if "recipient" not in indata_kor and "mark" in indata_kor:
+        rec_kand = Path(indata_kor["mark"]).parent / "recipient.tif"
+        if rec_kand.is_file():
+            indata_kor["recipient"] = rec_kand
+    k1 = las_k1(indata_kor)
     mark_z, markslag = k1.mark_z, k1.markslag
+    recipient_mask = k1.recipient_mask
     oppningar = k1.oppningar
     brytlinjer = list(k1.brytlinjer)
     andrade = 0
@@ -207,7 +213,13 @@ def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[
     aktiva_termer = termer if (avtappning is not None or infiltration is not None) else None
     tider, mm_h = _regn(p)
     vattenniva = p.get("vattenniva_rh2000_m")
-    vattenniva_f = float(vattenniva) if vattenniva is not None else None
+    rec_vattenniva = p.get("recipient_vattenniva_rh2000_m")
+    rec_vattenniva_f = float(rec_vattenniva) if rec_vattenniva is not None else None
+    vattenniva_f = (
+        rec_vattenniva_f
+        if rec_vattenniva_f is not None
+        else (float(vattenniva) if vattenniva is not None else None)
+    )
     oppna_rander = bool(p.get("oppna_rander", True))
     subgrid_faktor = int(p.get("subgrid_faktor", 1))
     rand_inflode: RandInflode | None = None
@@ -294,6 +306,8 @@ def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[
             kalltermer=aktiva_termer,
             takvatten=takvatten,
             vattenniva_rh2000_m=vattenniva_f,
+            recipient_mask=recipient_mask,
+            recipient_vattenniva_rh2000_m=rec_vattenniva_f,
         )
         res = res_1d.till_tvad_resultat()
         gj_fil = exportera_rannsten_flode_geojson(res_1d, ut / "rannsten_flode.geojson")
@@ -319,6 +333,8 @@ def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[
             enhet=str(p.get("enhet", "cpu")),
             precision=p.get("precision", "f64"),
             vattenniva_rh2000_m=vattenniva_f,
+            recipient_mask=recipient_mask,
+            recipient_vattenniva_rh2000_m=rec_vattenniva_f,
             rand_inflode=rand_inflode,
         )
         varningar.extend(res.varningar)
@@ -332,6 +348,7 @@ def _kor_2d(indata: Mapping[str, Path], p: Mapping[str, Any], ut: Path) -> dict[
         max_hastighet_m_s=res.max_hastighet_m_s,
         max_fysikalisk_hastighet_m_s=max_v_grans,
         kasta_vid_fel=True,
+        recipient_mask=recipient_mask,
     )
     varningar.extend(rimlighet.varningar)
 
@@ -403,6 +420,17 @@ def nod_2d(scenario: Planscenario, parametrar: Mapping[str, Any]) -> Nod:
         if isinstance(vn, bool) or not isinstance(vn, int | float) or not math.isfinite(float(vn)):
             raise BlaytorFel(f"vattenniva_rh2000_m måste vara ett ändligt tal, fick {vn!r}.")
         p["vattenniva_rh2000_m"] = float(vn)
+    if "recipient_vattenniva_rh2000_m" in p and p["recipient_vattenniva_rh2000_m"] is not None:
+        rvn = p["recipient_vattenniva_rh2000_m"]
+        if (
+            isinstance(rvn, bool)
+            or not isinstance(rvn, int | float)
+            or not math.isfinite(float(rvn))
+        ):
+            raise BlaytorFel(
+                f"recipient_vattenniva_rh2000_m måste vara ett ändligt tal, fick {rvn!r}."
+            )
+        p["recipient_vattenniva_rh2000_m"] = float(rvn)
     if "oppna_rander" in p and not isinstance(p["oppna_rander"], bool):
         raise BlaytorFel(f"oppna_rander måste vara true eller false, fick {p['oppna_rander']!r}.")
     if "uppstroms_inflode" in p:
@@ -450,6 +478,10 @@ def nod_2d(scenario: Planscenario, parametrar: Mapping[str, Any]) -> Nod:
         bygg_fil = Path(indata_nod["mark"]).parent / "byggnader.gpkg"
         if bygg_fil.is_file():
             indata_nod["byggnader"] = bygg_fil
+    if "recipient" not in indata_nod and "mark" in indata_nod:
+        rec_fil = Path(indata_nod["mark"]).parent / "recipient.tif"
+        if rec_fil.is_file():
+            indata_nod["recipient"] = rec_fil
     return Nod(LOSARE_2D, indata_nod, p)
 
 

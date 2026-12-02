@@ -6,6 +6,7 @@ import hashlib
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -366,3 +367,29 @@ def test_figurstil_for_lager_matchar_domaner_och_saknar_hardskriven_djuptext() -
     assert "0,02 m" not in sol_diff.tomvarde_etikett
     assert all("0,02 m" not in k.etikett for k in sol_diff.klasser)
     assert any("h" in k.etikett for k in sol_diff.klasser)
+
+
+def test_rita_skuggmask_klockslag_avrundar_aldrig_till_60_minuter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gränsvärden som 9.995 och 23.999 rundas till 10:00 och 00:00, aldrig ':60'."""
+    from PIL import ImageDraw
+
+    from rapport.figurer import rita_skuggmask_klockslag
+
+    texter: list[str] = []
+    orig_text = ImageDraw.ImageDraw.text
+
+    def _spion_text(self: Any, xy: Any, text: str, *args: Any, **kwargs: Any) -> Any:
+        texter.append(str(text))
+        return orig_text(self, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", _spion_text)
+    mask = np.ones((2, 8, 8), dtype=np.uint8)
+    im_grans = rita_skuggmask_klockslag(mask, np.array([9.995, 23.999], dtype=np.float32))
+    assert not any(":60" in t for t in texter), texter
+    assert any(t.startswith("kl. 10:00") for t in texter), texter
+    assert any(t.startswith("kl. 00:00") for t in texter), texter
+
+    im_ref = rita_skuggmask_klockslag(mask, np.array([10.0, 0.0], dtype=np.float32))
+    assert list(im_grans.getdata()) == list(im_ref.getdata())

@@ -877,26 +877,13 @@ def _forbered_byggnader_for_raster(
 
     kvar: list[Any] = []
     utelamnade = 0
-    z = terrang_rh2000_m
     for b in kandidater:
         e = np.asarray(b.e_m, dtype=np.float64)
         n = np.asarray(b.n_m, dtype=np.float64)
-        inne = (e >= e_min_m) & (e <= e_max_m) & (n >= n_min_m) & (n <= n_max_m)
-        if bool(np.any(inne)):
-            ei = e[inne]
-            ni = n[inne]
-            kol = np.clip((ei - e_min_m) / cell_m - 0.5, 0.0, n_kol - 1.0)
-            rad = np.clip((n_max_m - ni) / cell_m - 0.5, 0.0, n_rad - 1.0)
-            k0 = np.minimum(np.floor(kol).astype(np.int64), n_kol - 2)
-            r0 = np.minimum(np.floor(rad).astype(np.int64), n_rad - 2)
-            fk = kol - k0
-            fr = rad - r0
-            ovre = z[r0, k0] * (1.0 - fk) + z[r0, k0 + 1] * fk
-            nedre = z[r0 + 1, k0] * (1.0 - fk) + z[r0 + 1, k0 + 1] * fk
-            mark_m = float(np.min(ovre * (1.0 - fr) + nedre * fr))
-            if float(b.tak_rh2000_m) <= mark_m:
-                utelamnade += 1
-                continue
+        mark_m = _markhojd_bilinjar_min(e, n, terrang_rh2000_m, e_min_m, n_max_m, cell_m)
+        if mark_m is not None and float(b.tak_rh2000_m) <= mark_m:
+            utelamnade += 1
+            continue
         kvar.append(b)
 
     varningar: list[str] = []
@@ -1182,17 +1169,26 @@ class BullerNord2000(Analyslosare):
 
     def kor(self, kontext: LosarKontext) -> LosarUtdata:
         import shapely
+        from scipy.spatial import cKDTree
 
         from buller.akustik import BaslinjeKarna
         from buller.akustik.band import a_vagning_db
         from buller.banor.banfinnare import bygg_banuppsattning
         from buller.emission.modell import Trafikflode, Vagemission, Vagforhallanden
+        from buller.lafmax import berakna_lafmax_mottagare
         from buller.lagen.korning import kor_buller
         from buller.lagen.profil import SKISSMARKNING, las_inbyggd_profil
+        from buller.rust_brygga import (
+            BullerRustFel,
+            kor_scen_rust,
+            rust_lage,
+            rust_tillganglig,
+        )
         from buller.scen.bullerscen import Bullerscen, Vag
         from buller.scen.k1v2 import HalLage, _byggnader
         from buller.scen.kallsegment import dela_vagar
         from buller.typer import BullerFel, Kallsegment, Mottagare, Vader
+        from buller.tyst_sida import FasadPunktNiva, sammanstall_tyst_sida
         from gemensamt.cog import skriv_komprimerad_cog
         from karna.geometri import GeometriFel, fasadpunkter
         from karna.geometri.lasa import alla_byggnader
@@ -1336,6 +1332,7 @@ class BullerNord2000(Analyslosare):
         # 2. Klipp vägar till rastret och bygg Bullerscen.
         vagar: list[Vag] = []
         vag_spec_per_nyckel: dict[tuple[str, int], dict[str, Any]] = {}
+        klippta_vagsegment: list[dict[str, Any]] = []
         for seg in p["vagsegment"]:
             delar, klippt = _klipp_vag_till_raster(
                 seg["koordinater"], e_min_m, n_min_m, e_max_m, n_max_m
@@ -1355,6 +1352,16 @@ class BullerNord2000(Analyslosare):
                 kf = int(seg["korfalt"])
                 vagar.append(Vag(id=vid, e_m=ve, n_m=vn, korfalt=kf))
                 vag_spec_per_nyckel[(vid, kf)] = seg
+                klippta_vagsegment.append(
+                    {
+                        "id": vid,
+                        "korfalt": kf,
+                        "koordinater": list(zip(ve.tolist(), vn.tolist(), strict=True)),
+                        "adt_fordon_dygn": float(seg["adt_fordon_dygn"]),
+                        "hastighet_km_h": float(seg["hastighet_km_h"]),
+                        "andel_tung_pct": float(seg["andel_tung_pct"]),
+                    }
+                )
 
         try:
             scen = Bullerscen(
@@ -1467,31 +1474,39 @@ class BullerNord2000(Analyslosare):
 
         kalla_e_arr = np.asarray([k.e_m for k in aktiva_kallor], dtype=np.float64)
         kalla_n_arr = np.asarray([k.n_m for k in aktiva_kallor], dtype=np.float64)
+        kalla_trad = (
+            cKDTree(np.column_stack([kalla_e_arr, kalla_n_arr]))
+            if kalla_e_arr.size > 0
+            else None
+        )
 
         mottagarhojd_m = float(p["mottagarhojd_m"])
         raster_mottagare: list[Mottagare] = []
         raster_rc: list[tuple[int, int]] = []
-        for r in range(n_rad):
-            for c in range(n_kol):
-                if bool(byggnad_mask[r, c]) or bool(hinder_mask[r, c]):
-                    continue
+        fri_r, fri_c = np.nonzero(~(byggnad_mask | hinder_mask))
+        fri_e = e_kol[fri_c]
+        fri_n = n_rad_koord[fri_r]
+        if kalla_trad is not None and fri_e.size > 0:
+            fri_dist, _ = kalla_trad.query(np.column_stack([fri_e, fri_n]))
+            behov_flytt = fri_dist < _MIN_AVSTAND_KALLA_MOTTAGARE_M
+        else:
+            behov_flytt = np.zeros(fri_e.shape, dtype=np.bool_)
+        for idx_fri in range(int(fri_e.size)):
+            r, c = int(fri_r[idx_fri]), int(fri_c[idx_fri])
+            e_eval, n_eval = float(fri_e[idx_fri]), float(fri_n[idx_fri])
+            if bool(behov_flytt[idx_fri]):
                 e_eval, n_eval = _flytta_bort_fran_kalla(
-                    float(e_kol[c]),
-                    float(n_rad_koord[r]),
-                    kalla_e_arr,
-                    kalla_n_arr,
-                    scen,
-                    alla_poly,
+                    e_eval, n_eval, kalla_e_arr, kalla_n_arr, scen, alla_poly
                 )
-                raster_mottagare.append(
-                    Mottagare(
-                        id=r * n_kol + c,
-                        e_m=e_eval,
-                        n_m=n_eval,
-                        hojd_over_mark_m=mottagarhojd_m,
-                    )
+            raster_mottagare.append(
+                Mottagare(
+                    id=r * n_kol + c,
+                    e_m=e_eval,
+                    n_m=n_eval,
+                    hojd_over_mark_m=mottagarhojd_m,
                 )
-                raster_rc.append((r, c))
+            )
+            raster_rc.append((r, c))
 
         fasad_mottagare: list[Mottagare] = []
         fasad_meta: list[_FasadMeta] = []
@@ -1530,6 +1545,12 @@ class BullerNord2000(Analyslosare):
                 if traff_f.size > 0:
                     i_hinder[in_idx[traff_f]] = True
 
+            if kalla_trad is not None and fp_e.size > 0:
+                fp_kalla_dist, _ = kalla_trad.query(np.column_stack([fp_e, fp_n]))
+                fp_behov_flytt = fp_kalla_dist < _MIN_AVSTAND_KALLA_MOTTAGARE_M
+            else:
+                fp_behov_flytt = np.zeros(fp_e.shape, dtype=np.bool_)
+
             kandidat_rader: list[tuple[str, str, int, float, float, float, float, float]] = []
             hoppade_fasad = 0
             for idx_fp in range(len(fp)):
@@ -1546,9 +1567,10 @@ class BullerNord2000(Analyslosare):
                     continue
                 e_fp = float(fp_e[idx_fp])
                 n_fp = float(fp_n[idx_fp])
-                e_fp, n_fp = _flytta_bort_fran_kalla(
-                    e_fp, n_fp, kalla_e_arr, kalla_n_arr, scen, alla_poly
-                )
+                if bool(fp_behov_flytt[idx_fp]):
+                    e_fp, n_fp = _flytta_bort_fran_kalla(
+                        e_fp, n_fp, kalla_e_arr, kalla_n_arr, scen, alla_poly
+                    )
                 kandidat_rader.append(
                     (
                         bid_str,
@@ -1568,21 +1590,22 @@ class BullerNord2000(Analyslosare):
                 )
             if max_fp is not None and len(kandidat_rader) > max_fp:
                 tot_kand = len(kandidat_rader)
-                if kalla_e_arr.size > 0:
-                    kandidat_rader.sort(
-                        key=lambda rad: (
-                            float(
-                                np.min(
-                                    (kalla_e_arr - rad[6]) ** 2 + (kalla_n_arr - rad[7]) ** 2
-                                )
-                            ),
-                            rad[0],
-                            rad[1],
-                        )
+                if kalla_trad is not None:
+                    kand_dist, _ = kalla_trad.query(
+                        np.asarray([(rad[6], rad[7]) for rad in kandidat_rader], dtype=np.float64)
                     )
+                    ordning_fp = sorted(
+                        range(tot_kand),
+                        key=lambda i_k: (
+                            float(kand_dist[i_k]),
+                            kandidat_rader[i_k][0],
+                            kandidat_rader[i_k][1],
+                        ),
+                    )
+                    kandidat_rader = [kandidat_rader[i_k] for i_k in ordning_fp[:max_fp]]
                 else:
                     kandidat_rader.sort(key=lambda rad: (rad[0], rad[1]))
-                kandidat_rader = kandidat_rader[:max_fp]
+                    kandidat_rader = kandidat_rader[:max_fp]
                 varningar.append(
                     f"Snabbskiss utvärderade de {max_fp} fasadpunkter som ligger närmast aktiva "
                     f"vägsegment (av {tot_kand} i beräkningsområdet); ange max_fasadpunkter eller "
@@ -1645,9 +1668,11 @@ class BullerNord2000(Analyslosare):
 
         raster_laeq = np.full((n_rad, n_kol), np.nan, dtype=np.float32)
         fasad_laeq = np.full(n_fasad_m, np.nan, dtype=np.float64)
+        fasad_lafmax = np.full(n_fasad_m, np.nan, dtype=np.float64)
         fasad_felgrans = np.zeros(n_fasad_m, dtype=np.float64)
         max_klustringsfel_db: float | None = 0.0
         antal_banor = 0
+        reserv_antal = 0
 
         if not aktiva_kallor:
             varningar.append(
@@ -1658,51 +1683,93 @@ class BullerNord2000(Analyslosare):
             lw_db = np.vstack(lw_rader)
             vaderklasser = (Vader(),)
             try:
-                banor = bygg_banuppsattning(
-                    scen,
-                    alla_mottagare,
-                    aktiva_kallor,
-                    maxradie_m=float(skiss_profil.maxradie_m or 2000.0),
-                    reflexordning=skiss_profil.reflexordning,
-                    egen_fasad_reflex=False,
-                    steg_m=max(1.0, min(cell_m, 4.0)),
-                    okand_klass=p["okand_mark_klass"],
+                lage_rust = rust_lage()
+                use_rust = p["karna"] == "nord2000" and (
+                    lage_rust == "alltid" or (lage_rust == "auto" and rust_tillganglig())
                 )
-                antal_banor = len(banor.banor)
-                if bool(banor.okant_markslag.any()):
-                    n_okand_b = int(np.count_nonzero(banor.okant_markslag))
-                    varningar.append(
-                        f"{n_okand_b} utbredningsbanor passerar okänt markslag (K1-kod 0) "
-                        f"med impedansklass '{p['okand_mark_klass']}'."
-                    )
-                korning = kor_buller(
-                    mottagare=alla_mottagare,
-                    kallor=aktiva_kallor,
-                    lw_db=lw_db,
-                    vaderklasser=vaderklasser,
-                    parberaknare=banor.parberaknare(karna_obj, vaderklasser),
-                    ovre_grans=banor.ovre_grans_par(ovre_grans_bana),
-                    a_vagning_db=a_vagning_db(),
-                    karna=karna_obj,
-                    profil=skiss_profil,
-                    reflexordning=skiss_profil.reflexordning,
-                    antal_banor=antal_banor,
-                )
-            except BullerFel as exc:
+            except ValueError as exc:
                 raise BullerK21Fel(f"{self.namn}: {exc}") from exc
 
-            varningar.extend(korning.manifest.varningar)
-            reserv_antal = int(getattr(karna_obj, "antal_reservbanor", 0))
-            if reserv_antal > 0:
-                orsaker = sorted(set(getattr(karna_obj, "reserv_orsaker", ())))
+            if use_rust:
+                try:
+                    rust_res = kor_scen_rust(
+                        scen=scen, mottagare=alla_mottagare, kallor=aktiva_kallor, lw_db=lw_db,
+                        vader=vaderklasser[0], a_vagning_db=a_vagning_db(),
+                        maxradie_m=float(skiss_profil.maxradie_m or 2000.0),
+                        reflexordning=skiss_profil.reflexordning, egen_fasad_reflex=False,
+                        steg_m=max(1.0, min(cell_m, 4.0)), skarm_dx_m=0.01, fasadmarginal_m=0.05,
+                        felgrans_db=float(skiss_profil.klustring_felgrans_db),
+                        ovre_grans_marginal_db=_NORD2000_OVRE_GRANS_MARGINAL_DB,
+                        kontrollmottagare_antal=int(skiss_profil.kontrollmottagare_antal),
+                        okand_klass=p["okand_mark_klass"],
+                    )
+                except (BullerFel, BullerRustFel) as exc:
+                    raise BullerK21Fel(f"{self.namn}: {exc}") from exc
+
                 varningar.append(
-                    f"{reserv_antal} baneanrop låg utanför Nord2000-kärnans nuvarande "
-                    "delmodelltäckning och räknades deterministiskt med BaslinjeKarna "
-                    f"(Kurze–Anderson): {'; '.join(orsaker[:3])}."
+                    f"Kärnan '{karna_obj.namn}' {karna_obj.version} är inte Nord2000-konform."
                 )
-            niva_a = korning.resultat.niva_a_db
-            fel_arr = korning.resultat.felgrans_db
-            max_f = float(np.max(fel_arr)) if fel_arr.size else 0.0
+                if rust_res.okant_markslag_traff:
+                    varningar.append(
+                        "Utbredningsbanor passerar okänt markslag (K1-kod 0) "
+                        f"med impedansklass '{p['okand_mark_klass']}'."
+                    )
+                antal_banor = int(rust_res.antal_banor_uppskattad)
+                reserv_antal = int(rust_res.antal_reservbanor)
+                if reserv_antal > 0:
+                    varningar.append(
+                        f"{reserv_antal} baneanrop låg utanför Nord2000-kärnans nuvarande "
+                        "delmodelltäckning och räknades deterministiskt med BaslinjeKarna "
+                        "(Kurze–Anderson)."
+                    )
+                niva_a, fel_arr = rust_res.niva_a_db, rust_res.felgrans_db
+                felgrans_mal_db = float(skiss_profil.klustring_felgrans_db)
+                max_f = float(np.max(fel_arr)) if fel_arr.size else 0.0
+                if max_f > felgrans_mal_db + 1.0e-9:
+                    antal_over = int(np.sum(fel_arr > felgrans_mal_db + 1.0e-9))
+                    varningar.append(
+                        f"Felgränsen {felgrans_mal_db} dB kan inte garanteras i {antal_over} "
+                        f"mottagare (största garanterade gräns: {max_f} dB). Orsak kan vara "
+                        "maxradien eller mottagare utan beräknad energi."
+                    )
+            else:
+                try:
+                    banor = bygg_banuppsattning(
+                        scen, alla_mottagare, aktiva_kallor,
+                        maxradie_m=float(skiss_profil.maxradie_m or 2000.0),
+                        reflexordning=skiss_profil.reflexordning, egen_fasad_reflex=False,
+                        steg_m=max(1.0, min(cell_m, 4.0)), okand_klass=p["okand_mark_klass"],
+                    )
+                    antal_banor = len(banor.banor)
+                    if bool(banor.okant_markslag.any()):
+                        n_okand_b = int(np.count_nonzero(banor.okant_markslag))
+                        varningar.append(
+                            f"{n_okand_b} utbredningsbanor passerar okänt markslag (K1-kod 0) "
+                            f"med impedansklass '{p['okand_mark_klass']}'."
+                        )
+                    korning = kor_buller(
+                        mottagare=alla_mottagare, kallor=aktiva_kallor, lw_db=lw_db,
+                        vaderklasser=vaderklasser,
+                        parberaknare=banor.parberaknare(karna_obj, vaderklasser),
+                        ovre_grans=banor.ovre_grans_par(ovre_grans_bana),
+                        a_vagning_db=a_vagning_db(), karna=karna_obj, profil=skiss_profil,
+                        reflexordning=skiss_profil.reflexordning, antal_banor=antal_banor,
+                    )
+                except BullerFel as exc:
+                    raise BullerK21Fel(f"{self.namn}: {exc}") from exc
+
+                varningar.extend(korning.manifest.varningar)
+                reserv_antal = int(getattr(karna_obj, "antal_reservbanor", 0))
+                if reserv_antal > 0:
+                    orsaker = sorted(set(getattr(karna_obj, "reserv_orsaker", ())))
+                    varningar.append(
+                        f"{reserv_antal} baneanrop låg utanför Nord2000-kärnans nuvarande "
+                        "delmodelltäckning och räknades deterministiskt med BaslinjeKarna "
+                        f"(Kurze–Anderson): {'; '.join(orsaker[:3])}."
+                    )
+                niva_a, fel_arr = korning.resultat.niva_a_db, korning.resultat.felgrans_db
+                max_f = float(np.max(fel_arr)) if fel_arr.size else 0.0
+
             max_klustringsfel_db = round(max_f, 6) if math.isfinite(max_f) else None
 
             for idx_r, (r, c) in enumerate(raster_rc):
@@ -1714,6 +1781,25 @@ class BullerNord2000(Analyslosare):
                 fasad_laeq[idx_f] = v_db if math.isfinite(v_db) else np.nan
                 f_db = float(fel_arr[n_raster_m + idx_f])
                 fasad_felgrans[idx_f] = f_db if math.isfinite(f_db) else np.nan
+
+            if fasad_mottagare and total_adt > 0.0:
+                try:
+                    fasad_lafmax, lafmax_reserv = berakna_lafmax_mottagare(
+                        scen,
+                        fasad_mottagare,
+                        klippta_vagsegment,
+                        maxradie_m=float(skiss_profil.maxradie_m or 2000.0),
+                        steg_m=max(1.0, min(cell_m, 4.0)),
+                        okand_klass=p["okand_mark_klass"],
+                        land=p["land"],
+                        karna=str(p["karna"]),
+                        emission=emission,
+                        a_vagning=a_vagning_db(),
+                        vader=vaderklasser[0],
+                    )
+                except (BullerFel, BullerRustFel) as exc:
+                    raise BullerK21Fel(f"{self.namn}: L_AFmax misslyckades: {exc}") from exc
+                reserv_antal += int(lafmax_reserv)
 
         # Garanti: byggnadsceller är alltid NaN i rastret.
         raster_laeq[byggnad_mask] = np.float32(np.nan)
@@ -1729,12 +1815,30 @@ class BullerNord2000(Analyslosare):
             nodata=float("nan"),
         )
 
-        fasad_features: list[dict[str, Any]] = []
+        fasad_avrundade: list[tuple[float | None, float | None, float | None]] = []
+        tyst_indata: list[FasadPunktNiva] = []
         for idx_f, meta in enumerate(fasad_meta):
             laeq_val = float(fasad_laeq[idx_f])
             laeq_json = round(laeq_val, 4) if math.isfinite(laeq_val) else None
+            lafmax_val = float(fasad_lafmax[idx_f])
+            lafmax_json = round(lafmax_val, 4) if math.isfinite(lafmax_val) else None
             fel_val = float(fasad_felgrans[idx_f])
             fel_json = round(fel_val, 4) if math.isfinite(fel_val) else None
+            fasad_avrundade.append((laeq_json, lafmax_json, fel_json))
+            tyst_indata.append(
+                FasadPunktNiva(
+                    byggnad_id=meta.byggnad_id,
+                    vaning=meta.vaning,
+                    laeq_24h_dba=laeq_json,
+                    lafmax_dba=lafmax_json,
+                )
+            )
+        tyst_sida_sam, tyst_per_vaning = sammanstall_tyst_sida(tyst_indata)
+
+        fasad_features: list[dict[str, Any]] = []
+        for meta, (laeq_json, lafmax_json, fel_json) in zip(
+            fasad_meta, fasad_avrundade, strict=True
+        ):
             fasad_features.append(
                 {
                     "type": "Feature",
@@ -1750,10 +1854,17 @@ class BullerNord2000(Analyslosare):
                         "z_rh2000_m": round(meta.z_rh2000_m, 4),
                         "fasadnormal_deg": round(meta.fasadnormal_deg, 4),
                         "laeq_24h_dba": laeq_json,
-                        "lafmax_dba": None,
+                        "lafmax_dba": lafmax_json,
                         "felgrans_db": fel_json,
-                        "over_55_dba": bool(laeq_json is not None and laeq_val > RIKTVARDE_LAG_DBA),
-                        "over_60_dba": bool(laeq_json is not None and laeq_val > RIKTVARDE_HOG_DBA),
+                        "over_55_dba": bool(
+                            laeq_json is not None and laeq_json > RIKTVARDE_LAG_DBA
+                        ),
+                        "over_60_dba": bool(
+                            laeq_json is not None and laeq_json > RIKTVARDE_HOG_DBA
+                        ),
+                        "har_tyst_sida_vaning": bool(
+                            tyst_per_vaning.get((meta.byggnad_id, meta.vaning), False)
+                        ),
                     },
                 }
             )
@@ -1777,7 +1888,16 @@ class BullerNord2000(Analyslosare):
         )
 
         raster_stat = _statistik_db(np.asarray(raster_laeq, dtype=np.float64).ravel())
-        fasad_stat = _statistik_db(fasad_laeq)
+        fasad_stat = _statistik_db(
+            np.asarray(
+                [np.nan if v[0] is None else v[0] for v in fasad_avrundade], dtype=np.float64
+            )
+        )
+        fasad_lafmax_stat = _statistik_db(
+            np.asarray(
+                [np.nan if v[1] is None else v[1] for v in fasad_avrundade], dtype=np.float64
+            )
+        )
         unika_varningar = list(dict.fromkeys(varningar))
 
         sammanfattning: dict[str, Any] = {
@@ -1805,11 +1925,14 @@ class BullerNord2000(Analyslosare):
             "antal_fasadpunkter": n_fasad_m,
             "fasad_laeq_max_dba": fasad_stat["max"],
             "fasad_laeq_medel_dba": fasad_stat["medel"],
+            "fasad_lafmax_max_dba": fasad_lafmax_stat["max"],
             "fasad_andel_over_55_dba_pct": fasad_stat["over_55_pct"] if n_fasad_m > 0 else None,
             "fasad_andel_over_60_dba_pct": fasad_stat["over_60_pct"] if n_fasad_m > 0 else None,
+            "tyst_sida": tyst_sida_sam,
             "lafmax_notering": (
-                "LAFmax beräknas inte: maximalnivå enligt SP Rapport 2006:12 avsnitt 2.6 "
-                "är ännu inte införd i källmodellen."
+                "LAFmax beräknas deterministiskt per fasadpunkt som enskild fordonspassage "
+                "(SP Rapport 2006:12 avsnitt 2.6, ekv. 2.13–2.15, tidsvägning FAST 0,125 s); "
+                "None då ÅDT = 0 eller ingen aktiv väglänk finns inom maxradien."
             ),
             "mottagarhojd_m": mottagarhojd_m,
             "raster_cell_m": cell_m,
@@ -1821,7 +1944,7 @@ class BullerNord2000(Analyslosare):
             "antal_banor": antal_banor,
             "antal_byggnader": len(byggnads_poster),
             "antal_bullerskarmar": len(skarm_hinder),
-            "antal_baslinje_reservbanor": int(getattr(karna_obj, "antal_reservbanor", 0)),
+            "antal_baslinje_reservbanor": reserv_antal,
             "garanterad_klustringsfelgrans_max_db": max_klustringsfel_db,
             "varningar": unika_varningar,
         }
@@ -1838,6 +1961,7 @@ class BullerNord2000(Analyslosare):
             "andel_over_60_dba_pct": raster_stat["over_60_pct"],
             "antal_fasadpunkter": n_fasad_m,
             "fasad_laeq_max_dba": fasad_stat["max"],
+            "fasad_lafmax_max_dba": fasad_lafmax_stat["max"],
             "nord2000_konform": NORD2000_KONFORM,
             "metodstatus": METODSTATUS,
             "rapport_sparrad": RAPPORT_SPARRAD,
@@ -1851,7 +1975,7 @@ class BullerNord2000(Analyslosare):
             "antal_kallsegment": len(aktiva_kallor),
             "antal_byggnader": len(byggnads_poster),
             "antal_bullerskarmar": len(skarm_hinder),
-            "antal_baslinje_reservbanor": int(getattr(karna_obj, "antal_reservbanor", 0)),
+            "antal_baslinje_reservbanor": reserv_antal,
             "garanterad_klustringsfelgrans_max_db": max_klustringsfel_db,
         }
         return LosarUtdata(

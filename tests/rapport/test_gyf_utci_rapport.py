@@ -488,19 +488,29 @@ def test_figurstil_mikroklimat_utci_renderar_ren_png(tmp_path: Path) -> None:
     stil = hamta_figurstil("mikroklimat_utci")
     assert stil.doman == "mikroklimat"
     assert stil.enhet == "°C"
-    assert len(stil.klasser) == 6
+    assert len(stil.klasser) == 10
     assert figurstil_for_lager({"roll": "utci", "doman": "mikroklimat"}).namn == "mikroklimat_utci"
 
-    # Klassificering över alla stressband + NaN + byggnadsmask
-    test_vals = np.array([[np.nan, 4.0, 20.0, 29.0], [35.0, 42.0, 48.0, 22.0]], dtype=np.float64)
+    # Klassificering över alla 10 UTCI-stressband + NaN + byggnadsmask
+    test_vals = np.array(
+        [
+            [np.nan, -5.0, 4.0, 14.0, 20.0, 25.0],
+            [27.5, 30.5, 33.5, 36.5, 42.0, 22.0],
+        ],
+        dtype=np.float64,
+    )
     rgb = klassificera_raster(test_vals, stil)
     assert tuple(rgb[0, 0]) == stil.tomvarde_farg
     assert tuple(rgb[0, 1]) == stil.klasser[0].farg
     assert tuple(rgb[0, 2]) == stil.klasser[1].farg
     assert tuple(rgb[0, 3]) == stil.klasser[2].farg
-    assert tuple(rgb[1, 0]) == stil.klasser[3].farg
-    assert tuple(rgb[1, 1]) == stil.klasser[4].farg
-    assert tuple(rgb[1, 2]) == stil.klasser[5].farg
+    assert tuple(rgb[0, 4]) == stil.klasser[3].farg
+    assert tuple(rgb[0, 5]) == stil.klasser[4].farg
+    assert tuple(rgb[1, 0]) == stil.klasser[5].farg
+    assert tuple(rgb[1, 1]) == stil.klasser[6].farg
+    assert tuple(rgb[1, 2]) == stil.klasser[7].farg
+    assert tuple(rgb[1, 3]) == stil.klasser[8].farg
+    assert tuple(rgb[1, 4]) == stil.klasser[9].farg
 
     # Byggnadsmask ger byggnadskropp och kant
     bygg = np.zeros((40, 50), dtype=bool)

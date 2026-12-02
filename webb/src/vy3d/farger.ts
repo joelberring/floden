@@ -51,6 +51,17 @@ export const VSC_TECKENFORKLARING: Teckenforklaring = {
   stopp: ["#00204d", "#31446b", "#666970", "#958f78", "#cbba69", "#ffea46"],
 };
 
+/** Fyrgradig BRE 209-skala för VSC på fasader: < 5 / 5–15 / 15–27 / ≥ 27 %. */
+export const BRE_VSC_TECKENFORKLARING: Teckenforklaring = {
+  typ: "klasser",
+  klasser: [
+    { fran: 0, farg: "#7A2018", etikett: "< 5 % · kritisk (BRE)" },
+    { fran: 5, farg: "#C96F3B", etikett: "5–15 % · starkt begränsad (BRE)" },
+    { fran: 15, farg: "#E8CF6B", etikett: "15–27 % · begränsad (BRE)" },
+    { fran: 27, farg: "#3E8268", etikett: "≥ 27 % · god (BRE)" },
+  ],
+};
+
 export function vscSkillnadsskala(storst: number): Teckenforklaring {
   return { typ: "divergerande", min: -storst, max: storst, troskel: 0.05, farg_minskning: "#2b5d8c", farg_okning: "#b4462b" };
 }

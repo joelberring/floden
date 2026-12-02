@@ -243,3 +243,100 @@ def test_cli_felkoder_och_krav_godkand(tmp_path: Path) -> None:
     assert main(["--floden-raster", str(f_fil)]) == 2
     # Saknad fil => exit 2
     assert main(["--floden-raster", str(tmp_path / "finns_inte.tif"), "--ref-punkter", str(CHECKPOINTS_FIL)]) == 2
+
+
+def test_krav_godkand_underkanner_a13_smhi_och_mike21(tmp_path: Path) -> None:
+    """`--krav-godkand` returnerar 1 när SMHI IoU/recall eller MIKE 21 A13-trösklar underkänns."""
+    # 1. SMHI IoU & recall == 0.0 (< 0.55 / 0.80) trots att överlappande celler jämförs -> exit 1
+    floden_arr = np.zeros((10, 10), dtype=np.float32)
+    floden_arr[:5, :5] = 0.35
+    ref_arr = np.zeros((10, 10), dtype=np.float32)
+    ref_arr[5:, 5:] = 0.35
+
+    f_tif = _skriv_geotiff(
+        tmp_path / "f_smhi.tif", floden_arr, x0=150000.0, y1=6580100.0, cell_m=10.0
+    )
+    r_tif = _skriv_geotiff(
+        tmp_path / "r_smhi.tif", ref_arr, x0=150000.0, y1=6580100.0, cell_m=10.0
+    )
+    ut_smhi = tmp_path / "smhi_fail.json"
+    rc_smhi = main(
+        [
+            "--floden-raster",
+            str(f_tif),
+            "--ref-raster",
+            str(r_tif),
+            "--ref-kalla",
+            "smhi_2026",
+            "--krav-godkand",
+            "--ut-json",
+            str(ut_smhi),
+        ]
+    )
+    assert rc_smhi == 1
+    dok_smhi = json.loads(ut_smhi.read_text(encoding="utf-8"))
+    a13_smhi = dok_smhi["delar"]["skyfall"]["fall"][0]["detaljer"]["a13_utvardering"]
+    assert a13_smhi["krav"]["smhi_iou_vid_0_20m"]["uppfylld"] is False
+    assert a13_smhi["krav"]["smhi_recall_vid_0_20m"]["uppfylld"] is False
+    assert a13_smhi["alla_provade_krav_uppfyllda"] is False
+
+    # 2. MIKE 21 A13 underkänd (torrt raster på Lindholmen -> median > 0.05 m & andel < 0.80) -> exit 1
+    tr = Transformer.from_crs(CRS.from_epsg(3007), CRS.from_epsg(3011), always_xy=True)
+    e_min, n_min = tr.transform(146050.0, 6398450.0)
+    e_max, n_max = tr.transform(146650.0, 6399050.0)
+    cell_m = 2.0
+    w = int(math.ceil((e_max - e_min) / cell_m)) + 4
+    h = int(math.ceil((n_max - n_min) / cell_m)) + 4
+    arr_torr = np.zeros((h, w), dtype=np.float32)
+    f_mike = _skriv_geotiff(
+        tmp_path / "lindholmen_torr.tif",
+        arr_torr,
+        x0=float(e_min) - 4.0,
+        y1=float(n_max) + 4.0,
+        cell_m=cell_m,
+        epsg=3011,
+    )
+    ut_mike = tmp_path / "mike_fail.json"
+    rc_mike = main(
+        [
+            "--floden-raster",
+            str(f_mike),
+            "--ref-punkter",
+            str(CHECKPOINTS_FIL),
+            "--omrade",
+            "lindholmen",
+            "--krav-godkand",
+            "--ut-json",
+            str(ut_mike),
+        ]
+    )
+    assert rc_mike == 1
+    dok_mike = json.loads(ut_mike.read_text(encoding="utf-8"))
+    a13_mike = dok_mike["delar"]["skyfall"]["fall"][0]["detaljer"]["a13_utvardering"]
+    assert a13_mike["krav"]["mike21_median_avvikelse_m"]["uppfylld"] is False
+    assert a13_mike["krav"]["mike21_andel_inom_5cm"]["uppfylld"] is False
+    assert a13_mike["alla_provade_krav_uppfyllda"] is False
+
+
+def test_subgrid_faktor_mindre_an_ett_ger_exitkod_2(tmp_path: Path) -> None:
+    """`--subgrid-faktor < 1` ska alltid avvisas tidigt med exitkod 2, även vid `--floden-raster`."""
+    f_fil = _skriv_geotiff(
+        tmp_path / "f.tif", np.zeros((10, 10), dtype=np.float32), x0=0.0, y1=100.0, cell_m=10.0
+    )
+    r_fil = _skriv_geotiff(
+        tmp_path / "r.tif", np.zeros((10, 10), dtype=np.float32), x0=0.0, y1=100.0, cell_m=10.0
+    )
+    for ogiltig in ("0", "-2"):
+        assert (
+            main(
+                [
+                    "--floden-raster",
+                    str(f_fil),
+                    "--ref-raster",
+                    str(r_fil),
+                    "--subgrid-faktor",
+                    ogiltig,
+                ]
+            )
+            == 2
+        )

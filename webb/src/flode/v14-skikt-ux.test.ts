@@ -277,7 +277,7 @@ test("Etapp 2: Ekologi faller ALDRIG tyst tillbaka på Skyfall och GYF förvälj
 // ------------------------------------------------------------------ 3. Upplyft Mikroklimat (UTCI), Buller (Rita väg) & Luft
 
 test("Etapp 2: Mikroklimat (UTCI) är upplyft utan <details> med 3 en-klicks väderförval och legend", () => {
-  assert.equal(VARMESTRESS_FORVAL.length, 2);
+  assert.equal(VARMESTRESS_FORVAL.length, 3);
   const vsSvar: VarmestressAnalysSvar = {
     format: "floden-varmestress-webb/v1",
     omrade_id: "demokvarteret",

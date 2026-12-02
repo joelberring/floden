@@ -1063,7 +1063,13 @@ def hamta_gyf_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> dict[
     from webb.gyf_utci import kor_gyf_analys, tolka_query_payload
 
     payload = tolka_query_payload(query, ("omrade_id", "profil", "scenario"))
-    return kor_gyf_analys(app.kartverktyg, app.projekt, payload, spara=False)
+    return kor_gyf_analys(
+        app.kartverktyg,
+        app.projekt,
+        payload,
+        lager_cache=app._varmestress_lager,
+        spara=False,
+    )
 
 
 def kor_gyf_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
@@ -1071,7 +1077,11 @@ def kor_gyf_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
     from webb.gyf_utci import kor_gyf_analys, tolka_json_kropp
 
     return kor_gyf_analys(
-        app.kartverktyg, app.projekt, tolka_json_kropp(kropp_bytes), spara=True
+        app.kartverktyg,
+        app.projekt,
+        tolka_json_kropp(kropp_bytes),
+        lager_cache=app._varmestress_lager,
+        spara=True,
     )
 
 
@@ -1156,6 +1166,7 @@ def hamta_varmestress_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) 
             "omrade_id",
             "scenario",
             "forval",
+            "kontrast",
             "t_luft_c",
             "relativ_fuktighet_pct",
             "vind_10m_m_s",
@@ -1191,7 +1202,7 @@ def kor_varmestress_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, A
 def varmestress_lager_png(
     app: FlodenApiApp, projekt: str, lager_id: str
 ) -> tuple[bytes, dict[str, str]]:
-    """Hämtar renderad PNG-förhandsvisning för ett värmestresslager (`utci_c`/`t_mrt_c`)."""
+    """Hämtar renderad PNG-förhandsvisning för ett värmestresslager (`utci_c`/`t_mrt_c`/`gyf`)."""
     post = app._varmestress_lager.hamta(projekt, lager_id)
     if post is None:
         raise FlodenWebbFel(
@@ -1200,6 +1211,23 @@ def varmestress_lager_png(
         )
     png, u = post
     return png, {"X-Floden-Utbredning": f"{u.x_min},{u.y_min},{u.x_max},{u.y_max}"}
+
+
+def varmestress_lager_tif(
+    app: FlodenApiApp, projekt: str, lager_id: str
+) -> tuple[bytes, dict[str, str]]:
+    """Hämtar GeoTIFF (`float32`, EPSG:3011) för ett värmestresslager ur minnescache."""
+    post = app._varmestress_lager.hamta_geotiff(projekt, lager_id)
+    if post is None:
+        raise FlodenWebbFel(
+            f"GeoTIFF för värmestresslagret '{lager_id}' finns inte (kör analysen på nytt).",
+            status_kod=404,
+        )
+    tif, u = post
+    return tif, {
+        "Content-Disposition": f'attachment; filename="{lager_id}.tif"',
+        "X-Floden-Utbredning": f"{u.x_min},{u.y_min},{u.x_max},{u.y_max}",
+    }
 
 
 def importera_cad(
@@ -1327,6 +1355,33 @@ def hamta_projekt_vader_luft_endpoint(app: FlodenApiApp, projekt_id: str) -> dic
 
     pm = app._projekt_mapp_eller_fel(projekt_id, kraver_skrivbar=False)
     return hamta_projekt_vader_luft(pm, geo_rot=app.geomapp)
+
+
+def hamta_luft_skiss_analys_endpoint(
+    app: FlodenApiApp, query: Mapping[str, list[str]]
+) -> dict[str, Any]:
+    """Skrivlös `GET /api/analys/luft_skiss`: hämtar sparad analys med vektorlager."""
+    from webb.analys_lagring import las_sparad_luft_skiss
+    from webb.gyf_utci import luft_skiss_vektorlager
+
+    pid_vals = query.get("omrade_id") or query.get("projekt_id") or [""]
+    omrade_id = pid_vals[0].strip()
+    if not omrade_id:
+        raise FlodenWebbFel("Obligatorisk parameter 'omrade_id' saknas.", status_kod=400)
+    scen_ra = (query.get("scenario") or [""])[0].strip() or None
+    pm = app._projekt_mapp_eller_fel(omrade_id, kraver_skrivbar=False)
+    sparad = las_sparad_luft_skiss(pm, nyckel=scen_ra)
+    if sparad is not None:
+        if "vektorlager" not in sparad:
+            vektor = luft_skiss_vektorlager(sparad)
+            if vektor is not None:
+                sparad = {**sparad, "vektorlager": vektor}
+        return sparad
+
+    raise FlodenWebbFel(
+        f"Ingen sparad Luft-skissanalys finns för projektet '{omrade_id}'.",
+        status_kod=404,
+    )
 
 
 def kor_luft_skiss_analys_endpoint(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:

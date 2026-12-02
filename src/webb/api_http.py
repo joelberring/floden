@@ -205,6 +205,9 @@ def hantera_forfragan(
         if verb == "POST" and ren_sokvag == "/api/analys/luft-atgarder":
             return _json_svar(200, app.kor_luft_atgarder_celf(kropp))
 
+        if verb == "GET" and ren_sokvag == "/api/analys/luft_skiss":
+            return _json_svar(200, app.hamta_luft_skiss_analys_endpoint(query))
+
         if verb == "POST" and ren_sokvag == "/api/analys/luft_skiss":
             return _json_svar(200, app.kor_luft_skiss_analys_endpoint(kropp))
 

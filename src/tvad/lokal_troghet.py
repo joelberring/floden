@@ -1130,6 +1130,8 @@ def kor_2d_lokal_troghet(
     enhet: str = "cpu",
     precision: Literal["f64", "f32"] = "f64",
     vattenniva_rh2000_m: float | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
+    recipient_vattenniva_rh2000_m: float | None = None,
     anvand_rust: bool | None = None,
     rand_inflode: RandInflode | None = None,
     steg_observator: Callable[
@@ -1191,6 +1193,27 @@ def kor_2d_lokal_troghet(
         raise TvadFel(
             f"vattenniva_rh2000_m måste vara ett ändligt tal, fick {vattenniva_rh2000_m}."
         )
+    if recipient_vattenniva_rh2000_m is not None and not math.isfinite(
+        float(recipient_vattenniva_rh2000_m)
+    ):
+        raise TvadFel(
+            "recipient_vattenniva_rh2000_m måste vara ett ändligt tal, "
+            f"fick {recipient_vattenniva_rh2000_m}."
+        )
+    eff_vattenniva_m = (
+        float(recipient_vattenniva_rh2000_m)
+        if recipient_vattenniva_rh2000_m is not None
+        else (float(vattenniva_rh2000_m) if vattenniva_rh2000_m is not None else None)
+    )
+    if recipient_mask is not None:
+        rec_fin = np.asarray(recipient_mask, dtype=np.bool_)
+        if rec_fin.shape != mark_z.shape:
+            raise TvadFel(
+                f"recipient_mask har form {rec_fin.shape}, förväntade {mark_z.shape}."
+            )
+        vatten_kalla_fin: NDArray[np.bool_] = rec_fin
+    else:
+        vatten_kalla_fin = np.asarray(markslag == MARKSLAG_VATTEN, dtype=np.bool_)
 
     xp, enhet_namn = hamta_backend(enhet)
     dtyp_val: type[np.float64] | type[np.float32] = np.float32 if precision == "f32" else np.float64
@@ -1203,9 +1226,9 @@ def kor_2d_lokal_troghet(
     # - `anvand_rust=True`: använd Rust oavsett rutnätsstorlek när kriterierna uppfylls.
     # - `anvand_rust=None` (auto): använd Rust när `hojd_fin * bredd_fin >= RUST_MIN_CELLER`.
     # - `anvand_rust=False`: kör alltid Python.
-    # Obs: utan `MARKSLAG_VATTEN` påverkar `vattenniva_rh2000_m` inte fysiken alls, så båda
+    # Obs: utan aktiva recipientceller påverkar `vattenniva_rh2000_m` inte fysiken alls, så båda
     # fallen väljer samma backend (garanterar bakåtkompatibilitet utan ULP-skillnader).
-    har_vatten = bool(np.any(markslag == MARKSLAG_VATTEN))
+    har_vatten = bool(np.any(vatten_kalla_fin))
     vill_anvanda_rust = (
         anvand_rust is True
         or (anvand_rust is None and hojd_fin * bredd_fin >= RUST_MIN_CELLER)
@@ -1336,22 +1359,22 @@ def kor_2d_lokal_troghet(
         f_sub = subgrid.faktor
         pad_v = np.zeros((hojd * f_sub, bredd * f_sub), dtype=np.bool_)
         pad_a = np.zeros((hojd * f_sub, bredd * f_sub), dtype=np.bool_)
-        pad_v[:hojd_fin, :bredd_fin] = (markslag == MARKSLAG_VATTEN) & np.isfinite(mark_z)
+        pad_v[:hojd_fin, :bredd_fin] = vatten_kalla_fin & np.isfinite(mark_z)
         pad_a[:hojd_fin, :bredd_fin] = (markslag != MARKSLAG_BYGGNAD) & np.isfinite(mark_z)
         n_v = pad_v.reshape(hojd, f_sub, bredd, f_sub).sum(axis=(1, 3))
         n_a = pad_a.reshape(hojd, f_sub, bredd, f_sub).sum(axis=(1, 3))
         vatten_mask = np.asarray(aktiv & (n_v > 0) & (2 * n_v >= n_a), dtype=np.bool_)
         har_vatten_rand = bool(np.any(vatten_mask))
-        if har_vatten_rand and vattenniva_rh2000_m is not None:
-            mal_zs = np.full((hojd, bredd), float(vattenniva_rh2000_m), dtype=np.float64)
+        if har_vatten_rand and eff_vattenniva_m is not None:
+            mal_zs = np.full((hojd, bredd), eff_vattenniva_m, dtype=np.float64)
             vatten_mal_vol = np.where(vatten_mask, volym_fran_vattenniva(mal_zs, subgrid), 0.0)
         else:
             vatten_mal_vol = np.zeros((hojd, bredd), dtype=np.float64)
     else:
-        vatten_mask = np.asarray(aktiv & (markslag == MARKSLAG_VATTEN), dtype=np.bool_)
+        vatten_mask = np.asarray(aktiv & vatten_kalla_fin, dtype=np.bool_)
         har_vatten_rand = bool(np.any(vatten_mask))
-        if har_vatten_rand and vattenniva_rh2000_m is not None:
-            mal_h = np.maximum(0.0, float(vattenniva_rh2000_m) - z_bed)
+        if har_vatten_rand and eff_vattenniva_m is not None:
+            mal_h = np.maximum(0.0, eff_vattenniva_m - z_bed)
             vatten_mal_vol = np.where(vatten_mask, mal_h * aktiv_area, 0.0)
         else:
             vatten_mal_vol = np.zeros((hojd, bredd), dtype=np.float64)

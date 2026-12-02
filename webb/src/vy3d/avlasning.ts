@@ -5,6 +5,7 @@
  */
 import type { Origo, Vec3 } from "./koord.ts";
 import { franScen } from "./koord.ts";
+import { breKlassEtikett } from "./fasad-filter.ts";
 import { talFormat } from "../tal.ts";
 
 export interface Traff {
@@ -52,6 +53,10 @@ export interface FasadVarden {
   skillnad: number | null;
   vaning: number;
   byggnad: string;
+  dfSkiss?: number | null;
+  dfSkissMin?: number | null;
+  kravdGlasandel?: number | null;
+  vscLage?: "kontinuerlig" | "bre";
 }
 
 /** Text för en fasadpunkt: värdena som lösaren räknat, i klarspråk. */
@@ -63,6 +68,23 @@ export function fasadText(f: FasadVarden, lage: "fore" | "efter" | "skillnad" | 
     delar.push(f.skillnad === null ? "Skillnad: punkten finns inte före (ny våning eller nytt hus)" : `Skillnad: ${f.skillnad > 0 ? "+" : ""}${TAL.format(f.skillnad)} procentenheter`);
   } else {
     delar.push(`Dagsljus (VSC): ${pct(f.vsc)}`);
+  }
+  if (f.vsc !== null && Number.isFinite(f.vsc)) {
+    delar.push(`BRE 209: ${breKlassEtikett(f.vsc)}`);
+  }
+  if (lage === "skillnad" && f.vsc !== null && f.fore !== null && f.fore > 0 && f.vsc < 27 && f.vsc / f.fore < 0.8) {
+    delar.push("Grannpåverkan (BRE): betydande (< 27 % och < 80 % av före)");
+  }
+  if (f.dfSkiss !== null && f.dfSkiss !== undefined && Number.isFinite(f.dfSkiss)) {
+    const dfSpan =
+      f.dfSkissMin !== null && f.dfSkissMin !== undefined && Number.isFinite(f.dfSkissMin)
+        ? `${TAL.format(f.dfSkissMin)}–${TAL.format(f.dfSkiss)} %`
+        : `${TAL.format(f.dfSkiss)} %`;
+    const glas =
+      f.kravdGlasandel !== null && f.kravdGlasandel !== undefined && Number.isFinite(f.kravdGlasandel)
+        ? `, krävd glasandel ${TAL.format(f.kravdGlasandel * 100)} % för DF 1,0 %`
+        : "";
+    delar.push(`Typrum DF (skiss): ${dfSpan}${glas}`);
   }
   return delar.join(". ");
 }

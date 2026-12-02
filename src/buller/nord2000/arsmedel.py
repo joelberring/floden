@@ -40,6 +40,8 @@ from buller.typer import ANTAL_BAND, BullerFel, Flyttal, P2PKarna, Vader
 # natt 22–07 (9 h).
 PERIOD_TIMMAR_RL18: tuple[float, float, float] = (12.0, 3.0, 9.0)
 LDEN_TILLAGG_DB: tuple[float, float, float] = (0.0, 5.0, 10.0)
+# Tolerans för riktningsvis viktsumma (RL 18-18 `Met. statistics` har avrundning ~1,6e-8).
+_VIKTSUMMA_TOLERANS: float = 1.0e-6
 
 # Normalriktning från väg mot mottagare (grader medurs från norr) för RL 18-18 årsmedel 1–4.
 NORMALRIKTNING_ARSMEDEL_GRADER: Mapping[str, float] = {
@@ -102,7 +104,7 @@ class PeriodStatistik:
     ) -> float | None:
         r = riktning_grader % 360.0
         n = len(self.riktningar_grader)
-        if n == 0:
+        if n == 0 or len(varden) != n:
             return None
         # Hitta omgivande vinkelintervall på cirkeln [0, 360).
         for i in range(n):
@@ -112,11 +114,75 @@ class PeriodStatistik:
             r_test = r if r >= a else r + 360.0
             if a <= r_test <= b:
                 va, vb = varden[i], varden[j]
-                if va is None or vb is None:
-                    return va if vb is None else vb
+                if va is not None and (
+                    isinstance(va, bool) or not isinstance(va, int | float)
+                ):
+                    raise BullerFel(f"Met. statistics har ogiltigt värde {va!r} i tabellrad.")
+                if vb is not None and (
+                    isinstance(vb, bool) or not isinstance(vb, int | float)
+                ):
+                    raise BullerFel(f"Met. statistics har ogiltigt värde {vb!r} i tabellrad.")
+                if va is None:
+                    return None if vb is None else float(vb)
+                if vb is None:
+                    return float(va)
                 t = 0.0 if b == a else (r_test - a) / (b - a)
-                return va + t * (vb - va)
+                return float(va) + t * (float(vb) - float(va))
         return None
+
+    def validera_vikter(self, *, tolerans: float = _VIKTSUMMA_TOLERANS) -> None:
+        """Kontrollerar att alla riktningsvikter är ändliga, icke-negativa och summerar till 1."""
+        if (
+            isinstance(tolerans, bool)
+            or not isinstance(tolerans, int | float)
+            or not math.isfinite(tolerans)
+            or tolerans < 0.0
+        ):
+            raise BullerFel(f"Ogiltig viktsummatolerans {tolerans!r} för Met. statistics.")
+        n = len(self.riktningar_grader)
+        if n == 0:
+            raise BullerFel("Met. statistics saknar giltiga riktningskolumner.")
+        for i, r in enumerate(self.riktningar_grader):
+            if (
+                isinstance(r, bool)
+                or not isinstance(r, int | float)
+                or not math.isfinite(r)
+                or r < 0.0
+                or r >= 360.0
+            ):
+                raise BullerFel(
+                    f"Met. statistics har ogiltig riktningskolumn {r!r} (ska ligga i [0, 360))."
+                )
+            if i > 0 and r <= self.riktningar_grader[i - 1]:
+                raise BullerFel(
+                    "Met. statistics: riktningskolumner ska vara strikt växande "
+                    f"({self.riktningar_grader[i - 1]:g}° följs av {r:g}°)."
+                )
+        if not self.andelar:
+            raise BullerFel("Met. statistics saknar väderklassandelar.")
+        for klass, vals in self.andelar.items():
+            if len(vals) != n:
+                raise BullerFel(
+                    f"Met. statistics: {klass} har {len(vals)} andelar, förväntade {n}."
+                )
+            for v in vals:
+                if (
+                    isinstance(v, bool)
+                    or not isinstance(v, int | float)
+                    or not math.isfinite(v)
+                    or v < 0.0
+                ):
+                    raise BullerFel(
+                        f"Met. statistics har ogiltig vädervikt {v!r} för {klass} "
+                        "(ska vara ändlig och >= 0)."
+                    )
+        for i, rikt in enumerate(self.riktningar_grader):
+            summa = sum(vals[i] for vals in self.andelar.values())
+            if not math.isfinite(summa) or abs(summa - 1.0) > tolerans:
+                raise BullerFel(
+                    f"Met. statistics: väderklassvikter vid riktning {rikt:g}° "
+                    f"summerar till {summa:g} (ska vara 1,0)."
+                )
 
     def aktiva_klasser(self) -> tuple[str, ...]:
         """Klass-id:n med någon andel > 0 i perioden."""
@@ -124,21 +190,55 @@ class PeriodStatistik:
 
     def for_riktning(self, riktning_grader: float) -> dict[str, tuple[float, float, float]]:
         """Returnerar `{klass_id: (vikt, temp_c, rh_procent)}` för klasser med vikt > 0."""
+        if (
+            isinstance(riktning_grader, bool)
+            or not isinstance(riktning_grader, int | float)
+            or not math.isfinite(riktning_grader)
+        ):
+            raise BullerFel(f"Ogiltig riktning {riktning_grader!r} för Met. statistics.")
+        self.validera_vikter()
         ut: dict[str, tuple[float, float, float]] = {}
+        viktsumma = 0.0
         for klass, andelar in self.andelar.items():
             vikt = self._interpolera_cirkular(andelar, riktning_grader)
-            if vikt is None or vikt <= 0.0:
+            if (
+                vikt is None
+                or isinstance(vikt, bool)
+                or not isinstance(vikt, int | float)
+                or not math.isfinite(vikt)
+                or vikt < 0.0
+            ):
+                raise BullerFel(
+                    f"Met. statistics har ogiltig interpolerad vädervikt {vikt!r} för {klass} "
+                    f"vid riktning {riktning_grader:g}°."
+                )
+            if vikt == 0.0:
                 continue
+            viktsumma += vikt
             temp = self._interpolera_cirkular(self.temperatur_c.get(klass, ()), riktning_grader)
             rh = self._interpolera_cirkular(
                 self.relativ_fuktighet_procent.get(klass, ()), riktning_grader
             )
-            if temp is None or rh is None:
+            if (
+                temp is None
+                or isinstance(temp, bool)
+                or not isinstance(temp, int | float)
+                or not math.isfinite(temp)
+                or rh is None
+                or isinstance(rh, bool)
+                or not isinstance(rh, int | float)
+                or not math.isfinite(rh)
+            ):
                 raise BullerFel(
-                    f"Met. statistics saknar temperatur eller luftfuktighet för {klass} "
-                    f"vid riktning {riktning_grader:g}°."
+                    f"Met. statistics saknar eller har ogiltig temperatur/luftfuktighet för "
+                    f"{klass} vid riktning {riktning_grader:g}°."
                 )
-            ut[klass] = (vikt, temp, rh)
+            ut[klass] = (float(vikt), float(temp), float(rh))
+        if abs(viktsumma - 1.0) > _VIKTSUMMA_TOLERANS:
+            raise BullerFel(
+                f"Met. statistics: interpolerade vikter vid riktning {riktning_grader:g}° "
+                f"summerar till {viktsumma:g} (ska vara 1,0)."
+            )
         return ut
 
 
@@ -149,6 +249,12 @@ class MetStatistik:
     dag: PeriodStatistik
     kvall: PeriodStatistik
     natt: PeriodStatistik
+
+    def validera_vikter(self, *, tolerans: float = _VIKTSUMMA_TOLERANS) -> None:
+        """Kontrollerar att dag-, kvälls- och nattperiodens riktningsvikter är giltiga."""
+        self.dag.validera_vikter(tolerans=tolerans)
+        self.kvall.validera_vikter(tolerans=tolerans)
+        self.natt.validera_vikter(tolerans=tolerans)
 
     def aktiva_klasser(self) -> tuple[str, ...]:
         """Alla klass-id:n som har nollskild vikt i minst en period."""
@@ -293,6 +399,7 @@ def berakna_arsmedel_rak_vag(
         raise BullerFel(f"Årsmedelfall {fall.id} saknar terräng eller mottagare.")
     if a_vagning_db.shape != (ANTAL_BAND,):
         raise BullerFel(f"a_vagning_db ska ha {ANTAL_BAND} värden.")
+    met_statistik.validera_vikter()
     saknade = [k for k in met_statistik.aktiva_klasser() if k not in vaderklasser]
     if saknade:
         raise BullerFel(

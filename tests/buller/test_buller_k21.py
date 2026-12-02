@@ -410,7 +410,11 @@ def test_byggnadsdampning_maskning_och_fasadpunkter(tmp_path: Path) -> None:
         assert hus_poly.distance(pt) == pytest.approx(0.5, abs=0.06)
         props = feat["properties"]
         assert props["byggnad_id"] == "b_nytt_hus"
-        assert props["lafmax_dba"] is None
+        assert (
+            isinstance(props["lafmax_dba"], float)
+            and np.isfinite(props["lafmax_dba"])
+            and props["lafmax_dba"] > props["laeq_24h_dba"]
+        )
         assert isinstance(props["laeq_24h_dba"], float) and np.isfinite(props["laeq_24h_dba"])
         if e_pt < E0 + 20.0:
             vast_nivaer.append(props["laeq_24h_dba"])
@@ -750,3 +754,220 @@ def test_overlappande_byggnader_klipps_med_hojdforetrade_och_bullerscen_forblir_
     assert sam["metodstatus"] == "skiss"
     assert sam["rapport_sparrad"] is True
     assert any("Överlappande byggnadspolygoner" in v for v in sam["varningar"])
+
+
+def test_k21_0_adt_och_tyst_sida_sammanfattning(tmp_path: Path) -> None:
+    """0 ÅDT ger `lafmax_dba=None`; aktiv väg ger `tyst_sida` per `(byggnad_id, vaning)`."""
+    hus = ByggnadsPost(
+        byggnad_id="b_ts_1",
+        polygon=(
+            (E0 + 25.0, N0 + 15.0),
+            (E0 + 45.0, N0 + 15.0),
+            (E0 + 45.0, N0 + 45.0),
+            (E0 + 25.0, N0 + 45.0),
+        ),
+        hojd_m=9.0,
+        markhojd_rh2000=10.0,
+        takhojd_rh2000=19.0,
+        kalla="test",
+    )
+    ruta_mapp, _ = _skapa_k1_v2_ruta(
+        tmp_path / "ruta_ts", sida_m=60.0, pixel_m=5.0, byggnader=(hus,)
+    )
+    ruta_obj = Ruta(
+        ruta_id=ruta_mapp.name,
+        mapp=ruta_mapp,
+        hash="a" * 64,
+        x_min=E0,
+        y_min=N0,
+        x_max=E0 + 60.0,
+        y_max=N0 + 60.0,
+    )
+    scen = RutScenario(id="ts", nyckel="b" * 64, rutor=(ruta_obj,))
+    losare = BullerNord2000()
+
+    ut_0 = tmp_path / "ut_0"
+    ut_0.mkdir()
+    losare.kor(
+        LosarKontext(
+            utmapp=ut_0,
+            scenario=scen,
+            parametrar={
+                "vagsegment": [
+                    {
+                        "id": "v_0",
+                        "koordinater": [[E0 + 8.0, N0 + 5.0], [E0 + 8.0, N0 + 55.0]],
+                        "adt_fordon_dygn": 0.0,
+                        "hastighet_km_h": 50.0,
+                        "andel_tung_pct": 0.0,
+                    }
+                ],
+                "raster_cell_m": 10.0,
+                "fasad_steg_m": 10.0,
+            },
+            indata={},
+            beroenden={},
+        )
+    )
+    sam_0 = json.loads((ut_0 / "buller_sammanfattning.json").read_text(encoding="utf-8"))
+    fas_0 = json.loads((ut_0 / "fasad_buller.geojson").read_text(encoding="utf-8"))
+    assert sam_0["fasad_lafmax_max_dba"] is None
+    assert sam_0["tyst_sida"]["antal_byggnad_vaningar"] >= 3
+    assert sam_0["tyst_sida"]["antal_klarar_2015_216"] == 0
+    assert all(f["properties"]["lafmax_dba"] is None for f in fas_0["features"])
+    assert all(f["properties"]["har_tyst_sida_vaning"] is False for f in fas_0["features"])
+
+    ut_1 = tmp_path / "ut_1"
+    ut_1.mkdir()
+    losare.kor(
+        LosarKontext(
+            utmapp=ut_1,
+            scenario=scen,
+            parametrar={
+                "vagsegment": [
+                    {
+                        "id": "v_1",
+                        "koordinater": [[E0 + 8.0, N0 + 5.0], [E0 + 8.0, N0 + 55.0]],
+                        "adt_fordon_dygn": 18000.0,
+                        "hastighet_km_h": 50.0,
+                        "andel_tung_pct": 10.0,
+                    }
+                ],
+                "raster_cell_m": 10.0,
+                "fasad_steg_m": 5.0,
+                "max_vaningar": None,
+                "reflexordning": 0,
+            },
+            indata={},
+            beroenden={},
+        )
+    )
+    sam_1 = json.loads((ut_1 / "buller_sammanfattning.json").read_text(encoding="utf-8"))
+    fas_1 = json.loads((ut_1 / "fasad_buller.geojson").read_text(encoding="utf-8"))
+    assert isinstance(sam_1["fasad_lafmax_max_dba"], float)
+    assert sam_1["tyst_sida"]["antal_med_tyst_sida"] >= 3
+    assert any(f["properties"]["har_tyst_sida_vaning"] is True for f in fas_1["features"])
+    n_f = len(fas_1["features"])
+    assert sam_1["fasad_andel_over_55_dba_pct"] == round(
+        100.0 * sum(1 for f in fas_1["features"] if f["properties"]["over_55_dba"]) / n_f, 4
+    )
+    assert sam_1["fasad_andel_over_60_dba_pct"] == round(
+        100.0 * sum(1 for f in fas_1["features"] if f["properties"]["over_60_dba"]) / n_f, 4
+    )
+
+
+def test_k21_cx23_benchmark_rayon_2_trad_over_2000_fasadpunkter(tmp_path: Path) -> None:
+    """CX23-budget (`RAYON_NUM_THREADS=2`): >= 2 000 fasadpunkter + 5 m raster + L_AFmax < 10 s."""
+    import os
+    import subprocess
+    import sys
+
+    from buller.rust_brygga import rust_tillganglig
+
+    if not rust_tillganglig():
+        pytest.skip("buller_karna saknas i denna miljö")
+
+    sida_m = 250.0
+    vag_e = E0 + 125.0
+    hus: list[ByggnadsPost] = []
+    n_x, n_y = 6, 7
+    dx = (sida_m - 30.0) / n_x
+    dy = (sida_m - 30.0) / n_y
+    w, h = min(12.0, dx * 0.58), min(12.0, dy * 0.58)
+    for ix in range(n_x):
+        for iy in range(n_y):
+            cx = E0 + 15.0 + ix * dx
+            cy = N0 + 15.0 + iy * dy
+            if abs((cx + w / 2.0) - vag_e) < 16.0:
+                continue
+            hus.append(
+                ByggnadsPost(
+                    byggnad_id=f"b_cx23_{len(hus) + 1}",
+                    polygon=((cx, cy), (cx + w, cy), (cx + w, cy + h), (cx, cy + h)),
+                    hojd_m=12.0,
+                    markhojd_rh2000=10.0,
+                    takhojd_rh2000=22.0,
+                    kalla="test",
+                )
+            )
+    assert 30 <= len(hus) <= 45
+    ruta_mapp, _ = _skapa_k1_v2_ruta(
+        tmp_path / "k1_cx23", sida_m=sida_m, pixel_m=5.0, byggnader=tuple(hus)
+    )
+    utmapp = tmp_path / "ut_cx23"
+    kod = f"""
+import json, resource, sys, time
+from pathlib import Path
+from buller.losare_k21 import BullerNord2000
+from karna.analyslosare import LosarKontext
+from karna.rutscenario import Ruta, RutScenario
+
+ruta = Ruta(
+    ruta_id={ruta_mapp.name!r},
+    mapp=Path({ruta_mapp.as_posix()!r}),
+    hash="a" * 64,
+    x_min={E0},
+    y_min={N0},
+    x_max={E0 + sida_m},
+    y_max={N0 + sida_m},
+)
+scen = RutScenario(id="cx23", nyckel="b" * 64, rutor=(ruta,))
+utmapp = Path({utmapp.as_posix()!r})
+utmapp.mkdir(parents=True, exist_ok=True)
+t0 = time.perf_counter()
+BullerNord2000().kor(
+    LosarKontext(
+        utmapp=utmapp,
+        scenario=scen,
+        parametrar={{
+            "vagsegment": [{{
+                "id": "v_cx23",
+                "koordinater": [[{vag_e}, {N0 + 15.0}], [{vag_e}, {N0 + sida_m - 15.0}]],
+                "adt_fordon_dygn": 15000.0,
+                "hastighet_km_h": 50.0,
+                "andel_tung_pct": 10.0,
+            }}],
+            "raster_cell_m": 5.0,
+            "max_rasterceller": 10000,
+            "segment_langd_m": 20.0,
+            "fasad_steg_m": 3.0,
+            "max_vaningar": None,
+            "max_fasadpunkter": 5000,
+            "reflexordning": 1,
+        }},
+        indata={{}},
+        beroenden={{}},
+    )
+)
+dt = time.perf_counter() - t0
+rss_div = 1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0
+rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / rss_div
+sam = json.loads((utmapp / "buller_sammanfattning.json").read_text(encoding="utf-8"))
+out = {{
+    "dt": dt,
+    "rss_mb": rss_mb,
+    "n_fp": sam["antal_fasadpunkter"],
+    "lafmax": sam["fasad_lafmax_max_dba"],
+    "tyst": sam["tyst_sida"]["antal_byggnad_vaningar"],
+}}
+print(json.dumps(out))
+"""
+    env = dict(os.environ)
+    env["RAYON_NUM_THREADS"] = "2"
+    env["FLODEN_BULLER_RUST"] = "1"
+    proc = subprocess.run(
+        [sys.executable, "-c", kod],
+        cwd=str(Path(__file__).resolve().parents[2]),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30.0,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    res = json.loads(proc.stdout.strip())
+    assert res["n_fp"] >= 2000
+    assert res["lafmax"] is not None
+    assert res["tyst"] > 0
+    assert res["dt"] < 10.0, f"CX23 körtid {res['dt']:.2f} s (>= 10 s)"
+    assert res["rss_mb"] <= 2200.0, f"CX23 RSS {res['rss_mb']:.1f} MB (> 2200 MB)"

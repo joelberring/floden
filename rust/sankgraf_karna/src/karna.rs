@@ -140,6 +140,7 @@ pub fn berakna_avrinningsomraden(
     z: &ZData,
     aktiv: &[u8],
     barriarer: &[(u64, f64)],
+    recipient: Option<&[u8]>,
 ) -> Result<AvrinningResultat, String> {
     let n_celler = hojd
         .checked_mul(bredd)
@@ -153,6 +154,14 @@ pub fn berakna_avrinningsomraden(
             aktiv.len()
         ));
     }
+    if let Some(rec) = recipient {
+        if rec.len() != n_celler {
+            return Err(format!(
+                "recipient har längd {}, förväntade {n_celler}.",
+                rec.len()
+            ));
+        }
+    }
     if hojd == 0 || bredd == 0 {
         return Ok(AvrinningResultat {
             flow_to: Vec::new(),
@@ -160,6 +169,13 @@ pub fn berakna_avrinningsomraden(
             antal_lov: 0,
         });
     }
+
+    let ar_rec = |u: usize| -> bool {
+        match recipient {
+            Some(r) => aktiv[u] != 0 && r[u] != 0,
+            None => false,
+        }
+    };
 
     let mut flow_to = vec![BYGGNAD_NOD_ID; n_celler];
 
@@ -171,6 +187,10 @@ pub fn berakna_avrinningsomraden(
         for c in 0..bredd {
             let u = rad_bas + c;
             if aktiv[u] == 0 {
+                continue;
+            }
+            if ar_rec(u) {
+                flow_to[u] = HAV_NOD_ID;
                 continue;
             }
             let mut basta_z = z.get_f64(u);
@@ -230,7 +250,7 @@ pub fn berakna_avrinningsomraden(
         berorda.dedup();
 
         for u in berorda {
-            if aktiv[u] == 0 {
+            if aktiv[u] == 0 || ar_rec(u) {
                 continue;
             }
             let zu = z.get_f64(u);
@@ -258,13 +278,16 @@ pub fn berakna_avrinningsomraden(
 
     // 3. Platå-BFS för aktiva celler utan strikt lägre granne (plan, randutlopp och lövsänkor)
     let mut flaggor = vec![0u8; n_celler];
+    let mut cell_till_nod = vec![BYGGNAD_NOD_ID; n_celler];
     for u in 0..n_celler {
-        if flow_to[u] >= 0 {
+        if ar_rec(u) {
+            cell_till_nod[u] = HAV_NOD_ID;
+            flaggor[u] |= FLAG_BESOKT_PLATT;
+        } else if flow_to[u] >= 0 {
             flaggor[u] = FLAG_HAR_LAGRE;
         }
     }
 
-    let mut cell_till_nod = vec![BYGGNAD_NOD_ID; n_celler];
     let mut antal_lov: i32 = 0;
 
     let mut komponent: Vec<usize> = Vec::new();
@@ -286,20 +309,24 @@ pub fn berakna_avrinningsomraden(
 
         while let Some(curr) = ko.pop_front() {
             komponent.push(curr);
-            if (flaggor[curr] & FLAG_HAR_LAGRE) != 0 || ar_rand(curr, hojd, bredd) {
-                utlopp.push(curr);
-            }
+            let mut har_utlopp = (flaggor[curr] & FLAG_HAR_LAGRE) != 0 || ar_rand(curr, hojd, bredd);
 
             let (gr, n_gr) = grannar4(curr, hojd, bredd);
             for &nxt in &gr[..n_gr] {
                 if aktiv[nxt] != 0
-                    && (flaggor[nxt] & FLAG_BESOKT_PLATT) == 0
                     && z.get_f64(nxt) == z_f
                     && tillganglig_platt_kant(barriarer, curr, nxt, z_f)
                 {
-                    flaggor[nxt] |= FLAG_BESOKT_PLATT | FLAG_I_KOMPONENT;
-                    ko.push_back(nxt);
+                    if ar_rec(nxt) {
+                        har_utlopp = true;
+                    } else if (flaggor[nxt] & FLAG_BESOKT_PLATT) == 0 {
+                        flaggor[nxt] |= FLAG_BESOKT_PLATT | FLAG_I_KOMPONENT;
+                        ko.push_back(nxt);
+                    }
                 }
+            }
+            if har_utlopp {
+                utlopp.push(curr);
             }
         }
 
@@ -642,19 +669,19 @@ mod tests {
     #[test]
     fn kantfall_1x1_och_1x5_och_5x1_och_tom() {
         // 0x0
-        let r0 = berakna_avrinningsomraden(0, 0, &ZData::F32(vec![]), &[], &[]).expect("0x0");
+        let r0 = berakna_avrinningsomraden(0, 0, &ZData::F32(vec![]), &[], &[], None).expect("0x0");
         assert_eq!(r0.antal_lov, 0);
         assert!(r0.flow_to.is_empty());
 
         // 1x1 aktiv -> randutlopp mot HAV
         let r1 =
-            berakna_avrinningsomraden(1, 1, &ZData::F32(vec![10.0]), &[1], &[]).expect("1x1");
+            berakna_avrinningsomraden(1, 1, &ZData::F32(vec![10.0]), &[1], &[], None).expect("1x1");
         assert_eq!(r1.antal_lov, 0);
         assert_eq!(r1.flow_to, vec![HAV_NOD_ID]);
         assert_eq!(r1.cell_till_nod, vec![HAV_NOD_ID]);
 
         // 1x1 inaktiv (byggnad / NaN)
-        let r1_in = berakna_avrinningsomraden(1, 1, &ZData::F32(vec![f32::NAN]), &[0], &[])
+        let r1_in = berakna_avrinningsomraden(1, 1, &ZData::F32(vec![f32::NAN]), &[0], &[], None)
             .expect("1x1 inaktiv");
         assert_eq!(r1_in.antal_lov, 0);
         assert_eq!(r1_in.flow_to, vec![BYGGNAD_NOD_ID]);
@@ -667,6 +694,7 @@ mod tests {
             &ZData::F32(vec![10.0, 11.0, 10.0, 11.0, 10.0]),
             &[1; 5],
             &[],
+            None,
         )
         .expect("1x5");
         assert_eq!(r1x5.antal_lov, 0);
@@ -680,6 +708,7 @@ mod tests {
             &ZData::F32(vec![10.0, 11.0, 10.0, 11.0, 10.0]),
             &[1; 5],
             &[],
+            None,
         )
         .expect("5x1");
         assert_eq!(r5x1.antal_lov, 0);
@@ -696,25 +725,26 @@ mod tests {
         z[7] = 10.0; // S
         z[3] = 10.0; // V
         z[5] = 10.0; // Ö
-        let res =
-            berakna_avrinningsomraden(3, 3, &ZData::F32(z.clone()), &[1; 9], &[]).expect("NSVO");
+        let res = berakna_avrinningsomraden(3, 3, &ZData::F32(z.clone()), &[1; 9], &[], None)
+            .expect("NSVO");
         assert_eq!(res.flow_to[4], 1);
 
         // Höj N -> S (index 7) vinner
         z[1] = 11.0;
-        let res_s =
-            berakna_avrinningsomraden(3, 3, &ZData::F32(z.clone()), &[1; 9], &[]).expect("SVO");
+        let res_s = berakna_avrinningsomraden(3, 3, &ZData::F32(z.clone()), &[1; 9], &[], None)
+            .expect("SVO");
         assert_eq!(res_s.flow_to[4], 7);
 
         // Höj S -> V (index 3) vinner
         z[7] = 11.0;
-        let res_v =
-            berakna_avrinningsomraden(3, 3, &ZData::F32(z.clone()), &[1; 9], &[]).expect("VO");
+        let res_v = berakna_avrinningsomraden(3, 3, &ZData::F32(z.clone()), &[1; 9], &[], None)
+            .expect("VO");
         assert_eq!(res_v.flow_to[4], 3);
 
         // Höj V -> Ö (index 5) vinner
         z[3] = 11.0;
-        let res_o = berakna_avrinningsomraden(3, 3, &ZData::F32(z), &[1; 9], &[]).expect("O");
+        let res_o =
+            berakna_avrinningsomraden(3, 3, &ZData::F32(z), &[1; 9], &[], None).expect("O");
         assert_eq!(res_o.flow_to[4], 5);
     }
 
@@ -728,7 +758,8 @@ mod tests {
             }
         }
         let r_sanka =
-            berakna_avrinningsomraden(5, 5, &ZData::F32(z.clone()), &[1; 25], &[]).expect("sanka");
+            berakna_avrinningsomraden(5, 5, &ZData::F32(z.clone()), &[1; 25], &[], None)
+                .expect("sanka");
         assert_eq!(r_sanka.antal_lov, 1);
         for r in 1..4 {
             for c in 1..4 {
@@ -748,7 +779,7 @@ mod tests {
         // Öppna en cell i västra randen (2, 0) till 10.0 -> hela platån dränerar till HAV!
         z[2 * 5] = 10.0;
         let r_oppen =
-            berakna_avrinningsomraden(5, 5, &ZData::F32(z), &[1; 25], &[]).expect("oppen");
+            berakna_avrinningsomraden(5, 5, &ZData::F32(z), &[1; 25], &[], None).expect("oppen");
         assert_eq!(r_oppen.antal_lov, 0);
         assert_eq!(r_oppen.flow_to[2 * 5], HAV_NOD_ID);
         assert!(r_oppen.cell_till_nod.iter().all(|&nid| nid == HAV_NOD_ID));
@@ -790,7 +821,7 @@ mod tests {
             ((4u64 << 32) | 5u64, 11.0), // Ö: (4, 5)
         ];
         barriarer.sort_unstable_by_key(|&(k, _)| k);
-        let res = berakna_avrinningsomraden(3, 3, &z, &aktiv, &barriarer).expect("mur");
+        let res = berakna_avrinningsomraden(3, 3, &z, &aktiv, &barriarer, None).expect("mur");
         assert_eq!(res.antal_lov, 1);
         assert_eq!(res.cell_till_nod[4], 0);
         assert_eq!(res.flow_to[4], BOTTEN_MARKOR);

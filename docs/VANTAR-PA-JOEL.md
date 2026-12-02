@@ -1,6 +1,6 @@
 # Väntar på Joel (`A19`)
 
-**Senast uppdaterad:** 2026-11-29 (utgångsläge: `main` @ `057ac76`, efter PR `#213–#221` + Våg 4-härdning)
+**Senast uppdaterad:** 2026-12-01 (utgångsläge: `main` @ `057ac76`, efter PR `#213–#221` + Våg 4-härdning)
 
 Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskningar som bara en människa (Joel) kan göra**. Tanken är ett kort veckovist beslutspass (`A19`) där poster bockas av och flyttas till `docs/BESLUT.md` eller utförs på servern.
 
@@ -32,6 +32,10 @@ Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskninga
   3. Överklassad vattenmask (`markslag=8`) på låglänt varvsmark i `goteborg-lindholmen@v1` samt kontrollpunktsgeometri i `data/referens/goteborg_checkpoints.json`.
 - [ ] **Besluta om eventuell första flytt `skiss → rapport` i `data/mcp/metodstatus.toml`:**
   - Samtliga **16 av 16 metoder** i `data/mcp/metodstatus.toml` har idag status `skiss` (0 har `rapport`). Klassning till `rapport` sker bara efter extern granskning + Joels beslut.
+- [ ] **Spår 4B / Nord2000 grupp N (`AGENTS.md`-stoppvillkor, M6 2026-12-01):**
+  - **`VTT-R-02530-06` saknas (`N18A1–A4`):** Tabellparametrar för väderklasserna `M1–M25` (`u, dt/dz, std_u, std_dt/dz, cv2, ct2, z0, zu`) saknas i lokala datamappar och öppna källor (`kallor/buller/` saknar rapporten); inga konstanter har gissats eller lagts in.
+  - **`testsvit/N_nord2000/` & `xlrd` lokalt:** RL 18-18-källorna (`.xls`/`.json`/`.pdf`) finns i `kallor/buller/` (Google Drive / `~/Documents/kämpetorp test/Nord2000/`), men `config.local.toml` och `xlrd` saknas i repots `.venv`, så `testsvit/N_nord2000/` är inte genererad lokalt (`F12-T1` hoppas).
+  - **Öppna KCB-tolkningsfrågor (`docs/BESLUT.md` rad 102, `docs/buller/logg/P-S6.md`):** Uppdrag 1 (`4` underkända: `N18R052`, `N18R062`, `N18R102`, `N18R103`) och Uppdrag 2 (`15` `ska utredas`: `N18R031–043`, `N18R083`, `N18R111–114`, `N18R121–124`) visar inga avvikelser mot `AV 1106/07` / `TC-101327` i nuvarande kod; vidare ändring kräver utlåtande från Kunskapscentrum om buller (`NORD2000_KONFORM = False`, `RAPPORT_SPARRAD = True` och `16/16 skiss` orörda).
 
 ---
 

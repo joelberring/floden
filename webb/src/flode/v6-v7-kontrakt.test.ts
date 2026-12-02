@@ -535,7 +535,7 @@ test("VektorLagerRef kräver inte id (rannsten_flode) och analyslager synkar Vå
 
   // Paletter och svenska etiketter för Våg 6 (fara, ankomsttid, rannsten_flode) + Våg 7 (utci_c, t_mrt_c)
   assert.equal(PALETTER.fara?.length, 5);
-  assert.equal(PALETTER.varme?.length, 5);
+  assert.equal(PALETTER.varme?.length, 9);
   for (const roll of ["fara", "ankomsttid", "rannsten_flode", "utci_c", "t_mrt_c"] as const) {
     assert.ok(ROLL_ETIKETTER[roll], `ROLL_ETIKETTER saknar rollen ${roll}`);
   }

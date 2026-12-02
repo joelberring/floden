@@ -806,6 +806,7 @@ class FlodenApiApp:
     hamta_varmestress_analys = _api_analys.hamta_varmestress_analys
     kor_varmestress_analys = _api_analys.kor_varmestress_analys
     varmestress_lager_png = _api_analys.varmestress_lager_png
+    varmestress_lager_tif = _api_analys.varmestress_lager_tif
     importera_cad = _api_analys.importera_cad
     exportera_cad = _api_analys.exportera_cad
     kor_buller_skiss_analys = _api_analys.kor_buller_skiss_analys
@@ -814,6 +815,7 @@ class FlodenApiApp:
     hamta_projekt_trafik_endpoint = _api_analys.hamta_projekt_trafik_endpoint
     spara_projekt_trafik_endpoint = _api_analys.spara_projekt_trafik_endpoint
     hamta_projekt_vader_luft_endpoint = _api_analys.hamta_projekt_vader_luft_endpoint
+    hamta_luft_skiss_analys_endpoint = _api_analys.hamta_luft_skiss_analys_endpoint
     kor_luft_skiss_analys_endpoint = _api_analys.kor_luft_skiss_analys_endpoint
     hamta_projekt_ekologi_skrivbord_endpoint = _api_analys.hamta_projekt_ekologi_skrivbord_endpoint
     importera_projekt_ekologi_faltlager_endpoint = (

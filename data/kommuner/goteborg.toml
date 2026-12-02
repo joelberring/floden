@@ -142,6 +142,22 @@ barriar_monster = "(?i)^(kaj|strandlinje)"
 marginal_m = 0.2
 max_avstand_m = 2.0
 
+# Vattenkorsande broar (Brofäste nära hydrografi): undantas från NMD HARDGJORT-avklippning,
+# skapar automatiska Oppning(typ="passage", kalla="baskarta_bro") och styr recipientklassningen.
+[filpaket.baskarta.broar]
+lager_monster = "(?i)^kommunikation$"
+objekt_falt = "typ"
+objekt_monster = "(?i)^brofäste$"
+vatten_lager_monster = "(?i)^hydrografi_l$"
+vatten_objekt_monster = "(?i)^(strandlinje|kaj|bäck|dike)"
+vatten_avstand_m = 5.0
+min_bredd_m = 2.0
+max_spann_m = 60.0
+recipient_min_yta_m2 = 2500.0
+huvudvattendrag_monster = "(?i)^bäck"
+kaj_koppling_monster = "(?i)^kaj"
+huvudvattendrag_avstand_m = 35.0
+
 # 3D-brytlinjer ur baskartan (kantstenar och murar) bränns in i K1-markmodellen och skrivs till brytlinjer.gpkg.
 [[filpaket.baskarta.brytlinjer]]
 lager_monster = "(?i)^kommunikation$"
@@ -271,3 +287,11 @@ anmarkning = "Göteborg använder Nackas NMD-nätverk. För mindre hackspett är
 
 [ekologi.kvalitetskallor]
 "mindre-hackspett-nacka" = "mindre-hackspett-goteborg-2023"
+
+# --- Trafik: öppna kommunala trafikmängder (ÅMVD, F14) ------------------------------------------
+[trafik]
+referens_csv = "data/referens/goteborg_trafikmangder_amvd.csv"
+kalla = "Göteborgs Stad — Trafikmängdskatalogen (ÅMVD)"
+kalla_url = "https://opengeodata.goteborg.se/"
+licens = "CC0-1.0"
+anmarkning = "Öppna uppmätta ÅMVD-värden kombineras med NVDB och klickbara lokalgator ur baskartan (gator.gpkg) utan påhittade ÅDT-värden."

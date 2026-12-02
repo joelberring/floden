@@ -896,7 +896,7 @@ def _bestam_overlapp_m(rutor: Sequence[Any], geos: Sequence[Any]) -> float:
     return kandidater[0]
 
 
-def _las_sammanfogade_rutor(
+def _las_sammanfogade_rutor_med_recipient(
     namn: str,
     rutor: Sequence[Any],
 ) -> tuple[
@@ -906,8 +906,9 @@ def _las_sammanfogade_rutor(
     NDArray[np.uint8],
     list[Any],
     list[Any],
+    NDArray[np.bool_] | None,
 ]:
-    """Läser en eller flera K1-rutor och sammanfogar med `sankgraf.hierarki.sammanfoga_rutor`."""
+    """Sammanfogar K1-rutor med `sammanfoga_rutor` (inkl. valfri `recipient.tif`)."""
     from sankgraf.hierarki import sammanfoga_rutor
     from sankgraf.typer import SankGrafFel, las_brytlinjer_fran_gpkg, las_oppningar_fran_gpkg
     from testsvit.k1_io import las_geotiff
@@ -916,6 +917,8 @@ def _las_sammanfogade_rutor(
         raise LosarFel(f"{namn}: scenariot saknar K1-rutor.")
 
     rut_data: list[tuple[Any, NDArray[np.float32], NDArray[np.float32], NDArray[np.uint8]]] = []
+    rec_lista: list[NDArray[np.bool_] | None] = []
+    har_recipient = False
     geos: list[Any] = []
     brytlinjer: list[Any] = []
     oppningar: list[Any] = []
@@ -935,6 +938,13 @@ def _las_sammanfogade_rutor(
                 np.asarray(slag_raw, dtype=np.uint8),
             )
         )
+        rec_fil = ruta.mapp / "recipient.tif"
+        if rec_fil.is_file():
+            rec_raw, _ = las_geotiff(rec_fil)
+            rec_lista.append(np.asarray(rec_raw, dtype=np.uint8) > 0)
+            har_recipient = True
+        else:
+            rec_lista.append(None)
         bryt_fil = ruta.mapp / "brytlinjer.gpkg"
         if bryt_fil.is_file():
             for b in las_brytlinjer_fran_gpkg(bryt_fil):
@@ -952,17 +962,50 @@ def _las_sammanfogade_rutor(
 
     if len(rut_data) == 1:
         geo0, mz0, oz0, ms0 = rut_data[0]
-        return geo0, mz0, oz0, ms0, brytlinjer, oppningar
+        return geo0, mz0, oz0, ms0, brytlinjer, oppningar, (rec_lista[0] if har_recipient else None)
 
     overlapp_m = _bestam_overlapp_m(rutor, geos)
     try:
         glob_geo, glob_mark, glob_osak, glob_slag = sammanfoga_rutor(
             rut_data, overlapp_m=overlapp_m
         )
+        glob_rec: NDArray[np.bool_] | None = None
+        if har_recipient:
+            rec_rutor = [
+                (
+                    g,
+                    np.zeros_like(mz, dtype=np.float32),
+                    np.zeros_like(oz, dtype=np.float32),
+                    (
+                        rm.astype(np.uint8)
+                        if rm is not None
+                        else np.zeros(mz.shape, dtype=np.uint8)
+                    ),
+                )
+                for (g, mz, oz, _), rm in zip(rut_data, rec_lista, strict=True)
+            ]
+            _, _, _, glob_rec_u8 = sammanfoga_rutor(rec_rutor, overlapp_m=overlapp_m)
+            glob_rec = np.asarray(glob_rec_u8 > 0, dtype=np.bool_)
     except SankGrafFel as exc:
         raise LosarFel(f"{namn}: kunde inte sammanfoga {len(rutor)} K1-rutor: {exc}") from exc
     del rut_data
-    return glob_geo, glob_mark, glob_osak, glob_slag, brytlinjer, oppningar
+    return glob_geo, glob_mark, glob_osak, glob_slag, brytlinjer, oppningar, glob_rec
+
+
+def _las_sammanfogade_rutor(
+    namn: str,
+    rutor: Sequence[Any],
+) -> tuple[
+    Any,
+    NDArray[np.float32],
+    NDArray[np.float32],
+    NDArray[np.uint8],
+    list[Any],
+    list[Any],
+]:
+    """Läser en eller flera K1-rutor och sammanfogar med `sankgraf.hierarki.sammanfoga_rutor`."""
+    geo, mz, oz, ms, bryt, opp, _ = _las_sammanfogade_rutor_med_recipient(namn, rutor)
+    return geo, mz, oz, ms, bryt, opp
 
 
 STANDARD_MAX_SANKGRAF_CELLER = 4_500_000
@@ -1318,8 +1361,8 @@ def _bygg_sankgraf_for_rutor(
                         ),
                     )
 
-        geo, mark_z, osak_z, markslag, brytlinjer, oppningar = _las_sammanfogade_rutor(
-            namn, rutor
+        geo, mark_z, osak_z, markslag, brytlinjer, oppningar, rec_mask = (
+            _las_sammanfogade_rutor_med_recipient(namn, rutor)
         )
         bas_post = _hamta_bas_sankgraf(bas_nycklar)
         bryt_tup = tuple(brytlinjer)
@@ -1353,15 +1396,27 @@ def _bygg_sankgraf_for_rutor(
                     fallback_orsak = "for_stor_andring"
                 else:
                     try:
-                        lokal_res = uppdatera_sankgraf_lokalt(
-                            bas_post.graf,
-                            mark_z,
-                            osak_z,
-                            markslag,
-                            eff_andrad,
-                            brytlinjer=brytlinjer,
-                            oppningar=oppningar,
-                        )
+                        if rec_mask is not None:
+                            lokal_res = uppdatera_sankgraf_lokalt(
+                                bas_post.graf,
+                                mark_z,
+                                osak_z,
+                                markslag,
+                                eff_andrad,
+                                brytlinjer=brytlinjer,
+                                oppningar=oppningar,
+                                recipient_mask=rec_mask,
+                            )
+                        else:
+                            lokal_res = uppdatera_sankgraf_lokalt(
+                                bas_post.graf,
+                                mark_z,
+                                osak_z,
+                                markslag,
+                                eff_andrad,
+                                brytlinjer=brytlinjer,
+                                oppningar=oppningar,
+                            )
                         graf_raw = lokal_res.ny_graf
                         if lokal_res.full_omrakning:
                             info = _SankgrafByggInfo(
@@ -1384,14 +1439,25 @@ def _bygg_sankgraf_for_rutor(
 
         if graf_raw is None or info is None:
             try:
-                graf_raw = bygg_sankgraf(
-                    mark_z,
-                    osak_z,
-                    markslag,
-                    geo,
-                    brytlinjer=brytlinjer,
-                    oppningar=oppningar,
-                )
+                if rec_mask is not None:
+                    graf_raw = bygg_sankgraf(
+                        mark_z,
+                        osak_z,
+                        markslag,
+                        geo,
+                        brytlinjer=brytlinjer,
+                        oppningar=oppningar,
+                        recipient_mask=rec_mask,
+                    )
+                else:
+                    graf_raw = bygg_sankgraf(
+                        mark_z,
+                        osak_z,
+                        markslag,
+                        geo,
+                        brytlinjer=brytlinjer,
+                        oppningar=oppningar,
+                    )
             except SankGrafFel as exc:
                 raise LosarFel(f"{namn}: {exc}") from exc
             info = _SankgrafByggInfo(
@@ -1420,20 +1486,31 @@ def _bygg_sankgraf_for_rutor(
             raise LosarFel(f"{namn}: {exc}") from exc
         return graf, graf.geo, info
 
-    glob_geo, glob_mark, glob_osak, glob_slag, brytlinjer, oppningar = _las_sammanfogade_rutor(
-        namn, rutor
+    glob_geo, glob_mark, glob_osak, glob_slag, brytlinjer, oppningar, glob_rec = (
+        _las_sammanfogade_rutor_med_recipient(namn, rutor)
     )
     n_celler_flerrut = int(glob_mark.shape[0] * glob_mark.shape[1])
     kontrollera_sankgraf_celler(n_celler_flerrut, len(rutor), max_celler)
     try:
-        graf = bygg_sankgraf(
-            glob_mark,
-            glob_osak,
-            glob_slag,
-            glob_geo,
-            brytlinjer=brytlinjer,
-            oppningar=oppningar,
-        )
+        if glob_rec is not None:
+            graf = bygg_sankgraf(
+                glob_mark,
+                glob_osak,
+                glob_slag,
+                glob_geo,
+                brytlinjer=brytlinjer,
+                oppningar=oppningar,
+                recipient_mask=glob_rec,
+            )
+        else:
+            graf = bygg_sankgraf(
+                glob_mark,
+                glob_osak,
+                glob_slag,
+                glob_geo,
+                brytlinjer=brytlinjer,
+                oppningar=oppningar,
+            )
         if persistens_faktor is not None:
             graf = filtrera_persistens(graf, faktor=persistens_faktor)
         if takvatten:
@@ -1484,6 +1561,7 @@ _TVAD_PARAMETRAR = (
         "enhet",
         "precision",
         "vattenniva_rh2000_m",
+        "recipient_vattenniva_rh2000_m",
         "brunnar_igensatta_andel",
         "infiltration",
         "rannsten_1d",
@@ -1714,6 +1792,7 @@ def _extrahera_uppstroms_for_k21(
     infiltration_spec: Mapping[str, Any] | None,
     takvatten_aktiv: bool,
     takvatten_andel_ledning: float,
+    mal_recipient_mask: NDArray[np.bool_] | None = None,
 ) -> Any:
     """Bygger yttre K1-mosaik och anropar `tvad.uppstroms_inflode.extrahera_uppstroms_inflode`."""
     from mark_forluster.parametrar import effektiv_markparametrar
@@ -1742,7 +1821,10 @@ def _extrahera_uppstroms_for_k21(
     dx = float(mal_geo.pixelstorlek_x)
     dy = float(mal_geo.pixelstorlek_y)
     epsg = int(mal_geo.epsg)
-    yttre_delar: list[tuple[GeoTransformInfo, NDArray[np.float32], NDArray[np.uint8]]] = []
+    yttre_delar: list[
+        tuple[GeoTransformInfo, NDArray[np.float32], NDArray[np.uint8], NDArray[np.bool_] | None]
+    ] = []
+    har_yttre_rec = mal_recipient_mask is not None
     alla_bryt: list[Any] = list(mal_brytlinjer)
     sedda_bryt = {
         (b.typ, b.hojd_m, tuple(b.koordinater), b.z_kron_rh2000) for b in mal_brytlinjer
@@ -1772,7 +1854,13 @@ def _extrahera_uppstroms_for_k21(
             opp_r = las_oppningar_fran_gpkg(opp_fil)
             if opp_r:
                 z_arr, ms_arr = _applicera_oppningar(z_arr, ms_arr, g_r, opp_r)
-        yttre_delar.append((g_r, z_arr, ms_arr))
+        rec_r_arr: NDArray[np.bool_] | None = None
+        rec_fil_r = mapp / "recipient.tif"
+        if rec_fil_r.is_file():
+            rec_raw_r, _ = las_geotiff(rec_fil_r)
+            rec_r_arr = np.asarray(rec_raw_r, dtype=np.uint8) > 0
+            har_yttre_rec = True
+        yttre_delar.append((g_r, z_arr, ms_arr, rec_r_arr))
         bryt_fil = mapp / "brytlinjer.gpkg"
         if bryt_fil.is_file():
             for b in las_brytlinjer_fran_gpkg(bryt_fil):
@@ -1795,17 +1883,20 @@ def _extrahera_uppstroms_for_k21(
             varningar=(UPPSTROMS_RAND_OPPEN_VARNING,),
         )
 
-    ux_min = min(float(mal_geo.x_min), min(float(g.x_min) for g, _, _ in yttre_delar))
-    ux_max = max(float(mal_geo.x_max), max(float(g.x_max) for g, _, _ in yttre_delar))
-    uy_min = min(float(mal_geo.y_min), min(float(g.y_min) for g, _, _ in yttre_delar))
-    uy_max = max(float(mal_geo.y_max), max(float(g.y_max) for g, _, _ in yttre_delar))
+    ux_min = min(float(mal_geo.x_min), min(float(g.x_min) for g, _, _, _ in yttre_delar))
+    ux_max = max(float(mal_geo.x_max), max(float(g.x_max) for g, _, _, _ in yttre_delar))
+    uy_min = min(float(mal_geo.y_min), min(float(g.y_min) for g, _, _, _ in yttre_delar))
+    uy_max = max(float(mal_geo.y_max), max(float(g.y_max) for g, _, _, _ in yttre_delar))
 
     ub = int(round((ux_max - ux_min) / dx))
     uh = int(round((uy_max - uy_min) / dy))
     z_yttre = np.full((uh, ub), np.nan, dtype=np.float32)
     ms_yttre = np.zeros((uh, ub), dtype=np.uint8)
+    rec_yttre: NDArray[np.bool_] | None = (
+        np.zeros((uh, ub), dtype=np.bool_) if har_yttre_rec else None
+    )
 
-    for g_r, z_r, ms_r in yttre_delar:
+    for g_r, z_r, ms_r, rec_r in yttre_delar:
         c0 = int(round((float(g_r.x_min) - ux_min) / dx))
         r0 = int(round((uy_max - float(g_r.y_max)) / dy))
         h_r, b_r = z_r.shape
@@ -1814,6 +1905,9 @@ def _extrahera_uppstroms_for_k21(
         vy_ms = ms_yttre[r0 : r0 + h_r, c0 : c0 + b_r]
         vy_z[giltig] = z_r[giltig]
         vy_ms[giltig] = ms_r[giltig]
+        if rec_yttre is not None and rec_r is not None:
+            vy_rec = rec_yttre[r0 : r0 + h_r, c0 : c0 + b_r]
+            vy_rec[giltig] = rec_r[giltig]
 
     # Målfönstret skrivs sist så att K3/K9-ändringar och öppningar i scenariot alltid råder.
     mc0 = int(round((float(mal_geo.x_min) - ux_min) / dx))
@@ -1821,6 +1915,8 @@ def _extrahera_uppstroms_for_k21(
     mh, mb = mal_mark_z.shape
     z_yttre[mr0 : mr0 + mh, mc0 : mc0 + mb] = mal_mark_z
     ms_yttre[mr0 : mr0 + mh, mc0 : mc0 + mb] = mal_markslag
+    if rec_yttre is not None and mal_recipient_mask is not None:
+        rec_yttre[mr0 : mr0 + mh, mc0 : mc0 + mb] = mal_recipient_mask
 
     yttre_geo = GeoTransformInfo(
         bredd=ub,
@@ -1872,6 +1968,7 @@ def _extrahera_uppstroms_for_k21(
         brytlinjer=alla_bryt,
         dt_hydrograf_s=float(spec["dt_hydrograf_s"]),
         grov_subgrid_faktor=int(spec["grov_subgrid_faktor"]),
+        recipient_mask=rec_yttre,
     )
 
 
@@ -1984,6 +2081,11 @@ class TvadLokalTroghet(Analyslosare):
 
         if "vattenniva_rh2000_m" in parametrar and parametrar["vattenniva_rh2000_m"] is not None:
             ut["vattenniva_rh2000_m"] = _tal(parametrar, "vattenniva_rh2000_m")
+        if (
+            "recipient_vattenniva_rh2000_m" in parametrar
+            and parametrar["recipient_vattenniva_rh2000_m"] is not None
+        ):
+            ut["recipient_vattenniva_rh2000_m"] = _tal(parametrar, "recipient_vattenniva_rh2000_m")
 
         brunnar = (
             _tal(parametrar, "brunnar_igensatta_andel", minst=0.0)
@@ -2066,8 +2168,8 @@ class TvadLokalTroghet(Analyslosare):
         )
 
         p = kontext.parametrar
-        geo, mark_z, _, markslag, brytlinjer, oppningar = _las_sammanfogade_rutor(
-            self.namn, kontext.scenario.rutor
+        geo, mark_z, _, markslag, brytlinjer, oppningar, rec_mask = (
+            _las_sammanfogade_rutor_med_recipient(self.namn, kontext.scenario.rutor)
         )
         raa_markslag = markslag
         if oppningar:
@@ -2217,6 +2319,7 @@ class TvadLokalTroghet(Analyslosare):
                         infiltration_spec=p.get("infiltration"),
                         takvatten_aktiv=bool(p["takvatten"]),
                         takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
+                        mal_recipient_mask=rec_mask,
                     )
                 except (ValueError, TvadFel) as exc:
                     raise LosarFel(f"{self.namn}: {exc}") from exc
@@ -2301,6 +2404,8 @@ class TvadLokalTroghet(Analyslosare):
                     kalltermer=kalltermer,
                     takvatten=takvatten,
                     vattenniva_rh2000_m=p.get("vattenniva_rh2000_m"),
+                    recipient_mask=rec_mask,
+                    recipient_vattenniva_rh2000_m=p.get("recipient_vattenniva_rh2000_m"),
                 )
                 res = res_1d.till_tvad_resultat()
                 gj_fil = exportera_rannsten_flode_geojson(
@@ -2333,6 +2438,8 @@ class TvadLokalTroghet(Analyslosare):
                     enhet=str(p["enhet"]),
                     precision=p["precision"],
                     vattenniva_rh2000_m=p.get("vattenniva_rh2000_m"),
+                    recipient_mask=rec_mask,
+                    recipient_vattenniva_rh2000_m=p.get("recipient_vattenniva_rh2000_m"),
                     anvand_rust=p["anvand_rust"],
                     rand_inflode=rand_inflode,
                 )
@@ -2355,6 +2462,7 @@ class TvadLokalTroghet(Analyslosare):
                 geo,
                 max_hastighet_m_s=res.max_hastighet_m_s,
                 max_fysikalisk_hastighet_m_s=max_v_grans,
+                recipient_mask=rec_mask,
             )
         except RimlighetsFel as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc

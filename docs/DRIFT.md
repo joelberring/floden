@@ -596,6 +596,15 @@ Samma Docker-avbildning (`ghcr.io/joelberring/floden`) kör både ensam basserve
 | `FLODEN_MAX_EKOLOGI_CELLER` | `1000000` | `2000000` | Lokalt tak på webb; tunga körningar på arbetarnod |
 | `FLODEN_MAX_PNG_PIXLAR` | `2048` | `2048` | `2048` |
 
+### R1 Operativa prestanda- och webbpaketmål (Profil A, CX23)
+
+Utöver de hårda gränserna i tabellen ovan (`3g` container, `2 200 MB` per barnjobb, `2` samtidiga jobb) gäller följande operativa R1-mål för normalt kvarter (`≤ 500×500 m` / `≤ 2×2` rutor) på CX23 (`2 vCPU`, `4 GB RAM`, `35,97 GB` ledig disk, se fullständig baslinje i `docs/VALIDERING.md`):
+
+- **Container- och jobbminne:** webbservern i vila `< 400 MiB` RSS; topp under last `< 2 560 MiB`; skyfall `< 1 200 MiB`; dagsljus (`K=180` förberäknad) `< 900 MiB`; högupplöst buller (`rust/buller_karna`, `≥ 2 000` punkter) `< 800 MiB`.
+- **Körtider och latens:** `/api/halsa` och UI `GET` `p95 < 100 ms`; `statisk_fyllning` (1 ruta) `< 2 s`; `tvad` (`subgrid ≥ 2`, Rust) `< 20 s`; UTCI (`K=180`) `< 5 s`; buller (`≥ 2 000` fasadpunkter, `reflexordning=1`) `< 10 s`.
+- **Webbklient (`webb/dist`):** total byggstorlek `≤ 3,5 MB`; initial `index*.js ≤ 1,7 MB` rå (`≤ 500 KB` gzip); lazy-laddad `vy3d*.js ≤ 650 KB` rå (`≤ 180 KB` gzip); `CSS ≤ 220 KB` rå.
+- **Diskutrymme:** minst `15 GB` ledig disk efter ombyggnad av `goteborg-centrum@v6` och avbildningsrensning.
+
 ### Profil A — Ensam CX23 (4 GB RAM / `mem_limit: 3g`, 2 vCPU, 40 GB SSD)
 
 Rekommenderade inställningar i `/srv/floden/.env` för stabil drift utan GPU och utan S3 (alla förval ligger redan i `docker-compose.prod.yml`):

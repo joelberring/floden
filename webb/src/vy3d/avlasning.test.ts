@@ -49,3 +49,23 @@ test("byggnadstexten säger att taket inte har något markvärde", () => {
   assert.match(byggnadText("b_0391f20c326b9f1c", 15, 2), /höjt hus/);
   assert.match(byggnadText("b_0391f20c326b9f1c", 15, 0), /Tak: inget markvärde/);
 });
+
+test("fasadtexten visar BRE 209-klass, grannpåverkan och typrums-DF-indikator", () => {
+  const t = fasadText(
+    {
+      vsc: 18.5,
+      fore: 28.0,
+      skillnad: -9.5,
+      vaning: 2,
+      byggnad: "b_abc123456",
+      dfSkiss: 1.25,
+      dfSkissMin: 0.83,
+      kravdGlasandel: 0.12,
+    },
+    "skillnad",
+  );
+  assert.match(t, /BRE 209: Gul/);
+  assert.match(t, /Grannpåverkan \(BRE\): betydande/);
+  assert.match(t, /Typrum DF \(skiss\): 0,8–1,3 %/);
+  assert.match(t, /krävd glasandel 12 % för DF 1,0 %/);
+});

@@ -32,17 +32,26 @@ from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
+import rasterio
 import shapely
 from numpy.typing import NDArray
+from rasterio.io import MemoryFile
+from rasterio.transform import from_origin
 from shapely.geometry import Polygon
 from shapely.geometry.base import BaseGeometry
 
 from dagsljus.horisont import (
+    HORISONT_META_FIL,
+    HORISONT_PROFIL_FIL,
     Hojdfalt,
     HorisontFel,
     horisont_riktning_ruta,
     horisont_ruta_iter,
+    las_horisont_profil,
+    riktningar_rad,
+    stralsekvens,
 )
+from dagsljus.solposition import SolFel, lat_lon_fran_3011, solposition
 from ekologi.gyf import (
     K1_MARKSLAG_BYGGNAD,
     GyfResultat,
@@ -68,7 +77,7 @@ from karna.geometri.lasa import vegetation_pa_marknat
 from karna.ritat import RitatFel
 from karna.scenario import Andring, ScenarioFel, las_scenario
 from markmodell.byggnadsregister import ByggnadsPost
-from markmodell.hinder_oppningar import HARDGJORT
+from markmodell.hinder_oppningar import HARDGJORT, VATTEN
 from mikroklimat import (
     UTCI_STRESSKLASSER,
     VarmestressResultat,
@@ -77,7 +86,7 @@ from mikroklimat import (
     varmestress_jamforelse_till_dict,
     varmestress_till_dict,
 )
-from testsvit.k1_io import GeoTransformInfo
+from testsvit.k1_io import GeoTransformInfo, skriv_geotiff
 from webb.fel import FlodenWebbFel
 from webb.kartverktyg import KartverktygTjanst
 from webb.projekt import PROJEKT_ID, ProjektTjanst
@@ -87,6 +96,7 @@ from webb.resultatlager import (
     Utbredning,
     etikett_och_enhet,
     farg_for_roll,
+    percentil_intervall,
     rita_bild,
     teckenforklaring,
     varde_intervall,
@@ -248,6 +258,7 @@ class _ProjektGeometri:
     tomt_mask: NDArray[np.bool_]
     kalla: Projektkalla | None
     stampel: str
+    rutor: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -279,6 +290,8 @@ class VarmestressLagerCache:
         self._lock = threading.Lock()
         self._data: OrderedDict[tuple[str, str], tuple[bytes, Utbredning]] = OrderedDict()
         self._total_bytes = 0
+        self._geotiff_data: OrderedDict[tuple[str, str], tuple[bytes, Utbredning]] = OrderedDict()
+        self._geotiff_bytes = 0
 
     def _budget_bytes(self) -> int:
         return (
@@ -301,6 +314,8 @@ class VarmestressLagerCache:
         with self._lock:
             self._data.clear()
             self._total_bytes = 0
+            self._geotiff_data.clear()
+            self._geotiff_bytes = 0
 
     def satt(self, projekt_id: str, lager_id: str, png: bytes, utbredning: Utbredning) -> None:
         nyckel = (projekt_id, lager_id)
@@ -338,6 +353,39 @@ class VarmestressLagerCache:
             post = self._data.get(nyckel)
             if post is not None:
                 self._data.move_to_end(nyckel)
+            return post
+
+    def satt_geotiff(
+        self, projekt_id: str, lager_id: str, tif_bytes: bytes, utbredning: Utbredning
+    ) -> None:
+        nyckel = (projekt_id, lager_id)
+        budget = self._budget_bytes()
+        storlek = len(tif_bytes)
+        with self._lock:
+            gammal = self._geotiff_data.pop(nyckel, None)
+            if gammal is not None:
+                self._geotiff_bytes -= len(gammal[0])
+            if budget <= 0 or storlek > budget:
+                return
+            self._geotiff_data[nyckel] = (tif_bytes, utbredning)
+            self._geotiff_data.move_to_end(nyckel)
+            self._geotiff_bytes += storlek
+            while self._geotiff_data and (
+                len(self._geotiff_data) > self._max_poster or self._geotiff_bytes > budget
+            ):
+                _, (bort_tif, _) = self._geotiff_data.popitem(last=False)
+                self._geotiff_bytes -= len(bort_tif)
+
+    def hamta_geotiff(self, projekt_id: str, lager_id: str) -> tuple[bytes, Utbredning] | None:
+        if not _LAGER_ID_RE.match(lager_id):
+            raise FlodenWebbFel("Ogiltigt värmestresslager-id.", status_kod=400)
+        if self._budget_bytes() <= 0:
+            return None
+        nyckel = (projekt_id, lager_id)
+        with self._lock:
+            post = self._geotiff_data.get(nyckel)
+            if post is not None:
+                self._geotiff_data.move_to_end(nyckel)
             return post
 
 
@@ -998,6 +1046,7 @@ def _ladda_projekt_geometri(
         tomt_mask=tomt_mask,
         kalla=kalla,
         stampel=stampel,
+        rutor=rutor,
     )
 
 
@@ -1358,11 +1407,40 @@ def _tolka_gyf_tillagg(raw: Any) -> list[GyfTillagg]:
     return ut
 
 
+def _gyf_faktor_raster(
+    markslag: NDArray[np.float64],
+    tomt_mask: NDArray[np.bool_],
+    gyf_profil: Any,
+    yt_overlagring: Mapping[str, NDArray[np.bool_]] | None = None,
+) -> NDArray[np.float32]:
+    """Bygger per-cell GYF-faktor-raster (float32, NaN utanför tomt) för spatial visning."""
+    ut = np.full(markslag.shape, np.nan, dtype=np.float32)
+    ok = tomt_mask & np.isfinite(markslag)
+    ut[ok] = np.float32(0.0)
+    for kod, df in gyf_profil.k1_kod_till_delfaktor().items():
+        traff = ok & (markslag == float(kod))
+        if bool(np.any(traff)):
+            ut[traff] = np.float32(df.faktor)
+    if yt_overlagring:
+        sett = np.zeros(markslag.shape, dtype=bool)
+        for fid in gyf_profil.effektiv_overlagring_prioritet():
+            mask = yt_overlagring.get(fid)
+            df = gyf_profil.delfaktorer.get(fid)
+            if mask is None or df is None:
+                continue
+            ny = ok & mask & (~sett)
+            if bool(np.any(ny)):
+                ut[ny] = np.float32(df.faktor)
+                sett |= ny
+    return ut
+
+
 def kor_gyf_analys(
     kartverktyg: KartverktygTjanst,
     projekt_tjanst: ProjektTjanst,
     payload: Mapping[str, Any],
     *,
+    lager_cache: VarmestressLagerCache | None = None,
     spara: bool = False,
     projekt_mapp: Path | None = None,
 ) -> dict[str, Any]:
@@ -1542,6 +1620,116 @@ def kor_gyf_analys(
         aktiv_dict = efter_dict
         varningar = list(dict.fromkeys([*varningar, *jfr.varningar]))
 
+    gyf_r0, gyf_r1, gyf_c0, gyf_c1 = _fonster_for_mask(proj_geom.tomt_mask)
+    gyf_utbr = Utbredning(
+        x_min=float(proj_geom.geo.x_min + gyf_c0 * cell_m),
+        y_min=float(proj_geom.geo.y_max - gyf_r1 * cell_m),
+        x_max=float(proj_geom.geo.x_min + gyf_c1 * cell_m),
+        y_max=float(proj_geom.geo.y_max - gyf_r0 * cell_m),
+    )
+    gyf_ras_fore = _gyf_faktor_raster(
+        proj_geom.markslag[gyf_r0:gyf_r1, gyf_c0:gyf_c1],
+        proj_geom.tomt_mask[gyf_r0:gyf_r1, gyf_c0:gyf_c1],
+        gyf_profil,
+    )
+    gyf_tag = hashlib.sha256(
+        json.dumps(
+            {
+                "omrade_id": omrade_id,
+                "stampel": proj_geom.stampel,
+                "profil": gyf_profil.profil_id,
+                "sc": sc_pack[1] if sc_pack is not None else "nulage",
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()[:12]
+
+    def _bygg_gyf_lager(
+        typ: str,
+        lager_id: str,
+        ras_f32: NDArray[np.float32],
+        tak_w: NDArray[np.bool_],
+        lo_v: float,
+        hi_v: float,
+    ) -> dict[str, Any]:
+        skillnad = typ == "skillnad"
+        farg_namn = "skillnad" if skillnad else "stromtathet"
+        etikett, enhet = etikett_och_enhet("gyf")
+        har_tak = bool(np.any(tak_w))
+        troskel = 0.02 if skillnad else 0.0
+        bild = rita_bild(
+            ras_f32,
+            farg_namn,
+            lo=lo_v,
+            hi=hi_v,
+            troskel=troskel,
+            dold=tak_w if har_tak else None,
+        )
+        if lager_cache is not None:
+            lager_cache.satt(omrade_id, lager_id, bild.png, gyf_utbr)
+        kodat_proj = urllib.parse.quote(omrade_id, safe="")
+        kodat_id = urllib.parse.quote(lager_id, safe="")
+        return {
+            "id": lager_id,
+            "roll": "gyf",
+            "typ": typ,
+            "etikett": etikett,
+            "enhet": enhet,
+            "farg": farg_namn,
+            "stil": "ekologi_gyf",
+            "skala": {"min": float(-hi_v if skillnad else lo_v), "max": float(hi_v)},
+            "teckenforklaring": teckenforklaring(farg_namn, lo_v, hi_v, troskel=troskel),
+            "utbredning": gyf_utbr.som_dict(),
+            "pixelstorlek_m": float(cell_m),
+            "bredd_px": int(bild.bredd_px),
+            "hojd_px": int(bild.hojd_px),
+            "tak_maskat": har_tak,
+            "png": f"/api/kartverktyg/{kodat_proj}/gyf/{kodat_id}.png",
+        }
+
+    gyf_lager: dict[str, dict[str, Any] | None] = {
+        "gyf_fore": _bygg_gyf_lager(
+            "bas",
+            f"gyf_{gyf_tag}_fore",
+            gyf_ras_fore,
+            proj_geom.bygg_mask[gyf_r0:gyf_r1, gyf_c0:gyf_c1],
+            0.0,
+            1.0,
+        ),
+        "gyf_efter": None,
+        "gyf_skillnad": None,
+    }
+    if sc_pack is not None:
+        yt_win = {
+            k: v[gyf_r0:gyf_r1, gyf_c0:gyf_c1]
+            for k, v in st_efter.yt_overlagring.items()
+        }
+        gyf_ras_efter = _gyf_faktor_raster(
+            st_efter.markslag[gyf_r0:gyf_r1, gyf_c0:gyf_c1],
+            proj_geom.tomt_mask[gyf_r0:gyf_r1, gyf_c0:gyf_c1],
+            gyf_profil,
+            yt_overlagring=yt_win or None,
+        )
+        gyf_ras_diff = np.asarray(gyf_ras_efter - gyf_ras_fore, dtype=np.float32)
+        d_lo, d_hi = varde_intervall([gyf_ras_diff])
+        gyf_lager["gyf_efter"] = _bygg_gyf_lager(
+            "scenario",
+            f"gyf_{gyf_tag}_efter",
+            gyf_ras_efter,
+            st_efter.bygg_mask[gyf_r0:gyf_r1, gyf_c0:gyf_c1],
+            0.0,
+            1.0,
+        )
+        gyf_lager["gyf_skillnad"] = _bygg_gyf_lager(
+            "skillnad",
+            f"gyf_{gyf_tag}_skillnad",
+            gyf_ras_diff,
+            (proj_geom.bygg_mask | st_efter.bygg_mask)[gyf_r0:gyf_r1, gyf_c0:gyf_c1],
+            0.0,
+            max(0.1, abs(d_lo), abs(d_hi)),
+        )
+
     svar = {
         "format": FORMAT_GYF_WEBB,
         "koordinatsystem": KOORDINATSYSTEM_EPSG,
@@ -1559,6 +1747,7 @@ def kor_gyf_analys(
         "tillagg": aktiv_dict["tillagg"],
         "flaggad_area_m2": float(aktiv_dict["flaggad_area_m2"]),
         "flaggad_andel_pct": float(aktiv_dict["flaggad_andel_pct"]),
+        "lager": gyf_lager,
         "varningar": varningar,
         "tillgangliga_profiler": [
             {
@@ -1736,6 +1925,532 @@ def _sammanfatta_varmestress(
     }
 
 
+_DYGNSPROFIL_TIMMAR_CEST: tuple[int, ...] = (9, 12, 15, 18)
+_DYGNSPROFIL_DATUM = "2026-07-21"
+_SOMMARDAG_T_LUFT_C = 24.0
+_SOMMARDAG_RH_PCT = 45.0
+_SOMMARDAG_VIND_10M_M_S = 2.0
+_SOMMARDAG_SOL_DIREKT_W_M2 = 650.0
+_SOMMARDAG_SOL_DIFFUS_W_M2 = 130.0
+_MAX_INKREMENTELL_KUB_BYTES = 300_000_000
+
+
+def _geotiff_bytes_i_minnet(
+    raster_f32: NDArray[np.float32],
+    *,
+    x_min: float,
+    y_max: float,
+    cell_m: float,
+    epsg: int = 3011,
+) -> bytes:
+    """Kodar ett float32-raster till GeoTIFF i minnet utan att skriva till disk."""
+    arr = np.asarray(raster_f32, dtype=np.float32)
+    with MemoryFile() as mem:
+        with mem.open(
+            driver="GTiff",
+            height=int(arr.shape[0]),
+            width=int(arr.shape[1]),
+            count=1,
+            dtype="float32",
+            crs=f"EPSG:{epsg}",
+            transform=from_origin(float(x_min), float(y_max), float(cell_m), float(cell_m)),
+            nodata=np.nan,
+            compress="deflate",
+        ) as ds:
+            ds.write(arr, 1)
+        return bytes(mem.read())
+
+
+def _atomisk_skriv_geotiff(
+    mal: Path,
+    raster_f64: NDArray[np.float64],
+    *,
+    utbredning: Utbredning,
+    cell_m: float,
+) -> Path:
+    """Skriver GeoTIFF (float32, EPSG:3011) atomiskt via `skriv_geotiff`."""
+    mal.parent.mkdir(parents=True, exist_ok=True)
+    tmp = mal.with_name(f".{mal.stem}.tmp.{os.getpid()}.{threading.get_ident()}.tif")
+    try:
+        skriv_geotiff(
+            tmp,
+            np.asarray(raster_f64, dtype=np.float32),
+            x_min=float(utbredning.x_min),
+            y_max=float(utbredning.y_max),
+            pixelstorlek=float(cell_m),
+            epsg=3011,
+        )
+        os.replace(tmp, mal)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return mal
+
+
+def _punktvis_nanmax(rastren: Sequence[NDArray[np.float64]]) -> NDArray[np.float64]:
+    """Punktvis max över rasterstack utan RuntimeWarning på all-NaN-celler."""
+    stack = np.stack([np.asarray(a, dtype=np.float64) for a in rastren], axis=0)
+    giltig = np.any(np.isfinite(stack), axis=0)
+    ut = np.full(stack.shape[1:], np.nan, dtype=np.float64)
+    if bool(np.any(giltig)):
+        ut[giltig] = np.nanmax(stack[:, giltig], axis=0)
+    return ut
+
+
+def _sammanfatta_raster_stat(raster_f64: NDArray[np.float64]) -> dict[str, float | None]:
+    """Sammanfattar medel/min/max/p90 med skydd för all-NaN-raster."""
+    arr = np.asarray(raster_f64, dtype=np.float64)
+    giltig = arr[np.isfinite(arr)]
+    if giltig.size == 0:
+        return {"medel_c": None, "min_c": None, "max_c": None, "p90_c": None}
+    return {
+        "medel_c": float(np.mean(giltig)),
+        "min_c": float(np.min(giltig)),
+        "max_c": float(np.max(giltig)),
+        "p90_c": float(np.percentile(giltig, 90.0)),
+    }
+
+
+def _utci_skala_for_kontrast(
+    roll: str,
+    rastren: Sequence[NDArray[np.float32]],
+    kontrast: str,
+) -> tuple[float, float]:
+    """Returnerar (lo, hi) enligt valt kontrastläge ('p2_p98' eller 'fast')."""
+    if kontrast == "fast":
+        if roll == "utci_c":
+            return 0.0, 46.0
+        if roll == "t_mrt_c":
+            return 10.0, 70.0
+    return percentil_intervall(rastren, 2.0, 98.0)
+
+
+@dataclass(frozen=True)
+class _HorisontRutaInfo:
+    ruta_mapp: Path
+    npz_fil: Path
+    hojd: int
+    bredd: int
+    x_min: float
+    y_max: float
+    cell_m: float
+
+
+def _tolka_horisont_form_2d(val: Any) -> tuple[int, int] | None:
+    """Tolkar `[K, H, W]` till `(H, W)` (ignorerar axelnamnslistor som `['riktning', ...]`)."""
+    if (
+        isinstance(val, list | tuple)
+        and len(val) == 3
+        and all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in val)
+    ):
+        return int(val[1]), int(val[2])
+    return None
+
+
+def _las_json_horisont_meta(fil: Path) -> Mapping[str, Any]:
+    """Läser ett JSON-objekt med horisontmetadata eller höjer `FlodenWebbFel(400)`."""
+    try:
+        ra = json.loads(fil.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise FlodenWebbFel(
+            f"Korrupt horisontmetadata i '{fil.name}': {exc}",
+            status_kod=400,
+        ) from exc
+    if not isinstance(ra, Mapping):
+        raise FlodenWebbFel(
+            f"Korrupt horisontmetadata i '{fil.name}': ej JSON-objekt.",
+            status_kod=400,
+        )
+    return ra
+
+
+def _las_horisont_rutor_for_fonster(
+    rutor: tuple[Path, ...],
+    utbredning: Utbredning,
+    *,
+    horisont_dir: Path | None = None,
+) -> list[_HorisontRutaInfo] | None:
+    """Returnerar metadata för alla rutor som överlappar fönstret om alla har `horisont.npz`.
+
+    Returnerar `None` om någon överlappande ruta saknar `horisont.npz`.
+    Höjer explicit `FlodenWebbFel(400)` om `horisont_meta.json` eller `horisont.json` är korrupt.
+    """
+    if not rutor:
+        return None
+    kandidater: list[_HorisontRutaInfo] = []
+    for ruta_mapp in rutor:
+        eff_hor_dir = horisont_dir
+        if eff_hor_dir is None:
+            try:
+                rm = ruta_mapp.resolve()
+            except OSError:
+                rm = ruta_mapp
+            if rm.parent.name == "k1":
+                syskon_hor = rm.parent.parent / "horisont"
+                if syskon_hor.is_dir():
+                    eff_hor_dir = syskon_hor
+
+        meta_kandidater = [ruta_mapp / HORISONT_META_FIL]
+        json_kandidater = [ruta_mapp / "horisont.json"]
+        if eff_hor_dir is not None:
+            meta_kandidater.append(eff_hor_dir / ruta_mapp.name / HORISONT_META_FIL)
+            meta_kandidater.append(eff_hor_dir / HORISONT_META_FIL)
+            json_kandidater.append(eff_hor_dir / ruta_mapp.name / "horisont.json")
+
+        meta: Mapping[str, Any] | None = None
+        for meta_fil in meta_kandidater:
+            if meta_fil.is_file():
+                meta = _las_json_horisont_meta(meta_fil)
+                break
+
+        rut_json: Mapping[str, Any] | None = None
+        for json_fil in json_kandidater:
+            if json_fil.is_file():
+                rut_json = _las_json_horisont_meta(json_fil)
+                break
+
+        meta_ruta: Mapping[str, Any] | None = None
+        if meta is not None and isinstance(meta.get("rutor"), Mapping):
+            cand_mr = meta["rutor"].get(ruta_mapp.name)
+            if isinstance(cand_mr, Mapping):
+                meta_ruta = cand_mr
+
+        h_terr: int | None = None
+        w_terr: int | None = None
+        x_min_terr: float | None = None
+        y_max_terr: float | None = None
+        cell_terr: float | None = None
+        for tif_namn in ("terrang.tif", "markmodell.tif"):
+            tf = ruta_mapp / tif_namn
+            if tf.is_file():
+                with rasterio.open(tf) as ds:
+                    h_terr = int(ds.height)
+                    w_terr = int(ds.width)
+                    x_min_terr = float(ds.transform.c)
+                    y_max_terr = float(ds.transform.f)
+                    cell_terr = float(ds.transform.a)
+                break
+
+        h_t: int | None = None
+        w_t: int | None = None
+        x_min_t: float | None = None
+        y_max_t: float | None = None
+        cell_t: float | None = None
+
+        # Föredra horisontens eget rutnät från horisont.json / horisont_meta.json före terrang.tif
+        for kalla_meta in (rut_json, meta_ruta):
+            if kalla_meta is None:
+                continue
+            if h_t is None or w_t is None:
+                form_2d = _tolka_horisont_form_2d(
+                    kalla_meta.get("form_dimensioner")
+                ) or _tolka_horisont_form_2d(kalla_meta.get("form"))
+                if form_2d is not None:
+                    h_t, w_t = form_2d
+            if cell_t is None and kalla_meta.get("cellstorlek_m") is not None:
+                cell_t = float(kalla_meta["cellstorlek_m"])
+            if x_min_t is None and kalla_meta.get("x_min_m") is not None:
+                x_min_t = float(kalla_meta["x_min_m"])
+            if y_max_t is None and kalla_meta.get("y_max_m") is not None:
+                y_max_t = float(kalla_meta["y_max_m"])
+
+        if meta is not None:
+            if h_t is None and meta.get("rader") is not None:
+                h_t = int(meta["rader"])
+            if w_t is None and meta.get("kolumner") is not None:
+                w_t = int(meta["kolumner"])
+            if cell_t is None and meta.get("cellstorlek_m") is not None:
+                cell_t = float(meta["cellstorlek_m"])
+            if x_min_t is None and meta.get("x_min_m") is not None:
+                x_min_t = float(meta["x_min_m"])
+            if y_max_t is None and meta.get("y_max_m") is not None:
+                y_max_t = float(meta["y_max_m"])
+
+        if h_t is None:
+            h_t = h_terr
+        if w_t is None:
+            w_t = w_terr
+        if cell_t is None:
+            cell_t = cell_terr
+        if x_min_t is None:
+            x_min_t = x_min_terr
+        if y_max_t is None:
+            y_max_t = y_max_terr
+
+        if h_t is None or w_t is None or x_min_t is None or y_max_t is None or cell_t is None:
+            return None
+        if cell_t <= 0.0 or h_t <= 0 or w_t <= 0:
+            raise FlodenWebbFel(
+                f"Ogiltig horisontgeometri i '{ruta_mapp.name}'.",
+                status_kod=400,
+            )
+        x_max_t = x_min_t + w_t * cell_t
+        y_min_t = y_max_t - h_t * cell_t
+        overlappar = (
+            x_max_t > utbredning.x_min
+            and x_min_t < utbredning.x_max
+            and y_max_t > utbredning.y_min
+            and y_min_t < utbredning.y_max
+        )
+        if not overlappar:
+            continue
+        bas_hor_rot = eff_hor_dir if eff_hor_dir is not None else ruta_mapp
+        rel_npz: Path | None = None
+        if meta_ruta is not None and isinstance(meta_ruta.get("fil"), str):
+            try:
+                hor_rot_res = bas_hor_rot.resolve()
+            except OSError:
+                hor_rot_res = bas_hor_rot
+            rel_npz = (bas_hor_rot / str(meta_ruta["fil"])).resolve()
+            if not rel_npz.is_relative_to(hor_rot_res):
+                raise FlodenWebbFel(
+                    f"Ogiltig sökväg i horisontmetadata för '{ruta_mapp.name}'.",
+                    status_kod=400,
+                )
+
+        npz_fil = ruta_mapp / HORISONT_PROFIL_FIL
+        if not npz_fil.is_file() and eff_hor_dir is not None:
+            if rel_npz is not None and rel_npz.is_file():
+                npz_fil = rel_npz
+            if not npz_fil.is_file():
+                alt_npz = eff_hor_dir / ruta_mapp.name / HORISONT_PROFIL_FIL
+                if alt_npz.is_file():
+                    npz_fil = alt_npz
+        if not npz_fil.is_file():
+            return None
+        kandidater.append(
+            _HorisontRutaInfo(
+                ruta_mapp=ruta_mapp,
+                npz_fil=npz_fil,
+                hojd=h_t,
+                bredd=w_t,
+                x_min=x_min_t,
+                y_max=y_max_t,
+                cell_m=cell_t,
+            )
+        )
+    return kandidater if kandidater else None
+
+
+def _skugga_fran_horisont_skiva(
+    h_cube: NDArray[np.float64] | NDArray[np.float32],
+    k_hor: int,
+    solhojd_grad: float,
+    solazimut_grad: float,
+) -> NDArray[np.float64]:
+    """Interpolerar horisontvinkel för solazimut cirkulärt mellan riktningsskivor."""
+    if solhojd_grad <= 0.0:
+        return np.zeros(h_cube.shape[1:], dtype=np.float64)
+    pos = ((solazimut_grad % 360.0) / 360.0) * float(k_hor)
+    i0 = int(math.floor(pos)) % k_hor
+    i1 = (i0 + 1) % k_hor
+    w = pos - math.floor(pos)
+    h0 = np.asarray(h_cube[i0], dtype=np.float64)
+    h1 = np.asarray(h_cube[i1], dtype=np.float64)
+    h_sol = (1.0 - w) * h0 + w * h1
+    sol_rad = math.radians(solhojd_grad)
+    return np.where(sol_rad > h_sol, 1.0, 0.0)
+
+
+def _las_svf_och_skuggor_fran_horisont(
+    rutor_info: list[_HorisontRutaInfo],
+    geo_eff: GeoTransformInfo,
+    fonster_eff: tuple[int, int, int, int],
+    *,
+    sol_steg: Sequence[tuple[str, float, float]],
+    begart_k: int | None,
+    behov_kub: bool = False,
+) -> tuple[
+    int,
+    NDArray[np.float64],
+    dict[str, NDArray[np.float64]],
+    NDArray[np.float32] | None,
+] | None:
+    """Strömmar förberäknad `horisont.npz` ruta för ruta till SVF + solskuggor.
+
+    Om `begart_k` uttryckligen begärts av anroparen och skiljer sig från filens `K`,
+    returneras `None` (efter validering) för CPU-fallback med begärt `K`.
+    Höjer alltid `FlodenWebbFel(400)` om `.npz` är korrupt eller geometriskt ogiltig.
+    """
+    er0, er1, ec0, ec1 = fonster_eff
+    h_win, w_win = er1 - er0, ec1 - ec0
+    cell_eff_m = float(geo_eff.pixelstorlek_x)
+    y_win = geo_eff.y_max - (np.arange(er0, er1, dtype=np.float64) + 0.5) * cell_eff_m
+    x_win = geo_eff.x_min + (np.arange(ec0, ec1, dtype=np.float64) + 0.5) * cell_eff_m
+
+    svf_ut = np.full((h_win, w_win), np.nan, dtype=np.float64)
+    skugg_ut: dict[str, NDArray[np.float64]] = {
+        nyckel: np.full((h_win, w_win), np.nan, dtype=np.float64) for nyckel, _, _ in sol_steg
+    }
+    k_hor: int | None = None
+    h_kub_f32: NDArray[np.float32] | None = None
+    samla_kub = False
+
+    for info in rutor_info:
+        try:
+            h_rad, _ = las_horisont_profil(info.npz_fil)
+        except HorisontFel as exc:
+            raise FlodenWebbFel(
+                f"Korrupt horisontprofil '{info.ruta_mapp.name}/{HORISONT_PROFIL_FIL}': {exc}",
+                status_kod=400,
+            ) from exc
+        form_ruta = h_rad.shape[1:]
+        if form_ruta != (info.hojd, info.bredd):
+            del h_rad
+            raise FlodenWebbFel(
+                f"Horisontprofil i '{info.ruta_mapp.name}' har form {form_ruta} "
+                f"men rutan är {info.hojd}×{info.bredd}.",
+                status_kod=400,
+            )
+        k_ruta = int(h_rad.shape[0])
+        if k_ruta < 4:
+            del h_rad
+            raise FlodenWebbFel(
+                f"Horisontprofil i '{info.ruta_mapp.name}' har för få riktningar ({k_ruta}).",
+                status_kod=400,
+            )
+        if k_hor is None:
+            k_hor = k_ruta
+            kub_bytes = k_hor * h_win * w_win * 4
+            if (
+                behov_kub
+                and begart_k in (None, k_hor)
+                and kub_bytes <= _MAX_INKREMENTELL_KUB_BYTES
+                and abs(info.cell_m - cell_eff_m) <= 1e-6
+            ):
+                samla_kub = True
+        elif k_ruta != k_hor:
+            del h_rad
+            raise FlodenWebbFel(
+                f"Olika antal azimutriktningar mellan rutor ({k_hor} vs {k_ruta}).",
+                status_kod=400,
+            )
+        if samla_kub and abs(info.cell_m - cell_eff_m) > 1e-6:
+            samla_kub = False
+            h_kub_f32 = None
+
+        if begart_k is not None and begart_k != k_hor:
+            del h_rad
+            return None
+
+        tr = np.floor((info.y_max - y_win) / info.cell_m).astype(np.int64)
+        tc = np.floor((x_win - info.x_min) / info.cell_m).astype(np.int64)
+        ok_r = (tr >= 0) & (tr < info.hojd)
+        ok_c = (tc >= 0) & (tc < info.bredd)
+        if bool(np.any(ok_r)) and bool(np.any(ok_c)):
+            r_win_idx = np.flatnonzero(ok_r)
+            c_win_idx = np.flatnonzero(ok_c)
+            tr_ok = tr[r_win_idx]
+            tc_ok = tc[c_win_idx]
+            ateranvand_hel_ruta = (
+                samla_kub
+                and h_kub_f32 is None
+                and len(rutor_info) == 1
+                and h_rad.shape == (k_hor, h_win, w_win)
+                and h_rad.flags.writeable
+                and int(r_win_idx.size) == h_win
+                and int(c_win_idx.size) == w_win
+                and bool(np.array_equal(tr_ok, np.arange(h_win)))
+                and bool(np.array_equal(tc_ok, np.arange(w_win)))
+                and bool(np.array_equal(r_win_idx, np.arange(h_win)))
+                and bool(np.array_equal(c_win_idx, np.arange(w_win)))
+            )
+            if samla_kub and h_kub_f32 is None and not ateranvand_hel_ruta:
+                h_kub_f32 = np.zeros((k_hor, h_win, w_win), dtype=np.float32)
+
+            rad_remsa = 64
+            for r_start in range(0, int(r_win_idx.size), rad_remsa):
+                r_end = min(int(r_win_idx.size), r_start + rad_remsa)
+                rr_win = r_win_idx[r_start:r_end]
+                tr_sub = tr_ok[r_start:r_end]
+                h_slice = h_rad[:, tr_sub[:, None], tc_ok[None, :]]
+                if samla_kub and h_kub_f32 is not None and not ateranvand_hel_ruta:
+                    h_kub_f32[:, rr_win[:, None], c_win_idx[None, :]] = np.asarray(
+                        h_slice, dtype=np.float32
+                    )
+                h_f64 = np.array(h_slice, dtype=np.float64, copy=True)
+                del h_slice
+                if h_f64.size and (
+                    float(h_f64.min()) < -1e-6 or float(h_f64.max()) > math.pi / 2.0 + 1e-4
+                ):
+                    del h_f64, h_rad
+                    raise FlodenWebbFel(
+                        f"Horisontvinklar utanför [0, pi/2] i '{info.ruta_mapp.name}'.",
+                        status_kod=400,
+                    )
+                rr_cc = np.ix_(rr_win, c_win_idx)
+                for nyckel, solhojd_g, solaz_g in sol_steg:
+                    skugg_ut[nyckel][rr_cc] = _skugga_fran_horisont_skiva(
+                        h_f64, k_hor, solhojd_g, solaz_g
+                    )
+                np.sin(h_f64, out=h_f64)
+                np.square(h_f64, out=h_f64)
+                svf_ut[rr_cc] = 1.0 - np.mean(h_f64, axis=0)
+                del h_f64
+            if ateranvand_hel_ruta:
+                h_kub_f32 = h_rad
+            del h_rad
+        else:
+            del h_rad
+
+    if k_hor is None or bool(np.any(~np.isfinite(svf_ut))):
+        return None
+    return k_hor, svf_ut, skugg_ut, h_kub_f32
+
+
+def _uppdatera_horisont_inkrementellt_pa_plats(
+    h_kub: NDArray[np.float32],
+    falt_fore: Hojdfalt,
+    falt_efter: Hojdfalt,
+    max_avstand_m: float,
+    *,
+    fonster: tuple[int, int, int, int],
+) -> NDArray[np.float32]:
+    """Uppdaterar `(K, H, W)`-horisontkuben på plats för lokal DSM-ändring.
+
+    Ger bitidentiskt resultat med `dagsljus.horisont.uppdatera_horisont_inkrementellt`
+    utan att allokera en andra full `(K, H, W)`-kopia i minnet.
+    """
+    ny, nx = falt_efter.z_m.shape
+    r_a, r_b, c_a, c_b = fonster
+    antal_k = int(h_kub.shape[0])
+    if falt_fore.z_m.shape != (ny, nx) or falt_fore.cell_m != falt_efter.cell_m:
+        raise HorisontFel("falt_fore och falt_efter måste ha samma rutnät.")
+    if h_kub.shape != (antal_k, r_b - r_a, c_b - c_a):
+        raise HorisontFel(
+            f"h_kub har form {h_kub.shape}, väntade {(antal_k, r_b - r_a, c_b - c_a)}."
+        )
+    andrad = falt_efter.z_m != falt_fore.z_m
+    if not bool(np.any(andrad)):
+        return h_kub
+
+    ri, ci = np.nonzero(andrad)
+    ar0, ar1 = int(ri.min()), int(ri.max()) + 1
+    ac0, ac1 = int(ci.min()), int(ci.max()) + 1
+    rmax_c = max_avstand_m / falt_efter.cell_m
+
+    for k, phi in enumerate(riktningar_rad(antal_k)):
+        dj, di, _ = stralsekvens(float(phi), rmax_c)
+        if dj.size > 0:
+            min_di = min(0, int(di.min()))
+            max_di = max(0, int(di.max()))
+            min_dj = min(0, int(dj.min()))
+            max_dj = max(0, int(dj.max()))
+        else:
+            min_di = max_di = min_dj = max_dj = 0
+        sr0 = max(r_a, ar0 - max_di)
+        sr1 = min(r_b, ar1 - min_di)
+        sc0 = max(c_a, ac0 - max_dj)
+        sc1 = min(c_b, ac1 - min_dj)
+        if sr0 >= sr1 or sc0 >= sc1:
+            continue
+        h_del, _ = horisont_riktning_ruta(
+            falt_efter, float(phi), max_avstand_m, fonster=(sr0, sr1, sc0, sc1)
+        )
+        h_kub[k, sr0 - r_a : sr1 - r_a, sc0 - c_a : sc1 - c_a] = h_del
+    return h_kub
+
+
 def _rendera_varmestress_lager(
     *,
     omrade_id: str,
@@ -1748,7 +2463,9 @@ def _rendera_varmestress_lager(
     cell_m: float,
     lo: float,
     hi: float,
+    kontrast: str = "p2_p98",
     lager_cache: VarmestressLagerCache | None,
+    geotiff_sokvag: Path | None = None,
 ) -> dict[str, Any]:
     skillnad = typ == "skillnad"
     farg = farg_for_roll(roll, skillnad=skillnad, lo=lo, hi=hi)
@@ -1770,16 +2487,26 @@ def _rendera_varmestress_lager(
 
     if lager_cache is not None:
         lager_cache.satt(omrade_id, lager_id, bild.png, utbredning)
+        if not skillnad:
+            tif_bytes = _geotiff_bytes_i_minnet(
+                raster_f32,
+                x_min=utbredning.x_min,
+                y_max=utbredning.y_max,
+                cell_m=cell_m,
+            )
+            lager_cache.satt_geotiff(omrade_id, lager_id, tif_bytes, utbredning)
 
     kodat_proj = urllib.parse.quote(omrade_id, safe="")
     kodat_id = urllib.parse.quote(lager_id, safe="")
-    return {
+    ut = {
         "id": lager_id,
         "roll": roll,
         "typ": typ,
         "etikett": etikett,
         "enhet": enhet,
         "farg": farg,
+        "kontrast": kontrast,
+        "skala_lage": kontrast,
         "skala": {"min": float(-hi if skillnad else lo), "max": float(hi)},
         "teckenforklaring": teckenforklaring(farg, lo, hi, troskel=troskel),
         "utbredning": utbredning.som_dict(),
@@ -1788,7 +2515,12 @@ def _rendera_varmestress_lager(
         "hojd_px": int(bild.hojd_px),
         "tak_maskat": har_tak,
         "png": f"/api/kartverktyg/{kodat_proj}/varmestress/{kodat_id}.png",
+        "geotiff": str(geotiff_sokvag) if geotiff_sokvag is not None else None,
+        "geotiff_url": (
+            None if skillnad else f"/api/kartverktyg/{kodat_proj}/varmestress/{kodat_id}.tif"
+        ),
     }
+    return ut
 
 
 def kor_varmestress_analys(
@@ -1879,12 +2611,28 @@ def kor_varmestress_analys(
             std_solhojd = float(smhi_forval["solhojd_grad"])
         if smhi_forval.get("solazimut_grad") is not None:
             std_solaz = float(smhi_forval["solazimut_grad"])
+    elif forval_id == "sommardag_dygnsprofil":
+        std_t_luft = _SOMMARDAG_T_LUFT_C
+        std_rh = _SOMMARDAG_RH_PCT
+        std_vind = _SOMMARDAG_VIND_10M_M_S
+        std_sol_dir = _SOMMARDAG_SOL_DIREKT_W_M2
+        std_sol_diff = _SOMMARDAG_SOL_DIFFUS_W_M2
     elif forval_id is not None and forval_id not in ("varmebolja", "sommardag", "anpassa"):
         raise FlodenWebbFel(
             f"Okänt UTCI-förval '{forval_id}'. Giltiga förval: varmebolja, sommardag, "
-            "platsens_smhi_p95, platsens_smhi_p99, anpassa.",
+            "sommardag_dygnsprofil, platsens_smhi_p95, platsens_smhi_p99, anpassa.",
             status_kod=400,
         )
+
+    kontrast_ra = payload.get("kontrast")
+    kontrast = "p2_p98"
+    if kontrast_ra is not None and kontrast_ra != "":
+        if not isinstance(kontrast_ra, str) or kontrast_ra.strip() not in ("p2_p98", "fast"):
+            raise FlodenWebbFel(
+                f"Ogiltigt kontrastläge {kontrast_ra!r}. Giltiga val: 'p2_p98', 'fast'.",
+                status_kod=400,
+            )
+        kontrast = kontrast_ra.strip()
 
     t_luft_c = _tolka_andligt_tal(
         payload, "t_luft_c", std_t_luft, min_v=-273.15, strikt_min=True
@@ -1905,9 +2653,12 @@ def kor_varmestress_analys(
     solazimut_grad = _tolka_andligt_tal(
         payload, "solazimut_grad", std_solaz, min_v=0.0, max_v=360.0
     )
-    antal_riktningar = _tolka_heltal(
-        payload, "antal_riktningar", STANDARD_ANTAL_RIKTNINGAR, min_v=8, max_v=180
-    )
+    begart_k: int | None = None
+    if payload.get("antal_riktningar") not in (None, ""):
+        begart_k = _tolka_heltal(
+            payload, "antal_riktningar", STANDARD_ANTAL_RIKTNINGAR, min_v=8, max_v=180
+        )
+    antal_riktningar = begart_k if begart_k is not None else STANDARD_ANTAL_RIKTNINGAR
 
     scenario_raw = payload.get("scenario")
     scenario: str | None = None
@@ -1955,10 +2706,12 @@ def kor_varmestress_analys(
         byggnader: tuple[ByggnadsPost, ...],
         bygg_mask: NDArray[np.bool_],
         veg_m: NDArray[np.float32],
+        markslag_arr: NDArray[np.floating[Any]] | NDArray[np.integer[Any]],
     ) -> tuple[
         NDArray[np.float32],
         GeoTransformInfo,
         tuple[int, int, int, int],
+        NDArray[np.bool_],
         NDArray[np.bool_],
         NDArray[np.bool_],
         NDArray[np.bool_],
@@ -1980,7 +2733,16 @@ def kor_varmestress_analys(
             tomt_w = proj_geom.tomt_mask[r0:r1, c0:c1]
             bygg_w = bygg_mask[r0:r1, c0:c1]
             veg_w = veg_m[r0:r1, c0:c1]
-            return dsm_full, geo, (r0, r1, c0, c1), tomt_w, bygg_w, (veg_w >= TRAD_HOJD_GRANS_M)
+            vatten_w = markslag_arr[r0:r1, c0:c1] == VATTEN
+            return (
+                dsm_full,
+                geo,
+                (r0, r1, c0, c1),
+                tomt_w,
+                bygg_w,
+                (veg_w >= TRAD_HOJD_GRANS_M),
+                vatten_w,
+            )
 
         dsm_s = dsm_full[::steg, ::steg]
         geo_s = GeoTransformInfo(
@@ -1998,36 +2760,146 @@ def kor_varmestress_analys(
         tomt_w = proj_geom.tomt_mask[::steg, ::steg][sr0:sr1, sc0:sc1]
         bygg_w = bygg_mask[::steg, ::steg][sr0:sr1, sc0:sc1]
         veg_w = veg_m[::steg, ::steg][sr0:sr1, sc0:sc1]
-        return dsm_s, geo_s, (sr0, sr1, sc0, sc1), tomt_w, bygg_w, (veg_w >= TRAD_HOJD_GRANS_M)
+        vatten_w = markslag_arr[::steg, ::steg][sr0:sr1, sc0:sc1] == VATTEN
+        return (
+            dsm_s,
+            geo_s,
+            (sr0, sr1, sc0, sc1),
+            tomt_w,
+            bygg_w,
+            (veg_w >= TRAD_HOJD_GRANS_M),
+            vatten_w,
+        )
 
-    dsm_fore, geo_eff, fonster_eff, tomt_win, bygg_fore_win, trad_raw_fore = _forbered_dsm(
+    (
+        dsm_fore,
+        geo_eff,
+        fonster_eff,
+        tomt_win,
+        bygg_fore_win,
+        trad_raw_fore,
+        vatten_fore_win,
+    ) = _forbered_dsm(
         proj_geom.terrang_m,
         proj_geom.byggnader,
         proj_geom.bygg_mask,
         proj_geom.vegetation_m,
+        proj_geom.markslag,
     )
     er0, er1, ec0, ec1 = fonster_eff
     cell_eff_m = float(geo_eff.pixelstorlek_x)
+    utbredning = Utbredning(
+        x_min=float(geo_eff.x_min + ec0 * cell_eff_m),
+        y_min=float(geo_eff.y_max - er1 * cell_eff_m),
+        x_max=float(geo_eff.x_min + ec1 * cell_eff_m),
+        y_max=float(geo_eff.y_max - er0 * cell_eff_m),
+    )
     max_avst_m = min(
         STANDARD_MAX_AVSTAND_M,
         float(math.hypot(geo_eff.bredd * cell_eff_m, geo_eff.hojd * cell_eff_m)),
     )
     max_avst_m = max(max_avst_m, cell_eff_m * 4.0)
 
-    svf_fore_raw, skugga_fore_raw = _berakna_verklig_svf_och_skugga(
-        dsm_fore,
-        geo_eff,
-        fonster_eff,
-        antal_riktningar=antal_riktningar,
-        max_avstand_m=max_avst_m,
-        solhojd_grad=solhojd_grad,
-        solazimut_grad=solazimut_grad,
-        cache_nyckel_geo=f"{proj_geom.stampel}:fore:s{steg}:{fonster_eff}",
+    ar_dygnsprofil = forval_id == "sommardag_dygnsprofil"
+    if ar_dygnsprofil:
+        e_c = 0.5 * (utbredning.x_min + utbredning.x_max)
+        n_c = 0.5 * (utbredning.y_min + utbredning.y_max)
+        lat_c, lon_c = lat_lon_fran_3011(e_c, n_c)
+        tid_utc = np.array(
+            [f"{_DYGNSPROFIL_DATUM}T{h - 2:02d}:00:00" for h in _DYGNSPROFIL_TIMMAR_CEST],
+            dtype="datetime64[s]",
+        )
+        try:
+            hojd_arr, az_arr = solposition(tid_utc, lat_c, lon_c)
+        except SolFel as exc:
+            raise FlodenWebbFel(
+                f"Kunde inte beräkna solbanor för dygnsprofil: {exc}", status_kod=400
+            ) from exc
+        sol_steg: list[tuple[str, float, float]] = [
+            (
+                f"{h:02d}",
+                float(math.degrees(float(hojd_arr[idx]))),
+                float(math.degrees(float(az_arr[idx])) % 360.0),
+            )
+            for idx, h in enumerate(_DYGNSPROFIL_TIMMAR_CEST)
+        ]
+        solhojd_grad = sol_steg[2][1]  # kl. 15:00 CEST som primärt klockslag
+        solazimut_grad = sol_steg[2][2]
+        primar_nyckel = "15"
+    else:
+        sol_steg = [("primar", solhojd_grad, solazimut_grad)]
+        primar_nyckel = "primar"
+
+    sc_pack = _ladda_scenario_andringar(
+        kartverktyg,
+        proj_geom,
+        scenario,
+        inline_ritlager=inline_ritlager,
+        inline_andringar=inline_andringar,
     )
 
-    mark_fore_mask = tomt_win & (~bygg_fore_win)
-    nan_mark_fore = mark_fore_mask & (~np.isfinite(svf_fore_raw))
-    aktiv_fore = mark_fore_mask & np.isfinite(svf_fore_raw)
+    horisont_dir: Path | None = None
+    if pm_laddad is not None and kartverktyg.geomapp is not None:
+        with contextlib.suppress(Exception):
+            mf = _hitta_geografi_manifest(pm_laddad, geo_rot=kartverktyg.geomapp)
+            if mf is not None and mf.is_file():
+                from geografi.modell import lager_mapp
+
+                m_dok = json.loads(mf.read_text(encoding="utf-8"))
+                hor_post = (m_dok.get("lager") or {}).get("horisont")
+                if isinstance(hor_post, Mapping) and isinstance(hor_post.get("sha256"), str):
+                    cand = lager_mapp(kartverktyg.geomapp, hor_post["sha256"])
+                    if cand.is_dir():
+                        horisont_dir = cand
+    if horisont_dir is None and pm_laddad is not None:
+        s3_hor = pm_laddad / "_s3_vy" / "horisont"
+        if s3_hor.is_dir():
+            horisont_dir = s3_hor
+
+    horisont_kalla = "cpu_stralkastning"
+    h_kub_fore_f32: NDArray[np.float32] | None = None
+    horisont_rutor = _las_horisont_rutor_for_fonster(
+        proj_geom.rutor, utbredning, horisont_dir=horisont_dir
+    )
+    hor_resultat = (
+        _las_svf_och_skuggor_fran_horisont(
+            horisont_rutor,
+            geo_eff,
+            fonster_eff,
+            sol_steg=sol_steg,
+            begart_k=begart_k,
+            behov_kub=sc_pack is not None,
+        )
+        if horisont_rutor is not None
+        else None
+    )
+    if hor_resultat is not None:
+        antal_riktningar, svf_fore_raw, skugga_steg_fore_raw, h_kub_fore_f32 = hor_resultat
+        horisont_kalla = "horisont.npz"
+    else:
+        skugga_steg_fore_raw = {}
+        svf_fore_raw_opt: NDArray[np.float64] | None = None
+        for steg_nyckel, sh_g, sa_g in sol_steg:
+            svf_s, sk_s = _berakna_verklig_svf_och_skugga(
+                dsm_fore,
+                geo_eff,
+                fonster_eff,
+                antal_riktningar=antal_riktningar,
+                max_avstand_m=max_avst_m,
+                solhojd_grad=sh_g,
+                solazimut_grad=sa_g,
+                cache_nyckel_geo=f"{proj_geom.stampel}:fore:s{steg}:{fonster_eff}",
+            )
+            if svf_fore_raw_opt is None:
+                svf_fore_raw_opt = svf_s
+            skugga_steg_fore_raw[steg_nyckel] = sk_s
+        assert svf_fore_raw_opt is not None
+        svf_fore_raw = svf_fore_raw_opt
+
+    dsm_fore_win_ok = np.isfinite(dsm_fore[er0:er1, ec0:ec1])
+    mark_fore_mask = tomt_win & (~bygg_fore_win) & (~vatten_fore_win)
+    nan_mark_fore = mark_fore_mask & ((~np.isfinite(svf_fore_raw)) | (~dsm_fore_win_ok))
+    aktiv_fore = mark_fore_mask & np.isfinite(svf_fore_raw) & dsm_fore_win_ok
     if not np.any(aktiv_fore):
         raise FlodenWebbFel(
             "Projektområdet saknar giltiga fria markceller med höjddata för värmestressanalys.",
@@ -2051,27 +2923,36 @@ def kor_varmestress_analys(
         )
 
     svf_fore = np.where(aktiv_fore, svf_fore_raw, np.nan)
-    skugga_fore = np.where(aktiv_fore, skugga_fore_raw, np.nan)
     trad_fore = trad_raw_fore & aktiv_fore
 
-    solhojd_rad = math.radians(solhojd_grad)
-    try:
-        res_fore = berakna_varmestress(
-            svf=svf_fore,
-            skuggmask=skugga_fore,
-            solhojd_rad=solhojd_rad,
-            sol_direkt_w_m2=sol_direkt_w_m2,
-            sol_diffus_w_m2=sol_diffus_w_m2,
-            t_luft_c=t_luft_c,
-            relativ_fuktighet_pct=relativ_fuktighet_pct,
-            vind_10m_m_s=vind_10m_m_s,
-            trad_mask=trad_fore,
-        )
-    except ValueError as exc:
-        raise FlodenWebbFel(f"Ogiltiga värmestressparametrar: {exc}", status_kod=400) from exc
+    res_steg_fore: dict[str, VarmestressResultat] = {}
+    skugga_steg_fore: dict[str, NDArray[np.float64]] = {}
+    for steg_nyckel, sh_g, _ in sol_steg:
+        sk_f = np.where(aktiv_fore, skugga_steg_fore_raw[steg_nyckel], np.nan)
+        skugga_steg_fore[steg_nyckel] = sk_f
+        sol_rad_s = math.radians(max(0.0, sh_g))
+        try:
+            res_steg_fore[steg_nyckel] = berakna_varmestress(
+                svf=svf_fore,
+                skuggmask=sk_f,
+                solhojd_rad=sol_rad_s,
+                sol_direkt_w_m2=sol_direkt_w_m2,
+                sol_diffus_w_m2=sol_diffus_w_m2,
+                t_luft_c=t_luft_c,
+                relativ_fuktighet_pct=relativ_fuktighet_pct,
+                vind_10m_m_s=vind_10m_m_s,
+                trad_mask=trad_fore,
+                tillat_utci_extrapolering=False,
+            )
+        except ValueError as exc:
+            raise FlodenWebbFel(f"Ogiltiga värmestressparametrar: {exc}", status_kod=400) from exc
+
+    res_fore = res_steg_fore[primar_nyckel]
+    skugga_fore = skugga_steg_fore[primar_nyckel]
 
     fore_block = _sammanfatta_varmestress(res_fore, aktiv_fore)
-    varningar.extend(res_fore.varningar)
+    for res_s in res_steg_fore.values():
+        varningar.extend(res_s.varningar)
 
     svf_medel_fore = float(np.nanmean(svf_fore))
     sol_andel_fore_pct = 100.0 * float(np.nanmean(skugga_fore))
@@ -2079,15 +2960,8 @@ def kor_varmestress_analys(
         100.0 * float(np.count_nonzero(trad_fore)) / float(np.count_nonzero(aktiv_fore))
     )
 
-    sc_pack = _ladda_scenario_andringar(
-        kartverktyg,
-        proj_geom,
-        scenario,
-        inline_ritlager=inline_ritlager,
-        inline_andringar=inline_andringar,
-    )
-
     res_efter: VarmestressResultat | None = None
+    res_steg_efter: dict[str, VarmestressResultat] = {}
     efter_block: dict[str, Any] | None = None
     jfr_block: dict[str, Any] | None = None
     bygg_efter_win: NDArray[np.bool_] | None = None
@@ -2099,44 +2973,133 @@ def kor_varmestress_analys(
     if sc_pack is not None:
         andringar, sc_nyckel = sc_pack
         st_efter = _tillampa_scenario_i_minnet(proj_geom, andringar, sc_nyckel)
-        dsm_efter, _, _, _, bygg_efter_win, trad_raw_efter = _forbered_dsm(
+        (
+            dsm_efter,
+            _,
+            _,
+            _,
+            bygg_efter_win,
+            trad_raw_efter,
+            vatten_efter_win,
+        ) = _forbered_dsm(
             st_efter.terrang_m,
             st_efter.byggnader,
             st_efter.bygg_mask,
             st_efter.vegetation_m,
+            st_efter.markslag,
         )
-        svf_efter_raw, skugga_efter_raw = _berakna_verklig_svf_och_skugga(
-            dsm_efter,
-            geo_eff,
-            fonster_eff,
-            antal_riktningar=antal_riktningar,
-            max_avstand_m=max_avst_m,
-            solhojd_grad=solhojd_grad,
-            solazimut_grad=solazimut_grad,
-            cache_nyckel_geo=f"{proj_geom.stampel}:sc-{sc_nyckel}:s{steg}:{fonster_eff}",
+        skugga_steg_efter_raw: dict[str, NDArray[np.float64]] = {}
+        if horisont_kalla == "horisont.npz" and np.array_equal(dsm_efter, dsm_fore, equal_nan=True):
+            h_kub_fore_f32 = None
+            svf_efter_raw = svf_fore_raw
+            skugga_steg_efter_raw = skugga_steg_fore_raw
+        elif horisont_kalla == "horisont.npz" and h_kub_fore_f32 is not None:
+            dsm_f_ren, nan_f_dsm = _maskera_icke_andlig_dsm(dsm_fore)
+            dsm_e_ren, nan_e_dsm = _maskera_icke_andlig_dsm(dsm_efter)
+            falt_fore_i = Hojdfalt(
+                z_m=dsm_f_ren,
+                cell_m=float(geo_eff.pixelstorlek_x),
+                x_min_m=float(geo_eff.x_min),
+                y_max_m=float(geo_eff.y_max),
+            )
+            falt_efter_i = Hojdfalt(
+                z_m=dsm_e_ren,
+                cell_m=float(geo_eff.pixelstorlek_x),
+                x_min_m=float(geo_eff.x_min),
+                y_max_m=float(geo_eff.y_max),
+            )
+            h_kub_efter_f32 = _uppdatera_horisont_inkrementellt_pa_plats(
+                h_kub_fore_f32,
+                falt_fore_i,
+                falt_efter_i,
+                max_avst_m,
+                fonster=fonster_eff,
+            )
+            h_kub_fore_f32 = None
+            del dsm_f_ren, dsm_e_ren, falt_fore_i, falt_efter_i
+
+            h_win_e, w_win_e = er1 - er0, ec1 - ec0
+            for steg_nyckel, sh_g, sa_g in sol_steg:
+                skugga_steg_efter_raw[steg_nyckel] = _skugga_fran_horisont_skiva(
+                    h_kub_efter_f32, antal_riktningar, sh_g, sa_g
+                )
+            svf_efter_raw = np.empty((h_win_e, w_win_e), dtype=np.float64)
+            rad_remsa = 32
+            for r0_e in range(0, h_win_e, rad_remsa):
+                r1_e = min(h_win_e, r0_e + rad_remsa)
+                h_remsa_f64 = np.array(
+                    h_kub_efter_f32[:, r0_e:r1_e, :], dtype=np.float64, copy=True
+                )
+                np.sin(h_remsa_f64, out=h_remsa_f64)
+                np.square(h_remsa_f64, out=h_remsa_f64)
+                svf_efter_raw[r0_e:r1_e, :] = 1.0 - np.mean(h_remsa_f64, axis=0)
+                del h_remsa_f64
+            del h_kub_efter_f32
+
+            nan_win_e = nan_e_dsm[er0:er1, ec0:ec1]
+            if bool(np.any(nan_win_e)):
+                svf_efter_raw[nan_win_e] = np.nan
+                for steg_nyckel in skugga_steg_efter_raw:
+                    skugga_steg_efter_raw[steg_nyckel][nan_win_e] = np.nan
+            del nan_f_dsm, nan_e_dsm, nan_win_e
+        else:
+            svf_efter_raw_opt: NDArray[np.float64] | None = None
+            for steg_nyckel, sh_g, sa_g in sol_steg:
+                svf_e_s, sk_e_s = _berakna_verklig_svf_och_skugga(
+                    dsm_efter,
+                    geo_eff,
+                    fonster_eff,
+                    antal_riktningar=antal_riktningar,
+                    max_avstand_m=max_avst_m,
+                    solhojd_grad=sh_g,
+                    solazimut_grad=sa_g,
+                    cache_nyckel_geo=f"{proj_geom.stampel}:sc-{sc_nyckel}:s{steg}:{fonster_eff}",
+                )
+                if svf_efter_raw_opt is None:
+                    svf_efter_raw_opt = svf_e_s
+                skugga_steg_efter_raw[steg_nyckel] = sk_e_s
+            assert svf_efter_raw_opt is not None
+            svf_efter_raw = svf_efter_raw_opt
+
+        aktiv_efter = (
+            tomt_win
+            & (~bygg_efter_win)
+            & (~vatten_efter_win)
+            & np.isfinite(svf_efter_raw)
+            & np.isfinite(dsm_efter[er0:er1, ec0:ec1])
         )
-        aktiv_efter = tomt_win & (~bygg_efter_win) & np.isfinite(svf_efter_raw)
         if not np.any(aktiv_efter):
             raise FlodenWebbFel(
                 "Scenariot lämnar inga giltiga fria markceller med höjddata för värmestressanalys.",
                 status_kod=400,
             )
         svf_efter = np.where(aktiv_efter, svf_efter_raw, np.nan)
-        skugga_efter = np.where(aktiv_efter, skugga_efter_raw, np.nan)
         trad_efter = trad_raw_efter & aktiv_efter
 
+        for steg_nyckel, sh_g, _ in sol_steg:
+            sk_e = np.where(aktiv_efter, skugga_steg_efter_raw[steg_nyckel], np.nan)
+            sol_rad_s = math.radians(max(0.0, sh_g))
+            try:
+                res_steg_efter[steg_nyckel] = berakna_varmestress(
+                    svf=svf_efter,
+                    skuggmask=sk_e,
+                    solhojd_rad=sol_rad_s,
+                    sol_direkt_w_m2=sol_direkt_w_m2,
+                    sol_diffus_w_m2=sol_diffus_w_m2,
+                    t_luft_c=t_luft_c,
+                    relativ_fuktighet_pct=relativ_fuktighet_pct,
+                    vind_10m_m_s=vind_10m_m_s,
+                    trad_mask=trad_efter,
+                    tillat_utci_extrapolering=False,
+                )
+            except ValueError as exc:
+                raise FlodenWebbFel(
+                    f"Ogiltiga värmestressparametrar för scenario: {exc}", status_kod=400
+                ) from exc
+
+        res_efter = res_steg_efter[primar_nyckel]
+        skugga_efter = np.where(aktiv_efter, skugga_steg_efter_raw[primar_nyckel], np.nan)
         try:
-            res_efter = berakna_varmestress(
-                svf=svf_efter,
-                skuggmask=skugga_efter,
-                solhojd_rad=solhojd_rad,
-                sol_direkt_w_m2=sol_direkt_w_m2,
-                sol_diffus_w_m2=sol_diffus_w_m2,
-                t_luft_c=t_luft_c,
-                relativ_fuktighet_pct=relativ_fuktighet_pct,
-                vind_10m_m_s=vind_10m_m_s,
-                trad_mask=trad_efter,
-            )
             jfr = jamfor_varmestress(res_fore, res_efter)
         except ValueError as exc:
             raise FlodenWebbFel(
@@ -2172,19 +3135,14 @@ def kor_varmestress_analys(
                 100.0 * float(np.count_nonzero(trad_efter)) / float(np.count_nonzero(aktiv_efter))
             ),
         }
-
-    # Utbredning för fönstret i EPSG:3011
-    utbredning = Utbredning(
-        x_min=float(geo_eff.x_min + ec0 * cell_eff_m),
-        y_min=float(geo_eff.y_max - er1 * cell_eff_m),
-        x_max=float(geo_eff.x_min + ec1 * cell_eff_m),
-        y_max=float(geo_eff.y_max - er0 * cell_eff_m),
-    )
+    h_kub_fore_f32 = None
 
     param_signatur = {
         "omrade_id": omrade_id,
         "stampel": proj_geom.stampel,
         "sc": sc_nyckel,
+        "forval": forval_id,
+        "kontrast": kontrast,
         "t": t_luft_c,
         "rh": relativ_fuktighet_pct,
         "v": vind_10m_m_s,
@@ -2198,14 +3156,94 @@ def kor_varmestress_analys(
         json.dumps(param_signatur, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()[:12]
 
+    # GeoTIFF-export (disk skrivs ENDAST vid spara=True; GET håller sig strikt skrivfri)
+    scen_stor_nyckel = "ritat" if sc_pack is not None else "nulage"
+    if scenario is not None:
+        from webb.analys_lagring import validera_scenario_nyckel
+
+        scen_stor_nyckel = validera_scenario_nyckel(
+            scenario, fallback="ritat" if sc_pack is not None else "nulage"
+        )
+    utci_tif_mapp: Path | None = (
+        pm_laddad / "analys_resultat" / "utci" / scen_stor_nyckel
+        if (spara and pm_laddad is not None)
+        else None
+    )
+
+    utci_dygn_max_fore: NDArray[np.float64] | None = None
+    utci_dygn_max_efter: NDArray[np.float64] | None = None
+    if ar_dygnsprofil:
+        utci_dygn_max_fore = _punktvis_nanmax([r.utci.utci_c for r in res_steg_fore.values()])
+        utci_dygn_max_efter = (
+            _punktvis_nanmax([r.utci.utci_c for r in res_steg_efter.values()])
+            if res_steg_efter
+            else None
+        )
+    utci_prim_fore_arr = (
+        utci_dygn_max_fore if utci_dygn_max_fore is not None else res_fore.utci.utci_c
+    )
+    utci_prim_efter_arr: NDArray[np.float64] | None = (
+        utci_dygn_max_efter
+        if utci_dygn_max_efter is not None
+        else (res_efter.utci.utci_c if res_efter is not None else None)
+    )
+
+    utci_fore_tif: Path | None = None
+    tmrt_fore_tif: Path | None = None
+    utci_efter_tif: Path | None = None
+    tmrt_efter_tif: Path | None = None
+    utci_aktiv_tif: Path | None = None
+    tmrt_aktiv_tif: Path | None = None
+    if utci_tif_mapp is not None:
+        utci_aktiv_arr = (
+            utci_prim_efter_arr if utci_prim_efter_arr is not None else utci_prim_fore_arr
+        )
+        tmrt_aktiv_arr = res_efter.tmrt.t_mrt_c if res_efter is not None else res_fore.tmrt.t_mrt_c
+        utci_aktiv_tif = _atomisk_skriv_geotiff(
+            utci_tif_mapp / "utci_c.tif",
+            utci_aktiv_arr,
+            utbredning=utbredning,
+            cell_m=cell_eff_m,
+        )
+        tmrt_aktiv_tif = _atomisk_skriv_geotiff(
+            utci_tif_mapp / "t_mrt_c.tif",
+            tmrt_aktiv_arr,
+            utbredning=utbredning,
+            cell_m=cell_eff_m,
+        )
+        if res_efter is not None:
+            utci_efter_tif = utci_aktiv_tif
+            tmrt_efter_tif = tmrt_aktiv_tif
+            utci_fore_tif = _atomisk_skriv_geotiff(
+                utci_tif_mapp / "utci_fore_c.tif",
+                utci_prim_fore_arr,
+                utbredning=utbredning,
+                cell_m=cell_eff_m,
+            )
+            tmrt_fore_tif = _atomisk_skriv_geotiff(
+                utci_tif_mapp / "t_mrt_fore_c.tif",
+                res_fore.tmrt.t_mrt_c,
+                utbredning=utbredning,
+                cell_m=cell_eff_m,
+            )
+        else:
+            utci_fore_tif = utci_aktiv_tif
+            tmrt_fore_tif = tmrt_aktiv_tif
+
     # Gemensamma skalor för före och efter så lagren går att jämföra direkt
-    utci_rastren = [np.asarray(res_fore.utci.utci_c, dtype=np.float32)]
+    utci_rastren = [np.asarray(r.utci.utci_c, dtype=np.float32) for r in res_steg_fore.values()]
+    utci_rastren.extend(
+        np.asarray(r.utci.utci_c, dtype=np.float32) for r in res_steg_efter.values()
+    )
+    if utci_dygn_max_fore is not None:
+        utci_rastren.append(np.asarray(utci_dygn_max_fore, dtype=np.float32))
+    if utci_dygn_max_efter is not None:
+        utci_rastren.append(np.asarray(utci_dygn_max_efter, dtype=np.float32))
     tmrt_rastren = [np.asarray(res_fore.tmrt.t_mrt_c, dtype=np.float32)]
     if res_efter is not None:
-        utci_rastren.append(np.asarray(res_efter.utci.utci_c, dtype=np.float32))
         tmrt_rastren.append(np.asarray(res_efter.tmrt.t_mrt_c, dtype=np.float32))
-    utci_lo, utci_hi = varde_intervall(utci_rastren)
-    tmrt_lo, tmrt_hi = varde_intervall(tmrt_rastren)
+    utci_lo, utci_hi = _utci_skala_for_kontrast("utci_c", utci_rastren, kontrast)
+    tmrt_lo, tmrt_hi = _utci_skala_for_kontrast("t_mrt_c", tmrt_rastren, kontrast)
 
     lager: dict[str, dict[str, Any] | None] = {
         "utci_c_fore": _rendera_varmestress_lager(
@@ -2213,13 +3251,15 @@ def kor_varmestress_analys(
             roll="utci_c",
             typ="bas",
             lager_id=f"vs_{bas_tag}_utci_c_fore",
-            raster_f64=res_fore.utci.utci_c,
+            raster_f64=utci_prim_fore_arr,
             tak_mask_win=bygg_fore_win,
             utbredning=utbredning,
             cell_m=cell_eff_m,
             lo=utci_lo,
             hi=utci_hi,
+            kontrast=kontrast,
             lager_cache=lager_cache,
+            geotiff_sokvag=utci_fore_tif,
         ),
         "t_mrt_c_fore": _rendera_varmestress_lager(
             omrade_id=omrade_id,
@@ -2232,7 +3272,9 @@ def kor_varmestress_analys(
             cell_m=cell_eff_m,
             lo=tmrt_lo,
             hi=tmrt_hi,
+            kontrast=kontrast,
             lager_cache=lager_cache,
+            geotiff_sokvag=tmrt_fore_tif,
         ),
         "utci_c_efter": None,
         "t_mrt_c_efter": None,
@@ -2247,20 +3289,26 @@ def kor_varmestress_analys(
         and delta_tmrt is not None
     ):
         tak_skillnad = bygg_fore_win | bygg_efter_win
-        d_utci_lo, d_utci_hi = varde_intervall([np.asarray(delta_utci, dtype=np.float32)])
-        d_tmrt_lo, d_tmrt_hi = varde_intervall([np.asarray(delta_tmrt, dtype=np.float32)])
+        d_utci_lo, d_utci_hi = percentil_intervall([np.asarray(delta_utci, dtype=np.float32)])
+        d_tmrt_lo, d_tmrt_hi = percentil_intervall([np.asarray(delta_tmrt, dtype=np.float32)])
         lager["utci_c_efter"] = _rendera_varmestress_lager(
             omrade_id=omrade_id,
             roll="utci_c",
             typ="scenario",
             lager_id=f"vs_{bas_tag}_utci_c_efter",
-            raster_f64=res_efter.utci.utci_c,
+            raster_f64=(
+                utci_prim_efter_arr
+                if utci_prim_efter_arr is not None
+                else res_efter.utci.utci_c
+            ),
             tak_mask_win=bygg_efter_win,
             utbredning=utbredning,
             cell_m=cell_eff_m,
             lo=utci_lo,
             hi=utci_hi,
+            kontrast=kontrast,
             lager_cache=lager_cache,
+            geotiff_sokvag=utci_efter_tif,
         )
         lager["t_mrt_c_efter"] = _rendera_varmestress_lager(
             omrade_id=omrade_id,
@@ -2273,7 +3321,9 @@ def kor_varmestress_analys(
             cell_m=cell_eff_m,
             lo=tmrt_lo,
             hi=tmrt_hi,
+            kontrast=kontrast,
             lager_cache=lager_cache,
+            geotiff_sokvag=tmrt_efter_tif,
         )
         lager["utci_c_skillnad"] = _rendera_varmestress_lager(
             omrade_id=omrade_id,
@@ -2285,7 +3335,8 @@ def kor_varmestress_analys(
             utbredning=utbredning,
             cell_m=cell_eff_m,
             lo=0.0,
-            hi=max(abs(d_utci_lo), abs(d_utci_hi)),
+            hi=max(0.1, abs(d_utci_lo), abs(d_utci_hi)),
+            kontrast=kontrast,
             lager_cache=lager_cache,
         )
         lager["t_mrt_c_skillnad"] = _rendera_varmestress_lager(
@@ -2298,9 +3349,231 @@ def kor_varmestress_analys(
             utbredning=utbredning,
             cell_m=cell_eff_m,
             lo=0.0,
-            hi=max(abs(d_tmrt_lo), abs(d_tmrt_hi)),
+            hi=max(0.1, abs(d_tmrt_lo), abs(d_tmrt_hi)),
+            kontrast=kontrast,
             lager_cache=lager_cache,
         )
+
+    aktiv_utci_lager = lager["utci_c_efter"] or lager["utci_c_fore"]
+    aktiv_tmrt_lager = lager["t_mrt_c_efter"] or lager["t_mrt_c_fore"]
+    geotiff_ut: dict[str, str | None] = {
+        "utci_c": str(utci_aktiv_tif) if utci_aktiv_tif is not None else None,
+        "t_mrt_c": str(tmrt_aktiv_tif) if tmrt_aktiv_tif is not None else None,
+        "utci_c_url": aktiv_utci_lager["geotiff_url"] if aktiv_utci_lager is not None else None,
+        "t_mrt_c_url": aktiv_tmrt_lager["geotiff_url"] if aktiv_tmrt_lager is not None else None,
+        "utci_c_fore": str(utci_fore_tif) if utci_fore_tif is not None else None,
+        "t_mrt_c_fore": str(tmrt_fore_tif) if tmrt_fore_tif is not None else None,
+        "utci_c_fore_url": lager["utci_c_fore"]["geotiff_url"] if lager["utci_c_fore"] else None,
+        "t_mrt_c_fore_url": lager["t_mrt_c_fore"]["geotiff_url"] if lager["t_mrt_c_fore"] else None,
+    }
+    if res_efter is not None:
+        geotiff_ut["utci_c_efter"] = str(utci_efter_tif) if utci_efter_tif is not None else None
+        geotiff_ut["t_mrt_c_efter"] = str(tmrt_efter_tif) if tmrt_efter_tif is not None else None
+        geotiff_ut["utci_c_efter_url"] = (
+            lager["utci_c_efter"]["geotiff_url"] if lager["utci_c_efter"] else None
+        )
+        geotiff_ut["t_mrt_c_efter_url"] = (
+            lager["t_mrt_c_efter"]["geotiff_url"] if lager["t_mrt_c_efter"] else None
+        )
+
+    dygnsprofil_ut: dict[str, Any] | None = None
+    utci_dygn_max_summary: dict[str, Any] | None = None
+    if ar_dygnsprofil:
+        steg_lista: list[dict[str, Any]] = []
+        for steg_nyckel, sh_g, sa_g in sol_steg:
+            r_f = res_steg_fore[steg_nyckel]
+            r_e = res_steg_efter.get(steg_nyckel)
+            aktiv_r = r_e if r_e is not None else r_f
+            aktiv_tak = (
+                bygg_efter_win
+                if (r_e is not None and bygg_efter_win is not None)
+                else bygg_fore_win
+            )
+            step_tif = (
+                _atomisk_skriv_geotiff(
+                    utci_tif_mapp / f"utci_{steg_nyckel}_c.tif",
+                    aktiv_r.utci.utci_c,
+                    utbredning=utbredning,
+                    cell_m=cell_eff_m,
+                )
+                if utci_tif_mapp is not None
+                else None
+            )
+            step_lager = _rendera_varmestress_lager(
+                omrade_id=omrade_id,
+                roll="utci_c",
+                typ="scenario" if r_e is not None else "bas",
+                lager_id=f"vs_{bas_tag}_utci_{steg_nyckel}_c",
+                raster_f64=aktiv_r.utci.utci_c,
+                tak_mask_win=aktiv_tak,
+                utbredning=utbredning,
+                cell_m=cell_eff_m,
+                lo=utci_lo,
+                hi=utci_hi,
+                kontrast=kontrast,
+                lager_cache=lager_cache,
+                geotiff_sokvag=step_tif,
+            )
+            if r_e is not None:
+                step_fore_tif = (
+                    _atomisk_skriv_geotiff(
+                        utci_tif_mapp / f"utci_{steg_nyckel}_c_fore.tif",
+                        r_f.utci.utci_c,
+                        utbredning=utbredning,
+                        cell_m=cell_eff_m,
+                    )
+                    if utci_tif_mapp is not None
+                    else None
+                )
+                step_fore_lager = _rendera_varmestress_lager(
+                    omrade_id=omrade_id,
+                    roll="utci_c",
+                    typ="bas",
+                    lager_id=f"vs_{bas_tag}_utci_{steg_nyckel}_c_fore",
+                    raster_f64=r_f.utci.utci_c,
+                    tak_mask_win=bygg_fore_win,
+                    utbredning=utbredning,
+                    cell_m=cell_eff_m,
+                    lo=utci_lo,
+                    hi=utci_hi,
+                    kontrast=kontrast,
+                    lager_cache=lager_cache,
+                    geotiff_sokvag=step_fore_tif,
+                )
+                geotiff_ut[f"utci_{steg_nyckel}_c_fore"] = (
+                    str(step_fore_tif) if step_fore_tif is not None else None
+                )
+                geotiff_ut[f"utci_{steg_nyckel}_c_fore_url"] = step_fore_lager["geotiff_url"]
+            else:
+                step_fore_tif = step_tif
+                step_fore_lager = step_lager
+            fore_s_block = _sammanfatta_varmestress(r_f, aktiv_fore)
+            efter_s_block = (
+                _sammanfatta_varmestress(r_e, aktiv_efter)
+                if r_e is not None
+                else None
+            )
+            aktiv_s_block = efter_s_block if efter_s_block is not None else fore_s_block
+            sol_pct_f = 100.0 * float(np.nanmean(skugga_steg_fore[steg_nyckel]))
+            geotiff_ut[f"utci_{steg_nyckel}_c"] = str(step_tif) if step_tif is not None else None
+            geotiff_ut[f"utci_{steg_nyckel}_c_url"] = step_lager["geotiff_url"]
+            steg_lista.append(
+                {
+                    "timme": int(steg_nyckel),
+                    "klockslag": f"{steg_nyckel}:00",
+                    "solhojd_grad": round(sh_g, 3),
+                    "solazimut_grad": round(sa_g, 3),
+                    "solbelyst_andel_fore_pct": sol_pct_f,
+                    "utci_medel_c": aktiv_s_block["utci_medel_c"],
+                    "utci_min_c": aktiv_s_block["utci_min_c"],
+                    "utci_max_c": aktiv_s_block["utci_max_c"],
+                    "utci_p90_c": aktiv_s_block["utci_p90_c"],
+                    "tmrt_medel_c": aktiv_s_block["tmrt_medel_c"],
+                    "utanfor_giltighetsomrade_pct": aktiv_s_block["utanfor_giltighetsomrade_pct"],
+                    "fore": fore_s_block,
+                    "efter": efter_s_block,
+                    "png": step_lager["png"],
+                    "png_fore": step_fore_lager["png"],
+                    "lager": step_lager,
+                    "lager_fore": step_fore_lager,
+                    "geotiff": str(step_tif) if step_tif is not None else None,
+                    "geotiff_url": step_lager["geotiff_url"],
+                    "geotiff_fore": str(step_fore_tif) if step_fore_tif is not None else None,
+                    "geotiff_fore_url": step_fore_lager["geotiff_url"],
+                }
+            )
+
+        assert utci_dygn_max_fore is not None
+        utci_dygn_max_aktiv = (
+            utci_dygn_max_efter if utci_dygn_max_efter is not None else utci_dygn_max_fore
+        )
+        max_tif = (
+            _atomisk_skriv_geotiff(
+                utci_tif_mapp / "utci_dygn_max_c.tif",
+                utci_dygn_max_aktiv,
+                utbredning=utbredning,
+                cell_m=cell_eff_m,
+            )
+            if utci_tif_mapp is not None
+            else None
+        )
+        max_tak = (
+            bygg_efter_win
+            if (res_efter is not None and bygg_efter_win is not None)
+            else bygg_fore_win
+        )
+        max_lager = _rendera_varmestress_lager(
+            omrade_id=omrade_id,
+            roll="utci_c",
+            typ="scenario" if res_efter is not None else "bas",
+            lager_id=f"vs_{bas_tag}_utci_dygn_max_c",
+            raster_f64=utci_dygn_max_aktiv,
+            tak_mask_win=max_tak,
+            utbredning=utbredning,
+            cell_m=cell_eff_m,
+            lo=utci_lo,
+            hi=utci_hi,
+            kontrast=kontrast,
+            lager_cache=lager_cache,
+            geotiff_sokvag=max_tif,
+        )
+        if res_efter is not None:
+            max_fore_tif = (
+                _atomisk_skriv_geotiff(
+                    utci_tif_mapp / "utci_dygn_max_c_fore.tif",
+                    utci_dygn_max_fore,
+                    utbredning=utbredning,
+                    cell_m=cell_eff_m,
+                )
+                if utci_tif_mapp is not None
+                else None
+            )
+            max_fore_lager = _rendera_varmestress_lager(
+                omrade_id=omrade_id,
+                roll="utci_c",
+                typ="bas",
+                lager_id=f"vs_{bas_tag}_utci_dygn_max_c_fore",
+                raster_f64=utci_dygn_max_fore,
+                tak_mask_win=bygg_fore_win,
+                utbredning=utbredning,
+                cell_m=cell_eff_m,
+                lo=utci_lo,
+                hi=utci_hi,
+                kontrast=kontrast,
+                lager_cache=lager_cache,
+                geotiff_sokvag=max_fore_tif,
+            )
+            geotiff_ut["utci_dygn_max_c_fore"] = (
+                str(max_fore_tif) if max_fore_tif is not None else None
+            )
+            geotiff_ut["utci_dygn_max_c_fore_url"] = max_fore_lager["geotiff_url"]
+        else:
+            max_fore_tif = max_tif
+            max_fore_lager = max_lager
+        max_stat_fore = _sammanfatta_raster_stat(utci_dygn_max_fore)
+        max_stat_aktiv = _sammanfatta_raster_stat(utci_dygn_max_aktiv)
+        geotiff_ut["utci_dygn_max_c"] = str(max_tif) if max_tif is not None else None
+        geotiff_ut["utci_dygn_max_c_url"] = max_lager["geotiff_url"]
+        utci_dygn_max_summary = {
+            **max_stat_aktiv,
+            "fore": max_stat_fore,
+            "efter": max_stat_aktiv if utci_dygn_max_efter is not None else None,
+            "png": max_lager["png"],
+            "png_fore": max_fore_lager["png"],
+            "lager": max_lager,
+            "lager_fore": max_fore_lager,
+            "geotiff": str(max_tif) if max_tif is not None else None,
+            "geotiff_url": max_lager["geotiff_url"],
+            "geotiff_fore": str(max_fore_tif) if max_fore_tif is not None else None,
+            "geotiff_fore_url": max_fore_lager["geotiff_url"],
+        }
+        dygnsprofil_ut = {
+            "datum": _DYGNSPROFIL_DATUM,
+            "tidszon": "CEST",
+            "timmar": list(_DYGNSPROFIL_TIMMAR_CEST),
+            "steg": steg_lista,
+            "utci_dygn_max_c": utci_dygn_max_summary,
+        }
 
     aktiv = efter_block if efter_block is not None else fore_block
     varningar = [*forval_varningar, *varningar]
@@ -2313,6 +3586,7 @@ def kor_varmestress_analys(
         "solhojd_grad": float(solhojd_grad),
         "solazimut_grad": float(solazimut_grad),
         "antal_riktningar": int(antal_riktningar),
+        "kontrast": kontrast,
     }
     svar = {
         "format": FORMAT_VARMESTRESS_WEBB,
@@ -2320,6 +3594,8 @@ def kor_varmestress_analys(
         "omrade_id": omrade_id,
         "scenario": scenario,
         "forval": forval_id,
+        "kontrast": kontrast,
+        "horisont_kalla": horisont_kalla,
         "metodstatus": res_fore.metodstatus,
         "parametrar": parametrar_ut,
         "platsens_vader": platsens_vader_ut,
@@ -2331,10 +3607,26 @@ def kor_varmestress_analys(
             "trad_andel_fore_pct": trad_andel_fore_pct,
             **geo_meta_efter,
         },
-        "utci_medel_c": aktiv["utci_medel_c"],
-        "utci_min_c": aktiv["utci_min_c"],
-        "utci_max_c": aktiv["utci_max_c"],
-        "utci_p90_c": aktiv["utci_p90_c"],
+        "utci_medel_c": (
+            utci_dygn_max_summary["medel_c"]
+            if utci_dygn_max_summary is not None
+            else aktiv["utci_medel_c"]
+        ),
+        "utci_min_c": (
+            utci_dygn_max_summary["min_c"]
+            if utci_dygn_max_summary is not None
+            else aktiv["utci_min_c"]
+        ),
+        "utci_max_c": (
+            utci_dygn_max_summary["max_c"]
+            if utci_dygn_max_summary is not None
+            else aktiv["utci_max_c"]
+        ),
+        "utci_p90_c": (
+            utci_dygn_max_summary["p90_c"]
+            if utci_dygn_max_summary is not None
+            else aktiv["utci_p90_c"]
+        ),
         "tmrt_medel_c": aktiv["tmrt_medel_c"],
         "tmrt_min_c": aktiv["tmrt_min_c"],
         "tmrt_max_c": aktiv["tmrt_max_c"],
@@ -2344,7 +3636,10 @@ def kor_varmestress_analys(
         "fore": fore_block,
         "efter": efter_block,
         "jamforelse": jfr_block,
+        "dygnsprofil": dygnsprofil_ut,
+        "utci_dygn_max_c": utci_dygn_max_summary,
         "lager": lager,
+        "geotiff": geotiff_ut,
         "osaker_data": {
             "saknar_hojd_celler": saknar_hojd_fore,
             "totalt_markceller": tot_mark_fore,
@@ -2722,6 +4017,24 @@ def kor_luft_skiss_analys(
         dubb_l = _tolka_andligt_tal(post, "andel_dubbdack_latt", 0.0, min_v=0.0, max_v=1.0)
         dubb_t = _tolka_andligt_tal(post, "andel_dubbdack_tung", 0.0, min_v=0.0, max_v=1.0)
 
+        koordinater_ut: list[list[float]] | None = None
+        ra_koord = post.get("koordinater")
+        if isinstance(ra_koord, Sequence) and not isinstance(ra_koord, str | bytes):
+            punkter: list[list[float]] = []
+            for p in ra_koord:
+                if (
+                    isinstance(p, Sequence)
+                    and not isinstance(p, str | bytes)
+                    and len(p) >= 2
+                    and isinstance(p[0], int | float)
+                    and isinstance(p[1], int | float)
+                    and math.isfinite(float(p[0]))
+                    and math.isfinite(float(p[1]))
+                ):
+                    punkter.append([float(p[0]), float(p[1])])
+            if len(punkter) >= 2:
+                koordinater_ut = punkter
+
         segment_lista.append(
             {
                 "id": seg_id,
@@ -2737,6 +4050,7 @@ def kor_luft_skiss_analys(
                 "gaturum_kvot": gaturum_kvot,
                 "andel_dubbdack_latt": dubb_l,
                 "andel_dubbdack_tung": dubb_t,
+                "koordinater": koordinater_ut,
             }
         )
 
@@ -2924,6 +4238,8 @@ def kor_luft_skiss_analys(
             "lokalt_tillskott_pm10_arsmedel_ug_m3": round(c_pm10_ar, 3),
             "lokalt_tillskott_pm10_dygn_ug_m3": round(c_pm10_dygn, 3),
         }
+        if seg.get("koordinater") is not None:
+            seg_rad["koordinater"] = seg["koordinater"]
         if nt_post is not None:
             seg_rad["nortrip"] = {
                 "andel_uppvirvling_pm10": round(float(nt_post["andel_uppvirvling_pm10"]), 4),
@@ -3068,6 +4384,9 @@ def kor_luft_skiss_analys(
         "per_segment": per_segment_ut,
         "varningar": list(dict.fromkeys(varningar)),
     }
+    vektor = luft_skiss_vektorlager(svar)
+    if vektor is not None:
+        svar["vektorlager"] = vektor
     if spara and projekt_mapp is not None:
         from webb.analys_lagring import spara_luft_skiss_resultat
 
@@ -3082,3 +4401,93 @@ def kor_luft_skiss_analys(
             omrade_id=pid_str,
         )
     return svar
+
+
+def luft_skiss_vektorlager(svar: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Bygger GeoJSON-vektorlager med `luft_no2`-klasser och färger för segment med koordinater."""
+    per_seg = svar.get("per_segment")
+    if not isinstance(per_seg, Sequence) or isinstance(per_seg, str | bytes):
+        return None
+    from rapport.figurer import FIGURSTILAR, klass_farg_for_varde
+
+    bakg = svar.get("bakgrund") if isinstance(svar.get("bakgrund"), Mapping) else {}
+    lok = svar.get("lokalt_tillskott") if isinstance(svar.get("lokalt_tillskott"), Mapping) else {}
+    bakg_no2 = bakg.get("no2_arsmedel_ug_m3") if bakg else None
+    tot_nox = lok.get("nox_arsmedel_ug_m3") if lok else None
+    tot_no2_tillskott = lok.get("no2_arsmedel_ug_m3") if lok else None
+
+    features: list[dict[str, Any]] = []
+    for idx, seg in enumerate(per_seg):
+        if not isinstance(seg, Mapping):
+            continue
+        ra_koord = seg.get("koordinater")
+        if not isinstance(ra_koord, Sequence) or isinstance(ra_koord, str | bytes):
+            continue
+        koords: list[list[float]] = []
+        for p in ra_koord:
+            if (
+                isinstance(p, Sequence)
+                and not isinstance(p, str | bytes)
+                and len(p) >= 2
+                and isinstance(p[0], int | float)
+                and isinstance(p[1], int | float)
+            ):
+                koords.append([float(p[0]), float(p[1])])
+        if len(koords) < 2:
+            continue
+
+        seg_nox = float(seg.get("lokalt_tillskott_nox_arsmedel_ug_m3") or 0.0)
+        direkt_no2 = float(seg.get("direkt_no2_andel") or 0.0)
+        if (
+            isinstance(bakg_no2, int | float)
+            and isinstance(tot_no2_tillskott, int | float)
+            and isinstance(tot_nox, int | float)
+            and float(tot_nox) > 0.0
+        ):
+            seg_no2 = float(bakg_no2) + float(tot_no2_tillskott) * (seg_nox / float(tot_nox))
+        elif isinstance(bakg_no2, int | float):
+            seg_no2 = float(bakg_no2) + seg_nox * direkt_no2
+        else:
+            seg_no2 = seg_nox * direkt_no2
+
+        rgb, no2_klass = klass_farg_for_varde(seg_no2, "luft_no2")
+        farg_hex = f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+        features.append(
+            {
+                "type": "Feature",
+                "id": f"segment-{seg.get('id', idx)}",
+                "geometry": {"type": "LineString", "coordinates": koords},
+                "properties": {
+                    "segment_id": seg.get("id", ""),
+                    "gatunamn": seg.get("gatunamn", ""),
+                    "no2_arsmedel_ug_m3": round(seg_no2, 3),
+                    "nox_tillskott_ug_m3": seg.get("lokalt_tillskott_nox_arsmedel_ug_m3"),
+                    "pm10_tillskott_ug_m3": seg.get("lokalt_tillskott_pm10_arsmedel_ug_m3"),
+                    "adt_fordon_dygn": seg.get("adt_fordon_dygn"),
+                    "no2_klass": no2_klass,
+                    "farg": farg_hex,
+                },
+            }
+        )
+
+    if not features:
+        return None
+    stil_obj = FIGURSTILAR["luft_no2"]
+    tecken = [
+        {
+            "etikett": k.etikett,
+            "farg": f"#{k.farg[0]:02x}{k.farg[1]:02x}{k.farg[2]:02x}",
+            "min": k.min_varde,
+            "max": k.max_varde,
+        }
+        for k in stil_obj.klasser
+    ]
+    return {
+        "type": "FeatureCollection",
+        "roll": "luft_skiss",
+        "stil": "luft_no2",
+        "enhet": stil_obj.enhet,
+        "koordinatsystem": KOORDINATSYSTEM_EPSG,
+        "teckenforklaring": tecken,
+        "features": features,
+    }

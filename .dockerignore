@@ -11,6 +11,7 @@ webb/node_modules
 webb/dist
 tools/lasclip/target
 rust/tvad_karna/target
+rust/buller_karna/target
 config.local.toml
 *.local.toml
 data/cache

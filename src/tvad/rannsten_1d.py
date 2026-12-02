@@ -607,6 +607,8 @@ def kor_kopplad_1d_2d(
     kalltermer: Kalltermer | None = None,
     takvatten: TakvattenFordelning | None = None,
     vattenniva_rh2000_m: float | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
+    recipient_vattenniva_rh2000_m: float | None = None,
 ) -> Kopplad1D2DResultat:
     """Kör massbevarande kopplad 1D-rännsten + 2D lokal tröghet med täta 3D-kantbarriärer."""
     t_start = time.perf_counter()
@@ -686,10 +688,23 @@ def kor_kopplad_1d_2d(
         z_bed, aktiv, dx, dy, oppna_rander=oppna_rander
     )
 
-    vatten_mask = np.asarray(aktiv & (markslag == MARKSLAG_VATTEN), dtype=np.bool_)
+    if recipient_mask is not None:
+        rec_fin = np.asarray(recipient_mask, dtype=np.bool_)
+        if rec_fin.shape != mark_z.shape:
+            raise RannstenFel(
+                f"recipient_mask har form {rec_fin.shape}, förväntade {mark_z.shape}."
+            )
+        vatten_mask = np.asarray(aktiv & rec_fin, dtype=np.bool_)
+    else:
+        vatten_mask = np.asarray(aktiv & (markslag == MARKSLAG_VATTEN), dtype=np.bool_)
+    eff_vattenniva = (
+        float(recipient_vattenniva_rh2000_m)
+        if recipient_vattenniva_rh2000_m is not None
+        else (float(vattenniva_rh2000_m) if vattenniva_rh2000_m is not None else None)
+    )
     har_vatten_rand = bool(np.any(vatten_mask))
-    if har_vatten_rand and vattenniva_rh2000_m is not None:
-        mal_h = np.maximum(0.0, float(vattenniva_rh2000_m) - z_bed)
+    if har_vatten_rand and eff_vattenniva is not None:
+        mal_h = np.maximum(0.0, eff_vattenniva - z_bed)
         vatten_mal_vol = np.where(vatten_mask, mal_h * aktiv_area, 0.0)
     else:
         vatten_mal_vol = np.zeros((hojd, bredd), dtype=np.float64)

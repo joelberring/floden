@@ -67,10 +67,11 @@ class K1Indata:
     brytlinjer: tuple[BrytlinjePost, ...]
     oppningar: tuple[OppningPost, ...]
     filer: dict[str, Path]
+    recipient_mask: NDArray[np.bool_] | None = None
 
 
 def k1_filer(mapp: str | Path) -> dict[str, Path]:
-    """K1-filerna i en mapp, per roll. mark/osakerhet/markslag krävs; gpkg-lagren är valfria."""
+    """K1-filerna i en mapp, per roll; brytlinjer, öppningar och recipient är valfria."""
     m = Path(mapp)
     filer: dict[str, Path] = {}
     for roll, namn in (("mark", "mark.tif"), ("osakerhet", "osakerhet.tif"),
@@ -79,7 +80,11 @@ def k1_filer(mapp: str | Path) -> dict[str, Path]:
         if not p.is_file():
             raise BlaytorFel(f"K1-filen {namn} saknas i '{m}'.")
         filer[roll] = p
-    for roll, namn in (("brytlinjer", "brytlinjer.gpkg"), ("oppningar", "oppningar.gpkg")):
+    for roll, namn in (
+        ("brytlinjer", "brytlinjer.gpkg"),
+        ("oppningar", "oppningar.gpkg"),
+        ("recipient", "recipient.tif"),
+    ):
         if (m / namn).is_file():
             filer[roll] = m / namn
     return filer
@@ -91,6 +96,10 @@ def las_k1(filer: Mapping[str, Path]) -> K1Indata:
     slag_raw, _ = las_geotiff(filer["markslag"])
     bryt = tuple(las_brytlinjer_fran_gpkg(filer["brytlinjer"])) if "brytlinjer" in filer else ()
     opp = tuple(las_oppningar_fran_gpkg(filer["oppningar"])) if "oppningar" in filer else ()
+    rec_mask: NDArray[np.bool_] | None = None
+    if "recipient" in filer:
+        rec_raw, _ = las_geotiff(filer["recipient"])
+        rec_mask = np.asarray(rec_raw, dtype=np.uint8) > 0
     return K1Indata(
         mark_z=np.asarray(mark_raw, dtype=np.float32),
         osakerhet_z=np.asarray(osak_raw, dtype=np.float32),
@@ -99,14 +108,22 @@ def las_k1(filer: Mapping[str, Path]) -> K1Indata:
         brytlinjer=bryt,
         oppningar=opp,
         filer=dict(filer),
+        recipient_mask=rec_mask,
     )
 
 
 def bygg_graf(k1: K1Indata, persistens_faktor: float | None = None) -> SankGraf:
-    graf = bygg_sankgraf(
-        k1.mark_z, k1.osakerhet_z, k1.markslag, k1.geo,
-        brytlinjer=k1.brytlinjer, oppningar=k1.oppningar,
-    )
+    if k1.recipient_mask is not None:
+        graf = bygg_sankgraf(
+            k1.mark_z, k1.osakerhet_z, k1.markslag, k1.geo,
+            brytlinjer=k1.brytlinjer, oppningar=k1.oppningar,
+            recipient_mask=k1.recipient_mask,
+        )
+    else:
+        graf = bygg_sankgraf(
+            k1.mark_z, k1.osakerhet_z, k1.markslag, k1.geo,
+            brytlinjer=k1.brytlinjer, oppningar=k1.oppningar,
+        )
     if persistens_faktor is not None:
         graf = filtrera_persistens(graf, faktor=persistens_faktor)
     return graf

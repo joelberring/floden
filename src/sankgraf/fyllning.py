@@ -75,6 +75,7 @@ def statisk_fyllning(
     *,
     avtappning_mm_h: float | NDArray[np.float64] | None = None,
     varaktighet_s: float | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
 ) -> StatiskFyllningResultat:
     """Kör exakt volymbevarande Fill–Spill–Merge-fyllning för givet regn (meter).
 
@@ -100,6 +101,23 @@ def statisk_fyllning(
     z64 = np.asarray(graf.mark_z, dtype=np.float64)
     nan_mark = ~np.isfinite(z64)
     aktiv = np.asarray((graf.markslag != MARKSLAG_BYGGNAD) & (~nan_mark), dtype=np.bool_)
+
+    eff_rec_mask: NDArray[np.bool_] | None = None
+    if recipient_mask is not None:
+        eff_rec_mask = np.asarray(recipient_mask, dtype=np.bool_)
+        if eff_rec_mask.shape != (hojd, bredd):
+            raise SankGrafFel(
+                f"recipient_mask har form {eff_rec_mask.shape}, förväntade {(hojd, bredd)}."
+            )
+    elif graf.recipient_mask is not None:
+        eff_rec_mask = np.asarray(graf.recipient_mask, dtype=np.bool_)
+
+    hav_rec_mask: NDArray[np.bool_] | None = None
+    if eff_rec_mask is not None:
+        if recipient_mask is None and graf.hav_till_recipient_mask is not None:
+            hav_rec_mask = np.asarray(graf.hav_till_recipient_mask, dtype=np.bool_)
+        else:
+            hav_rec_mask = np.asarray(aktiv & eff_rec_mask, dtype=np.bool_)
 
     if isinstance(regn_m, np.ndarray):
         regn_arr = np.asarray(regn_m, dtype=np.float64)
@@ -150,6 +168,11 @@ def statisk_fyllning(
         nod_niva = {nid: n.botten_rh2000 for nid, n in graf.noder.items()}
         nod_vol = {nid: 0.0 for nid in graf.noder}
         ut_val = in_m3 if not graf.noder else 0.0
+        ut_rec_tom = (
+            float(np.sum(cell_vol_m3[aktiv & hav_rec_mask]))
+            if (not graf.noder and hav_rec_mask is not None and in_m3 > 0.0)
+            else 0.0
+        )
         vol_fel = abs(in_m3 - ut_val) / in_m3 if in_m3 > 0.0 else 0.0
         return StatiskFyllningResultat(
             djup_m=noll_djup,
@@ -161,12 +184,19 @@ def statisk_fyllning(
             ut_m3=ut_val,
             volymfel_rel=vol_fel,
             utflodes_celler=[],
+            ut_recipient_m3=ut_rec_tom,
             **extra,  # type: ignore[arg-type]
         )
 
     # Initiera tillrinning per lövnod samt direkt randavrinning (HAV_NOD_ID)
     ct = graf.cell_till_nod
-    ut_m3 = float(np.sum(cell_vol_m3[aktiv & (ct == HAV_NOD_ID)])) + tak_ut_m3
+    hav_direkt = aktiv & (ct == HAV_NOD_ID)
+    ut_m3 = float(np.sum(cell_vol_m3[hav_direkt])) + tak_ut_m3
+    ut_rec_m3 = (
+        float(np.sum(cell_vol_m3[hav_direkt & hav_rec_mask]))
+        if hav_rec_mask is not None
+        else 0.0
+    )
 
     volym: dict[int, float] = {nid: 0.0 for nid in graf.noder}
     max_volym: dict[int, float] = {nid: n.max_volym_m3 for nid, n in graf.noder.items()}
@@ -216,6 +246,24 @@ def statisk_fyllning(
         lov_mal = _djupaste_lov_i_graf(graf, ut_id)
         return _aktiv_forfader(lov_mal)
 
+    def _nod_ar_till_recipient(start_id: int) -> bool:
+        curr: int | None = start_id
+        sedda: set[int] = set()
+        while curr is not None and curr not in sedda:
+            sedda.add(curr)
+            if graf.ut_till_recipient.get(curr, False):
+                return True
+            nod_c = graf.noder.get(curr)
+            if nod_c is None:
+                break
+            if nod_c.ut_till_id is not None and nod_c.ut_till_id in graf.noder:
+                curr = nod_c.ut_till_id
+            elif nod_c.forald_id is not None and nod_c.forald_id in graf.noder:
+                curr = nod_c.forald_id
+            else:
+                break
+        return False
+
     # Kö av noder som överstiger (eller når) sin maxvolym
     ko: deque[int] = deque()
     i_ko: set[int] = set()
@@ -258,6 +306,8 @@ def statisk_fyllning(
             mottagare = _hitta_mottagare(nid)
             if mottagare is None:
                 ut_m3 += overskott
+                if _nod_ar_till_recipient(nid):
+                    ut_rec_m3 += overskott
                 if nod.ar_slutsanka:
                     over_hinder[nid] = over_hinder.get(nid, 0.0) + overskott
                 for rc in graf.overfall_celler.get(nid, ()):
@@ -307,6 +357,8 @@ def statisk_fyllning(
                 mottagare = _hitta_mottagare(nid)
                 if mottagare is None:
                     ut_m3 += overskott
+                    if _nod_ar_till_recipient(nid):
+                        ut_rec_m3 += overskott
                 else:
                     volym[mottagare] += overskott
                     if volym[mottagare] > max_volym[mottagare] + _VOLYM_TOL_M3:
@@ -390,6 +442,7 @@ def statisk_fyllning(
         slutsankor=slutsankor,
         slutsanka_mask=slut_mask,
         avtappat_m3=avtappat_m3,
+        ut_recipient_m3=ut_rec_m3,
         **extra,  # type: ignore[arg-type]
     )
 
@@ -492,7 +545,12 @@ def instangda_omraden_i_k1_mapp(
         np.asarray(mark_raw, dtype=np.float32), np.asarray(slag_raw, dtype=np.uint8), geo, oppningar
     )
     aktiv = np.asarray((eff_slag != MARKSLAG_BYGGNAD) & np.isfinite(eff_z), dtype=np.bool_)
-    return hitta_instangda_omraden(aktiv)
+    rec_fil = mapp / "recipient.tif"
+    rec_mask: NDArray[np.bool_] | None = None
+    if rec_fil.is_file():
+        rec_raw, _ = las_geotiff(rec_fil)
+        rec_mask = np.asarray((rec_raw > 0) & (rec_raw != 255), dtype=np.bool_)
+    return hitta_instangda_omraden(aktiv, recipient_mask=rec_mask)
 
 
 def kor_statisk_k1_mapp(
@@ -538,6 +596,12 @@ def kor_statisk_k1_mapp(
     if applicera_oppningar and opp_fil.is_file():
         oppningar = las_oppningar_fran_gpkg(opp_fil)
 
+    rec_fil = mapp / "recipient.tif"
+    rec_mask: NDArray[np.bool_] | None = None
+    if rec_fil.is_file():
+        rec_raw, _ = las_geotiff(rec_fil)
+        rec_mask = np.asarray((rec_raw > 0) & (rec_raw != 255), dtype=np.bool_)
+
     if regn_m is not None:
         total_regn_m = float(regn_m)
     else:
@@ -555,6 +619,7 @@ def kor_statisk_k1_mapp(
         brytlinjer=brytlinjer,
         oppningar=oppningar,
         referensdjup_m=referensdjup_m,
+        recipient_mask=rec_mask,
     )
     if persistens_faktor is not None:
         graf = filtrera_persistens(graf, faktor=persistens_faktor)

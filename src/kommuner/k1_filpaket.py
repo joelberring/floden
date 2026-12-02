@@ -26,11 +26,17 @@ from kommuner.hojdmodell import (
     HojdLuckDiagnos,
     Hojdmodell,
 )
-from kommuner.vattenytor import Linje, vattenytor_for_rutor
+from kommuner.vattenytor import (
+    STANDARD_RECIPIENT_MIN_YTA_M2,
+    BroSpan,
+    Linje,
+    skapa_bro_oppningar,
+    vattenytor_for_rutor,
+)
 from lantmateriet.omrade import Omrade, rutor_for_omrade
 from markmodell.brytlinjer import Brytlinje
 from markmodell.byggnadskallor import las_byggnadskalla
-from markmodell.hinder_oppningar import BERG, GRAS, HARDGJORT, SKOG, VATTEN
+from markmodell.hinder_oppningar import BERG, GRAS, HARDGJORT, SKOG, VATTEN, Oppning
 from markmodell.pipeline import PipelineFel, bygg_markmodell_ruta
 from markmodell.recept import KallPost
 from markmodell.rutnat import Ruta
@@ -119,6 +125,12 @@ def bygg_omrade_filpaket(
     trad_punkter: Sequence[tuple[float, float, str]] = (),
     trad_kronradie_m: float = 3.5,
     trad_hojd_m: float = 8.0,
+    bro_span: Sequence[BroSpan] = (),
+    huvudvattendrag_linjer: Sequence[Linje] = (),
+    recipient_min_yta_m2: float = STANDARD_RECIPIENT_MIN_YTA_M2,
+    huvudvattendrag_avstand_m: float | None = None,
+    oppningar: Sequence[Oppning] = (),
+    kaj_koppling_linjer: Sequence[Linje] = (),
 ) -> FilpaketByggResultat:
     res = FilpaketByggResultat(ut=ut)
     kandidater = []
@@ -172,6 +184,8 @@ def bygg_omrade_filpaket(
         z: NDArray[np.float32],
         vatten: tuple[NDArray[np.bool_], NDArray[np.float32]] | None,
         nmd_arr: NDArray[np.uint8] | None,
+        recipient_mask: NDArray[np.bool_] | None = None,
+        ruta_oppningar: Sequence[Oppning] = (),
     ) -> None:
         yb = ruta.yttre_bbox
         ruta_kand = [
@@ -235,8 +249,10 @@ def bygg_omrade_filpaket(
         ]
         rr = bygg_markmodell_ruta(
             ruta, ut, grund_z=z, brytlinjer=ruta_bryt, byggnadskandidater=ruta_kand,
+            oppningar=ruta_oppningar,
             byggnadshojd_fran_laser=False, extra_kallor=kallor, markslag_grund=slag_grund,
             vegetation_hojd_m=veg_hojd, vegetation_upplosning_m=veg_px,
+            recipient_mask=recipient_mask,
         )  # fmt: skip
         res.varningar.extend(f"{ruta.namn}: {w}" for w in rr.varningar)
         skriv(f"{ruta.namn}: {len(ruta_kand)} byggnader")
@@ -262,6 +278,7 @@ def bygg_omrade_filpaket(
             nmd_per_ruta.append(
                 nmd_raster_for_ruta(nmd_fil, ruta) if nmd_fil is not None and nmd_fil.is_file() else None
             )
+        recipient_per_ruta: list[NDArray[np.bool_]] = []
         vatten_per_ruta = (
             vattenytor_for_rutor(
                 laddade,
@@ -270,12 +287,37 @@ def bygg_omrade_filpaket(
                 max_avstand_m=vatten_max_avstand_m,
                 barriar_linjer=vatten_barriarer,
                 nmd_per_ruta=nmd_per_ruta if nmd_fil is not None else None,
+                bro_span=bro_span,
+                recipient_min_yta_m2=recipient_min_yta_m2,
+                huvudvattendrag_linjer=huvudvattendrag_linjer,
+                huvudvattendrag_avstand_m=huvudvattendrag_avstand_m,
+                recipient_ut=recipient_per_ruta,
+                kaj_koppling_linjer=kaj_koppling_linjer,
             )
             if laddade
             else []
         )
-        for (ruta, z), vatten, nmd_arr in zip(laddade, vatten_per_ruta, nmd_per_ruta, strict=True):
-            _bygg_ruta(ruta, z, vatten, nmd_arr)
+        bro_opp = (
+            skapa_bro_oppningar(
+                bro_span,
+                [(r, vm, vn) for (r, _z), (vm, vn) in zip(laddade, vatten_per_ruta, strict=True)],
+            )
+            if bro_span and vatten_per_ruta
+            else []
+        )
+        alla_opp = [*oppningar, *bro_opp]
+        for (ruta, z), vatten, nmd_arr, rec_mask in zip(
+            laddade, vatten_per_ruta, nmd_per_ruta, recipient_per_ruta, strict=True
+        ):
+            yb = ruta.yttre_bbox
+            ruta_opp = [
+                o for o in alla_opp
+                if not (
+                    max(p[0] for p in o.linje) < yb[0] or min(p[0] for p in o.linje) > yb[2]
+                    or max(p[1] for p in o.linje) < yb[1] or min(p[1] for p in o.linje) > yb[3]
+                )
+            ]  # fmt: skip
+            _bygg_ruta(ruta, z, vatten, nmd_arr, recipient_mask=rec_mask, ruta_oppningar=ruta_opp)
     else:
         for ruta in rutlista:
             try:
@@ -289,7 +331,15 @@ def bygg_omrade_filpaket(
                 res.hog_nan_flagga = True
             res.varningar.extend(v)
             nmd_arr = nmd_raster_for_ruta(nmd_fil, ruta) if nmd_fil is not None and nmd_fil.is_file() else None
-            _bygg_ruta(ruta, z, None, nmd_arr)
+            yb = ruta.yttre_bbox
+            ruta_opp = [
+                o for o in oppningar
+                if not (
+                    max(p[0] for p in o.linje) < yb[0] or min(p[0] for p in o.linje) > yb[2]
+                    or max(p[1] for p in o.linje) < yb[1] or min(p[1] for p in o.linje) > yb[3]
+                )
+            ]  # fmt: skip
+            _bygg_ruta(ruta, z, None, nmd_arr, ruta_oppningar=ruta_opp)
     if strandlinjer:
         if res.vatten_niva_m is not None:
             lo, hi = res.vatten_niva_m

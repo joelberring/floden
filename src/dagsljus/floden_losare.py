@@ -1721,10 +1721,13 @@ class SoltimmarMark(_DagsljusLosare):
         trunk = kub.trunk
         timmar = np.array(ack.timmar(), dtype=np.float64, copy=True)
         flagga = None if ack0 is None else ack0.timmar() != timmar
-        if m.egen_nan_mask is not None and m.egen_nan_mask.any():
-            timmar[m.egen_nan_mask] = np.nan
+        mask_nan = m.egen_nan_mask
+        if m.vatten_mask is not None and m.vatten_mask.any():
+            mask_nan = m.vatten_mask if mask_nan is None else (mask_nan | m.vatten_mask)
+        if mask_nan is not None and mask_nan.any():
+            timmar[mask_nan] = np.nan
             if flagga is not None:
-                flagga = flagga & ~m.egen_nan_mask
+                flagga = flagga & ~mask_nan
         _skriv_raster(kontext.utmapp / "soltimmar.tif", timmar, m)
         _skriv_raster(kontext.utmapp / "trunkering.tif", trunk / antal, m)
         n_std, std_var = _skriv_standardflagga(kontext, m, flagga, timmar.shape)
@@ -1744,6 +1747,18 @@ class SoltimmarMark(_DagsljusLosare):
                 "skuggstudier"
             )
         giltiga_t = timmar[np.isfinite(timmar)]
+        if giltiga_t.size == 0:
+            var.append(
+                "Inga giltiga icke-vatten markceller återstår efter maskning; "
+                "solstatistik utelämnas."
+            )
+            sol_medel_h: float | None = None
+            sol_min_h: float | None = None
+            sol_max_h: float | None = None
+        else:
+            sol_medel_h = float(giltiga_t.mean())
+            sol_min_h = float(giltiga_t.min())
+            sol_max_h = float(giltiga_t.max())
         return LosarUtdata(
             filer={
                 "soltimmar": "soltimmar.tif",
@@ -1752,9 +1767,9 @@ class SoltimmarMark(_DagsljusLosare):
                 **osak_filer,
             },
             matvarden={
-                "soltimmar_medel_h": float(giltiga_t.mean()),
-                "soltimmar_min_h": float(giltiga_t.min()),
-                "soltimmar_max_h": float(giltiga_t.max()),
+                "soltimmar_medel_h": sol_medel_h,
+                "soltimmar_min_h": sol_min_h,
+                "soltimmar_max_h": sol_max_h,
                 "datum": len(datum),
                 "start_timme": start_h,
                 "slut_timme": slut_h,
@@ -2050,6 +2065,32 @@ class SkuggmaskKlockslag(_DagsljusLosare):
 
 
 _FASAD_KOLUMNER = ("fasad_id", "x_m", "y_m", "z_m", "normal_azimut_grader")
+_VADERSTRECK_8 = ("N", "NÖ", "Ö", "SÖ", "S", "SV", "V", "NV")
+
+
+def vaderstreck_fran_azimut(azimut_grader: float) -> str:
+    """Klassar en utåtriktad fasadnormal (grader medurs från norr = 0°) till 8 väderstreck."""
+    az = float(azimut_grader)
+    if not math.isfinite(az):
+        raise LosarFel(f"azimut måste vara ändligt, fick {azimut_grader!r}.")
+    idx = int(((az % 360.0) + 22.5) // 45.0) % 8
+    return _VADERSTRECK_8[idx]
+
+
+def _vaning_fran_rad(rad: Mapping[str, str], fasad_id: str) -> int:
+    raw = str(rad.get("vaning") or "").strip()
+    if raw:
+        try:
+            v = int(raw)
+        except ValueError as exc:
+            raise LosarFel(f"ogiltig vaning {raw!r} för {fasad_id}.") from exc
+        if v < 1:
+            raise LosarFel(f"vaning måste vara >= 1, fick {v} för {fasad_id}.")
+        return v
+    svans = fasad_id.rsplit(":", 1)[-1].strip()
+    if svans.isdigit() and int(svans) >= 1:
+        return int(svans)
+    return 1
 
 
 def las_fasadpunkter(sokvag: Path) -> list[dict[str, Any]]:
@@ -2077,7 +2118,31 @@ def las_fasadpunkter(sokvag: Path) -> list[dict[str, Any]]:
                 raise LosarFel(f"{sokvag.name} rad {nr}: x, y, z och azimut måste vara ändliga.")
             if not (0.0 <= az < 360.0):
                 raise LosarFel(f"{sokvag.name} rad {nr}: azimut {az} utanför [0, 360).")
-            rader.append({"fasad_id": rad["fasad_id"], "x": x, "y": y, "z": z, "az": az})
+            h_raw = str(rad.get("hojd_over_mark_m") or "").strip()
+            hojd_mark: float | None = None
+            if h_raw:
+                try:
+                    hojd_mark = float(h_raw)
+                except ValueError as exc:
+                    raise LosarFel(
+                        f"{sokvag.name} rad {nr}: ogiltig hojd_over_mark_m ({exc})."
+                    ) from exc
+                if not math.isfinite(hojd_mark):
+                    raise LosarFel(
+                        f"{sokvag.name} rad {nr}: hojd_over_mark_m måste vara ändlig."
+                    )
+            fid = rad["fasad_id"]
+            rader.append(
+                {
+                    "fasad_id": fid,
+                    "x": x,
+                    "y": y,
+                    "z": z,
+                    "az": az,
+                    "vaning": _vaning_fran_rad(rad, fid),
+                    "hojd_over_mark_m": hojd_mark,
+                }
+            )
     ids = [r["fasad_id"] for r in rader]
     if len(set(ids)) != len(ids):
         raise LosarFel(f"{sokvag.name}: fasad_id måste vara unika.")
@@ -2113,6 +2178,9 @@ _UT_KOLUMNER = (
     "status",
     "standardhojd",
     "byggnad_id",
+    "vaning",
+    "hojd_over_mark_m",
+    "vaderstreck",
 )
 
 
@@ -2150,6 +2218,8 @@ def _k11_punkter(k: LosarKontext, m: Mosaik) -> list[dict[str, Any]]:
                 "az": float(f.normal_azimut_grader[i]),
                 "byggnad_id": bid,
                 "standard": bid in m.standard_byggnader,
+                "vaning": int(f.vaning[i]),
+                "hojd_over_mark_m": round(float(f.hojd_over_mark_m[i]), 4),
             }
         )
     return ut
@@ -2290,6 +2360,7 @@ class VscFasad(_DagsljusLosare):
             w = csv.writer(fh, lineterminator="\n")
             w.writerow(_UT_KOLUMNER)
             for i, p in enumerate(punkter):
+                h_mark = p.get("hojd_over_mark_m")
                 w.writerow(
                     [
                         p["fasad_id"],
@@ -2302,6 +2373,9 @@ class VscFasad(_DagsljusLosare):
                         status[i],
                         int(std_flagga[i]),
                         p["byggnad_id"],
+                        int(p.get("vaning", 1)),
+                        "" if h_mark is None else f"{float(h_mark):.4f}",
+                        vaderstreck_fran_azimut(float(p["az"])),
                     ]
                 )
         giltiga = vsc[np.isfinite(vsc)]
@@ -2351,6 +2425,9 @@ _SOL_FASAD_KOLUMNER = (
     "status",
     "standardhojd",
     "byggnad_id",
+    "vaning",
+    "hojd_over_mark_m",
+    "vaderstreck",
 )
 
 
@@ -2529,6 +2606,7 @@ class SoltimmarFasad(_DagsljusLosare):
             w = csv.writer(fh, lineterminator="\n")
             w.writerow(_SOL_FASAD_KOLUMNER)
             for i, p in enumerate(punkter):
+                h_mark = p.get("hojd_over_mark_m")
                 w.writerow(
                     [
                         p["fasad_id"],
@@ -2544,6 +2622,9 @@ class SoltimmarFasad(_DagsljusLosare):
                         res.status[i],
                         int(std_flagga[i]),
                         p["byggnad_id"],
+                        int(p.get("vaning", 1)),
+                        "" if h_mark is None else f"{float(h_mark):.4f}",
+                        vaderstreck_fran_azimut(float(p["az"])),
                     ]
                 )
         giltiga = res.soltimmar_h[np.isfinite(res.soltimmar_h)]

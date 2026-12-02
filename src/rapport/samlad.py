@@ -186,17 +186,28 @@ def amne_for_karta(r: Rapport, k: Karta) -> str:
                     if hittat is not None:
                         return hittat
     roll = str((k.meta or {}).get("roll") or "")
-    if roll in ("max_djup", "hastighet", "ankomsttid"):
+    if roll in ("max_djup", "hastighet", "ankomsttid", "fara"):
         return "skyfall"
-    if roll in ("soltimmar", "svf"):
+    if roll in (
+        "soltimmar",
+        "sammanhangande_soltimmar",
+        "svf",
+        "vsc_fasad",
+        "vsc",
+        "utci_c",
+        "utci",
+        "t_mrt_c",
+    ):
         return "dagsljus"
-    if roll in ("stromtathet", "kansighet"):
+    if roll in ("stromtathet", "kansighet", "gyf"):
         return "ekologi"
+    if roll in ("luft_skiss", "no2_arsmedel", "arsmedel", "komfortklass", "faraklass", "forstarkning"):
+        return "luft"
     analys = str(getattr(k, "analys", "") or "").lower()
     lager_id = str(getattr(k, "lager_id", "") or "").lower()
-    if "ekologi" in analys or "ekologi" in lager_id:
+    if "ekologi" in analys or "ekologi" in lager_id or "gyf" in analys:
         return "ekologi"
-    if "dagsljus" in analys or "sol" in analys:
+    if "dagsljus" in analys or "sol" in analys or "vsc" in analys or "utci" in analys:
         return "dagsljus"
     if "luft" in analys:
         return "luft"
@@ -415,7 +426,10 @@ def samlad_osakerhet(r: Rapport, sbk: bool, bilaga1: str) -> tuple[str, list[str
         if amne in ("dagsljus", "ekologi", "luft"):
             with _als(amne) as sub_r:
                 _inl, sub_osak = enskild_osakerhet(sub_r, sbk, bilaga1)
-            punkter.extend(sub_osak)
+            for punkt in sub_osak:
+                if punkt.startswith((f"{bilaga1} anger", "Varje beläggs tidsdefinition")):
+                    continue
+                punkter.append(punkt)
         elif amne == "skyfall":
             statisk = any(
                 a["losare"] == "vatten.statisk_fyllning"
@@ -440,7 +454,11 @@ def samlad_osakerhet(r: Rapport, sbk: bool, bilaga1: str) -> tuple[str, list[str
                         "Skyfall: Vattendjupet är djup över markytan (inte RH 2000); taken räknas inte som mark.",
                     ]
                 )
-    punkter.append(buller_uteslutningstext())
+    punkter.append(
+        f"{bilaga1} anger för varje tal vad det mäter och vilken körning och fil det kommer ur."
+        if sbk
+        else f"Varje beläggs tidsdefinition och statistik står i {bilaga1}."
+    )
     return inledning, list(dict.fromkeys(punkter))
 
 

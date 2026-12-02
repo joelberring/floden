@@ -101,7 +101,7 @@ _logg = logging.getLogger(__name__)
 _ID = re.compile(r"^[a-z0-9][a-z0-9_.\-]*$")
 _FRAGEFEL = (FragaFel, LosarFel, ScenarioFel, CacheFel)
 MAX_TABELLRADER = 200
-LAGER_VERSION = 14
+LAGER_VERSION = 15
 STANDARD_MAX_KO = 16
 STANDARD_EXEKUTOR = "trad"
 STANDARD_MIN_LEDIG_DISK_MB = 500.0
@@ -1811,18 +1811,59 @@ class FragaTjanst:
                 except (LagerFel, OSError, ValueError) as exc:
                     varningar.append(f"Takmasken för {p['id']} kunde inte byggas: {exc}")
             har_tak = tak is not None and bool(tak.any())
+            vatten_mask: np.ndarray[Any, Any] | None = None
+            if (
+                doman_for.get(p["analys"]) == "vatten"
+                and p["roll"] not in KONTROLLROLLER
+                and p["roll"] != "osaker_data"
+            ):
+                scen_v = [p["fore"], p["efter"]] if p["skillnad"] else [p["scenario"]]
+                if rutor_per_scenario is not None:
+                    sedda_v: set[Path] = set()
+                    v_mappar: list[Path] = []
+                    for sid in scen_v:
+                        for mapp in rutor_per_scenario.get(sid, {}).values():
+                            ren = mapp.resolve()
+                            if ren not in sedda_v:
+                                sedda_v.add(ren)
+                                v_mappar.append(mapp)
+                else:
+                    v_mappar = self._vatten_rutor_for_lager(k, s, scenarier=scen_v)
+                if v_mappar:
+                    try:
+                        vatten_mask = self._vatten_mask_for_rutor(
+                            v_mappar,
+                            m.utbredning.som_dict(),
+                            float(m.pixelstorlek_m),
+                            (int(m.raster.shape[0]), int(m.raster.shape[1])),
+                        )
+                    except (LagerFel, OSError, ValueError) as exc:
+                        varningar.append(
+                            f"Vattenmasken för {p['id']} kunde inte byggas: {exc}"
+                        )
+            har_vatten = vatten_mask is not None and bool(vatten_mask.any())
+            dold: Any = tak if har_tak else None
+            if har_vatten:
+                dold = vatten_mask if dold is None else (dold | vatten_mask)
             bild = rita_bild(
                 m.raster,
                 farg,
                 lo=lo,
                 hi=hi,
                 troskel=float(p["troskel"]),
-                dold=tak if har_tak else None,
+                dold=dold,
             )
             skriv_atomiskt_bytes(ut / f"{p['id']}.png", bild.png)
             png_tak = None
             if har_tak:
-                med = rita_bild(m.raster, farg, lo=lo, hi=hi, troskel=float(p["troskel"]))
+                med = rita_bild(
+                    m.raster,
+                    farg,
+                    lo=lo,
+                    hi=hi,
+                    troskel=float(p["troskel"]),
+                    dold=vatten_mask if har_vatten else None,
+                )
                 skriv_atomiskt_bytes(ut / f"{p['id']}.tak.png", med.png)
                 png_tak = f"/api/korningar/{k.korning_id}/lager/{p['id']}.tak.png"
             _spara_npy_atomiskt(ut / f"{p['id']}.npy", m.raster)
@@ -2058,6 +2099,8 @@ class FragaTjanst:
         from testsvit.k1_io import las_geotiff
 
         rut_data: list[tuple[Any, Any, Any, Any]] = []
+        rec_lista: list[Any] = []
+        har_rec = False
         geos: list[Any] = []
         brytlinjer: list[Any] = []
         oppningar: list[Any] = []
@@ -2078,6 +2121,13 @@ class FragaTjanst:
                     np.asarray(slag_raw, dtype=np.uint8),
                 )
             )
+            rec_fil = mapp / "recipient.tif"
+            if rec_fil.is_file():
+                rec_raw, _ = las_geotiff(rec_fil)
+                rec_lista.append(np.asarray(rec_raw, dtype=np.uint8) > 0)
+                har_rec = True
+            else:
+                rec_lista.append(None)
             bryt_fil = mapp / "brytlinjer.gpkg"
             if bryt_fil.is_file():
                 for b in las_brytlinjer_fran_gpkg(bryt_fil):
@@ -2102,17 +2152,45 @@ class FragaTjanst:
         glob_geo, glob_mark, glob_osak, glob_slag = sammanfoga_rutor(
             rut_data, overlapp_m=overlapp_m
         )
+        glob_rec: np.ndarray[Any, Any] | None = None
+        if har_rec:
+            rec_rutor = [
+                (
+                    g,
+                    np.zeros_like(mz, dtype=np.float32),
+                    np.zeros_like(oz, dtype=np.float32),
+                    (
+                        rm.astype(np.uint8)
+                        if rm is not None
+                        else np.zeros(mz.shape, dtype=np.uint8)
+                    ),
+                )
+                for (g, mz, oz, _), rm in zip(rut_data, rec_lista, strict=True)
+            ]
+            _, _, _, glob_rec_u8 = sammanfoga_rutor(rec_rutor, overlapp_m=overlapp_m)
+            glob_rec = np.asarray(glob_rec_u8 > 0, dtype=np.bool_)
         from karna.inbyggda import kontrollera_sankgraf_celler
 
         kontrollera_sankgraf_celler(int(glob_mark.shape[0] * glob_mark.shape[1]), len(mappar))
-        graf = bygg_sankgraf(
-            glob_mark,
-            glob_osak,
-            glob_slag,
-            glob_geo,
-            brytlinjer=brytlinjer,
-            oppningar=oppningar,
-        )
+        if glob_rec is not None:
+            graf = bygg_sankgraf(
+                glob_mark,
+                glob_osak,
+                glob_slag,
+                glob_geo,
+                brytlinjer=brytlinjer,
+                oppningar=oppningar,
+                recipient_mask=glob_rec,
+            )
+        else:
+            graf = bygg_sankgraf(
+                glob_mark,
+                glob_osak,
+                glob_slag,
+                glob_geo,
+                brytlinjer=brytlinjer,
+                oppningar=oppningar,
+            )
         if persistens_faktor is not None:
             graf = filtrera_persistens(graf, faktor=persistens_faktor)
         if takvatten:
@@ -2147,6 +2225,31 @@ class FragaTjanst:
         list[Any],
     ]:
         """Läser höjd, markslag, brytlinjer, öppningar och ev. takvatten för flödesvägar."""
+        glob_geo, eff_z, aktiv, extra, brytlinjer, _ = (
+            cls._ladda_avrinningsnat_underlag_med_recipient(
+                mappar,
+                takvatten=takvatten,
+                takvatten_andel_ledning=takvatten_andel_ledning,
+            )
+        )
+        return glob_geo, eff_z, aktiv, extra, brytlinjer
+
+    @classmethod
+    def _ladda_avrinningsnat_underlag_med_recipient(
+        cls,
+        mappar: Sequence[Path],
+        *,
+        takvatten: bool,
+        takvatten_andel_ledning: float,
+    ) -> tuple[
+        Any,
+        np.ndarray[Any, Any],
+        np.ndarray[Any, Any],
+        np.ndarray[Any, Any] | None,
+        list[Any],
+        np.ndarray[Any, Any] | None,
+    ]:
+        """Läser höjd, markslag, brytlinjer, öppningar, ev. takvatten och recipientmask."""
         from karna.inbyggda import kontrollera_sankgraf_celler
         from sankgraf.hierarki import _applicera_oppningar, sammanfoga_rutor
         from sankgraf.takvatten import bygg_takvatten, las_takpolygoner
@@ -2162,6 +2265,7 @@ class FragaTjanst:
         sedda_bryt: set[Any] = set()
         sedda_opp: set[Any] = set()
         tak_per_id: dict[str, Any] = {}
+        glob_rec: np.ndarray[Any, Any] | None = None
 
         if len(mappar) == 1:
             mapp = mappar[0]
@@ -2169,6 +2273,10 @@ class FragaTjanst:
             slag_raw, _ = las_geotiff(mapp / "markslag.tif")
             glob_mark = np.asarray(mark_raw, dtype=np.float32)
             glob_slag = np.asarray(slag_raw, dtype=np.uint8)
+            rec_fil = mapp / "recipient.tif"
+            if rec_fil.is_file():
+                rec_raw, _ = las_geotiff(rec_fil)
+                glob_rec = np.asarray(rec_raw, dtype=np.uint8) > 0
             bryt_fil = mapp / "brytlinjer.gpkg"
             if bryt_fil.is_file():
                 for b in las_brytlinjer_fran_gpkg(bryt_fil):
@@ -2186,6 +2294,8 @@ class FragaTjanst:
                         tak_per_id.setdefault(tp.byggnad_id, tp)
         else:
             rut_data: list[tuple[Any, Any, Any, Any]] = []
+            rec_lista: list[Any] = []
+            har_rec = False
             geos: list[Any] = []
             for mapp in mappar:
                 mark_raw, geo = las_geotiff(mapp / "mark.tif")
@@ -2200,6 +2310,13 @@ class FragaTjanst:
                         np.asarray(slag_raw, dtype=np.uint8),
                     )
                 )
+                rec_fil = mapp / "recipient.tif"
+                if rec_fil.is_file():
+                    rec_raw, _ = las_geotiff(rec_fil)
+                    rec_lista.append(np.asarray(rec_raw, dtype=np.uint8) > 0)
+                    har_rec = True
+                else:
+                    rec_lista.append(None)
                 bryt_fil = mapp / "brytlinjer.gpkg"
                 if bryt_fil.is_file():
                     for b in las_brytlinjer_fran_gpkg(bryt_fil):
@@ -2223,6 +2340,22 @@ class FragaTjanst:
             glob_geo, glob_mark, _glob_osak, glob_slag = sammanfoga_rutor(
                 rut_data, overlapp_m=overlapp_m
             )
+            if har_rec:
+                rec_rutor = [
+                    (
+                        g,
+                        np.zeros_like(mz, dtype=np.float32),
+                        np.zeros_like(oz, dtype=np.float32),
+                        (
+                            rm.astype(np.uint8)
+                            if rm is not None
+                            else np.zeros(mz.shape, dtype=np.uint8)
+                        ),
+                    )
+                    for (g, mz, oz, _), rm in zip(rut_data, rec_lista, strict=True)
+                ]
+                _, _, _, glob_rec_u8 = sammanfoga_rutor(rec_rutor, overlapp_m=overlapp_m)
+                glob_rec = np.asarray(glob_rec_u8 > 0, dtype=np.bool_)
             del _glob_osak, rut_data
 
         kontrollera_sankgraf_celler(int(glob_mark.shape[0] * glob_mark.shape[1]), len(mappar))
@@ -2246,7 +2379,7 @@ class FragaTjanst:
             )
             if not tv.tom:
                 extra = np.asarray(tv.extra_area_m2, dtype=np.float64)
-        return glob_geo, eff_z, aktiv, extra, brytlinjer
+        return glob_geo, eff_z, aktiv, extra, brytlinjer, glob_rec
 
     @staticmethod
     def _spara_avrinningsnat_bas_atomiskt(
@@ -2339,24 +2472,38 @@ class FragaTjanst:
                                 sedda_bryt.add(nyckel_b)
                                 brytlinjer.append(b)
             else:
-                glob_geo, eff_z, aktiv, extra, brytlinjer = cls._ladda_avrinningsnat_underlag(
-                    mappar,
-                    takvatten=takvatten,
-                    takvatten_andel_ledning=takvatten_andel_ledning,
+                glob_geo, eff_z, aktiv, extra, brytlinjer, glob_rec = (
+                    cls._ladda_avrinningsnat_underlag_med_recipient(
+                        mappar,
+                        takvatten=takvatten,
+                        takvatten_andel_ledning=takvatten_andel_ledning,
+                    )
                 )
                 pixel_m = float(glob_geo.pixelstorlek_x)
                 x_min = float(glob_geo.x_min)
                 y_max = float(glob_geo.y_max)
                 z64 = np.asarray(eff_z, dtype=np.float64)
-                flow, ordn, a = berakna_avrinningsfalt(
-                    z64,
-                    aktiv,
-                    extra,
-                    pixel_m=pixel_m,
-                    x_min=x_min,
-                    y_max=y_max,
-                    brytlinjer=brytlinjer,
-                )
+                if glob_rec is not None:
+                    flow, ordn, a = berakna_avrinningsfalt(
+                        z64,
+                        aktiv,
+                        extra,
+                        pixel_m=pixel_m,
+                        x_min=x_min,
+                        y_max=y_max,
+                        brytlinjer=brytlinjer,
+                        recipient_mask=glob_rec,
+                    )
+                else:
+                    flow, ordn, a = berakna_avrinningsfalt(
+                        z64,
+                        aktiv,
+                        extra,
+                        pixel_m=pixel_m,
+                        x_min=x_min,
+                        y_max=y_max,
+                        brytlinjer=brytlinjer,
+                    )
                 z_arr = eff_z
                 if bas_npz is not None:
                     cls._spara_avrinningsnat_bas_atomiskt(
@@ -3318,6 +3465,178 @@ class FragaTjanst:
     ) -> Path:
         return k.mapp / "webb" / "troskel" / f"{faktiskt_sid}_{min_djup_mm}mm_{mask_lage}.png"
 
+    def _vatten_rutor_for_lager(
+        self,
+        k: Korning,
+        s: Mapping[str, Any] | None = None,
+        *,
+        scenarier: Sequence[str] = (),
+    ) -> list[Path]:
+        """Hämtar K1-rutor med `markslag.tif` eller `recipient.tif` för vattenmaskning."""
+        sedda: list[Path] = []
+        sett: set[Path] = set()
+
+        def lagg_till(mapp: Path) -> None:
+            ren = mapp.resolve()
+            if ren not in sett and (
+                (mapp / "markslag.tif").is_file() or (mapp / "recipient.tif").is_file()
+            ):
+                sett.add(ren)
+                sedda.append(mapp)
+
+        if s is None:
+            try:
+                s = self._sammanstallning(k)
+            except (FlodenWebbFel, OSError, ValueError):
+                s = None
+
+        if s is not None:
+            rutor_per_scen, _ = self._scenariorutor(k, dict(s))
+            if rutor_per_scen:
+                if scenarier:
+                    for sid in scenarier:
+                        for mapp in rutor_per_scen.get(sid, {}).values():
+                            lagg_till(Path(mapp))
+                if not sedda:
+                    for rutmap in rutor_per_scen.values():
+                        for mapp in rutmap.values():
+                            lagg_till(Path(mapp))
+            if not sedda:
+                scen_dict = s.get("scenarier")
+                if isinstance(scen_dict, Mapping):
+                    sids = scenarier if scenarier else tuple(str(sid) for sid in scen_dict)
+                    for sid in sids:
+                        post = scen_dict.get(sid)
+                        if not isinstance(post, Mapping):
+                            continue
+                        for r in post.get("rutor", ()):
+                            if isinstance(r, Mapping) and r.get("mapp"):
+                                lagg_till(Path(str(r["mapp"])))
+
+        if not sedda:
+            try:
+                fraga = las_fraga(self._fil_for_korning(k))
+                for spec in fraga.scenarier.values():
+                    bas = Path(spec.bas)
+                    if (bas / "markslag.tif").is_file() or (bas / "recipient.tif").is_file():
+                        lagg_till(bas)
+                    elif bas.is_dir():
+                        for barn in sorted(bas.iterdir()):
+                            if barn.is_dir():
+                                lagg_till(barn)
+            except (FlodenWebbFel, *_FRAGEFEL, OSError, ValueError):
+                pass
+        return sedda
+
+    @staticmethod
+    def _vatten_mask_for_rutor(
+        rutor: Sequence[Path],
+        utbredning: Mapping[str, Any],
+        pixelstorlek_m: float,
+        raster_shape: tuple[int, int],
+    ) -> np.ndarray[Any, Any] | None:
+        """Mask för permanent vatten (`markslag == 8`) och öppna recipienter (`recipient.tif`)."""
+        if not rutor:
+            return None
+        from markmodell.hinder_oppningar import VATTEN as MARKSLAG_VATTEN
+        from testsvit.k1_io import las_geotiff
+
+        x_min = float(utbredning["x_min"])
+        y_max = float(utbredning["y_max"])
+        px = float(pixelstorlek_m)
+        h, b = raster_shape
+        ut = np.zeros((h, b), dtype=np.bool_)
+        for mapp in rutor:
+            fil = mapp / "markslag.tif"
+            rec_fil = mapp / "recipient.tif"
+            vatten: np.ndarray[Any, Any] | None = None
+            geo: Any = None
+            if fil.is_file():
+                try:
+                    arr, geo = las_geotiff(fil)
+                    vatten = np.asarray(arr) == MARKSLAG_VATTEN
+                except (OSError, ValueError) as exc:
+                    _logg.warning("Kunde inte läsa markslag.tif i '%s': %s", mapp, exc)
+                    vatten = None
+            if rec_fil.is_file():
+                try:
+                    rec_arr, rec_geo = las_geotiff(rec_fil)
+                    rec_mask = np.asarray(rec_arr, dtype=np.uint8) > 0
+                    if vatten is None:
+                        vatten = rec_mask
+                        geo = rec_geo
+                    elif rec_mask.shape == vatten.shape:
+                        vatten = vatten | rec_mask
+                except (OSError, ValueError) as exc:
+                    _logg.warning("Kunde inte läsa recipient.tif i '%s': %s", mapp, exc)
+            if vatten is None or geo is None or not bool(vatten.any()):
+                continue
+            vatten_eff = vatten
+            f = px / float(geo.pixelstorlek_x)
+            if f >= 1.0 - 1e-9 and abs(f - round(f)) <= 1e-6:
+                fi = round(f)
+                if fi > 1:
+                    hh = (vatten_eff.shape[0] // fi) * fi
+                    bb = (vatten_eff.shape[1] // fi) * fi
+                    vatten_eff = (
+                        vatten_eff[:hh, :bb]
+                        .reshape(hh // fi, fi, bb // fi, fi)
+                        .any(axis=(1, 3))
+                    )
+            elif f > 0.0 and abs((1.0 / f) - round(1.0 / f)) <= 1e-6:
+                up = round(1.0 / f)
+                vatten_eff = np.repeat(np.repeat(vatten_eff, up, axis=0), up, axis=1)
+            else:
+                continue
+            c0f = (float(geo.x_min) - x_min) / px
+            r0f = (y_max - float(geo.y_max)) / px
+            if abs(c0f - round(c0f)) > 1e-3 or abs(r0f - round(r0f)) > 1e-3:
+                continue
+            c0, r0 = round(c0f), round(r0f)
+            rs, cs = max(0, r0), max(0, c0)
+            re_i, ce_i = min(h, r0 + vatten_eff.shape[0]), min(b, c0 + vatten_eff.shape[1])
+            if re_i <= rs or ce_i <= cs:
+                continue
+            ut[rs:re_i, cs:ce_i] |= vatten_eff[rs - r0 : re_i - r0, cs - c0 : ce_i - c0]
+        return ut if bool(ut.any()) else None
+
+    def _ar_vatten_lager(self, k: Korning, lager: Mapping[str, Any]) -> bool:
+        analys = lager.get("analys")
+        if not analys:
+            return False
+        try:
+            s = self._sammanstallning(k)
+        except FlodenWebbFel:
+            return False
+        return any(
+            str(j.get("analys") or "") == str(analys)
+            and str(j.get("losare") or "").startswith("vatten.")
+            for j in s.get("jobb", [])
+        )
+
+    def _vatten_mask_for_webblager(
+        self, k: Korning, lager: Mapping[str, Any], raster_shape: tuple[int, int]
+    ) -> np.ndarray[Any, Any] | None:
+        if not self._ar_vatten_lager(k, lager):
+            return None
+        try:
+            s = self._sammanstallning(k)
+        except FlodenWebbFel:
+            s = None
+        if lager.get("fore") and lager.get("efter"):
+            scenarier: tuple[str, ...] = (str(lager["fore"]), str(lager["efter"]))
+        elif lager.get("scenario"):
+            scenarier = (str(lager["scenario"]),)
+        else:
+            scenarier = ()
+        rutor = self._vatten_rutor_for_lager(k, s, scenarier=scenarier)
+        return self._vatten_mask_for_rutor(
+            rutor,
+            lager["utbredning"],
+            float(lager["pixelstorlek_m"]),
+            raster_shape,
+        )
+
     def _rendera_troskel_png(
         self,
         k: Korning,
@@ -3327,19 +3646,23 @@ class FragaTjanst:
         eff_m: float,
         min_djup_mm: int,
         mask_lage: str,
+        *,
+        vatten_mask: np.ndarray[Any, Any] | None = None,
     ) -> bytes:
         cachefil = self._troskel_cachefil(k, faktiskt_sid, min_djup_mm, mask_lage)
         las = self._las_for_korning(k.korning_id)
         with las:
             if cachefil.is_file():
                 return cachefil.read_bytes()
-        har_tak = tak is not None and bool(tak.any())
+        dold: np.ndarray[Any, Any] | None = tak if (tak is not None and bool(tak.any())) else None
+        if vatten_mask is not None and bool(vatten_mask.any()):
+            dold = vatten_mask if dold is None else (dold | vatten_mask)
         bild = rita_bild(
             mosaik.raster,
             "vatten",
             lo=0.0,
             hi=1.0,
-            dold=tak if har_tak else None,
+            dold=dold,
             min_djup_m=eff_m,
             mask_lage=mask_lage,
         )
@@ -3358,9 +3681,16 @@ class FragaTjanst:
         eff_m, min_djup_mm, eff_lage = self._validera_troskel(min_djup_m, mask_lage)
         k = self._hamta(korning_id)
         s = self._sammanstallning(k)
-        _, faktiskt_sid, mosaik, tak, _ = self._las_max_djup_for_troskel(k, s, scenario)
+        _, faktiskt_sid, mosaik, tak, mappar = self._las_max_djup_for_troskel(k, s, scenario)
+        rutor = mappar or self._vatten_rutor_for_lager(k, s, scenarier=(faktiskt_sid,))
+        vatten_mask = self._vatten_mask_for_rutor(
+            rutor,
+            mosaik.utbredning.som_dict(),
+            float(mosaik.pixelstorlek_m),
+            (int(mosaik.raster.shape[0]), int(mosaik.raster.shape[1])),
+        )
         return self._rendera_troskel_png(
-            k, faktiskt_sid, mosaik, tak, eff_m, min_djup_mm, eff_lage
+            k, faktiskt_sid, mosaik, tak, eff_m, min_djup_mm, eff_lage, vatten_mask=vatten_mask
         )
 
     def troskel_analys(
@@ -3382,7 +3712,16 @@ class FragaTjanst:
         k = self._hamta(korning_id)
         s = self._sammanstallning(k)
         lager_id, faktiskt_sid, mosaik, tak, mappar = self._las_max_djup_for_troskel(k, s, scenario)
-        self._rendera_troskel_png(k, faktiskt_sid, mosaik, tak, eff_m, min_djup_mm, eff_lage)
+        rutor = mappar or self._vatten_rutor_for_lager(k, s, scenarier=(faktiskt_sid,))
+        vatten_mask = self._vatten_mask_for_rutor(
+            rutor,
+            mosaik.utbredning.som_dict(),
+            float(mosaik.pixelstorlek_m),
+            (int(mosaik.raster.shape[0]), int(mosaik.raster.shape[1])),
+        )
+        self._rendera_troskel_png(
+            k, faktiskt_sid, mosaik, tak, eff_m, min_djup_mm, eff_lage, vatten_mask=vatten_mask
+        )
 
         raster = mosaik.raster
         px = float(mosaik.pixelstorlek_m)
@@ -3390,6 +3729,8 @@ class FragaTjanst:
         giltig_mark = np.isfinite(raster)
         if tak is not None:
             giltig_mark = giltig_mark & ~tak
+        if vatten_mask is not None:
+            giltig_mark = giltig_mark & ~vatten_mask
         vat_mask = giltig_mark & (raster >= np.float32(eff_m))
 
         poly = self._projektomrade_polygon(k, projekt_override=projekt)
@@ -3527,6 +3868,9 @@ class FragaTjanst:
         takfil = k.mapp / "webb" / f"{lager_id}.tak.npy"
         if takfil.is_file():
             giltig &= ~np.load(takfil)
+        vatten_mask = self._vatten_mask_for_webblager(k, lager, (d.shape[0], d.shape[1]))
+        if vatten_mask is not None:
+            giltig &= ~vatten_mask
         inne = self._inne_i_projektet(k, lager, d.shape[0], d.shape[1])
         if inne is not None:
             giltig &= inne
@@ -3542,8 +3886,9 @@ class FragaTjanst:
 
         Den enda funktionen för dessa mått: projektsidan och MCP-servern använder den. Takmasken är
         den som kartan ritar bilderna med (`<lager>.tak.npy`); kärnans egen jämförelse räknar alla
-        celler, tak inräknade. Har projektet en polygon räknas bara celler inne i den. `None` om
-        lagret inte har något markvärde."""
+        celler, tak inräknade. För `vatten.*`-lager undantas även permanent vatten (`markslag == 8`)
+        och öppna recipienter (`recipient.tif`). Har projektet en polygon räknas bara celler inne i
+        den. `None` om lagret inte har något markvärde."""
         k = self._hamta(korning_id)
         fil = k.mapp / "webb" / f"{lager['id']}.npy"
         if not fil.is_file():
@@ -3553,6 +3898,9 @@ class FragaTjanst:
         takfil = k.mapp / "webb" / f"{lager['id']}.tak.npy"
         if takfil.is_file():
             giltig &= ~np.load(takfil)
+        vatten_mask = self._vatten_mask_for_webblager(k, lager, (d.shape[0], d.shape[1]))
+        if vatten_mask is not None:
+            giltig &= ~vatten_mask
         inne = self._inne_i_projektet(k, lager, d.shape[0], d.shape[1])
         if inne is not None:
             giltig &= inne
@@ -3619,7 +3967,20 @@ class FragaTjanst:
         inne = np.asarray(contains_xy(poly, gx, gy), dtype=bool)
         antal_i_omradet = int(inne.sum())
         tak_ute = inne & tak if tak is not None else np.zeros_like(inne)
-        giltig = inne & ~tak_ute & np.isfinite(raster)
+        vatten_mask: np.ndarray[Any, Any] | None = None
+        if la.get("roll") not in KONTROLLROLLER and la.get("roll") != "osaker_data":
+            try:
+                k = self._hamta(korning_id)
+            except (AttributeError, FlodenWebbFel):
+                k = None
+            if k is not None:
+                vatten_mask = self._vatten_mask_for_webblager(k, la, (rader, kolumner))
+        vatten_ute = (
+            inne & ~tak_ute & vatten_mask
+            if vatten_mask is not None and vatten_mask.shape == raster.shape
+            else np.zeros_like(inne)
+        )
+        giltig = inne & ~tak_ute & ~vatten_ute & np.isfinite(raster)
         v = raster[giltig].astype(np.float64)
         ut: dict[str, Any] = {
             "lager_id": lager_id,
@@ -3630,6 +3991,7 @@ class FragaTjanst:
             "cellstorlek_m": px,
             "antal_celler_i_omradet": antal_i_omradet,
             "antal_celler_tak_uteslutna": int(tak_ute.sum()),
+            "antal_celler_vatten_uteslutna": int(vatten_ute.sum()),
             "antal_celler_med_varde": int(v.size),
             "yta_med_varde_m2": float(v.size) * px * px,
         }

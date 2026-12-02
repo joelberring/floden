@@ -1477,10 +1477,64 @@ def bygg_dokument(
                         "liten",
                     )
 
-        for extra in (*pf.detaljkartor, *pf.sektioner):
+        for extra in (*pf.detaljkartor, *pf.sektioner, *pf.dagsljusfigurer):
             fig_nr += 1
             txt = f"Figur {fig_nr}. {extra.bildtext}" if inst.numrerade_figurer else extra.bildtext
             dok.block.append(Figur(extra.fil, txt, fig_nr))
+
+        if "dagsljus" in aktiva_amnen(r) and pf.utsatta_byggnader:
+            dl_tab_nr = ""
+            if tabellrubrik_nr:
+                dl_tab_nr = (
+                    "3.2"
+                    if not (
+                        "skyfall" in aktiva_amnen(r)
+                        and (pf.trosklar_fore is not None or pf.trosklar_efter is not None)
+                    )
+                    else "3.3"
+                )
+            rubrik(2, dl_tab_nr, "Mest utsatta byggnader (fasad-VSC per våning)")
+            bygg_rader = []
+            for b_post in pf.utsatta_byggnader:
+                bid_kort = (
+                    b_post.byggnad_id[:12] + "…"
+                    if len(b_post.byggnad_id) > 13
+                    else b_post.byggnad_id
+                )
+                bygg_rader.append(
+                    (
+                        bid_kort,
+                        str(b_post.antal_punkter),
+                        f"Plan {b_post.varsta_vaning}" if b_post.varsta_vaning is not None else "–",
+                        formatera_tal(b_post.vsc_min_procent, "%", 0.1),
+                        formatera_tal(b_post.vsc_median_procent, "%", 0.1),
+                        formatera_tal(b_post.andel_under_27_pct, "%", 0.1),
+                        formatera_tal(b_post.andel_under_15_pct, "%", 0.1),
+                        f"DF {formatera_tal(b_post.typrum_df_min_procent, '%', 0.1)} ({b_post.bre_klass})",
+                    )
+                )
+            dok.block.append(
+                Tabell(
+                    (
+                        "Byggnad",
+                        "Punkter",
+                        "Värsta plan",
+                        "Min VSC",
+                        "Median VSC",
+                        "< 27 %",
+                        "< 15 %",
+                        "Typrum DF (skiss)",
+                    ),
+                    tuple(bygg_rader),
+                    (0.18, 0.08, 0.10, 0.11, 0.12, 0.10, 0.10, 0.21),
+                    liten=True,
+                )
+            )
+            dok.stycke(
+                "Tabellen visar byggnader med lägst beräknad VSC på genererade K11-fasadpunkter. "
+                "Kolumnen Typrum DF (skiss) är en översiktlig sållning (standardrum, inga verkliga fönster).",
+                "liten",
+            )
 
     if inst.utredning:
         _bygg_utredning(
@@ -1522,6 +1576,13 @@ def bygg_dokument(
         if kpi is not None:
             dok.block.append(kpi)
         dok.block.append(_bygg_faktaruta(r, pf, antal))
+
+        if r.amne == "samlad":
+            from rapport.beslutsmatris import bygg_beslutsmatris
+
+            dok.block.append(Sidbrytning())
+            rubrik(2, "", "Besluts- och målkonfliktsmatris")
+            dok.block.append(bygg_beslutsmatris(r, pf=pf, tj=tj))
 
         # Kompakt översikt över frågor som styr fortsatt arbete (ja / kan_inte_avgoras)
         styrande = [
@@ -1607,7 +1668,9 @@ def bygg_dokument(
         kartor_och_tabeller()
 
         # Resultat per planeringsfråga (rena rubriker utan störande kodprefix-väggar!)
-        res_nr = "3.2" if ("skyfall" in aktiva_amnen(r) and (pf.trosklar_fore or pf.trosklar_efter)) else "3.1"
+        har_sf_tab = "skyfall" in aktiva_amnen(r) and bool(pf.trosklar_fore or pf.trosklar_efter)
+        har_dl_tab = "dagsljus" in aktiva_amnen(r) and bool(pf.utsatta_byggnader)
+        res_nr = f"3.{1 + int(har_sf_tab) + int(har_dl_tab)}"
         rubrik(2, res_nr, "Resultat per fråga")
         ej_tillampliga_rader: list[tuple[str, str, str, str]] = []
         for fid, ps in per_fraga.items():
@@ -1793,6 +1856,12 @@ def bygg_dokument(
         "Trafikljuset svarar på frågan om frågan behöver fördjupas: grönt nej, gult ja, rött "
         "kan inte avgöras."
     )
+    if r.amne == "samlad":
+        from rapport.beslutsmatris import bygg_beslutsmatris
+
+        dok.block.append(Sidbrytning())
+        rubrik(2, "", "Besluts- och målkonfliktsmatris")
+        dok.block.append(bygg_beslutsmatris(r, pf=pf, tj=tj))
     sam_rader_n = []
     for fid, ps in per_fraga.items():
         status = ordna_fragestatus([p.status for p in ps]) if ps else "underlag_saknas"
@@ -2257,6 +2326,18 @@ def _bygg_utredning(
         )
     )
 
+    if r.amne == "samlad":
+        from rapport.beslutsmatris import bygg_beslutsmatris
+
+        dok.block.append(Sidbrytning())
+        rubrik(2, "", "Besluts- och målkonfliktsmatris")
+        dok.stycke(
+            "Samlad översikt över beräknade nyckeltal, trösklar och fördjupningsbehov per domän (buller är spärrat).",
+            "liten",
+        )
+        dok.block.append(bygg_beslutsmatris(r, pf=pf, tj=tj))
+        dok.block.append(Sidbrytning())
+
     # ---------------------------------------------------------------- Sammanfattning
     rubrik(1, "", "Sammanfattning")
     kpi = _bygg_nyckeltalsrad(r, pf, antal)
@@ -2264,7 +2345,7 @@ def _bygg_utredning(
         dok.block.append(Marginaltal(kpi.kort[:3]))
     if not ai_stycken("sammanfattning"):
         for punkt in _bygg_faktaruta(r, pf, antal).punkter:
-            dok.stycke(_prosa(punkt))
+            dok.stycke(_prosa(punkt), "liten" if r.amne == "samlad" else "normal")
 
     # ---------------------------------------------------------------- 1 Bakgrund
     dok.block.append(Sidbrytning())
@@ -2369,10 +2450,11 @@ def _bygg_utredning(
             dok.stycke(" ".join(b.punkter))
         else:
             dok.block.append(b)
-    dok.stycke(
-        "Metoden har status skiss. Den duger för att jämföra lägen och hitta det som behöver "
-        "utredas, men resultaten är inte granskade för en formell prövning mot krav."
-    )
+    if r.amne != "samlad":
+        dok.stycke(
+            "Metoden har status skiss. Den duger för att jämföra lägen och hitta det som behöver "
+            "utredas, men resultaten är inte granskade för en formell prövning mot krav."
+        )
 
     # ---------------------------------------------------------------- 6 Fortsatt arbete
     saknat: list[tuple[str, str]] = []

@@ -53,7 +53,17 @@ PALETTER: dict[str, tuple[str, ...]] = {
     "sekventiell": _SEKVENTIELL,
     "hastighet": ("#440154", "#3b528b", "#21908d", "#5dc863", "#fde725"),
     "fara": ("#ffffb2", "#fecc5c", "#fd8d3c", "#f03b20", "#bd0026"),
-    "varme": ("#f7f4e8", "#fed976", "#fd8d3c", "#e31a1c", "#800026"),
+    "varme": (
+        "#ffffcc",
+        "#ffeda0",
+        "#fed976",
+        "#feb24c",
+        "#fd8d3c",
+        "#fc4e2a",
+        "#e31a1c",
+        "#bd0026",
+        "#800026",
+    ),
     "tid": ("#ffffcc", "#fed976", "#fd8d3c", "#bd0026", "#4d004b"),
     "stromtathet": ("#000004", "#51127c", "#b73779", "#fc8961", "#fcfdbf"),
     "luft": ("#0d0887", "#7e03a8", "#cc4678", "#f89441", "#f0f921"),
@@ -144,6 +154,9 @@ ETIKETTER: dict[str, tuple[str, str]] = {
     "skuggmask": ("Solläge vid klockslag", ""),
     "utci_c": ("Värmestress (UTCI)", "°C"),
     "t_mrt_c": ("Medelstrålningstemperatur (T_mrt)", "°C"),
+    "vsc_fasad": ("Dagsljus på fasad (VSC)", "%"),
+    "gyf": ("Grönytefaktor (GYF)", ""),
+    "luft_skiss": ("Luftkvalitet skiss (NO₂)", "µg/m³"),
     "ekvivalent_ljudniva_dba": ("Ekvivalent ljudnivå", "dB(A)"),
     "max_djup": ("Största vattendjup", "m"),
     "fara": ("Fara (djup × hastighet)", "m²/s"),
@@ -178,6 +191,9 @@ SKALA_FOR_ROLL: dict[str, str] = {
     "tid_till_0_2m": "tid",
     "stromtathet": "stromtathet",
     "kansighet": "stromtathet",
+    "gyf": "stromtathet",
+    "vsc_fasad": "sekventiell",
+    "luft_skiss": "luft",
     "arsmedel": "luft",
     "forstarkning": "luft",
     "komfortklass": "klass",
@@ -304,6 +320,27 @@ def varde_intervall(rastren: Sequence[NDArray[np.float32]]) -> tuple[float, floa
             hi = max(hi, float(ok.max()))
     if lo > hi:
         return 0.0, 0.0
+    return lo, hi
+
+
+def percentil_intervall(
+    rastren: Sequence[NDArray[np.float32]],
+    lo_p: float = 2.0,
+    hi_p: float = 98.0,
+) -> tuple[float, float]:
+    """Robust percentilskala (`p2–p98`) över ändliga värden utan noll-division på platt raster."""
+    delar = [np.asarray(a[np.isfinite(a)], dtype=np.float64) for a in rastren]
+    delar = [d for d in delar if d.size > 0]
+    if not delar:
+        return 0.0, 0.0
+    alla = np.concatenate(delar) if len(delar) > 1 else delar[0]
+    if alla.size == 0:
+        return 0.0, 0.0
+    lo, hi = (float(x) for x in np.nanpercentile(alla, [lo_p, hi_p]))
+    if not (math.isfinite(lo) and math.isfinite(hi)):
+        return 0.0, 0.0
+    if hi < lo:
+        return lo, lo
     return lo, hi
 
 
@@ -710,7 +747,7 @@ def rita_bild(
 
     buf = io.BytesIO()
     with Image.fromarray(rgba, mode="RGBA") as img:
-        img.save(buf, format="PNG", optimize=True)
+        img.save(buf, format="PNG", compress_level=1, optimize=False)
     del rgba
     png_bytes = buf.getvalue()
     buf.close()

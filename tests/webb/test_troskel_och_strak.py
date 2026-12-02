@@ -64,6 +64,7 @@ def _skapa_syntetisk_korning(
     djup_efter: np.ndarray[Any, Any] | None = None,
     mark_z: np.ndarray[Any, Any] | None = None,
     markslag: np.ndarray[Any, Any] | None = None,
+    recipient_mask: np.ndarray[Any, Any] | None = None,
     byggnader: list[ByggnadsPost] | None = None,
     hastighet_fore: np.ndarray[Any, Any] | None = None,
     fara_fore: np.ndarray[Any, Any] | None = None,
@@ -102,8 +103,17 @@ def _skapa_syntetisk_korning(
         y_max=y_max,
         pixelstorlek=pixel_m,
     )
+    if recipient_mask is not None:
+        skriv_geotiff(
+            ruta_mapp / "recipient.tif",
+            np.asarray(recipient_mask, dtype=np.uint8),
+            x_min=x_min,
+            y_max=y_max,
+            pixelstorlek=pixel_m,
+        )
     (ruta_mapp / "recept.json").write_text('{"ruta_id": "r0"}\n', encoding="utf-8")
     if byggnader:
+        skriv_geotiff(ruta_mapp / "terrang.tif", mz, x_min=x_min, y_max=y_max, pixelstorlek=pixel_m)
         skriv_byggnader_gpkg(
             ruta_mapp / "byggnader.gpkg",
             byggnader,
@@ -804,3 +814,302 @@ def test_rapportjobb_tolkar_och_vidarebefordrar_skyfall_troskel_bakatkompatibelt
     tjanst._kor_inre(post)  # noqa: SLF001
     assert mottagna[-1] == {"skyfall_troskel_m": 0.2}
     tjanst.stang(vanta=False)
+
+
+def test_troskel_analys_och_marksiffror_exkluderar_vatten_och_recipient(tmp_path: Path) -> None:
+    """`troskel_analys`, PNG och `marksiffror` för `vatten.*` exkluderar `markslag == 8 | recipient.tif`."""
+    hojd, bredd = 10, 10
+    djup_fore = np.zeros((hojd, bredd), dtype=np.float32)
+    djup_fore[:3, :] = 3.30  # hamnbassäng (30 celler)
+    djup_fore[3:5, 4:6] = 2.50  # brosektion över recipient där markslag råkar vara 2 (4 celler)
+    djup_fore[7, 7] = 0.05  # torr mark under 20 cm-tröskel
+
+    djup_efter = djup_fore.copy()
+    djup_efter[:3, :] = 4.30  # muddring +1,00 m i hamnbassäng
+    djup_efter[3:5, 4:6] = 3.10  # +0,60 m under bro i recipient
+
+    markslag = np.full((hojd, bredd), 2, dtype=np.uint8)
+    markslag[:3, :] = 8  # MARKSLAG_VATTEN
+
+    kmapp = _skapa_syntetisk_korning(
+        tmp_path,
+        korning_id="k-kust-webb",
+        projekt_id="proj-kust",
+        djup_fore=djup_fore,
+        djup_efter=djup_efter,
+        markslag=markslag,
+    )
+    ruta_mapp = tmp_path / "bas" / "k-kust-webb" / "rutor" / "r0"
+    rec = np.zeros((hojd, bredd), dtype=np.uint8)
+    rec[:3, :] = 1
+    rec[3:5, 4:6] = 1
+    skriv_geotiff(
+        ruta_mapp / "recipient.tif",
+        rec,
+        x_min=1000.0,
+        y_max=2010.0,
+        pixelstorlek=1.0,
+    )
+
+    # Skriv skillnadslager och jämförelsepost i sammanstallning.json & webb/
+    webb_dir = kmapp / "webb"
+    webb_dir.mkdir(parents=True, exist_ok=True)
+    diff = (djup_efter - djup_fore).astype(np.float32)
+    np.save(webb_dir / "skillnad.skyfall_max_djup_efter_minus_fore.npy", diff)
+    sam_fil = kmapp / "resultat" / "sammanstallning.json"
+    sam = json.loads(sam_fil.read_text(encoding="utf-8"))
+    sam["jamforelser"] = [
+        {
+            "namn": "skyfall_max_djup_efter_minus_fore",
+            "analys": "skyfall",
+            "utdata": "max_djup",
+            "fore": "fore",
+            "efter": "efter",
+            "troskel": 0.01,
+            "max_okning": 1.0,
+            "max_minskning": 0.0,
+            "yta_okning_m2": 34.0,
+            "yta_minskning_m2": 0.0,
+            "rutor": 1,
+        }
+    ]
+    sam_fil.write_text(json.dumps(sam, ensure_ascii=False), encoding="utf-8")
+
+    projektrot = tmp_path / "projekt"
+    _skriv_projekt_json(
+        projektrot,
+        "proj-kust",
+        [[1000.0, 2000.0], [1010.0, 2000.0], [1010.0, 2010.0], [1000.0, 2010.0], [1000.0, 2000.0]],
+    )
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[],
+        cachemapp=tmp_path / "cache",
+        korningsmapp=tmp_path / "korningar",
+        kartverktygsmapp=tmp_path / "kartverktyg",
+    )
+    app.fragor.projektrot = projektrot
+
+    tr = app.fragor.troskel_analys("k-kust-webb", scenario="fore", min_djup_m=0.20, projekt="proj-kust")
+    assert tr["projektomrade"]["max_djup_m"] == pytest.approx(0.05)
+    assert tr["projektomrade"]["yta_m2"] == pytest.approx(0.0)
+    assert tr["projektomrade"]["markyta_totalt_m2"] == pytest.approx(66.0)
+    assert tr["hela_omradet"]["max_djup_m"] == pytest.approx(0.05)
+    assert tr["hela_omradet"]["yta_m2"] == pytest.approx(0.0)
+
+    png_bytes = app.fragor.troskel_bild_png("k-kust-webb", scenario="fore", min_djup_m=0.20)
+    rgba = _rgba(png_bytes)
+    assert np.all(rgba[:3, :, 3] == 0)
+    assert np.all(rgba[3:5, 4:6, 3] == 0)
+
+    lager = {
+        "id": "skillnad.skyfall_max_djup_efter_minus_fore",
+        "analys": "skyfall",
+        "roll": "max_djup",
+        "fore": "fore",
+        "efter": "efter",
+        "pixelstorlek_m": 1.0,
+        "utbredning": {"x_min": 1000.0, "y_min": 2000.0, "x_max": 1010.0, "y_max": 2010.0},
+    }
+    ms = app.fragor.marksiffror("k-kust-webb", lager, 0.01)
+    assert ms is not None
+    assert ms["max_okning"] == pytest.approx(0.0)
+    assert ms["yta_okning_m2"] == pytest.approx(0.0)
+    assert ms["max_minskning"] == pytest.approx(0.0)
+    assert ms["yta_minskning_m2"] == pytest.approx(0.0)
+
+    # Icke-vattenlager (t.ex. soltimmar) påverkas inte av vattenmasken i marksiffror
+    np.save(webb_dir / "skillnad.sol_efter_minus_fore.npy", diff)
+    sol_lager = {
+        "id": "skillnad.sol_efter_minus_fore",
+        "analys": "sol",
+        "roll": "soltimmar",
+        "fore": "fore",
+        "efter": "efter",
+        "pixelstorlek_m": 1.0,
+        "utbredning": {"x_min": 1000.0, "y_min": 2000.0, "x_max": 1010.0, "y_max": 2010.0},
+    }
+    ms_sol = app.fragor.marksiffror("k-kust-webb", sol_lager, 0.01)
+    assert ms_sol is not None
+    assert ms_sol["max_okning"] == pytest.approx(1.0)
+    assert ms_sol["yta_okning_m2"] == pytest.approx(34.0)
+
+
+def test_lager_png_och_omradesstatistik_exkluderar_vatten_och_recipient(tmp_path: Path) -> None:
+    """Gap C3 & C4: `lager_png` (bas + skillnad + tak) och `omradesstatistik` exkluderar vatten/recipient men bevarar sol/kontroll."""
+    hojd, bredd = 10, 10
+    djup_fore = np.zeros((hojd, bredd), dtype=np.float32)
+    djup_fore[:3, :] = 3.30  # hamnbassäng (30 celler, markslag == 8)
+    djup_fore[3:5, 4:6] = 2.50  # brosektion över recipient (4 celler, recipient == 1)
+    djup_fore[8, 8] = 0.25  # riktig vattensamling på torr mark
+    djup_fore[6:8, 1:3] = 0.90  # under byggnadstak (4 celler, markslag == 9)
+
+    djup_efter = djup_fore.copy()
+    djup_efter[:3, :] = 4.30  # muddring +1,00 m i hamn
+    djup_efter[3:5, 4:6] = 3.10  # muddring +0,60 m under bro
+    djup_efter[8, 7] = 0.08  # liten verklig ökning på torr mark
+
+    mark_z = np.full((hojd, bredd), 4.0, dtype=np.float32)
+    mark_z[9, 9] = np.float32("nan")  # 1 cell osäker data på torr mark -> härleder osaker_data
+
+    markslag = np.full((hojd, bredd), 2, dtype=np.uint8)
+    markslag[:3, :] = 8  # MARKSLAG_VATTEN
+    markslag[6:8, 1:3] = 9  # MARKSLAG_BYGGNAD
+
+    byggnader = [
+        ByggnadsPost(
+            byggnad_id="B-kaj",
+            polygon=((1001.0, 2002.0), (1003.0, 2002.0), (1003.0, 2004.0), (1001.0, 2004.0)),
+            takhojd_rh2000=14.0,
+            markhojd_rh2000=4.0,
+            hojd_m=10.0,
+            kalla="test",
+        )
+    ]
+
+    rec = np.zeros((hojd, bredd), dtype=np.uint8)
+    rec[:3, :] = 1
+    rec[3:5, 4:6] = 1
+
+    kmapp = _skapa_syntetisk_korning(
+        tmp_path,
+        korning_id="k-c3c4-webb",
+        projekt_id="proj-c3c4",
+        djup_fore=djup_fore,
+        djup_efter=djup_efter,
+        mark_z=mark_z,
+        markslag=markslag,
+        recipient_mask=rec,
+        byggnader=byggnader,
+        hastighet_fore=np.zeros((hojd, bredd), dtype=np.float32),
+    )
+
+    utmapp = kmapp / "resultat"
+    # Lägg till skillnads-GeoTIFF och ett icke-vattenlager (dagsljus.soltimmar) i samma körning
+    jf_namn = "skyfall_max_djup_efter_minus_fore"
+    jf_dir = utmapp / "jamforelser" / jf_namn
+    jf_dir.mkdir(parents=True, exist_ok=True)
+    skriv_geotiff(
+        jf_dir / "diff.tif",
+        (djup_efter - djup_fore).astype(np.float32),
+        x_min=1000.0,
+        y_max=2010.0,
+        pixelstorlek=1.0,
+    )
+
+    sol_dir = utmapp / "sol" / "fore" / "r0"
+    sol_dir.mkdir(parents=True, exist_ok=True)
+    sol_arr = np.full((hojd, bredd), 6.0, dtype=np.float32)
+    sol_arr[:3, :] = 8.5  # höga soltimmar över hamnvatten — ska INTE maskas bort
+    skriv_geotiff(
+        sol_dir / "soltimmar.tif",
+        sol_arr,
+        x_min=1000.0,
+        y_max=2010.0,
+        pixelstorlek=1.0,
+    )
+    (sol_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": "K0/v1",
+                "modul": "dagsljus.soltimmar",
+                "parametrar": {},
+                "indata": [],
+                "utdata": [{"roll": "soltimmar", "fil": "soltimmar.tif", "sha256": "3" * 64}],
+                "matvarden": {"medel_soltimmar": 6.0},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    sam_fil = utmapp / "sammanstallning.json"
+    sam = json.loads(sam_fil.read_text(encoding="utf-8"))
+    sam["jobb"].append(
+        {
+            "analys": "sol",
+            "scenario": "fore",
+            "ruta": "r0",
+            "losare": "dagsljus.soltimmar",
+            "version": "1",
+            "mapp": str(sol_dir.relative_to(utmapp)),
+            "fran_cache": False,
+            "kortid_s": 0.1,
+            "matvarden": {},
+            "varningar": [],
+        }
+    )
+    sam["jamforelser"] = [
+        {
+            "namn": jf_namn,
+            "analys": "skyfall",
+            "utdata": "max_djup",
+            "fore": "fore",
+            "efter": "efter",
+            "troskel": 0.01,
+            "max_okning": 1.0,
+            "max_minskning": 0.0,
+            "yta_okning_m2": 35.0,
+            "yta_minskning_m2": 0.0,
+            "rutor": 1,
+        }
+    ]
+    sam_fil.write_text(json.dumps(sam, ensure_ascii=False), encoding="utf-8")
+
+    projektrot = tmp_path / "projekt"
+    ring = [[1000.0, 2000.0], [1010.0, 2000.0], [1010.0, 2010.0], [1000.0, 2010.0], [1000.0, 2000.0]]
+    _skriv_projekt_json(projektrot, "proj-c3c4", ring)
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[],
+        cachemapp=tmp_path / "cache",
+        korningsmapp=tmp_path / "korningar",
+        kartverktygsmapp=tmp_path / "kartverktyg",
+    )
+    app.fragor.projektrot = projektrot
+
+    # Gap C4: bas max_djup, .tak.png och skillnad PNG döljer vatten/bro-recipient men visar land
+    rgba_fore = _rgba(app.fragor.lager_png("k-c3c4-webb", "skyfall.fore.max_djup"))
+    assert np.all(rgba_fore[:3, :, 3] == 0)
+    assert np.all(rgba_fore[3:5, 4:6, 3] == 0)
+    assert np.all(rgba_fore[6:8, 1:3, 3] == 0)  # tak
+    assert rgba_fore[8, 8, 3] == 255  # översvämning på torr mark
+
+    rgba_tak = _rgba(app.fragor.lager_png("k-c3c4-webb", "skyfall.fore.max_djup.tak"))
+    assert np.all(rgba_tak[:3, :, 3] == 0)
+    assert np.all(rgba_tak[3:5, 4:6, 3] == 0)
+    assert np.all(rgba_tak[6:8, 1:3, 3] == 255)  # tak visas i .tak.png
+
+    rgba_diff = _rgba(app.fragor.lager_png("k-c3c4-webb", f"skillnad.{jf_namn}"))
+    assert np.all(rgba_diff[:3, :, 3] == 0)
+    assert np.all(rgba_diff[3:5, 4:6, 3] == 0)
+    assert rgba_diff[8, 7, 3] == 255  # verklig ökning på torr mark
+
+    # Icke-vatten (soltimmar) och kontrollager (osaker_data) lämnas orörda
+    rgba_sol = _rgba(app.fragor.lager_png("k-c3c4-webb", "sol.fore.soltimmar"))
+    assert np.all(rgba_sol[:3, :, 3] == 255)
+    assert np.all(rgba_sol[3:5, 4:6, 3] == 255)
+
+    rgba_osak = _rgba(app.fragor.lager_png("k-c3c4-webb", "skyfall.fore.osaker_data"))
+    assert rgba_osak[9, 9, 3] > 0
+
+    # Gap C3: omradesstatistik för bas och skillnad exkluderar hamn & bro-recipient (34 celler)
+    st_fore = app.fragor.omradesstatistik("k-c3c4-webb", "skyfall.fore.max_djup", ring)
+    assert st_fore["antal_celler_tak_uteslutna"] == 4
+    assert st_fore["antal_celler_vatten_uteslutna"] == 34
+    assert st_fore["antal_celler_med_varde"] == 62
+    assert st_fore["max"] == pytest.approx(0.25)
+
+    st_diff = app.fragor.omradesstatistik("k-c3c4-webb", f"skillnad.{jf_namn}", ring)
+    assert st_diff["antal_celler_vatten_uteslutna"] == 34
+    assert st_diff["max"] == pytest.approx(0.08, abs=1e-5)
+    assert st_diff["yta_okning_m2"] == pytest.approx(1.0)
+
+    # Icke-vatten (soltimmar) i omradesstatistik exkluderar INTE vatten
+    st_sol = app.fragor.omradesstatistik("k-c3c4-webb", "sol.fore.soltimmar", ring)
+    assert st_sol["antal_celler_vatten_uteslutna"] == 0
+    assert st_sol["max"] == pytest.approx(8.5)
+    assert st_sol["antal_celler_med_varde"] == 96
+    app.stang()
