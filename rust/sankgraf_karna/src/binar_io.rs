@@ -9,6 +9,7 @@ use std::path::Path;
 pub const MAGIC_IN: [u8; 8] = *b"FLSG_IN\0";
 pub const MAGIC_UT: [u8; 8] = *b"FLSG_UT\0";
 pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION_V2: u32 = 2;
 pub const HEADER_IN_BYTES: u64 = 48;
 pub const HEADER_UT_BYTES: u64 = 64;
 
@@ -66,6 +67,8 @@ pub struct Indata {
     pub egen: Option<Vec<f64>>,
     /// Sorterade kantbarriärer med unik nyckel `((u as u64) << 32) | (v as u64)`, där `u < v`.
     pub barriarer: Vec<(u64, f64)>,
+    /// Valfri recipientmask (`u8`, 0/1) i formatversion 2 (`.flsg` v2).
+    pub recipient: Option<Vec<u8>>,
 }
 
 const CRC32_TABELL: [u32; 256] = {
@@ -217,9 +220,9 @@ pub fn las_indata(sokvag: &Path) -> Result<Indata, String> {
         return Err("Ogiltig magisk signatur i indatafil (förväntade FLSG_IN).".to_string());
     }
     let version = las_u32(&hdr, 8);
-    if version != FORMAT_VERSION {
+    if version != FORMAT_VERSION && version != FORMAT_VERSION_V2 {
         return Err(format!(
-            "Okänd formatversion {version} i indatafil (stöds: {FORMAT_VERSION})."
+            "Okänd formatversion {version} i indatafil (stöds: {FORMAT_VERSION} eller {FORMAT_VERSION_V2})."
         ));
     }
     let lage = Lage::fran_u32(las_u32(&hdr, 12))?;
@@ -265,11 +268,13 @@ pub fn las_indata(sokvag: &Path) -> Result<Indata, String> {
     let barriar_bytes = antal_barriarer_u64
         .checked_mul(16)
         .ok_or_else(|| "Byte-längd för barriärer svämmade över.".to_string())?;
+    let recipient_bytes = if version == FORMAT_VERSION_V2 { n_u64 } else { 0 };
     let forvantad_payload = z_bytes
         .checked_add(n_u64)
         .and_then(|x| x.checked_add(catch_bytes))
         .and_then(|x| x.checked_add(egen_bytes))
         .and_then(|x| x.checked_add(barriar_bytes))
+        .and_then(|x| x.checked_add(recipient_bytes))
         .ok_or_else(|| "Total payload-längd svämmade över.".to_string())?;
 
     if header_payload_langd != forvantad_payload {
@@ -340,6 +345,16 @@ pub fn las_indata(sokvag: &Path) -> Result<Indata, String> {
         }
     }
 
+    let recipient = if version == FORMAT_VERSION_V2 {
+        let mut rec = vec![0u8; n_celler];
+        if n_celler > 0 {
+            las_exakt_med_crc(&mut lasare, &mut rec, &mut crc, "recipient")?;
+        }
+        Some(rec)
+    } else {
+        None
+    };
+
     if crc != header_crc {
         return Err(format!(
             "CRC-32-fel i indatafil: beräknade {crc:#010x}, header angav {header_crc:#010x}."
@@ -355,6 +370,7 @@ pub fn las_indata(sokvag: &Path) -> Result<Indata, String> {
         catch,
         egen,
         barriarer,
+        recipient,
     })
 }
 

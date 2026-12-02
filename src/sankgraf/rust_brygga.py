@@ -46,6 +46,7 @@ _INT32_MAX = (1 << 31) - 1
 _MAGIC_IN = b"FLSG_IN\x00"
 _MAGIC_UT = b"FLSG_UT\x00"
 _FORMAT_VERSION = 1
+_FORMAT_VERSION_RECIPIENT = 2
 _HEADER_IN_STRUCT = struct.Struct("<8sIIIIIIQQ")
 _HEADER_UT_STRUCT = struct.Struct("<8sIIIIIIQQQQ")
 
@@ -207,10 +208,15 @@ def _skriv_indata(
     kantbarriarer: Mapping[tuple[int, int], float],
     *,
     egen_arr: NDArray[np.float64] | None = None,
+    recipient_arr: NDArray[np.bool_] | None = None,
 ) -> None:
     if z_arr.ndim != 2 or aktiv_arr.shape != z_arr.shape:
         raise SankGrafRustFel(
             f"Oförenliga former för indata: z={z_arr.shape}, aktiv={aktiv_arr.shape}."
+        )
+    if recipient_arr is not None and recipient_arr.shape != z_arr.shape:
+        raise SankGrafRustFel(
+            f"Oförenlig form för recipient_mask: {recipient_arr.shape}, förväntade {z_arr.shape}."
         )
     hojd, bredd = z_arr.shape
     n_celler = hojd * bredd
@@ -262,6 +268,12 @@ def _skriv_indata(
         delar.append(memoryview(b_v).cast("B"))
         delar.append(memoryview(b_w).cast("B"))
 
+    version = _FORMAT_VERSION
+    if recipient_arr is not None:
+        version = _FORMAT_VERSION_RECIPIENT
+        rec_c = np.ascontiguousarray(recipient_arr, dtype=np.uint8)
+        delar.append(memoryview(rec_c).cast("B"))
+
     crc = 0
     payload_langd = 0
     for vy in delar:
@@ -271,7 +283,7 @@ def _skriv_indata(
 
     header = _HEADER_IN_STRUCT.pack(
         _MAGIC_IN,
-        _FORMAT_VERSION,
+        version,
         lage,
         z_typ,
         hojd,
@@ -424,6 +436,7 @@ def _kor_binar(
     catch_arr: NDArray[np.int32] | NDArray[np.int64] | None,
     kantbarriarer: Mapping[tuple[int, int], float],
     *,
+    recipient_mask: NDArray[np.bool_] | None = None,
     binar: str | Path | None = None,
     timeout_s: float | None = None,
 ) -> tuple[NDArray[np.int32] | None, NDArray[np.int32] | None, int, GransparArrayer | None]:
@@ -433,7 +446,15 @@ def _kor_binar(
     try:
         in_fil = tmp_dir / "in.flsg"
         ut_fil = tmp_dir / "ut.flsg"
-        _skriv_indata(in_fil, lage, z_arr, aktiv_arr, catch_arr, kantbarriarer)
+        _skriv_indata(
+            in_fil,
+            lage,
+            z_arr,
+            aktiv_arr,
+            catch_arr,
+            kantbarriarer,
+            recipient_arr=recipient_mask,
+        )
         try:
             res = subprocess.run(
                 [str(program), str(in_fil), str(ut_fil)],
@@ -465,6 +486,7 @@ def kor_sankgraf_karna_rust(
     aktiv: NDArray[np.bool_],
     kantbarriarer: Mapping[tuple[int, int], float],
     *,
+    recipient_mask: NDArray[np.bool_] | None = None,
     binar: str | Path | None = None,
     timeout_s: float | None = None,
 ) -> tuple[NDArray[np.int32], NDArray[np.int32], int, GransparArrayer]:
@@ -475,6 +497,7 @@ def kor_sankgraf_karna_rust(
         aktiv,
         None,
         kantbarriarer,
+        recipient_mask=recipient_mask,
         binar=binar,
         timeout_s=timeout_s,
     )
@@ -488,6 +511,7 @@ def kor_avrinningsomraden_rust(
     aktiv: NDArray[np.bool_],
     kantbarriarer: Mapping[tuple[int, int], float],
     *,
+    recipient_mask: NDArray[np.bool_] | None = None,
     binar: str | Path | None = None,
     timeout_s: float | None = None,
 ) -> tuple[NDArray[np.int32], NDArray[np.int32], int]:
@@ -498,6 +522,7 @@ def kor_avrinningsomraden_rust(
         aktiv,
         None,
         kantbarriarer,
+        recipient_mask=recipient_mask,
         binar=binar,
         timeout_s=timeout_s,
     )
@@ -636,6 +661,7 @@ def _kor_avrinningsnat_binar(
     *,
     egen_arr: NDArray[np.float64] | None = None,
     kantbarriarer: Mapping[tuple[int, int], float] | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
     binar: str | Path | None = None,
     timeout_s: float | None = None,
 ) -> tuple[NDArray[np.int32], NDArray[np.int32], NDArray[np.float64] | None]:
@@ -646,7 +672,16 @@ def _kor_avrinningsnat_binar(
     try:
         in_fil = tmp_dir / "in.flsg"
         ut_fil = tmp_dir / "ut.flsg"
-        _skriv_indata(in_fil, lage, z_arr, aktiv_arr, None, barriarer_kanon, egen_arr=egen_arr)
+        _skriv_indata(
+            in_fil,
+            lage,
+            z_arr,
+            aktiv_arr,
+            None,
+            barriarer_kanon,
+            egen_arr=egen_arr,
+            recipient_arr=recipient_mask,
+        )
         try:
             res = subprocess.run(
                 [str(program), str(in_fil), str(ut_fil)],
@@ -678,6 +713,7 @@ def kor_avrinningsnat_rust(
     aktiv_arr: NDArray[np.bool_],
     *,
     kantbarriarer: Mapping[tuple[int, int], float] | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
     binar: str | Path | None = None,
     timeout_s: float | None = None,
 ) -> tuple[NDArray[np.int32], NDArray[np.int32]]:
@@ -687,6 +723,7 @@ def kor_avrinningsnat_rust(
         z_arr,
         aktiv_arr,
         kantbarriarer=kantbarriarer,
+        recipient_mask=recipient_mask,
         binar=binar,
         timeout_s=timeout_s,
     )
@@ -699,6 +736,7 @@ def kor_avrinningsnat_tillrinning_rust(
     egen_arr: NDArray[np.float64],
     *,
     kantbarriarer: Mapping[tuple[int, int], float] | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
     binar: str | Path | None = None,
     timeout_s: float | None = None,
 ) -> tuple[NDArray[np.int32], NDArray[np.int32], NDArray[np.float64]]:
@@ -709,6 +747,7 @@ def kor_avrinningsnat_tillrinning_rust(
         aktiv_arr,
         egen_arr=egen_arr,
         kantbarriarer=kantbarriarer,
+        recipient_mask=recipient_mask,
         binar=binar,
         timeout_s=timeout_s,
     )

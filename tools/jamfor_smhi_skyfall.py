@@ -2082,6 +2082,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = bygg_parser()
     args = ap.parse_args(argv)
 
+    if int(args.subgrid_faktor) < 1:
+        print(
+            f"Fel: --subgrid-faktor måste vara >= 1, fick {args.subgrid_faktor}.",
+            file=sys.stderr,
+        )
+        return 2
+
     kor_2d = args.k1_rutor is not None or args.geografi is not None
     if not kor_2d and args.floden_raster is None:
         print(
@@ -2204,6 +2211,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         rj = det.get("raster_jamforelse")
         if rj is not None and rj["antal_celler_jamforda"] == 0:
+            return 1
+        a13 = det.get("a13_utvardering")
+        if a13 is not None and a13.get("alla_provade_krav_uppfyllda") is False:
             return 1
     return 0
 

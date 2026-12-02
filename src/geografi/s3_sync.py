@@ -64,6 +64,7 @@ K1_VALFRIA_FILER: tuple[str, ...] = (
     "brytlinjer.gpkg",
     "oppningar.gpkg",
     "vegetation.tif",
+    "recipient.tif",
 )
 K1_TILLATNA_FILER: frozenset[str] = frozenset((*K1_SYNC_FILER, *K1_VALFRIA_FILER))
 SANKGRAF_K2_TILLATNA_FILER: frozenset[str] = frozenset(
@@ -75,6 +76,8 @@ SANKGRAF_K2_TILLATNA_FILER: frozenset[str] = frozenset(
         "mark_bearbetad.tif",
         "markslag.tif",
         "flodesvagar.gpkg",
+        "recipient.tif",
+        "hav_till_recipient.tif",
     }
 )
 HORISONT_TILLATNA_FILER: frozenset[str] = frozenset({"horisont.npz", "horisont.json"})

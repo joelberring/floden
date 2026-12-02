@@ -60,7 +60,7 @@ from lapp.kontrakt import HojdYta, ProjektLapp, skriv_lapp_k3
 from markmodell.rutnat import Ruta
 from sankgraf.k2_las import las_sankgraf_k2
 from testsvit.k1_io import GeoTransformInfo, las_geotiff, skriv_geotiff
-from tvad.kalltermer import Avtappning, Infiltration2D, Kalltermer, SanktermTillstand
+from tvad.kalltermer import Avtappning, Infiltration2D, Kalltermer, KalltermFel, SanktermTillstand
 from tvad.lokal_troghet import kor_2d_lokal_troghet
 from tvad.uppstroms_inflode import (
     UPPSTROMS_RAND_OPPEN_VARNING,
@@ -200,6 +200,110 @@ def test_k4_sankterm_tillstand_exakt_massbevarande_med_vat_area_argument() -> No
     # Exakt massbalans
     borttaget = sank.initial_m3 + sank.infiltrerat_m3 + sank.avtappat_m3
     assert math.isclose(float(volym[0, 0]) + borttaget, vol_start, rel_tol=1e-14, abs_tol=1e-15)
+
+
+def test_k4_subgrid_blandat_markslag_och_goteborg_regression() -> None:
+    """`subgrid_faktor < 1` och saknad `aktiv_area_fin` vid subgrid ger `KalltermFel`."""
+    with pytest.raises(KalltermFel, match="subgrid_faktor"):
+        SanktermTillstand.bygg(Kalltermer(), (4, 4), subgrid_faktor=0)
+    with pytest.raises(KalltermFel, match="aktiv_area_fin"):
+        SanktermTillstand.bygg(
+            Kalltermer(avtappning=Avtappning(np.ones((20, 20), dtype=np.float64))),
+            (2, 2),
+            aktiv_area_fin=None,
+            subgrid_faktor=10,
+        )
+
+    # Blandat markslag (hårt 1, gräs 4, vatten 8, byggnad 9) på 40×40 m sluttning
+    h, b = 40, 40
+    x = np.arange(b, dtype=np.float32)
+    z = np.broadcast_to(12.0 - 0.04 * x, (h, b)).copy()
+    ms = np.full((h, b), 1, dtype=np.uint8)
+    ms[:20, :] = 4  # gräs
+    ms[30:35, 30:35] = 9  # byggnad (inaktiv yta)
+    ms[35:, 35:] = 8  # vatten
+
+    geo = GeoTransformInfo(
+        bredd=b,
+        hojd=h,
+        x_min=150000.0,
+        y_max=6580040.0,
+        pixelstorlek_x=1.0,
+        pixelstorlek_y=1.0,
+        epsg=3011,
+        dtype="float32",
+    )
+    inf = Infiltration2D.fran_markslag(ms, "moran", initial_mm=2.0)
+    kap = np.where(ms == 1, 20.0, 0.0)
+    kt = Kalltermer(infiltration=inf, avtappning=Avtappning(kap))
+    tider = [0.0, 1200.0]
+    mm_h = [68.19, 68.19]
+
+    r1 = kor_2d_lokal_troghet(
+        z, ms, geo, tider, mm_h, subgrid_faktor=1, kalltermer=kt, anvand_rust=False
+    )
+    r10 = kor_2d_lokal_troghet(
+        z, ms, geo, tider, mm_h, subgrid_faktor=10, kalltermer=kt, anvand_rust=False
+    )
+    assert r1.volymfel_rel < 1e-12
+    assert r10.volymfel_rel < 1e-12
+    assert r10.initial_forlust_m3 == pytest.approx(r1.initial_forlust_m3, rel=0.05)
+    assert r10.infiltrerat_m3 == pytest.approx(r1.infiltrerat_m3, rel=0.05)
+    assert r10.avtappat_m3 == pytest.approx(r1.avtappat_m3, rel=0.05)
+
+    # Lokal `goteborg-test/v1` om tillgänglig (annars passerar testet i ren CI utan lokal data)
+    lokal_manifest = REPO / "data" / "lokal" / "geo" / "goteborg-test" / "v1" / "manifest.json"
+    lokal_ruta: Path | None = None
+    if lokal_manifest.is_file():
+        manifest_data = json.loads(lokal_manifest.read_text(encoding="utf-8"))
+        k1_sha = manifest_data.get("lager", {}).get("k1_rutnat", {}).get("sha256")
+        if isinstance(k1_sha, str) and k1_sha:
+            kandidat = REPO / "data" / "lokal" / "geo" / "_lager" / k1_sha / "mm_-210000_6413500"
+            if (kandidat / "mark.tif").is_file() and (kandidat / "markslag.tif").is_file():
+                lokal_ruta = kandidat
+    if lokal_ruta is not None:
+        z_full, geo_full = las_geotiff(lokal_ruta / "mark.tif")
+        ms_full, _ = las_geotiff(lokal_ruta / "markslag.tif")
+        # 100×100 m vatten-inklusivt utsnitt [400:500, 0:100] (eller [150:250, 150:250])
+        z_crop = z_full[150:250, 150:250].copy()
+        ms_crop = ms_full[150:250, 150:250].astype(np.uint8)
+        geo_crop = GeoTransformInfo(
+            bredd=100,
+            hojd=100,
+            x_min=geo_full.x_min + 150.0 * geo_full.pixelstorlek_x,
+            y_max=geo_full.y_max - 150.0 * geo_full.pixelstorlek_y,
+            pixelstorlek_x=geo_full.pixelstorlek_x,
+            pixelstorlek_y=geo_full.pixelstorlek_y,
+            epsg=geo_full.epsg,
+            dtype=geo_full.dtype,
+        )
+        kap_lokal = np.where(ms_crop == 1, 20.0, 0.0)
+        inf_lokal = Infiltration2D.fran_markslag(ms_crop, "moran", initial_mm=1.0)
+        kt_lokal = Kalltermer(infiltration=inf_lokal, avtappning=Avtappning(kap_lokal))
+        rg1 = kor_2d_lokal_troghet(
+            z_crop,
+            ms_crop,
+            geo_crop,
+            [0.0, 600.0],
+            [68.19, 68.19],
+            subgrid_faktor=1,
+            kalltermer=kt_lokal,
+            anvand_rust=False,
+        )
+        rg10 = kor_2d_lokal_troghet(
+            z_crop,
+            ms_crop,
+            geo_crop,
+            [0.0, 600.0],
+            [68.19, 68.19],
+            subgrid_faktor=10,
+            kalltermer=kt_lokal,
+            anvand_rust=False,
+        )
+        assert rg1.volymfel_rel < 1e-12
+        assert rg10.volymfel_rel < 1e-12
+        assert rg10.initial_forlust_m3 == pytest.approx(rg1.initial_forlust_m3, rel=0.02)
+        assert rg10.avtappat_m3 == pytest.approx(rg1.avtappat_m3, rel=0.02)
 
 
 # ---------------------------------------------------------------------------

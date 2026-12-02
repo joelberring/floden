@@ -299,6 +299,7 @@ def uppdatera_sankgraf_lokalt(
     brytlinjer: Sequence[BrytlinjePost] = (),
     oppningar: Sequence[OppningPost] = (),
     referensdjup_m: float = STANDARD_REFERENSDJUP_M,
+    recipient_mask: NDArray[np.bool_] | None = None,
 ) -> LokalOmrakningResultat:
     """Uppdaterar `bas_graf` lokalt genom att endast räkna om berörda delträd och nedströms.
 
@@ -310,6 +311,7 @@ def uppdatera_sankgraf_lokalt(
     t_wall_start = time.perf_counter()
     geo = bas_graf.geo
     hojd, bredd = geo.hojd, geo.bredd
+    eff_recipient_mask = recipient_mask if recipient_mask is not None else bas_graf.recipient_mask
 
     if (
         ny_mark_z.shape != (hojd, bredd)
@@ -340,6 +342,17 @@ def uppdatera_sankgraf_lokalt(
             markslag=eff_slag,
             ut_lov_id=dict(bas_graf.ut_lov_id),
             overfall_celler=dict(bas_graf.overfall_celler),
+            recipient_mask=(
+                np.array(eff_recipient_mask, dtype=np.bool_, copy=True)
+                if eff_recipient_mask is not None
+                else None
+            ),
+            hav_till_recipient_mask=(
+                np.array(bas_graf.hav_till_recipient_mask, dtype=np.bool_, copy=True)
+                if bas_graf.hav_till_recipient_mask is not None
+                else None
+            ),
+            ut_till_recipient=dict(bas_graf.ut_till_recipient),
         )
         return LokalOmrakningResultat(
             ny_graf=ny_kopia,
@@ -361,6 +374,7 @@ def uppdatera_sankgraf_lokalt(
             brytlinjer=brytlinjer,
             oppningar=oppningar,
             referensdjup_m=referensdjup_m,
+            recipient_mask=eff_recipient_mask,
         )
         return LokalOmrakningResultat(
             ny_graf=full_graf,
@@ -401,7 +415,7 @@ def uppdatera_sankgraf_lokalt(
     # globala egenskaper som den lokala sadelsökningen inte ser). Övriga ändringar återanvänder
     # basens noder, även bevarade slutsänkor, som förut.
     slut_bas = {n.nod_id for n in bas_graf.slutsankor()}
-    ny_etiketter, ny_instangda = _instangda_etiketter(aktiv)
+    ny_etiketter, ny_instangda = _instangda_etiketter(aktiv, recipient_mask=eff_recipient_mask)
     ny_instangd_vid_andring = bool(ny_instangda) and bool(
         np.any(
             np.isin(ny_etiketter, np.asarray(ny_instangda, dtype=np.int32))
@@ -418,6 +432,7 @@ def uppdatera_sankgraf_lokalt(
             brytlinjer=brytlinjer,
             oppningar=oppningar,
             referensdjup_m=referensdjup_m,
+            recipient_mask=eff_recipient_mask,
         )
         return LokalOmrakningResultat(
             ny_graf=full_graf,
@@ -429,6 +444,8 @@ def uppdatera_sankgraf_lokalt(
             orsak=orsak,
         )
 
+    if eff_recipient_mask is not None and bool(np.any(eff_recipient_mask)):
+        return _full_omrakning("recipient_aktiv")
     if ny_instangd_vid_andring:
         return _full_omrakning("ny_slutsanka")
     if berorda_noder & slut_bas:

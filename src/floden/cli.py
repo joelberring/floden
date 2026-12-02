@@ -2315,6 +2315,14 @@ def _registrera_geografi_och_projekt_tillagg(subparsers: Any) -> None:
             help="Räkna om rutor även om SHA-256 redan matchar i S3.",
         )
         fbs.add_argument(
+            "--ateranvand-horisont",
+            default=None,
+            help=(
+                "Återanvänd verifierad Fas 2-horisont från en tidigare version (t.ex. 'v5') "
+                "utan att räkna om GPU-horisonten när enbart hydrologi/K1 uppdateras."
+            ),
+        )
+        fbs.add_argument(
             "--torrkor",
             action="store_true",
             help="Lista rutor och parametrar utan att bygga eller ladda upp.",
@@ -2689,6 +2697,8 @@ def _kor_geografi_forberakna_stad_kommando(args: argparse.Namespace) -> int:
         tillgangliga_falt = {f.name for f in dataclass_fields(StadsbatchKonfig)}
         if "tvinga_omrakning" in tillgangliga_falt:
             sb_kwargs["tvinga_omrakning"] = bool(args.tvinga_omrakning)
+        if "horisont_fran_version" in tillgangliga_falt and args.ateranvand_horisont is not None:
+            sb_kwargs["horisont_fran_version"] = str(args.ateranvand_horisont)
 
         sb_konfig = StadsbatchKonfig(**sb_kwargs)
         res = kor_stadsbatch(

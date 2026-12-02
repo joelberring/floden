@@ -39,6 +39,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from dagsljus.inomhus_sallning import STANDARD_TYPRUM_PARAMETRAR, salla_typrum_df
 from gemensamt.hash import sha256_fil
 from karna.geometri import GeometriFel, las_byggnader, las_terrang
 from karna.rutscenario import Ruta
@@ -756,7 +757,9 @@ class Vy3dTjanst:
         if scenario not in s["scenarier"]:
             raise _fel(f"Körningen har inget scenario '{scenario}'.")
         e0, n0, z0 = self._origo(t)
-        nyckel = f"fasad|{projekt}|{t.nyckel()}|{korning_id}|{scenario}|{analys}|{jamfor}|{k.slut}"
+        nyckel = (
+            f"fasad|v2|{projekt}|{t.nyckel()}|{korning_id}|{scenario}|{analys}|{jamfor}|{k.slut}"
+        )
 
         def bygg() -> bytes:
             efter = self._fasad_punkter(k, s, analys, scenario)
@@ -768,6 +771,9 @@ class Vy3dTjanst:
             xyz = np.zeros((n, 3), dtype=np.float32)
             az = np.zeros(n, dtype=np.float32)
             vsc = np.full(n, np.nan, dtype=np.float32)
+            df_skiss = np.full(n, np.nan, dtype=np.float32)
+            df_skiss_min = np.full(n, np.nan, dtype=np.float32)
+            kravd_glasandel = np.full(n, np.nan, dtype=np.float32)
             skillnad = np.full(n, np.nan, dtype=np.float32)
             fore_v = np.full(n, np.nan, dtype=np.float32)
             bi = np.zeros(n, dtype=np.uint32)
@@ -777,9 +783,22 @@ class Vy3dTjanst:
                 xyz[i] = (float(r["x_m"]) - e0, float(r["y_m"]) - n0, float(r["z_m"]) - z0)
                 az[i] = float(r["normal_azimut_grader"])
                 ok = r.get("status", "ok") == "ok"
-                vsc[i] = float(r["vsc_procent"]) if ok else np.nan
+                if ok:
+                    v_raw = float(r["vsc_procent"])
+                    vsc[i] = v_raw
+                    if math.isfinite(v_raw) and 0.0 <= v_raw <= 100.0:
+                        df_res = salla_typrum_df(v_raw)
+                        df_skiss[i] = float(df_res.df_procent)
+                        df_skiss_min[i] = float(df_res.df_spann_min_procent)
+                        if math.isfinite(df_res.nodvandig_glasandel):
+                            kravd_glasandel[i] = float(df_res.nodvandig_glasandel)
                 bi[i] = bidx[r["byggnad_id"]]
-                vaning[i] = int(fid.rsplit(":", 1)[-1])
+                vn_raw = str(r.get("vaning") or "").strip()
+                if vn_raw.isdigit() and int(vn_raw) >= 1:
+                    vaning[i] = int(vn_raw)
+                else:
+                    sv = fid.rsplit(":", 1)[-1].strip()
+                    vaning[i] = int(sv) if sv.isdigit() and int(sv) >= 1 else 1
                 if jamfor and fid in fore and fore[fid].get("status", "ok") == "ok":
                     fore_v[i] = float(fore[fid]["vsc_procent"])
                     if ok:
@@ -790,6 +809,9 @@ class Vy3dTjanst:
                 ("vsc", vsc),
                 ("byggnad", bi),
                 ("vaning", vaning),
+                ("df_skiss", df_skiss),
+                ("df_skiss_min", df_skiss_min),
+                ("kravd_glasandel", kravd_glasandel),
             ]
             if jamfor:
                 delar += [("vsc_fore", fore_v), ("skillnad", skillnad)]
@@ -804,6 +826,8 @@ class Vy3dTjanst:
                     "antal": n,
                     "byggnad_ids": bygg_ids,
                     "enhet": "%",
+                    "metodstatus": "skiss",
+                    "typrum_parametrar": dict(STANDARD_TYPRUM_PARAMETRAR),
                 },
                 delar,
             )

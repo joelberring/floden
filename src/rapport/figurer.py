@@ -127,7 +127,11 @@ FIGURSTILAR: Final[dict[str, FigurStil]] = {
             FargKlass(0.05, 0.15, hex_till_rgb("#DCEBE6"), "0,05 – 0,15 m"),
             FargKlass(0.15, 0.30, hex_till_rgb("#8FB9AC"), "0,15 – 0,30 m"),
             FargKlass(0.30, 0.50, hex_till_rgb("#4A7D8C"), "0,30 – 0,50 m"),
-            FargKlass(0.50, None, hex_till_rgb("#234B66"), "≥ 0,50 m"),
+            FargKlass(0.50, 1.00, hex_till_rgb("#234B66"), "0,50 – 1,00 m"),
+            FargKlass(1.00, 1.25, hex_till_rgb("#1D3D54"), "1,00 – 1,25 m"),
+            FargKlass(1.25, 1.50, hex_till_rgb("#163044"), "1,25 – 1,50 m"),
+            FargKlass(1.50, 2.00, hex_till_rgb("#102334"), "1,50 – 2,00 m"),
+            FargKlass(2.00, None, hex_till_rgb("#0A1724"), "≥ 2,00 m"),
         ),
     ),
     "skyfall_ankomsttid": FigurStil(
@@ -183,11 +187,48 @@ FIGURSTILAR: Final[dict[str, FigurStil]] = {
         tomvarde_farg=FARG_KARTYTA,
         tomvarde_etikett="Inget värde",
         klasser=(
-            FargKlass(0.0, 2.0, hex_till_rgb("#4A524C"), "0 – 2 tim"),
-            FargKlass(2.0, 4.0, hex_till_rgb("#6B7D6D"), "2 – 4 tim"),
-            FargKlass(4.0, 6.0, hex_till_rgb("#8CA88E"), "4 – 6 tim"),
-            FargKlass(6.0, 8.0, hex_till_rgb("#D9CF6A"), "6 – 8 tim"),
-            FargKlass(8.0, None, hex_till_rgb("#F2E89B"), "≥ 8 tim"),
+            FargKlass(0.0, 1.0, hex_till_rgb("#2E343B"), "0 – 1 tim"),
+            FargKlass(1.0, 2.0, hex_till_rgb("#434C4D"), "1 – 2 tim"),
+            FargKlass(2.0, 3.0, hex_till_rgb("#59675B"), "2 – 3 tim"),
+            FargKlass(3.0, 5.0, hex_till_rgb("#6F8268"), "3 – 5 tim"),
+            FargKlass(5.0, 7.0, hex_till_rgb("#8CA371"), "5 – 7 tim"),
+            FargKlass(7.0, 9.0, hex_till_rgb("#B0BE6E"), "7 – 9 tim"),
+            FargKlass(9.0, 11.0, hex_till_rgb("#D4D36A"), "9 – 11 tim"),
+            FargKlass(11.0, 13.0, hex_till_rgb("#EAE17B"), "11 – 13 tim"),
+            FargKlass(13.0, None, hex_till_rgb("#F9F0A5"), "≥ 13 tim"),
+        ),
+    ),
+    "dagsljus_vsc_fasad": FigurStil(
+        namn="dagsljus_vsc_fasad",
+        doman="dagsljus",
+        storhet="Vertikal himmelskomponent (VSC)",
+        enhet="%",
+        tomvarde_farg=FARG_KARTYTA,
+        tomvarde_etikett="Inget värde",
+        klasser=(
+            FargKlass(None, 5.0, hex_till_rgb("#7A2018"), "< 5 % (mycket låg · BRE)"),
+            FargKlass(5.0, 10.0, hex_till_rgb("#A8432A"), "5 – 10 % (låg · BRE)"),
+            FargKlass(10.0, 15.0, hex_till_rgb("#C96F3B"), "10 – 15 % (låg · BRE)"),
+            FargKlass(15.0, 21.0, hex_till_rgb("#E0A04E"), "15 – 21 % (måttlig · BRE)"),
+            FargKlass(21.0, 27.0, hex_till_rgb("#E8CF6B"), "21 – 27 % (måttlig · BRE)"),
+            FargKlass(27.0, 32.0, hex_till_rgb("#9EC48E"), "27 – 32 % (god · BRE)"),
+            FargKlass(32.0, 36.0, hex_till_rgb("#6EA57B"), "32 – 36 % (god · BRE)"),
+            FargKlass(36.0, 39.0, hex_till_rgb("#3E8268"), "36 – 39 % (god · BRE)"),
+            FargKlass(39.0, None, hex_till_rgb("#1E5C52"), "≥ 39 % (fri himmel)"),
+        ),
+    ),
+    "dagsljus_vsc_bre": FigurStil(
+        namn="dagsljus_vsc_bre",
+        doman="dagsljus",
+        storhet="Vertikal himmelskomponent (VSC · BRE 209)",
+        enhet="%",
+        tomvarde_farg=FARG_KARTYTA,
+        tomvarde_etikett="Inget värde",
+        klasser=(
+            FargKlass(None, 5.0, hex_till_rgb("#7A2018"), "< 5 % (kritisk · BRE)"),
+            FargKlass(5.0, 15.0, hex_till_rgb("#C96F3B"), "5 – 15 % (starkt begränsad · BRE)"),
+            FargKlass(15.0, 27.0, hex_till_rgb("#E8CF6B"), "15 – 27 % (begränsad · BRE)"),
+            FargKlass(27.0, None, hex_till_rgb("#3E8268"), "≥ 27 % (god · BRE)"),
         ),
     ),
     "dagsljus_svf": FigurStil(
@@ -219,6 +260,43 @@ FIGURSTILAR: Final[dict[str, FigurStil]] = {
             FargKlass(0.75, None, hex_till_rgb("#1F3B1E"), "≥ 0,75"),
         ),
     ),
+    "ekologi_gyf": FigurStil(
+        namn="ekologi_gyf",
+        doman="ekologi",
+        storhet="Grönytefaktor (GYF)",
+        enhet="GYF",
+        tomvarde_farg=FARG_KARTYTA,
+        tomvarde_etikett="Utanför tomt / byggnad",
+        klasser=(
+            FargKlass(0.0, 0.15, hex_till_rgb("#E8E4D8"), "0,00 – 0,15"),
+            FargKlass(0.15, 0.30, hex_till_rgb("#D6DCBE"), "0,15 – 0,30"),
+            FargKlass(0.30, 0.45, hex_till_rgb("#BBD0A1"), "0,30 – 0,45"),
+            FargKlass(0.45, 0.60, hex_till_rgb("#96BC7D"), "0,45 – 0,60"),
+            FargKlass(0.60, 0.75, hex_till_rgb("#6FA35D"), "0,60 – 0,75"),
+            FargKlass(0.75, 0.90, hex_till_rgb("#4B8643"), "0,75 – 0,90"),
+            FargKlass(0.90, 1.00, hex_till_rgb("#2E662E"), "0,90 – 1,00"),
+            FargKlass(1.00, None, hex_till_rgb("#18441D"), "≥ 1,00"),
+        ),
+    ),
+    "luft_no2": FigurStil(
+        namn="luft_no2",
+        doman="luft",
+        storhet="Kvävedioxid (NO₂) årsmedel",
+        enhet="µg/m³",
+        tomvarde_farg=FARG_KARTYTA,
+        tomvarde_etikett="Inget värde / utan väglänk",
+        klasser=(
+            FargKlass(0.0, 10.0, hex_till_rgb("#EDF2E8"), "0 – 10 µg/m³"),
+            FargKlass(10.0, 15.0, hex_till_rgb("#DCE6D5"), "10 – 15 µg/m³"),
+            FargKlass(15.0, 20.0, hex_till_rgb("#EAE0A8"), "15 – 20 µg/m³"),
+            FargKlass(20.0, 25.0, hex_till_rgb("#F0C975"), "20 – 25 µg/m³"),
+            FargKlass(25.0, 30.0, hex_till_rgb("#E3A152"), "25 – 30 µg/m³"),
+            FargKlass(30.0, 35.0, hex_till_rgb("#CE7840"), "30 – 35 µg/m³"),
+            FargKlass(35.0, 40.0, hex_till_rgb("#B54F32"), "35 – 40 µg/m³"),
+            FargKlass(40.0, 50.0, hex_till_rgb("#8F3025"), "40 – 50 µg/m³ (över MKN)"),
+            FargKlass(50.0, None, hex_till_rgb("#5E1A18"), "≥ 50 µg/m³ (över MKN)"),
+        ),
+    ),
     "luft_vindkomfort": FigurStil(
         namn="luft_vindkomfort",
         doman="luft",
@@ -242,11 +320,15 @@ FIGURSTILAR: Final[dict[str, FigurStil]] = {
         tomvarde_farg=FARG_KARTYTA,
         tomvarde_etikett="Inget värde",
         klasser=(
-            FargKlass(None, 50.0, hex_till_rgb("#E8DEC8"), "< 50 dBA"),
-            FargKlass(50.0, 55.0, hex_till_rgb("#DFCA95"), "50 – 55 dBA"),
-            FargKlass(55.0, 60.0, hex_till_rgb("#D6B463"), "55 – 60 dBA"),
-            FargKlass(60.0, 65.0, hex_till_rgb("#B86A4B"), "60 – 65 dBA"),
-            FargKlass(65.0, None, hex_till_rgb("#8C3B2B"), "≥ 65 dBA"),
+            FargKlass(None, 45.0, hex_till_rgb("#EDF2E8"), "< 45 dBA"),
+            FargKlass(45.0, 50.0, hex_till_rgb("#DCE6D5"), "45 – 50 dBA"),
+            FargKlass(50.0, 55.0, hex_till_rgb("#EAE0A8"), "50 – 55 dBA"),
+            FargKlass(55.0, 57.5, hex_till_rgb("#F0C975"), "55 – 57,5 dBA"),
+            FargKlass(57.5, 60.0, hex_till_rgb("#E3A152"), "57,5 – 60 dBA"),
+            FargKlass(60.0, 62.5, hex_till_rgb("#CE7840"), "60 – 62,5 dBA"),
+            FargKlass(62.5, 65.0, hex_till_rgb("#B54F32"), "62,5 – 65 dBA"),
+            FargKlass(65.0, 70.0, hex_till_rgb("#8F3025"), "65 – 70 dBA"),
+            FargKlass(70.0, None, hex_till_rgb("#5E1A18"), "≥ 70 dBA"),
         ),
     ),
     "mikroklimat_utci": FigurStil(
@@ -257,12 +339,16 @@ FIGURSTILAR: Final[dict[str, FigurStil]] = {
         tomvarde_farg=FARG_KARTYTA,
         tomvarde_etikett="Utanför giltighetsområde / inget värde",
         klasser=(
-            FargKlass(None, 9.0, hex_till_rgb("#4A7D8C"), "< 9 °C (köldstress)"),
-            FargKlass(9.0, 26.0, hex_till_rgb("#DCE6D5"), "9 – 26 °C (ingen stress)"),
-            FargKlass(26.0, 32.0, hex_till_rgb("#E8D48B"), "26 – 32 °C (måttlig värmestress)"),
-            FargKlass(32.0, 38.0, hex_till_rgb("#D69853"), "32 – 38 °C (stark värmestress)"),
-            FargKlass(38.0, 46.0, hex_till_rgb("#B85A3A"), "38 – 46 °C (mycket stark värmestress)"),
-            FargKlass(46.0, None, hex_till_rgb("#7A2820"), "≥ 46 °C (extrem värmestress)"),
+            FargKlass(None, 0.0, hex_till_rgb("#234B66"), "< 0 °C (måttlig–stark köldstress)"),
+            FargKlass(0.0, 9.0, hex_till_rgb("#4A7D8C"), "0 – 9 °C (lätt köldstress)"),
+            FargKlass(9.0, 18.0, hex_till_rgb("#8FB9AC"), "9 – 18 °C (sval komfort)"),
+            FargKlass(18.0, 24.0, hex_till_rgb("#DCE6D5"), "18 – 24 °C (ingen termisk stress)"),
+            FargKlass(24.0, 26.0, hex_till_rgb("#F2E89B"), "24 – 26 °C (varm komfort)"),
+            FargKlass(26.0, 29.0, hex_till_rgb("#F7D469"), "26 – 29 °C (måttlig värmestress I)"),
+            FargKlass(29.0, 32.0, hex_till_rgb("#E8B14C"), "29 – 32 °C (måttlig värmestress II)"),
+            FargKlass(32.0, 35.0, hex_till_rgb("#DC7A3A"), "32 – 35 °C (stark värmestress I)"),
+            FargKlass(35.0, 38.0, hex_till_rgb("#BA462C"), "35 – 38 °C (stark värmestress II)"),
+            FargKlass(38.0, None, hex_till_rgb("#7A2018"), "≥ 38 °C (mycket stark–extrem)"),
         ),
     ),
 }
@@ -287,14 +373,21 @@ _ROLL_TILL_STIL: Final[dict[str, str]] = {
     "soltimmar": "dagsljus_soltimmar",
     "sammanhangande_soltimmar": "dagsljus_soltimmar",
     "svf": "dagsljus_svf",
+    "vsc_fasad": "dagsljus_vsc_fasad",
+    "vsc": "dagsljus_vsc_fasad",
     "stromtathet": "ekologi_stromtathet",
     "kansighet": "ekologi_stromtathet",
+    "gyf": "ekologi_gyf",
     "komfortklass": "luft_vindkomfort",
+    "luft_skiss": "luft_no2",
+    "no2_arsmedel": "luft_no2",
+    "arsmedel": "luft_no2",
     "buller": "buller_dba",
     "ljudniva": "buller_dba",
     "laeq": "buller_dba",
     "utci": "mikroklimat_utci",
     "utci_c": "mikroklimat_utci",
+    "t_mrt_c": "mikroklimat_utci",
 }
 
 
@@ -632,6 +725,19 @@ def klassificera_raster(
         rgb[kant] = FARG_BYGGNAD_KANT
 
     return rgb
+
+
+def klass_farg_for_varde(varde: float, stil: str | FigurStil) -> tuple[tuple[int, int, int], str]:
+    """Returnerar `(rgb, etikett)` för ett enskilt skalärvärde enligt ``stil``."""
+    fstil = hamta_figurstil(stil)
+    if not math.isfinite(varde):
+        return fstil.tomvarde_farg, fstil.tomvarde_etikett
+    for k in fstil.klasser:
+        if (k.min_varde is None or varde >= k.min_varde) and (
+            k.max_varde is None or varde < k.max_varde
+        ):
+            return k.farg, k.etikett
+    return fstil.tomvarde_farg, fstil.tomvarde_etikett
 
 
 # ---------------------------------------------------------------------- Överlagringar på kartyta
@@ -1186,6 +1292,86 @@ def _rita_osaker_data_overlagg(
     return komp.convert("RGB"), har_k1, har_k2
 
 
+def _rita_punkter_3011(
+    karta_img: Image.Image,
+    punkter_3011: Sequence[Mapping[str, Any]],
+    fstil: FigurStil,
+    geo: GeoTransformInfo,
+    vis_w: int,
+    vis_h: int,
+) -> Image.Image:
+    """Ritar färgklassade punktmarkörer (t.ex. VSC-fasadpunkter) i EPSG:3011."""
+    skala_x = vis_w / (geo.bredd * geo.pixelstorlek_x)
+    skala_y = vis_h / (geo.hojd * geo.pixelstorlek_y)
+    overlay = Image.new("RGBA", karta_img.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    radie = 4 if max(vis_w, vis_h) >= 420 else 3
+    ritade = 0
+    for pt in punkter_3011:
+        try:
+            e = float(pt["e_m"])
+            n = float(pt["n_m"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        px = (e - geo.x_min) * skala_x
+        py = (geo.y_max - n) * skala_y
+        if px < -radie or px > vis_w + radie or py < -radie or py > vis_h + radie:
+            continue
+        v_raw = pt.get("varde")
+        if isinstance(v_raw, int | float) and math.isfinite(float(v_raw)):
+            farg, _ = klass_farg_for_varde(float(v_raw), fstil)
+        else:
+            farg = fstil.tomvarde_farg
+        draw.ellipse(
+            [px - radie, py - radie, px + radie, py + radie],
+            fill=(*farg, 255),
+            outline=(*FARG_TEXT, 220),
+            width=1,
+        )
+        ritade += 1
+    if ritade == 0:
+        return karta_img
+    return Image.alpha_composite(karta_img.convert("RGBA"), overlay).convert("RGB")
+
+
+def _rita_fargade_linjer_3011(
+    karta_img: Image.Image,
+    linjer_3011: Sequence[Mapping[str, Any]],
+    fstil: FigurStil,
+    geo: GeoTransformInfo,
+    vis_w: int,
+    vis_h: int,
+) -> Image.Image:
+    """Ritar färgklassade väglänkar/korridorer (t.ex. `luft_skiss` NO₂) i EPSG:3011."""
+    skala_x = vis_w / (geo.bredd * geo.pixelstorlek_x)
+    skala_y = vis_h / (geo.hojd * geo.pixelstorlek_y)
+    overlay = Image.new("RGBA", karta_img.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    ritade = 0
+    for post in linjer_3011:
+        koord = post.get("koordinater")
+        if not isinstance(koord, Sequence) or len(koord) < 2:
+            continue
+        pts = [
+            ((float(p[0]) - geo.x_min) * skala_x, (geo.y_max - float(p[1])) * skala_y)
+            for p in koord
+            if isinstance(p, Sequence) and len(p) >= 2
+        ]
+        if len(pts) < 2:
+            continue
+        v_raw = post.get("varde")
+        if isinstance(v_raw, int | float) and math.isfinite(float(v_raw)):
+            farg, _ = klass_farg_for_varde(float(v_raw), fstil)
+        else:
+            farg = fstil.tomvarde_farg
+        draw.line(pts, fill=(*FARG_TEXT, 200), width=7, joint="curve")
+        draw.line(pts, fill=(*farg, 255), width=5, joint="curve")
+        ritade += 1
+    if ritade == 0:
+        return karta_img
+    return Image.alpha_composite(karta_img.convert("RGBA"), overlay).convert("RGB")
+
+
 def rendera_kartfigur(
     raster: NDArray[np.floating[Any]],
     stil: str | FigurStil,
@@ -1204,6 +1390,8 @@ def rendera_kartfigur(
     hojdkurvor_ekvidistans_m: float | None = None,
     flodesvagar_3011: Sequence[Sequence[Sequence[float]]] | None = None,
     markorer_3011: Sequence[Mapping[str, Any]] | None = None,
+    punkter_3011: Sequence[Mapping[str, Any]] | None = None,
+    fargade_linjer_3011: Sequence[Mapping[str, Any]] | None = None,
     ut_fil: str | Path | None = None,
     run_hash: str | None = None,
     anmarkning: str | None = None,
@@ -1227,6 +1415,10 @@ def rendera_kartfigur(
         raise FigurFel("geo (GeoTransformInfo) krävs för att rita flodesvagar_3011.")
     if markorer_3011 and geo is None:
         raise FigurFel("geo (GeoTransformInfo) krävs för att rita markorer_3011.")
+    if punkter_3011 and geo is None:
+        raise FigurFel("geo (GeoTransformInfo) krävs för att rita punkter_3011.")
+    if fargade_linjer_3011 and geo is None:
+        raise FigurFel("geo (GeoTransformInfo) krävs för att rita fargade_linjer_3011.")
 
     fstil = hamta_figurstil(stil)
     rgb = klassificera_raster(raster, fstil, byggnad_mask=byggnad_mask, vatten_mask=vatten_mask)
@@ -1270,6 +1462,14 @@ def rendera_kartfigur(
         )
     if byggnader_3011 and geo is not None:
         karta_img = _rita_byggnader_3011(karta_img, byggnader_3011, geo, vis_w, vis_h)
+    if fargade_linjer_3011 and geo is not None:
+        karta_img = _rita_fargade_linjer_3011(
+            karta_img, fargade_linjer_3011, fstil, geo, vis_w, vis_h
+        )
+    if punkter_3011 and geo is not None:
+        karta_img = _rita_punkter_3011(
+            karta_img, punkter_3011, fstil, geo, vis_w, vis_h
+        )
     har_osaker_k1 = False
     har_osaker_k2 = False
     if osaker_data_mask is not None:
@@ -1647,6 +1847,8 @@ def spara_kartfigur(
     hojdkurvor_ekvidistans_m: float | None = None,
     flodesvagar_3011: Sequence[Sequence[Sequence[float]]] | None = None,
     markorer_3011: Sequence[Mapping[str, Any]] | None = None,
+    punkter_3011: Sequence[Mapping[str, Any]] | None = None,
+    fargade_linjer_3011: Sequence[Mapping[str, Any]] | None = None,
     run_hash: str | None = None,
     anmarkning: str | None = None,
     kalla: str | None = None,
@@ -1672,6 +1874,8 @@ def spara_kartfigur(
         hojdkurvor_ekvidistans_m=hojdkurvor_ekvidistans_m,
         flodesvagar_3011=flodesvagar_3011,
         markorer_3011=markorer_3011,
+        punkter_3011=punkter_3011,
+        fargade_linjer_3011=fargade_linjer_3011,
         ut_fil=mal,
         run_hash=run_hash,
         anmarkning=anmarkning,
@@ -2027,6 +2231,283 @@ def rita_sektionsfigur(
     return duk
 
 
+def rita_vaningsmatris_vsc(
+    matris_rader: Sequence[Mapping[str, Any]],
+    *,
+    kolumner: Sequence[str],
+    vaningar: Sequence[int],
+    titel: str = "VSC per våning och väderstreck",
+    undertitel: str = "",
+    metodstatus: str = "Skissunderlag",
+    ut_fil: str | Path | None = None,
+    run_hash: str | None = None,
+    kalla: str | None = None,
+    bredd_px: int = 1040,
+    hojd_px: int = 520,
+) -> Image.Image:
+    """Ritar en deterministisk våningsmatris för VSC (%) färgad i BRE 209:s fyra nivåer.
+
+    ``matris_rader`` innehåller poster med ``{"vaning": int, "kolumn": str, "vsc": float}``.
+    """
+    if not vaningar or not kolumner:
+        raise FigurFel("Våningsmatrisen kräver minst en våning och en kolumn.")
+
+    v_lista = sorted({int(v) for v in vaningar}, reverse=True)
+    kol_lista = list(kolumner)
+    varde_map: dict[tuple[int, str], float] = {}
+    for post in matris_rader:
+        try:
+            vn = int(post["vaning"])
+            kn = str(post["kolumn"])
+            val = float(post["vsc"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if math.isfinite(val):
+            varde_map[(vn, kn)] = val
+
+    n_rader = len(v_lista)
+    n_kol = len(kol_lista)
+    eff_hojd = max(int(hojd_px), 240 + n_rader * 44)
+    eff_bredd = max(int(bredd_px), 280 + n_kol * 82)
+    duk = Image.new("RGB", (eff_bredd, eff_hojd), FARG_BAKGRUND)
+    rit = ImageDraw.Draw(duk)
+
+    font_titel = _typsnitt("PublicSans-SemiBold.ttf", 18)
+    font_sub = _typsnitt("PublicSans-Regular.ttf", 12)
+    font_badge = _typsnitt("PublicSans-SemiBold.ttf", 11)
+    font_ax = _typsnitt("PublicSans-SemiBold.ttf", 12)
+    font_cell = _typsnitt("PublicSans-SemiBold.ttf", 12)
+    font_fot = _typsnitt("PublicSans-Regular.ttf", 10)
+
+    marg_x = 32
+    y_cur = 22
+    badge_txt = metodstatus.upper()
+    bw, bh = _text_storlek(rit, badge_txt, font_badge)
+    bx0 = eff_bredd - marg_x - (bw + 16)
+    rit.rounded_rectangle(
+        [bx0, y_cur, eff_bredd - marg_x, y_cur + bh + 10],
+        radius=4,
+        fill=FARG_KARTYTA,
+        outline=FARG_LINJE,
+        width=1,
+    )
+    rit.text((bx0 + 8, y_cur + 5), badge_txt, fill=FARG_TEXT_SEK, font=font_badge)
+
+    rit.text((marg_x, y_cur), titel, fill=FARG_TEXT, font=font_titel)
+    y_cur += 26
+    if undertitel:
+        rit.text((marg_x, y_cur), undertitel, fill=FARG_TEXT_SEK, font=font_sub)
+        y_cur += 18
+    y_cur += 10
+
+    label_w = 104
+    plot_x0 = marg_x + label_w
+    plot_x1 = eff_bredd - marg_x
+    plot_y0 = y_cur + 28
+    plot_y1 = eff_hojd - 92
+    cell_w = max(44.0, (plot_x1 - plot_x0) / max(n_kol, 1))
+    cell_h = max(28.0, (plot_y1 - plot_y0) / max(n_rader, 1))
+
+    bre_stil = FIGURSTILAR["dagsljus_vsc_bre"]
+    for c_idx, kn in enumerate(kol_lista):
+        cx = plot_x0 + (c_idx + 0.5) * cell_w
+        etik = kn if len(kn) <= 12 else f"{kn[:10]}…"
+        tw, _ = _text_storlek(rit, etik, font_ax)
+        rit.text((cx - tw / 2.0, y_cur + 4), etik, fill=FARG_TEXT, font=font_ax)
+
+    for r_idx, vn in enumerate(v_lista):
+        cy0 = plot_y0 + r_idx * cell_h
+        cy1 = cy0 + cell_h
+        rad_lbl = f"Plan {vn}"
+        lw, lh = _text_storlek(rit, rad_lbl, font_ax)
+        rit.text((plot_x0 - lw - 12, (cy0 + cy1 - lh) / 2.0), rad_lbl, fill=FARG_TEXT, font=font_ax)
+        for c_idx, kn in enumerate(kol_lista):
+            cx0 = plot_x0 + c_idx * cell_w
+            cx1 = cx0 + cell_w
+            v = varde_map.get((vn, kn))
+            if v is not None:
+                farg, _ = klass_farg_for_varde(v, bre_stil)
+                rit.rectangle(
+                    [cx0 + 2, cy0 + 2, cx1 - 2, cy1 - 2],
+                    fill=farg,
+                    outline=FARG_BAKGRUND,
+                    width=1,
+                )
+                luma = 0.299 * farg[0] + 0.587 * farg[1] + 0.114 * farg[2]
+                txt_farg = (255, 255, 255) if luma < 145.0 else FARG_TEXT
+                val_txt = f"{v:.1f}".replace(".", ",") + " %"
+            else:
+                rit.rectangle(
+                    [cx0 + 2, cy0 + 2, cx1 - 2, cy1 - 2],
+                    fill=FARG_KARTYTA,
+                    outline=FARG_LINJE,
+                    width=1,
+                )
+                txt_farg = FARG_TEXT_SEK
+                val_txt = "–"
+            vw, vh = _text_storlek(rit, val_txt, font_cell)
+            rit.text(
+                ((cx0 + cx1 - vw) / 2.0, (cy0 + cy1 - vh) / 2.0 - 1),
+                val_txt,
+                fill=txt_farg,
+                font=font_cell,
+            )
+
+    # BRE 209-teckenförklaring längst ned
+    leg_y = plot_y1 + 18
+    lx = float(marg_x)
+    for k in bre_stil.klasser:
+        rit.rectangle([lx, leg_y + 2, lx + 14, leg_y + 14], fill=k.farg, outline=FARG_TEXT, width=1)
+        rit.text((lx + 20, leg_y + 1), k.etikett, fill=FARG_TEXT, font=font_fot)
+        lx += 20 + _text_storlek(rit, k.etikett, font_fot)[0] + 18
+
+    fot_y = eff_hojd - 34
+    rit.line([(marg_x, fot_y), (eff_bredd - marg_x, fot_y)], fill=FARG_LINJE, width=1)
+    fot_v = "Värden avser vertikal himmelskomponent (VSC, %; BRE 209) per våning"
+    if kalla:
+        fot_v = f"{fot_v} · Källa: {kalla}"
+    rit.text((marg_x, fot_y + 8), fot_v, fill=FARG_TEXT_SEK, font=font_fot)
+    if run_hash:
+        fh_txt = f"run.json: {run_hash[:12]}"
+        fhw, _ = _text_storlek(rit, fh_txt, font_fot)
+        rit.text((eff_bredd - marg_x - fhw, fot_y + 8), fh_txt, fill=FARG_TEXT_SEK, font=font_fot)
+
+    if ut_fil is not None:
+        mal = Path(ut_fil)
+        mal.parent.mkdir(parents=True, exist_ok=True)
+        duk.save(mal, format="PNG")
+    return duk
+
+
+def rita_skuggmask_klockslag(
+    skuggmask: NDArray[np.integer[Any]],
+    klockslag: Sequence[float],
+    *,
+    datum: str = "",
+    geo: GeoTransformInfo | None = None,
+    byggnader_3011: Sequence[Mapping[str, Any]] | None = None,
+    titel: str = "Klockslagsskuggor på mark",
+    undertitel: str = "",
+    metodstatus: str = "Skissunderlag",
+    ut_fil: str | Path | None = None,
+    run_hash: str | None = None,
+    kalla: str | None = None,
+    bredd_px: int = 960,
+    hojd_px: int = 780,
+) -> Image.Image:
+    """Ritar en 2×2-panel över ögonblickliga skuggmasker (0=skugga, 1=sol, 255=nodata)."""
+    arr = np.asarray(skuggmask, dtype=np.uint8)
+    if arr.ndim != 3 or arr.shape[0] < 1 or arr.shape[1] < 1 or arr.shape[2] < 1:
+        raise FigurFel(f"skuggmask måste vara 3D (M, H, W), fick {arr.shape}.")
+    if len(klockslag) < arr.shape[0]:
+        raise FigurFel("klockslag måste innehålla minst lika många tider som skuggmaskens skikt.")
+
+    n_paneler = min(4, arr.shape[0])
+    n_kol = 2
+    n_rader = 2 if n_paneler > 1 else 1
+    duk = Image.new("RGB", (bredd_px, hojd_px), FARG_BAKGRUND)
+    rit = ImageDraw.Draw(duk)
+
+    font_titel = _typsnitt("PublicSans-SemiBold.ttf", 18)
+    font_sub = _typsnitt("PublicSans-Regular.ttf", 12)
+    font_badge = _typsnitt("PublicSans-SemiBold.ttf", 11)
+    font_panel = _typsnitt("PublicSans-SemiBold.ttf", 12)
+    font_fot = _typsnitt("PublicSans-Regular.ttf", 10)
+
+    marg_x = 32
+    y_cur = 20
+    badge_txt = metodstatus.upper()
+    bw, bh = _text_storlek(rit, badge_txt, font_badge)
+    bx0 = bredd_px - marg_x - (bw + 16)
+    rit.rounded_rectangle(
+        [bx0, y_cur, bredd_px - marg_x, y_cur + bh + 10],
+        radius=4,
+        fill=FARG_KARTYTA,
+        outline=FARG_LINJE,
+        width=1,
+    )
+    rit.text((bx0 + 8, y_cur + 5), badge_txt, fill=FARG_TEXT_SEK, font=font_badge)
+    rit.text((marg_x, y_cur), titel, fill=FARG_TEXT, font=font_titel)
+    y_cur += 26
+    sub_ut = undertitel or (f"Datum: {datum} · SWEREF 99 18 00" if datum else "SWEREF 99 18 00")
+    rit.text((marg_x, y_cur), sub_ut, fill=FARG_TEXT_SEK, font=font_sub)
+    y_cur += 24
+
+    gap = 18
+    top_y = y_cur
+    bot_y = hojd_px - 76
+    panel_w = max(120, int((bredd_px - 2 * marg_x - (n_kol - 1) * gap) // n_kol))
+    panel_h = max(120, int((bot_y - top_y - (n_rader - 1) * gap) // n_rader))
+
+    farg_sol = hex_till_rgb("#F2DF8D")
+    farg_skugga = hex_till_rgb("#5A6572")
+    farg_nodata = FARG_KARTYTA
+
+    for idx in range(n_paneler):
+        r_idx = idx // n_kol
+        c_idx = idx % n_kol
+        px0 = marg_x + c_idx * (panel_w + gap)
+        py0 = top_y + r_idx * (panel_h + gap)
+        bild_h = max(60, panel_h - 26)
+
+        skikt = arr[idx]
+        rgb = np.empty((*skikt.shape, 3), dtype=np.uint8)
+        rgb[:, :] = farg_nodata
+        rgb[skikt == 0] = farg_skugga
+        rgb[skikt == 1] = farg_sol
+        im_panel = Image.fromarray(rgb, mode="RGB").resize(
+            (panel_w, bild_h), resample=Image.Resampling.NEAREST
+        )
+        if byggnader_3011 and geo is not None:
+            im_panel = _rita_byggnader_3011(im_panel, byggnader_3011, geo, panel_w, bild_h)
+
+        duk.paste(im_panel, (px0, py0 + 24))
+        rit.rectangle(
+            [px0, py0 + 24, px0 + panel_w, py0 + 24 + bild_h], outline=FARG_LINJE, width=1
+        )
+
+        t_h = float(klockslag[idx])
+        tot_min = int(round(t_h * 60.0))
+        hh, mm = divmod(tot_min, 60)
+        hh %= 24
+        gilt = skikt != 255
+        sol_pct = (
+            100.0 * float(np.count_nonzero(skikt[gilt] == 1)) / max(int(np.count_nonzero(gilt)), 1)
+            if bool(np.any(gilt))
+            else 0.0
+        )
+        lbl = f"kl. {hh:02d}:{mm:02d} · {sol_pct:.0f} % solbelyst mark"
+        rit.text((px0, py0 + 4), lbl, fill=FARG_TEXT, font=font_panel)
+
+    leg_y = hojd_px - 62
+    lx = float(marg_x)
+    for namn, farg_l in (
+        ("Solbelyst mark", farg_sol),
+        ("Skuggad mark", farg_skugga),
+        ("Byggnad / ingen höjddata", farg_nodata),
+    ):
+        rit.rectangle([lx, leg_y + 2, lx + 14, leg_y + 14], fill=farg_l, outline=FARG_TEXT, width=1)
+        rit.text((lx + 20, leg_y + 1), namn, fill=FARG_TEXT, font=font_fot)
+        lx += 20 + _text_storlek(rit, namn, font_fot)[0] + 18
+
+    fot_y = hojd_px - 34
+    rit.line([(marg_x, fot_y), (bredd_px - marg_x, fot_y)], fill=FARG_LINJE, width=1)
+    fot_v = "SWEREF 99 18 00 · Ögonblicklig skuggmask vid valda klockslag"
+    if kalla:
+        fot_v = f"{fot_v} · Källa: {kalla}"
+    rit.text((marg_x, fot_y + 8), fot_v, fill=FARG_TEXT_SEK, font=font_fot)
+    if run_hash:
+        fh_txt = f"run.json: {run_hash[:12]}"
+        fhw, _ = _text_storlek(rit, fh_txt, font_fot)
+        rit.text((bredd_px - marg_x - fhw, fot_y + 8), fh_txt, fill=FARG_TEXT_SEK, font=font_fot)
+
+    if ut_fil is not None:
+        mal = Path(ut_fil)
+        mal.parent.mkdir(parents=True, exist_ok=True)
+        duk.save(mal, format="PNG")
+    return duk
+
+
 def formatera_troskel_text(troskel_m: float) -> str:
     """Formaterar ett skyfallströskeldjup i meter för rubrik och legend (t.ex. 0,20 → '20 cm')."""
     t = float(troskel_m)
@@ -2217,5 +2698,7 @@ __all__ = [
     "rendera_kartfigur",
     "rendera_skyfall_troskelkarta",
     "rita_sektionsfigur",
+    "rita_skuggmask_klockslag",
+    "rita_vaningsmatris_vsc",
     "spara_kartfigur",
 ]

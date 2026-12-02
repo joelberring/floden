@@ -21,6 +21,8 @@ on:
       - webb/package-lock.json
       - tools/lasclip/**
       - rust/tvad_karna/**
+      - rust/sankgraf_karna/**
+      - rust/buller_karna/**
       - .github/workflows/avbildning.yml
   workflow_dispatch:
 
@@ -60,6 +62,7 @@ jobs:
           curl -fsS http://127.0.0.1:8765/ | grep -qi "<html"
           docker exec prov floden --help > /dev/null
           docker exec prov tvad_karna --help > /dev/null 2>&1 || docker exec prov test -x /usr/local/bin/tvad_karna
+          docker exec prov buller_karna --version > /dev/null
           docker exec prov test -x /usr/local/bin/lasclip
           docker logs prov
           docker rm -f prov

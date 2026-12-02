@@ -187,6 +187,7 @@ def kontrollera_skyfall_rimlighet(
     min_mark_z_rh2000_m: float = ARTEFAKT_MIN_MARK_Z_RH2000_M,
     max_djup_utanfor_vatten_m: float = ARTEFAKT_MAX_DJUP_UTANFOR_VATTEN_M,
     kasta_vid_fel: bool = True,
+    recipient_mask: NDArray[np.bool_] | None = None,
 ) -> RimlighetsRapport:
     """Utför deterministisk rimlighets- och artefaktkontroll av ett skyfallsresultat.
 
@@ -308,8 +309,16 @@ def kontrollera_skyfall_rimlighet(
         else:
             max_hast_val = 0.0
 
-    # 3. Schakt- och djupartefaktflaggor utanför vattenytor (markslag != 8)
-    land = aktiv & (slag != MARKSLAG_VATTEN)
+    # 3. Schakt- och djupartefaktflaggor utanför vattenytor och öppna recipienter
+    if recipient_mask is not None:
+        rec_arr = np.asarray(recipient_mask, dtype=bool)
+        if rec_arr.shape != forv_form:
+            raise ValueError(
+                f"recipient_mask har form {rec_arr.shape}, förväntade {forv_form}."
+            )
+        land = aktiv & (slag != MARKSLAG_VATTEN) & (~rec_arr)
+    else:
+        land = aktiv & (slag != MARKSLAG_VATTEN)
     schakt_mask = land & (z < float(min_mark_z_rh2000_m))
     djupt_mask = (
         land

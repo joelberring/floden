@@ -41,8 +41,16 @@ import {
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Teckenforklaring } from "../fragor-typer.ts";
 import { byggnadText, fasadText, straleMotHojdfalt, type FasadVarden } from "./avlasning.ts";
+import {
+  byggBullerPunktBuffert,
+  formateraBullerHover,
+  type Buller3dUnderlag,
+  type BullerFasadPunkt,
+  type BullerMatt,
+} from "./buller.ts";
 import { stallInRenderare } from "./farghantering.ts";
-import { fargaCeller, fargFor, punktFarger, VSC_TECKENFORKLARING, vscSkillnadsskala } from "./farger.ts";
+import { BRE_VSC_TECKENFORKLARING, fargaCeller, fargFor, punktFarger, VSC_TECKENFORKLARING, vscSkillnadsskala } from "./farger.ts";
+import { filtreraFasadPunkter, hamtaVaningar } from "./fasad-filter.ts";
 import type { Behallare } from "./format.ts";
 import {
   byggnaderFran,
@@ -85,6 +93,7 @@ export interface Stil {
   byggnader: { synlig: boolean; opacitet: number };
   resultat: { synlig: boolean; opacitet: number };
   fasad: { synlig: boolean; opacitet: number };
+  buller?: { synlig: boolean; opacitet: number };
   plan: { synlig: boolean; opacitet: number };
 }
 
@@ -118,7 +127,16 @@ export interface Tillstand {
   planMurar?: PlanMur[];
   /** Analysen vars VSC visas på fasaderna (null = inga fasader). */
   fasadAnalys: string | null;
+  /** Våningsfilter för fasad-VSC i 3D (null = alla våningar). */
+  fasadVaning?: number | null;
+  /** Färgskala för fasad-VSC i 3D (`kontinuerlig` eller 4-gradig `bre`). */
+  fasadVscLage?: "kontinuerlig" | "bre";
   vattenTroskel: number;
+  /** Buller på fasaderna per våning (skiss, EPSG:3011 + RH 2000). */
+  bullerFasad?: Buller3dUnderlag | null;
+  bullerFasadFore?: Buller3dUnderlag | null;
+  bullerMatt?: BullerMatt;
+  bullerVaning?: number | null;
 }
 
 export type Hover =
@@ -140,10 +158,15 @@ interface BygglistaPost {
 
 interface FasadData {
   antal: number;
+  pos: Float32Array;
   vsc: Float32Array;
   fore: Float32Array | null;
   skillnad: Float32Array | null;
+  dfSkiss: Float32Array | null;
+  dfSkissMin: Float32Array | null;
+  kravdGlasandel: Float32Array | null;
   vaning: Uint16Array;
+  vaningar: number[];
   byggnad: Uint32Array;
   byggnadIds: string[];
 }
@@ -159,6 +182,7 @@ class Sida {
   readonly mark = new Group();
   readonly bygg = new Group();
   readonly fasad = new Group();
+  readonly buller = new Group();
   readonly plan = new Group();
   rutor = new Map<string, Rutdel>();
   byggnader: BygglistaPost[] = [];
@@ -166,12 +190,17 @@ class Sida {
   byggNyckel = "";
   fasadPunkter: Points | null = null;
   fasadData: FasadData | null = null;
+  fasadUrval: Uint32Array | null = null;
   fasadNyckel = "";
+  fasadRenderNyckel = "";
+  bullerPunkter: Points | null = null;
+  bullerUrval: BullerFasadPunkt[] | null = null;
+  bullerNyckel = "";
   config: SidKonfig | null = null;
   readonly basMat = new MeshLambertMaterial({ color: MARK_GRA, side: DoubleSide });
 
   constructor() {
-    this.scene.add(this.terrang, this.mark, this.bygg, this.fasad, this.plan);
+    this.scene.add(this.terrang, this.mark, this.bygg, this.fasad, this.buller, this.plan);
     this.scene.add(new HemisphereLight(0xffffff, 0xcfcfcf, 1.9));
     const sol = new DirectionalLight(0xffffff, 0.5);
     sol.position.set(-120, 200, -80); // ljus för former, inte en solriktning; inga skuggor kastas
@@ -190,6 +219,7 @@ export class Vy3d {
   onKamera: (() => void) | null = null;
   onHover: ((h: Hover) => void) | null = null;
   onFel: ((text: string) => void) | null = null;
+  onFasadRedo: (() => void) | null = null;
 
   private tillstand: Tillstand | null = null;
   private readonly terrangCache = new Map<string, { t: TerrangRuta; geom: BufferGeometry }>();
@@ -370,6 +400,15 @@ export class Vy3d {
     return post;
   }
 
+  /** Returnerar sorterade tillgängliga våningsnummer för det laddade fasadlagret. */
+  fasadVaningar(): number[] {
+    const sedda = new Set<number>();
+    for (const s of this.sidor) {
+      for (const v of s.fasadData?.vaningar ?? []) sedda.add(v);
+    }
+    return Array.from(sedda).sort((a, b) => a - b);
+  }
+
   /** Bygger om det som syns: rätt rutor för kameran, resultatlager, byggnader, fasader och förslag. */
   private async synka(): Promise<void> {
     const t = this.tillstand;
@@ -398,9 +437,14 @@ export class Vy3d {
       if (gen !== this.gen) return;
       await Promise.all(aktiva.map(([sida, cfg]) => this.byggFasad(sida, cfg, t)));
       if (gen !== this.gen) return;
+      for (let i = 0; i < sidor.length; i += 1) {
+        const [sida, cfg] = sidor[i]!;
+        if (cfg !== null) this.byggBuller(sida, i, t);
+      }
       for (const [sida] of aktiva) this.byggPlan(sida, t);
       this.visaNycklar = onskade.map(rutNyckel).sort().join(",");
       this.tillampaStil();
+      this.onFasadRedo?.();
       this.behovRita = true;
     } catch (e) {
       this.onFel?.(e instanceof Error ? e.message : String(e));
@@ -421,10 +465,14 @@ export class Vy3d {
     if (sida.fasadPunkter) {
       sida.fasad.remove(sida.fasadPunkter);
       sida.fasadPunkter.geometry.dispose();
+      (sida.fasadPunkter.material as PointsMaterial).dispose();
       sida.fasadPunkter = null;
       sida.fasadData = null;
     }
+    sida.fasadUrval = null;
     sida.fasadNyckel = "";
+    sida.fasadRenderNyckel = "";
+    this.rensaBuller(sida);
   }
 
   private async byggRutor(sida: Sida, cfg: SidKonfig | null, rutor: Array<{ r: Rut; post: { t: TerrangRuta; geom: BufferGeometry } }>, t: Tillstand, gen: number): Promise<void> {
@@ -575,44 +623,119 @@ export class Vy3d {
   private async byggFasad(sida: Sida, cfg: SidKonfig | null, t: Tillstand): Promise<void> {
     const f = cfg?.fasad ?? null;
     const nyckel = f && t.korning && t.fasadAnalys ? `${t.korning}|${f.scenario}|${f.jamfor}|${t.fasadAnalys}` : "";
-    if (sida.fasadNyckel === nyckel) return;
+    if (sida.fasadNyckel !== nyckel) {
+      if (sida.fasadPunkter) {
+        sida.fasad.remove(sida.fasadPunkter);
+        sida.fasadPunkter.geometry.dispose();
+        (sida.fasadPunkter.material as PointsMaterial).dispose();
+        sida.fasadPunkter = null;
+      }
+      sida.fasadData = null;
+      sida.fasadUrval = null;
+      sida.fasadNyckel = nyckel;
+      sida.fasadRenderNyckel = "";
+      if (!f || !t.korning || !t.fasadAnalys) return;
+      const b = await this.hamtare.fasad(t.korning, f.scenario, t.fasadAnalys, f.jamfor);
+      const h = b.huvud as unknown as { antal: number; byggnad_ids: string[] };
+      const d = b.delar;
+      const xyz = d.xyz as Float32Array;
+      const n = h.antal;
+      const pos = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        // Buffertens (öster, norr, upp) relativt origo blir scenens (x, y, z) = (öster, upp, -norr).
+        pos[i * 3] = xyz[i * 3] as number;
+        pos[i * 3 + 1] = xyz[i * 3 + 2] as number;
+        pos[i * 3 + 2] = -(xyz[i * 3 + 1] as number);
+      }
+      const vaning = d.vaning as Uint16Array;
+      sida.fasadData = {
+        antal: n,
+        pos,
+        vsc: d.vsc as Float32Array,
+        fore: (d.vsc_fore as Float32Array | undefined) ?? null,
+        skillnad: (d.skillnad as Float32Array | undefined) ?? null,
+        dfSkiss: (d.df_skiss as Float32Array | undefined) ?? null,
+        dfSkissMin: (d.df_skiss_min as Float32Array | undefined) ?? null,
+        kravdGlasandel: (d.kravd_glasandel as Float32Array | undefined) ?? null,
+        vaning,
+        vaningar: hamtaVaningar(vaning),
+        byggnad: d.byggnad as Uint32Array,
+        byggnadIds: h.byggnad_ids,
+      };
+    }
+    const data = sida.fasadData;
+    if (!f || !data) return;
+    const fasadVaning = t.fasadVaning ?? null;
+    const vscLage = t.fasadVscLage ?? "kontinuerlig";
+    const renderNyckel = `${nyckel}|${fasadVaning ?? "alla"}|${vscLage}`;
+    if (sida.fasadRenderNyckel === renderNyckel) return;
     if (sida.fasadPunkter) {
       sida.fasad.remove(sida.fasadPunkter);
       sida.fasadPunkter.geometry.dispose();
       (sida.fasadPunkter.material as PointsMaterial).dispose();
       sida.fasadPunkter = null;
-      sida.fasadData = null;
     }
-    sida.fasadNyckel = nyckel;
-    if (!f || !t.korning || !t.fasadAnalys) return;
-    const b = await this.hamtare.fasad(t.korning, f.scenario, t.fasadAnalys, f.jamfor);
-    const h = b.huvud as unknown as { antal: number; byggnad_ids: string[] };
-    const d = b.delar;
-    const xyz = d.xyz as Float32Array;
-    const n = h.antal;
-    const pos = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      // Buffertens (öster, norr, upp) relativt origo blir scenens (x, y, z) = (öster, upp, -norr).
-      pos[i * 3] = xyz[i * 3] as number;
-      pos[i * 3 + 1] = xyz[i * 3 + 2] as number;
-      pos[i * 3 + 2] = -(xyz[i * 3 + 1] as number);
-    }
-    const vsc = d.vsc as Float32Array;
-    const skillnad = (d.skillnad as Float32Array | undefined) ?? null;
-    const fore = (d.vsc_fore as Float32Array | undefined) ?? null;
-    const data: FasadData = { antal: n, vsc, fore, skillnad, vaning: d.vaning as Uint16Array, byggnad: d.byggnad as Uint32Array, byggnadIds: h.byggnad_ids };
+    sida.fasadRenderNyckel = renderNyckel;
     let storst = 0.5;
-    if (skillnad) for (const v of skillnad) if (Number.isFinite(v)) storst = Math.max(storst, Math.abs(v));
-    const tf: Teckenforklaring = f.jamfor && skillnad ? vscSkillnadsskala(storst) : VSC_TECKENFORKLARING;
-    const farger = punktFarger(tf, f.jamfor && skillnad ? skillnad : vsc);
+    if (data.skillnad) for (const v of data.skillnad) if (Number.isFinite(v)) storst = Math.max(storst, Math.abs(v));
+    const arSkillnad = Boolean(f.jamfor && data.skillnad);
+    const tf: Teckenforklaring = arSkillnad
+      ? vscSkillnadsskala(storst)
+      : vscLage === "bre"
+        ? BRE_VSC_TECKENFORKLARING
+        : VSC_TECKENFORKLARING;
+    const kallaVarden = arSkillnad && data.skillnad ? data.skillnad : data.vsc;
+    const filtrerat = filtreraFasadPunkter(data.pos, data.vaning, kallaVarden, fasadVaning);
+    const farger = punktFarger(tf, filtrerat.varden);
     const g = new BufferGeometry();
-    g.setAttribute("position", new BufferAttribute(pos, 3));
+    g.setAttribute("position", new BufferAttribute(filtrerat.pos, 3));
     g.setAttribute("color", new BufferAttribute(farger, 3));
     const pts = new Points(g, new PointsMaterial({ size: 2.4, sizeAttenuation: true, vertexColors: true }));
     pts.renderOrder = 3;
     sida.fasad.add(pts);
     sida.fasadPunkter = pts;
-    sida.fasadData = data;
+    sida.fasadUrval = filtrerat.urval;
+  }
+
+  private rensaBuller(sida: Sida): void {
+    if (sida.bullerPunkter) {
+      sida.buller.remove(sida.bullerPunkter);
+      sida.bullerPunkter.geometry.dispose();
+      (sida.bullerPunkter.material as PointsMaterial).dispose();
+      sida.bullerPunkter = null;
+    }
+    sida.bullerUrval = null;
+    sida.bullerNyckel = "";
+  }
+
+  private byggBuller(sida: Sida, index: number, t: Tillstand): void {
+    const underlag =
+      t.uppdelning.b && index === 0 && t.bullerFasadFore
+        ? t.bullerFasadFore
+        : (t.bullerFasad ?? null);
+    const matt: BullerMatt = t.bullerMatt ?? "laeq";
+    const vaning: number | null = t.bullerVaning ?? null;
+    const nyckel = underlag ? `${underlag.nyckel}|${matt}|${vaning ?? "alla"}` : "";
+    if (sida.bullerNyckel === nyckel) return;
+    this.rensaBuller(sida);
+    sida.bullerNyckel = nyckel;
+    if (!underlag || underlag.punkter.length === 0) return;
+
+    const { positions, colors, urval } = byggBullerPunktBuffert(underlag, this.o, {
+      matt,
+      vaning,
+      fallbackMarkHojd: (e, n) => this.markHojd(e, n),
+    });
+    if (urval.length === 0) return;
+
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(positions, 3));
+    g.setAttribute("color", new BufferAttribute(colors, 3));
+    const pts = new Points(g, new PointsMaterial({ size: 2.4, sizeAttenuation: true, vertexColors: true }));
+    pts.renderOrder = 3;
+    sida.buller.add(pts);
+    sida.bullerPunkter = pts;
+    sida.bullerUrval = urval;
   }
 
   // ------------------------------------------------------------------ planförslag (live)
@@ -740,6 +863,9 @@ export class Vy3d {
       }
       sida.fasad.visible = t.stil.fasad.synlig;
       if (sida.fasadPunkter) stilMat(sida.fasadPunkter.material as PointsMaterial, t.stil.fasad.opacitet, false);
+      const bullerStil = t.stil.buller ?? { synlig: false, opacitet: 1 };
+      sida.buller.visible = bullerStil.synlig;
+      if (sida.bullerPunkter) stilMat(sida.bullerPunkter.material as PointsMaterial, bullerStil.opacitet, false);
       sida.plan.visible = t.stil.plan.synlig;
     }
     this.behovRita = true;
@@ -847,7 +973,7 @@ export class Vy3d {
       const tr = this.raycaster.intersectObject(sida.fasadPunkter)[0];
       if (tr && tr.index !== undefined) {
         const f = sida.fasadData;
-        const i = tr.index;
+        const i = sida.fasadUrval ? (sida.fasadUrval[tr.index] ?? tr.index) : tr.index;
         const lage = sida.config?.fasad?.jamfor ? "skillnad" : "annat";
         const fv: FasadVarden = {
           vsc: Number.isFinite(f.vsc[i] as number) ? (f.vsc[i] as number) : null,
@@ -855,8 +981,21 @@ export class Vy3d {
           skillnad: f.skillnad && Number.isFinite(f.skillnad[i] as number) ? (f.skillnad[i] as number) : null,
           vaning: f.vaning[i] as number,
           byggnad: f.byggnadIds[f.byggnad[i] as number] ?? "",
+          dfSkiss: f.dfSkiss && Number.isFinite(f.dfSkiss[i] as number) ? (f.dfSkiss[i] as number) : null,
+          dfSkissMin: f.dfSkissMin && Number.isFinite(f.dfSkissMin[i] as number) ? (f.dfSkissMin[i] as number) : null,
+          kravdGlasandel: f.kravdGlasandel && Number.isFinite(f.kravdGlasandel[i] as number) ? (f.kravdGlasandel[i] as number) : null,
+          vscLage: this.tillstand?.fasadVscLage ?? "kontinuerlig",
         };
         basta = { avstand: tr.distance, punkt: tr.point.clone(), text: fasadText(fv, lage) };
+      }
+    }
+    if (sida.bullerPunkter && sida.buller.visible && sida.bullerUrval) {
+      const tr = this.raycaster.intersectObject(sida.bullerPunkter)[0];
+      if (tr && tr.index !== undefined && (!basta || tr.distance < basta.avstand)) {
+        const p = sida.bullerUrval[tr.index];
+        if (p) {
+          basta = { avstand: tr.distance, punkt: tr.point.clone(), text: formateraBullerHover(p) };
+        }
       }
     }
     // 2. Byggnader
@@ -944,6 +1083,7 @@ export class Vy3d {
         s.fasadPunkter = null;
         s.fasadData = null;
       }
+      this.rensaBuller(s);
       s.basMat.dispose();
     }
     this.renderer.dispose();

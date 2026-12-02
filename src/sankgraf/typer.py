@@ -54,6 +54,7 @@ HAV_NOD_ID = -1
 BYGGNAD_NOD_ID = -2
 
 MARKSLAG_HARDGJORT = 1
+MARKSLAG_VATTEN = 8
 MARKSLAG_BYGGNAD = 9
 
 HAR_PYARROW: bool = importlib.util.find_spec("pyarrow") is not None
@@ -296,6 +297,12 @@ class SankGraf:
     takvatten: TakvattenFordelning | None = None
     """Takvattnets fördelning (`sankgraf.takvatten`, Joels beslut 2026-11-22), eller None om
     regn på tak inte räknas. Skrivs inte i K2: lösarna bygger den ur rastret och byggnaderna."""
+    recipient_mask: NDArray[np.bool_] | None = None
+    """Valfri boolesk mask för öppna recipienter (`recipient.tif`, Spår 1)."""
+    hav_till_recipient_mask: NDArray[np.bool_] | None = None
+    """Valfri boolesk mask för `HAV_NOD_ID`-celler som dränerar till öppen recipient."""
+    ut_till_recipient: dict[int, bool] = field(default_factory=dict)
+    """Per-nod-flagga (`ut_till_id is None`): True om noden svämmar över till öppen recipient."""
 
     def lovnoder(self) -> list[SankNod]:
         """Returnerar alla lövnoder i deterministisk `nod_id`-ordning."""
@@ -422,6 +429,8 @@ class StatiskFyllningResultat:
     avtappat_m3: float = 0.0
     """Avtappning till ledningsnätet (`avtappning_mm_h` × varaktighet, per löv högst dess
     direkta tillrinning)."""
+    ut_recipient_m3: float = 0.0
+    """Del av `ut_m3` som avrinner eller svämmar över till öppen recipient (`recipient_mask`)."""
 
     def volymbalans(self) -> dict[str, float | bool]:
         """Regn på hela rutan (mark + tak) = lagrat + utflöde + avtappning + tak till ledning
@@ -435,6 +444,7 @@ class StatiskFyllningResultat:
             infiltrerat_m3=0.0,
             avtappat_m3=self.avtappat_m3,
             tak_ledning_m3=self.takvatten_till_ledning_m3,
+            ut_recipient_m3=self.ut_recipient_m3,
         )
 
 
@@ -449,6 +459,7 @@ def volymbalans_dict(
     avtappat_m3: float,
     tak_ledning_m3: float,
     rand_in_m3: float = 0.0,
+    ut_recipient_m3: float = 0.0,
 ) -> dict[str, float | bool]:
     """Gemensam volymbalans för vattnets lösare (`docs/VATTEN.md`).
 
@@ -474,6 +485,7 @@ def volymbalans_dict(
         "tak_ej_raknat_m3": bortsett,
         "lagrat_m3": float(lagrat_m3),
         "utflode_m3": float(ut_m3),
+        "ut_recipient_m3": float(ut_recipient_m3),
         "infiltrerat_m3": float(infiltrerat_m3),
         "avtappat_m3": float(avtappat_m3),
         "tak_till_ledning_m3": float(tak_ledning_m3),
@@ -1144,20 +1156,21 @@ def skriv_sankgraf_k2(
 
     # Tillägg till K2/v1 (bakåtkompatibelt): det som behövs för att läsa tillbaka grafen exakt
     # (`sankgraf.k2_las.las_sankgraf_k2`). Kontraktets egna filer är oförändrade.
+    topo_payload: dict[str, Any] = {
+        "kontrakt": kontrakt,
+        "ut_lov_id": {str(k): v for k, v in sorted(graf.ut_lov_id.items())},
+        "overfall_celler": {
+            str(k): [[int(r), int(c)] for r, c in v]
+            for k, v in sorted(graf.overfall_celler.items())
+        },
+    }
+    if graf.ut_till_recipient:
+        topo_payload["ut_till_recipient"] = {
+            str(k): bool(v) for k, v in sorted(graf.ut_till_recipient.items())
+        }
     topo_fil = mal / "sankgraf_topologi.json"
     topo_fil.write_text(
-        json.dumps(
-            {
-                "kontrakt": kontrakt,
-                "ut_lov_id": {str(k): v for k, v in sorted(graf.ut_lov_id.items())},
-                "overfall_celler": {
-                    str(k): [[int(r), int(c)] for r, c in v]
-                    for k, v in sorted(graf.overfall_celler.items())
-                },
-            },
-            ensure_ascii=False,
-        )
-        + "\n",
+        json.dumps(topo_payload, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     filer["sankgraf_topologi"] = topo_fil
@@ -1178,6 +1191,32 @@ def skriv_sankgraf_k2(
         )
         filer[roll] = rfil
         utdata_poster.append(FilPost(roll=roll, fil=rfil.name, sha256=sha256_fil(rfil)))
+    if graf.recipient_mask is not None:
+        rec_fil = skriv_geotiff(
+            mal / "recipient.tif",
+            np.asarray(graf.recipient_mask, dtype=np.uint8),
+            x_min=graf.geo.x_min,
+            y_max=graf.geo.y_max,
+            pixelstorlek=graf.geo.pixelstorlek_x,
+            epsg=graf.geo.epsg,
+        )
+        filer["recipient"] = rec_fil
+        utdata_poster.append(
+            FilPost(roll="recipient", fil=rec_fil.name, sha256=sha256_fil(rec_fil))
+        )
+    if graf.hav_till_recipient_mask is not None:
+        hav_rec_fil = skriv_geotiff(
+            mal / "hav_till_recipient.tif",
+            np.asarray(graf.hav_till_recipient_mask, dtype=np.uint8),
+            x_min=graf.geo.x_min,
+            y_max=graf.geo.y_max,
+            pixelstorlek=graf.geo.pixelstorlek_x,
+            epsg=graf.geo.epsg,
+        )
+        filer["hav_till_recipient"] = hav_rec_fil
+        utdata_poster.append(
+            FilPost(roll="hav_till_recipient", fil=hav_rec_fil.name, sha256=sha256_fil(hav_rec_fil))
+        )
 
     bbox = (graf.geo.x_min, graf.geo.y_min, graf.geo.x_max, graf.geo.y_max)
     vag_fil = skriv_flodesvagar_gpkg(
@@ -1256,6 +1295,7 @@ def skriv_statiskt_resultat_k6(
         "in_m3": float(resultat.in_m3),
         "lagrat_m3": float(resultat.lagrat_m3),
         "ut_m3": float(resultat.ut_m3),
+        "ut_recipient_m3": float(resultat.ut_recipient_m3),
         "volymfel_rel": float(resultat.volymfel_rel),
         "max_djup_m": max_djup_varde,
     }

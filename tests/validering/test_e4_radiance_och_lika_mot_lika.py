@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -722,4 +724,22 @@ def test_granskningspaket_k37_och_a12_integritet() -> None:
             assert det["jamford_mot_radiance"] is False
             assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["rtrace_vsc"]
             assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["docker_exempel"]
+
+
+def test_radiance_cli_saknad_k1_ruta_ger_exit_2_utan_traceback(tmp_path: Path) -> None:
+    """Saknad `--k1-ruta` ska ge felmeddelande `Fel: ...` och returkod 2 utan Python-traceback."""
+    saknad = tmp_path / "finns_inte_k1"
+    assert radiance_main(["--k1-ruta", str(saknad)]) == 2
+
+    proc = subprocess.run(
+        [sys.executable, str(REPO / "tools" / "validera_radiance.py"), "--k1-ruta", str(saknad)],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert "Traceback" not in proc.stderr
+    assert "Fel:" in proc.stderr
 

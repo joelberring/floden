@@ -47,6 +47,8 @@ class Mosaik:
     #   1 = giltigt värde, men höjdlucka (NaN) finns inom påverkansradien (kan minska skugga)
     #   2 = cellen själv saknar höjddata (egen_nan_mask == True, utdatavärde = NaN)
     osaker_data: NDArray[np.uint8] | None = None
+    # Boolesk mask (egen rutas form) för permanent vatten (`markslag == 8` / `recipient.tif > 0`).
+    vatten_mask: NDArray[np.bool_] | None = None
 
 
 def omsampla(z: NDArray[np.float64], faktor: int, metod: Omsampling) -> NDArray[np.float64]:
@@ -404,6 +406,7 @@ def bygg_mosaik(
     z_utan: NDArray[np.float64] | None = None
     alla_standard: set[str] = set()
     egen_standard_antal = 0
+    egen_vatten_mask: NDArray[np.bool_] | None = None
 
     for pl in placeringar:
         if nan_policy == "maskera":
@@ -450,6 +453,33 @@ def bygg_mosaik(
             alla_standard.update(t.standard_ids)
         if pl.ar_egen:
             egen_standard_antal = len(t.standard_ids)
+            from testsvit.k1_io import las_geotiff
+
+            vm: NDArray[np.bool_] | None = None
+            slag_fil = pl.mapp / "markslag.tif"
+            if slag_fil.is_file():
+                slag_arr, _ = las_geotiff(slag_fil)
+                vm = np.asarray(slag_arr) == 8
+            rec_fil = pl.mapp / "recipient.tif"
+            if rec_fil.is_file():
+                rec_arr, _ = las_geotiff(rec_fil)
+                rec_b = np.asarray(rec_arr, dtype=np.uint8) > 0
+                vm = rec_b if vm is None else (vm | rec_b if rec_b.shape == vm.shape else vm)
+            if vm is not None:
+                if pl.klippt:
+                    vm = vm[
+                        pl.src_r0 * faktor : pl.src_r1 * faktor,
+                        pl.src_c0 * faktor : pl.src_c1 * faktor,
+                    ]
+                if faktor > 1:
+                    hh = (vm.shape[0] // faktor) * faktor
+                    bb = (vm.shape[1] // faktor) * faktor
+                    vm = (
+                        vm[:hh, :bb]
+                        .reshape(hh // faktor, faktor, bb // faktor, faktor)
+                        .any(axis=(1, 3))
+                    )
+                egen_vatten_mask = np.ascontiguousarray(vm, dtype=np.bool_)
         # Frigör tile-arrayerna direkt så max en tile + mosaiken lever i RAM samtidigt.
         del z_del, zc, t
 
@@ -518,6 +548,7 @@ def bygg_mosaik(
         egen_nan_mask=egen_nan_mask,
         buffert_nan_antal=buffert_nan_antal,
         osaker_data=osaker_data,
+        vatten_mask=egen_vatten_mask,
     )
 
 

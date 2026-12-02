@@ -31,6 +31,21 @@ def _los_ompekning(start: int, ompekning: dict[int, int]) -> int:
     return curr
 
 
+def _slutlig_nod_fore_hav(start: int, ompekning: Mapping[int, int]) -> int | None:
+    """Returnerar den sista noden omedelbart före `HAV_NOD_ID` längs `ompekning`, eller None."""
+    curr = start
+    sedda: set[int] = set()
+    while curr in ompekning and ompekning[curr] != curr:
+        if curr in sedda:
+            return None
+        sedda.add(curr)
+        nasta = ompekning[curr]
+        if nasta == HAV_NOD_ID:
+            return curr
+        curr = nasta
+    return None
+
+
 def _djupaste_lov(
     nod_id: int,
     barn: dict[int, list[int]],
@@ -80,6 +95,15 @@ def filtrera_persistens(graf: SankGraf, faktor: float = 2.0) -> SankGraf:
             ut_lov_id={},
             overfall_celler={},
             takvatten=graf.takvatten,
+            recipient_mask=(
+                graf.recipient_mask.copy() if graf.recipient_mask is not None else None
+            ),
+            hav_till_recipient_mask=(
+                graf.hav_till_recipient_mask.copy()
+                if graf.hav_till_recipient_mask is not None
+                else None
+            ),
+            ut_till_recipient={},
         )
 
     # Kopiera grafens topologi till muterbara arbetsstrukturer
@@ -103,6 +127,9 @@ def filtrera_persistens(graf: SankGraf, faktor: float = 2.0) -> SankGraf:
     # aldrig bort som rotlöv (vattnet har ingen mottagare; det skulle försvinna ur modellen).
     typ: dict[int, str] = {nid: n.typ for nid, n in graf.noder.items()}
     hinder: dict[int, float | None] = {nid: n.hinder_rh2000 for nid, n in graf.noder.items()}
+    ut_till_rec: dict[int, bool] = {
+        nid: bool(graf.ut_till_recipient.get(nid, False)) for nid in graf.noder
+    }
 
     # Spårar var varje ursprunglig lövnods celler hamnar efter filtrering
     ursprungliga_lov = [nid for nid, n in graf.noder.items() if n.ar_lov]
@@ -193,6 +220,7 @@ def filtrera_persistens(graf: SankGraf, faktor: float = 2.0) -> SankGraf:
             _satt_ut_till(s, ut_till[p])
             _satt_ut_lov(s, ut_lov[p])
             overfall_celler[s] = overfall_celler[p]
+            ut_till_rec[s] = ut_till_rec.get(p, False)
             typ[s] = typ[p]
             hinder[s] = hinder[p]
             botten[s] = min(botten[s], botten[x])
@@ -247,7 +275,10 @@ def filtrera_persistens(graf: SankGraf, faktor: float = 2.0) -> SankGraf:
             for k in list(in_ut_till.get(x, ())):
                 if k == x or k not in aktiva:
                     continue
-                _satt_ut_till(k, mal_nod if mal_nod != k else None)
+                ny_mal = mal_nod if mal_nod != k else None
+                _satt_ut_till(k, ny_mal)
+                if ny_mal is None and ut_till_rec.get(x, False):
+                    ut_till_rec[k] = True
             for k in list(in_ut_lov.get(x, ())):
                 if k == x or k not in aktiva:
                     continue
@@ -371,6 +402,27 @@ def filtrera_persistens(graf: SankGraf, faktor: float = 2.0) -> SankGraf:
         for vag in graf.flodesvagar
     ]
 
+    ny_hav_till_rec = (
+        graf.hav_till_recipient_mask.copy()
+        if graf.hav_till_recipient_mask is not None
+        else None
+    )
+    if ny_hav_till_rec is not None and slut_karta:
+        rec_lov_till_hav: list[int] = []
+        for lid, nytt_id in slut_karta.items():
+            if nytt_id != HAV_NOD_ID:
+                continue
+            term_lid = _slutlig_nod_fore_hav(lid, ompekning_lov)
+            if term_lid is not None and ut_till_rec.get(term_lid, False):
+                rec_lov_till_hav.append(lid)
+        if rec_lov_till_hav:
+            rec_id_arr = np.asarray(rec_lov_till_hav, dtype=np.int64)
+            ny_hav_till_rec[np.isin(graf.cell_till_nod, rec_id_arr)] = True
+
+    nya_ut_till_rec = {
+        nid: True for nid in ordnade_noder if ut_till[nid] is None and ut_till_rec.get(nid, False)
+    }
+
     return SankGraf(
         noder=nya_noder,
         cell_till_nod=ny_cell_till_nod,
@@ -383,4 +435,9 @@ def filtrera_persistens(graf: SankGraf, faktor: float = 2.0) -> SankGraf:
         ut_lov_id=nya_ut_lov,
         overfall_celler=nya_overfall_celler,
         takvatten=graf.takvatten,
+        recipient_mask=(
+            graf.recipient_mask.copy() if graf.recipient_mask is not None else None
+        ),
+        hav_till_recipient_mask=ny_hav_till_rec,
+        ut_till_recipient=nya_ut_till_rec,
     )

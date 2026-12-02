@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Teckenforklaring } from "../fragor-typer.ts";
 import { Color, ColorManagement, LinearSRGBColorSpace, NoToneMapping } from "three";
 import { stallInRenderare } from "./farghantering.ts";
-import { fargaCeller, fargFor, punktFarger, VSC_TECKENFORKLARING } from "./farger.ts";
+import { BRE_VSC_TECKENFORKLARING, fargaCeller, fargFor, punktFarger, VSC_TECKENFORKLARING } from "./farger.ts";
 
 // Facit: serverns _sekventiell, _vatten och _skillnad (src/webb/resultatlager.py) för samma värden.
 const SEK: Teckenforklaring = { typ: "kontinuerlig", min: 0, max: 12, stopp: ["#00204d", "#31446b", "#666970", "#958f78", "#cbba69", "#ffea46"] };
@@ -88,4 +88,22 @@ test("renderarens färghantering är av: en färg i 3D är exakt den i 2D", () =
   assert.equal(Math.round(c.g * 255), 77);
   assert.equal(Math.round(c.b * 255), 140);
   assert.equal(new Color(0x00204d).g, 32 / 255);
+});
+
+test("BRE_VSC_TECKENFORKLARING delar VSC i fyra distinkta BRE 209-klasser", () => {
+  assert.equal(BRE_VSC_TECKENFORKLARING.typ, "klasser");
+  const c0 = fargFor(BRE_VSC_TECKENFORKLARING, 0);
+  const c4 = fargFor(BRE_VSC_TECKENFORKLARING, 4.99);
+  const c5 = fargFor(BRE_VSC_TECKENFORKLARING, 5.0);
+  const c14 = fargFor(BRE_VSC_TECKENFORKLARING, 14.99);
+  const c15 = fargFor(BRE_VSC_TECKENFORKLARING, 15.0);
+  const c26 = fargFor(BRE_VSC_TECKENFORKLARING, 26.99);
+  const c27 = fargFor(BRE_VSC_TECKENFORKLARING, 27.0);
+  const c40 = fargFor(BRE_VSC_TECKENFORKLARING, 40.0);
+  assert.deepEqual(c0, c4);
+  assert.deepEqual(c5, c14);
+  assert.deepEqual(c15, c26);
+  assert.deepEqual(c27, c40);
+  assert.equal(new Set([c0.join(","), c5.join(","), c15.join(","), c27.join(",")]).size, 4);
+  assert.equal(fargFor(BRE_VSC_TECKENFORKLARING, Number.NaN)[3], 0);
 });

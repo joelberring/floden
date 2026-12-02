@@ -968,21 +968,10 @@ def test_asgi_semafor_skyddar_buller_post_utan_att_svalta_cad_export() -> None:
     assert FlodenAsgiApp._ar_tung_berakning("POST", "/api/projekt/demokvarteret/cad/importera") is False
 
 
-def test_buller_skiss_tat_kvartersstad_under_20s_och_600mb(
+def _bygg_tat_kvartersstad_app(
     tmp_path: Path, konto_miljo: Miljo
-) -> None:
-    """Tät kvartersstad (160+ hus + murar i 500×500 m K1-ruta): standard POST /api/analys/buller
-    med `karna='nord2000'` ska köra på < 20 s och < 600 MB RSS med fokusbeskärning, reflexordning=0
-    och bevarade skiss-invarianter."""
-    import os
-    import resource
+) -> tuple[FlodenApiApp, str, dict[str, str], list[float]]:
     import shutil
-    import sys
-    import time
-
-    rss_div = 1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0
-    tidsfaktor = max(1.0, float(os.environ.get("FLODEN_TIDSFAKTOR", "1")))
-    max_tid_s = 25.0 if tidsfaktor <= 1.0 else 60.0 * tidsfaktor
 
     sida_m = 500.0
     pixel_m = 5.0
@@ -1032,7 +1021,9 @@ def test_buller_skiss_tat_kvartersstad_under_20s_och_600mb(
     mark, markslag = brann_in_byggnader(
         terrang, markslag, ruta_fran_geo(geo_info), [b.till_byggnad() for b in hus]
     )
-    skriv_geotiff(ruta_tmp / "terrang.tif", terrang, x_min=E0, y_max=N0 + sida_m, pixelstorlek=pixel_m)
+    skriv_geotiff(
+        ruta_tmp / "terrang.tif", terrang, x_min=E0, y_max=N0 + sida_m, pixelstorlek=pixel_m
+    )
     skriv_geotiff(
         ruta_tmp / "mark.tif",
         np.asarray(mark, dtype=np.float32),
@@ -1040,8 +1031,12 @@ def test_buller_skiss_tat_kvartersstad_under_20s_och_600mb(
         y_max=N0 + sida_m,
         pixelstorlek=pixel_m,
     )
-    skriv_geotiff(ruta_tmp / "markslag.tif", markslag, x_min=E0, y_max=N0 + sida_m, pixelstorlek=pixel_m)
-    skriv_geotiff(ruta_tmp / "osakerhet.tif", osak, x_min=E0, y_max=N0 + sida_m, pixelstorlek=pixel_m)
+    skriv_geotiff(
+        ruta_tmp / "markslag.tif", markslag, x_min=E0, y_max=N0 + sida_m, pixelstorlek=pixel_m
+    )
+    skriv_geotiff(
+        ruta_tmp / "osakerhet.tif", osak, x_min=E0, y_max=N0 + sida_m, pixelstorlek=pixel_m
+    )
     skriv_byggnader_gpkg(
         ruta_tmp / "byggnader.gpkg",
         tuple(hus),
@@ -1155,6 +1150,26 @@ def test_buller_skiss_tat_kvartersstad_under_20s_och_600mb(
         "Origin": ORIGIN,
         **w.csrf_headers(),
     }
+    return app, pid, rub, avgr
+
+
+def test_buller_skiss_tat_kvartersstad_under_20s_och_600mb(
+    tmp_path: Path, konto_miljo: Miljo
+) -> None:
+    """Tät kvartersstad (160+ hus + murar i 500×500 m K1-ruta): standard POST /api/analys/buller
+    med `karna='nord2000'` ska köra på < 20 s och < 600 MB RSS; lyfter tak när Rust-kärnan är aktiv."""
+    import os
+    import resource
+    import sys
+    import time
+
+    from buller.rust_brygga import rust_lage, rust_tillganglig
+
+    rss_div = 1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0
+    tidsfaktor = max(1.0, float(os.environ.get("FLODEN_TIDSFAKTOR", "1")))
+    max_tid_s = 25.0 if tidsfaktor <= 1.0 else 60.0 * tidsfaktor
+
+    app, pid, rub, avgr = _bygg_tat_kvartersstad_app(tmp_path, konto_miljo)
 
     # Standard Steg 2-anrop UTAN uttrycklig reflexordning, fasad_steg_m eller max_vaningar.
     payload = {
@@ -1186,16 +1201,237 @@ def test_buller_skiss_tat_kvartersstad_under_20s_och_600mb(
     svar = json.loads(body.decode("utf-8"))
     assert dt < max_tid_s, f"Tät urban buller-skiss tog {dt:.2f} s (> {max_tid_s:g} s)"
     assert delta_rss_mb < 600.0, f"RSS-ökning blev {delta_rss_mb:.1f} MB (> 600 MB)"
-    assert len(svar["fasad_buller"]["features"]) <= 60
     assert NORD2000_KONFORM is False
     assert svar["nord2000_konform"] is False
     assert svar["metodstatus"] == "skiss"
     assert svar["rapport_sparrad"] is True
     assert svar["sammanfattning"]["karna"]["namn"] == "nord2000-referens"
-    assert svar["sammanfattning"]["reflexordning"] == 0
     assert svar["sammanfattning"]["laeq_max_dba"] > 50.0
-    assert len(svar["fasad_buller"]["features"]) > 0
+    feats = svar["fasad_buller"]["features"]
+    assert len(feats) > 0
     varn_text = "\n".join(svar["varningar"])
-    assert "reflexordning=0" in varn_text
     assert "beskars till projektets fokusområde" in varn_text
     assert svar["png"] and svar["png"].startswith(f"/api/kartverktyg/{pid}/buller/")
+
+    rust_aktiv = rust_tillganglig() and rust_lage() != "av"
+    if rust_aktiv:
+        assert 60 < len(feats) <= 5000
+        assert svar["sammanfattning"]["reflexordning"] == 1
+        assert svar["sammanfattning"]["raster_cell_m"] <= 5.0
+        assert isinstance(svar["sammanfattning"]["fasad_lafmax_max_dba"], float)
+        assert svar["sammanfattning"]["tyst_sida"]["antal_byggnad_vaningar"] > 0
+        assert "reflexordning=0" not in varn_text
+    else:
+        assert len(feats) <= 60
+        assert svar["sammanfattning"]["reflexordning"] == 0
+        assert "reflexordning=0" in varn_text
+
+
+def test_buller_skiss_tat_kvartersstad_python_reserv_strypning(
+    tmp_path: Path, konto_miljo: Miljo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Med `FLODEN_BULLER_RUST='0'` behålls den konservativa 60/100/4/0-strypningen."""
+    monkeypatch.setenv("FLODEN_BULLER_RUST", "0")
+    app, pid, rub, avgr = _bygg_tat_kvartersstad_app(tmp_path, konto_miljo)
+    payload = {
+        "omrade_id": pid,
+        "mottagarhojd_m": 2.0,
+        "vagsegment": [
+            {
+                "id": f"vag_{k + 1}",
+                "koordinater": [
+                    [E0 + 250.0, avgr[1] + k * 50.0],
+                    [E0 + 250.0, avgr[1] + (k + 1) * 50.0],
+                ],
+                "adt_fordon_dygn": 12000.0,
+                "hastighet_km_h": 50.0,
+                "andel_tung_pct": 8.0,
+            }
+            for k in range(4)
+        ],
+    }
+    raw_body = json.dumps(payload).encode("utf-8")
+    status, _, body = app.hantera_http("POST", "/api/analys/buller", rub, lambda: raw_body)
+    assert status == 200, body.decode("utf-8", errors="replace")
+    svar = json.loads(body.decode("utf-8"))
+    assert len(svar["fasad_buller"]["features"]) <= 60
+    assert svar["sammanfattning"]["reflexordning"] == 0
+    assert "reflexordning=0" in "\n".join(svar["varningar"])
+
+
+def test_buller_skiss_fokus_2m_och_fasadtak(
+    tmp_path: Path, konto_miljo: Miljo
+) -> None:
+    """`max_fasadpunkter > 5000` ger HTTP 400 och `fokus_2m` (`raster_cell_m=2.0`) bevaras."""
+    app, pid, rub, avgr = _bygg_tat_kvartersstad_app(tmp_path, konto_miljo)
+    payload_5001 = {
+        "omrade_id": pid,
+        "max_fasadpunkter": 5001,
+        "vagsegment": [
+            {
+                "id": "v_tak",
+                "koordinater": [[E0 + 250.0, avgr[1]], [E0 + 250.0, avgr[3]]],
+                "adt_fordon_dygn": 9000.0,
+                "hastighet_km_h": 50.0,
+                "andel_tung_pct": 5.0,
+            }
+        ],
+    }
+    raw_5001 = json.dumps(payload_5001).encode("utf-8")
+    st_400, _, body_400 = app.hantera_http("POST", "/api/analys/buller", rub, lambda: raw_5001)
+    assert st_400 == 400
+    fel_txt = json.loads(body_400.decode("utf-8"))["fel"]
+    assert "5000" in fel_txt
+    assert "max_fasadpunkter" in fel_txt
+    assert "FLODEN_MAX_BULLER_FASADPUNKTER" in fel_txt
+
+
+def test_buller_skiss_fokus_2m(
+    tmp_path: Path, konto_miljo: Miljo
+) -> None:
+    """`fokus_2m` (`raster_cell_m=2.0` på 2 m K1-ruta) körs utan nedskalning."""
+    import shutil
+
+    k1_2m = tmp_path / "k1_2m"
+    ruta_2m = k1_2m / "mm_150000_6580000"
+    ruta_2m.mkdir(parents=True)
+    n_2m = 40  # 80x80 m @ 2 m = 1600 celler <= 10 000
+    hus_2m = ByggnadsPost(
+        byggnad_id="b_2m_1",
+        polygon=(
+            (E0 + 36.0, N0 + 24.0),
+            (E0 + 54.0, N0 + 24.0),
+            (E0 + 54.0, N0 + 48.0),
+            (E0 + 36.0, N0 + 48.0),
+        ),
+        hal=(),
+        takhojd_rh2000=22.0,
+        markhojd_rh2000=10.0,
+        hojd_m=12.0,
+        kalla="test",
+    )
+    geo_2m = GeoTransformInfo(
+        bredd=n_2m,
+        hojd=n_2m,
+        x_min=E0,
+        y_max=N0 + 80.0,
+        pixelstorlek_x=2.0,
+        pixelstorlek_y=2.0,
+        epsg=3011,
+        dtype="float32",
+    )
+    terr_2m = np.full((n_2m, n_2m), 10.0, dtype=np.float32)
+    ms_2m = np.full((n_2m, n_2m), 4, dtype=np.uint8)
+    mark_2m, ms_2m = brann_in_byggnader(terr_2m, ms_2m, ruta_fran_geo(geo_2m), [hus_2m.till_byggnad()])
+    skriv_geotiff(ruta_2m / "terrang.tif", terr_2m, x_min=E0, y_max=N0 + 80.0, pixelstorlek=2.0)
+    skriv_geotiff(
+        ruta_2m / "mark.tif",
+        np.asarray(mark_2m, dtype=np.float32),
+        x_min=E0,
+        y_max=N0 + 80.0,
+        pixelstorlek=2.0,
+    )
+    skriv_geotiff(ruta_2m / "markslag.tif", ms_2m, x_min=E0, y_max=N0 + 80.0, pixelstorlek=2.0)
+    skriv_byggnader_gpkg(
+        ruta_2m / "byggnader.gpkg",
+        (hus_2m,),
+        bbox_fallback=(E0, N0, E0 + 80.0, N0 + 80.0),
+    )
+    (ruta_2m / "recept.json").write_text(
+        json.dumps({"kontrakt": "K1/v2", "ruta_id": ruta_2m.name, "epsg": 3011, "hojdsystem": "RH 2000"}),
+        encoding="utf-8",
+    )
+
+    proj_2m = tmp_path / "proj_2m"
+    pm_2m = proj_2m / "fokus-2m"
+    pm_2m.mkdir(parents=True)
+    shutil.copytree(k1_2m, pm_2m / "k1_vatten")
+    geo_2m_rot = tmp_path / "geo_2m"
+    k1_2m_lager = lagra(geo_2m_rot, k1_2m)
+    _, manifest_2m_sha = skriv_manifest(
+        geo_2m_rot,
+        {
+            "kontrakt": KONTRAKT_GEOGRAFI,
+            "id": "syntgeo-2m",
+            "version": "v1",
+            "kommun": "goteborg",
+            "karna_3011": [E0, N0, E0 + 80.0, N0 + 80.0],
+            "gransen_3011": [E0, N0, E0 + 80.0, N0 + 80.0],
+            "lager": {"k1_rutnat": {"sha256": k1_2m_lager.sha256}},
+            "kallor": {
+                "hojd": {"licens": "CC0-1.0", "kalla": "Syntetisk"},
+                "byggnader": {"licens": "CC0-1.0", "kalla": "Syntetisk"},
+            },
+            "oppen_for_mcp": True,
+        },
+    )
+    anna_2m = konto_miljo.register.forbered_konto("anna@example.test")
+    org_2m = konto_miljo.register.skapa_organisation("Fokus2m Org")
+    konto_miljo.register.gor_organisationsadmin(anna_2m, org_2m)
+    pid_2m, _ = konto_miljo.register.registrera_projekt_for_konto(anna_2m, org_2m, "Fokus 2m")
+    (pm_2m / "projekt.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": KONTRAKT_PROJEKT,
+                "projekt_id": "fokus-2m",
+                "register_id": pid_2m,
+                "geografi": "syntgeo-2m@v1",
+                "geografi_manifest_sha256": manifest_2m_sha,
+                "avgransning_3011": [E0, N0, E0 + 80.0, N0 + 80.0],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (pm_2m / "oppenhet.toml").write_text(
+        'kontrakt = "floden-oppenhet/v1"\noppen = true\nlicens = "CC0-1.0"\n',
+        encoding="utf-8",
+    )
+    fdir_2m = pm_2m / "fragor"
+    fdir_2m.mkdir()
+    (fdir_2m / "skyfall.toml").write_text(
+        'kontrakt = "K20/v1"\nfraga_id = "fokus-2m-skyfall"\nbeskrivning = "Skyfall"\n\n'
+        '[scenarier.bas]\nbas = "../k1_vatten"\n\n'
+        '[[analyser]]\nid = "skyfall"\nlosare = "vatten.statisk_fyllning"\n'
+        "parametrar = { regn_mm = 40.0 }\n",
+        encoding="utf-8",
+    )
+    konfig_2m = tmp_path / "config_2m.toml"
+    konfig_2m.write_text(
+        '[webb]\nfragemappar = ["fragor"]\ncachemapp = "cache"\nkorningsmapp = "korningar"\n',
+        encoding="utf-8",
+    )
+    tom_2m = tmp_path / "tom_ts_2m"
+    tom_2m.mkdir()
+    app_2m = FlodenApiApp(
+        testsvit_rot=tom_2m,
+        konfig_fil=konfig_2m,
+        konto=konto_miljo.adapter,
+        geomapp=tmp_path / "geo_2m",
+        projektmapp=proj_2m,
+        kartverktygsmapp=tmp_path / "kv_2m",
+    )
+    w_2m = konto_miljo.webblasare()
+    assert w_2m.logga_in(konto_miljo.idp, ANNA)[0] == 302
+    rub_2m = {
+        "Cookie": "; ".join(f"{k}={v}" for k, v in w_2m.kakor.items()),
+        "Origin": ORIGIN,
+        **w_2m.csrf_headers(),
+    }
+    payload_2m = {
+        "omrade_id": pid_2m,
+        "raster_cell_m": 2.0,
+        "vagsegment": [
+            {
+                "id": "v_2m",
+                "koordinater": [[E0 + 12.0, N0 + 8.0], [E0 + 12.0, N0 + 72.0]],
+                "adt_fordon_dygn": 8000.0,
+                "hastighet_km_h": 50.0,
+                "andel_tung_pct": 8.0,
+            }
+        ],
+    }
+    raw_2m = json.dumps(payload_2m).encode("utf-8")
+    st_2m, _, body_2m = app_2m.hantera_http("POST", "/api/analys/buller", rub_2m, lambda: raw_2m)
+    assert st_2m == 200, body_2m.decode("utf-8", errors="replace")
+    svar_2m = json.loads(body_2m.decode("utf-8"))
+    assert svar_2m["sammanfattning"]["raster_cell_m"] == pytest.approx(2.0)

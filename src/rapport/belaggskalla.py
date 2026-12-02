@@ -20,6 +20,7 @@ Ett mått får bara användas om dess storhet, tidsdefinition och statistik är 
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -36,6 +37,8 @@ from floden_mcp.korlogg import hash_av
 from gemensamt.hash import sha256_fil
 from rapport.pastaende import Belagg, PastaendeFel
 from testsvit.k1_io import GeoTransformInfo
+
+_LOGG = logging.getLogger(__name__)
 
 
 class BelaggFel(PastaendeFel):
@@ -188,9 +191,10 @@ def berakna_skyfallstrosklar(
     cellstorlek_m: float,
     *,
     tak_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
     projekt_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
 ) -> dict[str, float]:
-    """Beräknar deterministiska markytor (m²) med djup ≥ 0,10, 0,20 och 0,30 m (tak undantagna)."""
+    """Beräknar deterministiska markytor (m²) med djup ≥ 0,10, 0,20 och 0,30 m (tak och vatten undantagna)."""
     arr = np.asarray(djup, dtype=np.float64)
     if arr.ndim != 2:
         raise ValueError(f"djup måste vara 2D, fick {arr.ndim}D.")
@@ -202,6 +206,11 @@ def berakna_skyfallstrosklar(
         if tmask.shape != arr.shape:
             raise ValueError(f"tak_mask har form {tmask.shape}, väntade {arr.shape}.")
         giltig &= ~tmask
+    if vatten_mask is not None:
+        vmask = np.asarray(vatten_mask, dtype=bool)
+        if vmask.shape != arr.shape:
+            raise ValueError(f"vatten_mask har form {vmask.shape}, väntade {arr.shape}.")
+        giltig &= ~vmask
     if projekt_mask is not None:
         pmask = np.asarray(projekt_mask, dtype=bool)
         if pmask.shape != arr.shape:
@@ -221,9 +230,10 @@ def berakna_troskelyta(
     troskel_m: float,
     *,
     tak_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
     projekt_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
 ) -> tuple[float, int]:
-    """Deterministisk markyta (m²) och cellantal med djup ≥ ``troskel_m`` (tak undantagna)."""
+    """Deterministisk markyta (m²) och cellantal med djup ≥ ``troskel_m`` (tak och vatten undantagna)."""
     arr = np.asarray(djup, dtype=np.float64)
     if arr.ndim != 2:
         raise ValueError(f"djup måste vara 2D, fick {arr.ndim}D.")
@@ -237,6 +247,11 @@ def berakna_troskelyta(
         if tmask.shape != arr.shape:
             raise ValueError(f"tak_mask har form {tmask.shape}, väntade {arr.shape}.")
         giltig &= ~tmask
+    if vatten_mask is not None:
+        vmask = np.asarray(vatten_mask, dtype=bool)
+        if vmask.shape != arr.shape:
+            raise ValueError(f"vatten_mask har form {vmask.shape}, väntade {arr.shape}.")
+        giltig &= ~vmask
     if projekt_mask is not None:
         pmask = np.asarray(projekt_mask, dtype=bool)
         if pmask.shape != arr.shape:
@@ -253,6 +268,7 @@ def berakna_berorda_byggnader(
     byggnader_3011: Sequence[Mapping[str, Any]] | None,
     *,
     tak_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+    vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
     projekt_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
     projekt_polygon: Sequence[Sequence[float]] | None = None,
     avstand_m: float = 1.0,
@@ -270,6 +286,11 @@ def berakna_berorda_byggnader(
     giltig = np.isfinite(arr) & (arr >= float(troskel_m))
     if tak_mask is not None:
         giltig &= ~np.asarray(tak_mask, dtype=bool)
+    if vatten_mask is not None:
+        vmask = np.asarray(vatten_mask, dtype=bool)
+        if vmask.shape != arr.shape:
+            raise ValueError(f"vatten_mask har form {vmask.shape}, väntade {arr.shape}.")
+        giltig &= ~vmask
     if projekt_mask is not None:
         giltig &= np.asarray(projekt_mask, dtype=bool)
     if not bool(np.any(giltig)):
@@ -566,6 +587,9 @@ DAGSLJUS_MATT: Final[dict[tuple[str, str], Matt]] = {
     ),
 }
 _SOLLAGE_TID = "ingen tidsdimension (en gång per ruta)"
+_SAM_TID = "längsta sammanhängande solperiod per dygn eller angivet tidsfönster"
+_FASAD_SOL_TID = "direkt sol på vertikal fasadpunkt (medel över valda datum)"
+_KLOCK_TID = "ögonblicklig sol- och skuggmask vid angivna klockslag"
 DAGSLJUS_MATT.update(
     {
         ("dagsljus.soltimmar_mark", "matvarde:lat_grader"): Matt(
@@ -576,6 +600,65 @@ DAGSLJUS_MATT.update(
         ),
         ("dagsljus.soltimmar_mark", "matvarde:datum"): Matt(
             "antal datum som soltimmarna är medelvärde över", _SOL_TID, "parameter (indata)", 1.0
+        ),
+        ("dagsljus.soltimmar_sammanhangande", "sammanhangande_soltimmar"): Matt(
+            "längsta sammanhängande soltid på markytan", _SAM_TID, "per cell", 0.1, enhet="h"
+        ),
+        ("dagsljus.soltimmar_sammanhangande", "matvarde:sammanhangande_medel_h"): Matt(
+            "längsta sammanhängande soltid på markytan", _SAM_TID, "medelvärde över markceller", 0.1, enhet="h"
+        ),
+        ("dagsljus.soltimmar_sammanhangande", "matvarde:sammanhangande_min_h"): Matt(
+            "längsta sammanhängande soltid på markytan", _SAM_TID, "minsta värde bland markceller", 0.1, enhet="h"
+        ),
+        ("dagsljus.soltimmar_sammanhangande", "matvarde:sammanhangande_max_h"): Matt(
+            "längsta sammanhängande soltid på markytan", _SAM_TID, "största värde bland markceller", 0.1, enhet="h"
+        ),
+        ("dagsljus.soltimmar_sammanhangande", "matvarde:start_timme"): Matt(
+            "tidsfönstrets starttid", _SAM_TID, "parameter (indata)", 0.5, enhet="h"
+        ),
+        ("dagsljus.soltimmar_sammanhangande", "matvarde:slut_timme"): Matt(
+            "tidsfönstrets sluttid", _SAM_TID, "parameter (indata)", 0.5, enhet="h"
+        ),
+        ("dagsljus.soltimmar_sammanhangande", "matvarde:datum"): Matt(
+            "antal datum i solberäkningen", _SAM_TID, "parameter (indata)", 1.0, enhet="st"
+        ),
+        ("dagsljus.soltimmar_fasad", "matvarde:fasadpunkter"): Matt(
+            "antal K11-fasadpunkter för fasadsol", _FASAD_SOL_TID, "antal", 1.0, enhet="st"
+        ),
+        ("dagsljus.soltimmar_fasad", "matvarde:soltimmar_medel_h"): Matt(
+            "direkta soltimmar på fasadpunkter",
+            _FASAD_SOL_TID,
+            "medelvärde över giltiga fasadpunkter",
+            0.1,
+            enhet="h",
+        ),
+        ("dagsljus.soltimmar_fasad", "matvarde:soltimmar_min_h"): Matt(
+            "direkta soltimmar på fasadpunkter",
+            _FASAD_SOL_TID,
+            "minsta värde bland giltiga fasadpunkter",
+            0.1,
+            enhet="h",
+        ),
+        ("dagsljus.soltimmar_fasad", "matvarde:soltimmar_max_h"): Matt(
+            "direkta soltimmar på fasadpunkter",
+            _FASAD_SOL_TID,
+            "största värde bland giltiga fasadpunkter",
+            0.1,
+            enhet="h",
+        ),
+        ("dagsljus.skuggmask_vid_klockslag", "matvarde:solandel_medel"): Matt(
+            "medelandel solbelyst markyta över angivna klockslag",
+            _KLOCK_TID,
+            "medelvärde över markceller och klockslag",
+            0.01,
+            enhet="andel",
+        ),
+        ("dagsljus.skuggmask_vid_klockslag", "matvarde:antal_klockslag"): Matt(
+            "antal utvärderade klockslag för skuggmask",
+            _KLOCK_TID,
+            "parameter (indata)",
+            1.0,
+            enhet="st",
         ),
     }
 )
@@ -1148,6 +1231,48 @@ class FlodenBelaggKalla:
             statistik = f"yta på mark där värdet {ord_} mer än {_sv(x)} {lager['enhet']}"
         else:
             varde = float(post[matt]["varde"])
+            if losare.startswith("vatten."):
+                fragor = getattr(self.tjanst, "fragor", None)
+                if fragor is not None and hasattr(fragor, "lager_raster"):
+                    try:
+                        data = fragor.lager_raster(korning_id, lager["id"])
+                    except Exception:  # noqa: BLE001
+                        data = None
+                    if data is not None:
+                        raster = np.asarray(data["raster"], dtype=np.float64)
+                        eff_vatten = self._hamta_vatten_mask(
+                            korning_id,
+                            lager,
+                            (raster.shape[0], raster.shape[1]),
+                            kontext="jamforelse",
+                        )
+                        if eff_vatten is not None and bool(np.any(eff_vatten)):
+                            giltig = np.isfinite(raster) & ~eff_vatten
+                            tak_raw = data.get("tak")
+                            if tak_raw is not None:
+                                tak_arr = np.asarray(tak_raw, dtype=bool)
+                                if tak_arr.shape == raster.shape:
+                                    giltig &= ~tak_arr
+                            if avgransad:
+                                pm = self.projektomrade_mask(
+                                    korning_id, lager, raster.shape[0], raster.shape[1]
+                                )
+                                if pm is not None and pm.shape == raster.shape:
+                                    giltig &= pm
+                            if not bool(giltig.any()):
+                                raise BelaggFel(
+                                    f"Jämförelsen '{namn}' har inga markceller med värde."
+                                )
+                            vals = raster[giltig]
+                            troskel_v = float(post["troskel"])
+                            if matt == "yta_okning_m2":
+                                varde = float(np.count_nonzero(vals > troskel_v)) * px * px
+                            elif matt == "yta_minskning_m2":
+                                varde = float(np.count_nonzero(vals < -troskel_v)) * px * px
+                            elif matt == "max_okning":
+                                varde = float(max(0.0, float(vals.max())))
+                            elif matt == "max_minskning":
+                                varde = float(max(0.0, float(-vals.min())))
             enhet = post[matt]["enhet"]
             tros = _sv(float(post["troskel"]))
             statistik = JAMFORELSEMATT[matt].replace(
@@ -1216,10 +1341,23 @@ class FlodenBelaggKalla:
         fil_sha: str | None = msha
         upplosning_override: float | None = None
         namnare_override: str | None = None
+        overrida_vatten_max_djup = False
+        if namn == "max_djup_m" and losare.startswith("vatten."):
+            pack = self._max_djup_data(korning_id, analys, scenario)
+            if pack is not None:
+                raster_md, _tak_md, _pm_md, _geo_md, la_md, _fr_md, _fs_md = pack
+                eff_vatten = self._hamta_vatten_mask(
+                    korning_id,
+                    la_md,
+                    (raster_md.shape[0], raster_md.shape[1]),
+                    kontext="matvarde",
+                )
+                if eff_vatten is not None and bool(np.any(eff_vatten)):
+                    overrida_vatten_max_djup = True
         if (
             (raw_varde is None or isinstance(raw_varde, bool) or not isinstance(raw_varde, int | float))
             and namn in SKYFALL_TROSKEL_M
-        ):
+        ) or overrida_vatten_max_djup:
             trosklar = self.skyfall_trosklar(korning_id, analys, scenario)
             if trosklar is None:
                 raise BelaggFel(
@@ -1342,6 +1480,34 @@ class FlodenBelaggKalla:
         """Sant om körningen har ett läsbart max_djup-raster för analys/scenario."""
         return self._max_djup_data(korning_id, analys, scenario) is not None
 
+    def _hamta_vatten_mask(
+        self,
+        korning_id: str,
+        la: Mapping[str, Any],
+        form: tuple[int, int],
+        *,
+        vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
+        kontext: str,
+    ) -> NDArray[np.bool_] | None:
+        eff_vatten: NDArray[np.bool_] | None = (
+            np.asarray(vatten_mask, dtype=bool) if vatten_mask is not None else None
+        )
+        vm_fn = getattr(self.tjanst, "_vatten_mask_for_lager", None)
+        if callable(vm_fn):
+            try:
+                vm = vm_fn(korning_id, la, form)
+                if vm is not None:
+                    vm_arr = np.asarray(vm, dtype=bool)
+                    eff_vatten = vm_arr if eff_vatten is None else (eff_vatten | vm_arr)
+            except Exception as exc:  # noqa: BLE001
+                _LOGG.warning(
+                    "Kunde inte hämta vatten-/recipientmask för %s (%s): %s",
+                    kontext,
+                    korning_id,
+                    exc,
+                )
+        return eff_vatten
+
     def skyfall_troskel_matning(
         self,
         korning_id: str,
@@ -1349,6 +1515,7 @@ class FlodenBelaggKalla:
         scenario: str,
         troskel_m: float,
         *,
+        vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
         polygon: Sequence[Sequence[float]] | None = None,
         anvand_projektmask: bool = True,
         avstand_m: float = 1.0,
@@ -1358,6 +1525,13 @@ class FlodenBelaggKalla:
         if pack is None:
             return None
         raster, tak, projekt_mask, geo, la, fil_rel, fil_sha = pack
+        eff_vatten = self._hamta_vatten_mask(
+            korning_id,
+            la,
+            (raster.shape[0], raster.shape[1]),
+            vatten_mask=vatten_mask,
+            kontext="skyfall_troskel_matning",
+        )
         mask: NDArray[np.bool_] | None
         proj_poly: Sequence[Sequence[float]] | None
         if polygon is not None:
@@ -1374,6 +1548,7 @@ class FlodenBelaggKalla:
             geo.pixelstorlek_x,
             float(troskel_m),
             tak_mask=tak,
+            vatten_mask=eff_vatten,
             projekt_mask=mask,
         )
         mark_omr = np.ones(raster.shape, dtype=bool)
@@ -1381,6 +1556,8 @@ class FlodenBelaggKalla:
             mark_omr &= mask
         if tak is not None and tak.shape == raster.shape:
             mark_omr &= ~tak
+        if eff_vatten is not None and eff_vatten.shape == raster.shape:
+            mark_omr &= ~eff_vatten
         n_mark_tot = int(np.count_nonzero(mark_omr))
         n_giltiga = int(np.count_nonzero(mark_omr & np.isfinite(raster)))
         n_saknar_hojd = max(0, n_mark_tot - n_giltiga)
@@ -1397,6 +1574,7 @@ class FlodenBelaggKalla:
             float(troskel_m),
             byggnader,
             tak_mask=tak,
+            vatten_mask=eff_vatten,
             projekt_mask=mask,
             projekt_polygon=proj_poly,
             avstand_m=avstand_m,
@@ -1420,17 +1598,26 @@ class FlodenBelaggKalla:
         analys: str,
         scenario: str,
         *,
+        vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
         polygon: Sequence[Sequence[float]] | None = None,
     ) -> SkyfallsTroskelytor | None:
-        """Deterministiska tröskelytor (≥ 10, 20, 30 cm) ur takmaskat max_djup.tif."""
+        """Deterministiska tröskelytor (≥ 10, 20, 30 cm) ur tak- och vattenmaskat max_djup.tif."""
         pack = self._max_djup_data(korning_id, analys, scenario, polygon=polygon)
         if pack is None:
             return None
-        raster, tak, projekt_mask, geo, _la, fil_rel, fil_sha = pack
+        raster, tak, projekt_mask, geo, la, fil_rel, fil_sha = pack
+        eff_vatten = self._hamta_vatten_mask(
+            korning_id,
+            la,
+            (raster.shape[0], raster.shape[1]),
+            vatten_mask=vatten_mask,
+            kontext="skyfall_trosklar",
+        )
         m = berakna_skyfallstrosklar(
             raster,
             geo.pixelstorlek_x,
             tak_mask=tak,
+            vatten_mask=eff_vatten,
             projekt_mask=projekt_mask,
         )
         return SkyfallsTroskelytor(
@@ -1451,36 +1638,128 @@ class FlodenBelaggKalla:
         scenario: str,
         *,
         mark_z: NDArray[np.floating[Any]] | None = None,
+        vatten_mask: NDArray[np.bool_] | NDArray[np.integer[Any]] | None = None,
         polygon: Sequence[Sequence[float]] | None = None,
         max_antal: int = 3,
         min_djup_m: float = 0.15,
         min_avstand_m: float = 30.0,
     ) -> list[Lagpunkt]:
-        """Deterministiskt detekterade lågpunkter (P1–P3) ur takmaskat max_djup.tif."""
+        """Deterministiskt detekterade lågpunkter (P1–P3) ur tak- och vattenmaskat max_djup.tif."""
         pack = self._max_djup_data(korning_id, analys, scenario, polygon=polygon)
         if pack is None:
             return []
         raster, tak, projekt_mask, geo, la, _fil_rel, _fil_sha = pack
-        vatten_mask: NDArray[np.bool_] | None = None
-        vm_fn = getattr(self.tjanst, "_vatten_mask_for_lager", None)
-        if callable(vm_fn):
-            try:
-                vm = vm_fn(korning_id, la, (raster.shape[0], raster.shape[1]))
-                if vm is not None:
-                    vatten_mask = np.asarray(vm, dtype=bool)
-            except Exception:  # noqa: BLE001
-                vatten_mask = None
+        eff_vatten = self._hamta_vatten_mask(
+            korning_id,
+            la,
+            (raster.shape[0], raster.shape[1]),
+            vatten_mask=vatten_mask,
+            kontext="skyfall_lagpunkter",
+        )
         return detektera_lagpunkter(
             raster,
             geo,
             tak_mask=tak,
-            vatten_mask=vatten_mask,
+            vatten_mask=eff_vatten,
             projekt_mask=projekt_mask,
             mark_z=mark_z,
             max_antal=max_antal,
             min_djup_m=min_djup_m,
             min_avstand_m=min_avstand_m,
         )
+
+    @staticmethod
+    def _omrade_statistik_med_vatten_mask(
+        *,
+        la: Mapping[str, Any],
+        data: Mapping[str, Any],
+        raster: NDArray[np.float64],
+        eff_vatten: NDArray[np.bool_],
+        polygon: Sequence[Sequence[float]],
+    ) -> dict[str, Any]:
+        """Som `omradesstatistik` men utesluter även permanent vatten och öppna recipienter."""
+        from shapely import contains_xy
+        from shapely.geometry import Polygon
+
+        ring = list(polygon)
+        if len(ring) < 3:
+            raise BelaggFel("Polygonen behöver minst tre hörn.")
+        try:
+            poly = Polygon([(float(p[0]), float(p[1])) for p in ring])
+        except (TypeError, ValueError, IndexError) as exc:
+            raise BelaggFel("Polygonens hörn ska vara [e, n]-par.") from exc
+        if not poly.is_valid or poly.area <= 0.0:
+            raise BelaggFel(
+                "Polygonen är ogiltig (korsar sig själv eller har ingen yta)."
+            )
+
+        u = la["utbredning"]
+        px = float(la["pixelstorlek_m"])
+        rader, kolumner = raster.shape
+        xs = float(u["x_min"]) + (np.arange(kolumner, dtype=np.float64) + 0.5) * px
+        ys = float(u["y_max"]) - (np.arange(rader, dtype=np.float64) + 0.5) * px
+        gx, gy = np.meshgrid(xs, ys)
+        inne = np.asarray(contains_xy(poly, gx, gy), dtype=bool)
+        tak_raw = data.get("tak")
+        tak = None if tak_raw is None else np.asarray(tak_raw, dtype=bool)
+        tak_ute = (
+            inne & tak
+            if (tak is not None and tak.shape == raster.shape)
+            else np.zeros_like(inne)
+        )
+        vatten_ute = (
+            inne & eff_vatten
+            if eff_vatten.shape == raster.shape
+            else np.zeros_like(inne)
+        )
+        giltig = inne & ~tak_ute & ~vatten_ute & np.isfinite(raster)
+        v = raster[giltig].astype(np.float64)
+
+        fil_bas = (
+            f"jamforelser/{str(la['id']).removeprefix('skillnad.')}/"
+            if la["typ"] == "skillnad"
+            else f"{la['analys']}/{la['scenario']}/"
+        )
+        fil_ref = fil_bas + "*.tif"
+        enhet = la.get("enhet") or None
+
+        def _post(val: float, e: str | None) -> dict[str, Any]:
+            return {"varde": val, "enhet": e, "belagg": {"fil": fil_ref}}
+
+        ut: dict[str, Any] = {
+            "lager_id": la["id"],
+            "typ": la["typ"],
+            "scenario": la["scenario"],
+            "antal_celler_i_omradet": int(inne.sum()),
+            "antal_celler_tak_uteslutna": int(tak_ute.sum()),
+            "antal_celler_vatten_uteslutna": int((vatten_ute & ~tak_ute).sum()),
+            "antal_celler_med_varde": int(v.size),
+            "cellstorlek_m": px,
+        }
+        if v.size:
+            ut.update(
+                min=_post(float(v.min()), enhet),
+                medel=_post(float(v.mean()), enhet),
+                median=_post(float(np.median(v)), enhet),
+                max=_post(float(v.max()), enhet),
+            )
+            if la["typ"] == "skillnad":
+                tecken = la.get("teckenforklaring")
+                t_raw = (
+                    tecken.get("troskel", la.get("troskel", 0.0))
+                    if isinstance(tecken, Mapping)
+                    else la.get("troskel", 0.0)
+                )
+                t = float(t_raw)
+                ut["troskel"] = t
+                ut["yta_okning_m2"] = _post(float((v > t).sum()) * px * px, "m²")
+                ut["yta_minskning_m2"] = _post(float((v < -t).sum()) * px * px, "m²")
+        else:
+            ut.update(min=None, medel=None, median=None, max=None)
+            if la["typ"] == "skillnad":
+                ut["yta_okning_m2"] = None
+                ut["yta_minskning_m2"] = None
+        return ut
 
     def _omrade(
         self,
@@ -1645,16 +1924,41 @@ class FlodenBelaggKalla:
                 regn=self.regn_text(korning_id, str(la["analys"]), scen[-1]),
             )
 
-        try:
-            svar = self.tjanst.resultat_varde(
-                korning_id,
-                analys=la["analys"],
-                roll=la["roll"],
-                omrade=[list(p) for p in m.polygon],
-            )
-        except FlodenFel as exc:
-            raise BelaggFel(str(exc)) from exc
-        st = next(s for s in svar["statistik"] if s["lager_id"] == lager_id)
+        st: dict[str, Any] | None = None
+        if losare.startswith("vatten."):
+            fragor = getattr(self.tjanst, "fragor", None)
+            if fragor is not None and hasattr(fragor, "lager_raster"):
+                try:
+                    data = fragor.lager_raster(korning_id, lager_id)
+                except Exception:  # noqa: BLE001
+                    data = None
+                if data is not None:
+                    raster = np.asarray(data["raster"], dtype=np.float64)
+                    eff_vatten = self._hamta_vatten_mask(
+                        korning_id,
+                        la,
+                        (raster.shape[0], raster.shape[1]),
+                        kontext="omrade",
+                    )
+                    if eff_vatten is not None:
+                        st = self._omrade_statistik_med_vatten_mask(
+                            la=la,
+                            data=data,
+                            raster=raster,
+                            eff_vatten=eff_vatten,
+                            polygon=m.polygon,
+                        )
+        if st is None:
+            try:
+                svar = self.tjanst.resultat_varde(
+                    korning_id,
+                    analys=la["analys"],
+                    roll=la["roll"],
+                    omrade=[list(p) for p in m.polygon],
+                )
+            except FlodenFel as exc:
+                raise BelaggFel(str(exc)) from exc
+            st = next(s for s in svar["statistik"] if s["lager_id"] == lager_id)
         v: Any
         if stat == "yta_m2":
             n = int(st["antal_celler_med_varde"])
@@ -1692,7 +1996,8 @@ class FlodenBelaggKalla:
         n_mark_tot = max(
             0,
             int(st.get("antal_celler_i_omradet", n_varde))
-            - int(st.get("antal_celler_tak_uteslutna", 0)),
+            - int(st.get("antal_celler_tak_uteslutna", 0))
+            - int(st.get("antal_celler_vatten_uteslutna", 0)),
         )
         n_saknar = max(0, n_mark_tot - n_varde)
         tackning_del = ""

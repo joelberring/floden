@@ -226,3 +226,33 @@ följande obligatoriska tvåhandsprincip för all teknisk granskning av kod, val
 
 Testfall L1–L8 och gränser finns i `docs/LUFT.md` avsnitt 6. De körs som enhetstester i `tests/luft/`
 (`pytest tests/luft`).
+
+## Prestanda- och resursbudget för CX23 (R1)
+
+Driftmiljön på `https://floden.berring.se` är Hetzner CX23 (`2 vCPU`, `4 GB RAM`, `35,97 GB` ledig disk,
+`FLODEN_MEM_LIMIT=3g`, `FLODEN_JOBB_MAX_RAM_MB=2200`, `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2`).
+Alla nya funktioner och lösare (Spår 1–6) ska rymmas inom följande uppmätta baslinje och operativa budgettak:
+
+### Uppmätt baslinje (`main` @ `ba17076`)
+
+| Arbetslast / artefakt | Körtid (wall) | Topp-RAM (RSS) / storlek | Anmärkning |
+| --- | --- | --- | --- |
+| `.venv/bin/floden testsvit` | `37,22 s` | `218,7 MiB` RSS | `18/18` GODKÄND, `0,0000 %` volymfel (macOS `/usr/bin/time -l`) |
+| `.venv/bin/floden testsvit --grupp D` | `2,19 s` | `186,0 MiB` RSS | `D1 + D2` GODKÄND (`max volymfel 1,2e-15`) |
+| `goteborg-test` 1 ruta (`500×500`, `dx=1,0 m`) | `3,45 s` | `246,8 MiB` RSS | Rust `sankgraf_karna` `0,489 s` (`7 022` noder) + Python `tvad(subgrid=4, 600 s)` `2,070 s` |
+| `helkedja-300m` Python-buller (`docs/benchmark/2026-11-23-container.json`) | `7,39 s` | `1 174,0 MB` RSS | `2 vCPU` Xeon-container, enbart `20` mottagare i Python (motiverar `rust/buller_karna`) |
+| `webb/dist` totalt (`npm --prefix webb run build`) | — | `2,9 MB` | `assets/` `2,5 MB`, `bild/` `412 KB`, `index.html` `20 KB` |
+| `webb/dist/assets/index-*.js` | — | `1,56 MB` rå (`449 KB` gzip) | Inkl. `maplibre-gl` och analyspaneler |
+| `webb/dist/assets/vy3d-*.js` (lazy-load) | — | `538 KB` rå (`140 KB` gzip) | Laddas först vid 3D-vy (`kartsida3d.ts`) |
+| `webb/dist/assets/index-*.css` | — | `193 KB` rå (`31 KB` gzip) | Stilar inkl. självhostade `@fontsource`-typsnitt |
+
+### Operativa resursgränser för CX23
+
+| Mått | Hårt driftstak (`docker-compose.prod.yml`) | R1 Operativt mål (normalt kvarter `≤ 500×500 m` / `≤ 2×2` rutor) | Verifiering |
+| --- | --- | --- | --- |
+| Container-RAM (`floden`) | `FLODEN_MEM_LIMIT=3g` (`2g` med `floden-arbetare`) | Vila `< 400 MiB`; topp under last `< 2 560 MiB` (`< 85 %`) | `/api/halsa` (`minne_rss_mb`) |
+| Topp-RAM per barnjobb | `FLODEN_JOBB_MAX_RAM_MB=2200` | Skyfall (`≤ 4,5M` celler) `< 1 200 MiB`; Dagsljus (`K=180`) `< 900 MiB`; Buller (`rust/buller_karna`, `≥ 2 000` pkt) `< 800 MiB` | `floden benchmark`, `/usr/bin/time -l` |
+| Körtid per jobb | `FLODEN_JOBB_MAX_TID_S=300` | `statisk_fyllning` (1 ruta) `< 2 s`; `tvad` (`subgrid≥2`, Rust) `< 20 s`; UTCI (`K=180`) `< 5 s`; Buller (`≥ 2 000` fasadpkt, `reflex=1`) `< 10 s` | `floden benchmark`, `testsvit` |
+| Samtidighet & API-latens | `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2`, `MAX_KO=16` | Icke-blockerande `/api/halsa` & UI `GET` (`p95 < 100 ms`), `POST /api/analys/gyf < 1 s` | `asgi.py`, live-anrop |
+| Webbklient (`webb/dist`) | — | Totalt `≤ 3,5 MB`; initial `index*.js ≤ 1,7 MB` rå / `≤ 500 KB` gzip; lazy `vy3d*.js ≤ 650 KB` rå / `≤ 180 KB` gzip; CSS `≤ 220 KB` rå | `npm --prefix webb run build` |
+| Ledig disk | `FLODEN_MIN_LEDIG_DISK_MB=500`, `DISK_VARNING_GB=8.0` | `≥ 15 GB` ledig disk efter `@v6`-bygge och `docker image prune`; `FLODEN_LOKAL_DISK_MAX_GB ≤ 12` | `utv_drift_halsa` |

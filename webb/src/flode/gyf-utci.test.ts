@@ -349,7 +349,7 @@ test("valjVarmestressLager, varmelagerTeckenHtml och gyfUtciPanelerHtml hanterar
 });
 
 test("analyslager har varme-palett och etiketter för utci_c/t_mrt_c; VektorLagerRef.id är valfri", () => {
-  assert.equal(PALETTER.varme?.length, 5);
+  assert.equal(PALETTER.varme?.length, 9);
   assert.equal(ROLL_ETIKETTER.utci_c?.enhet, "°C");
   assert.equal(ROLL_ETIKETTER.t_mrt_c?.enhet, "°C");
   assert.deepEqual(rollEtikett("utci_c", "utci_c", ""), { etikett: "Värmestress (UTCI)", enhet: "°C" });
@@ -441,4 +441,63 @@ test("varmestressPanelHtml visar fjärde UTCI-förvalet Platsens SMHI-värmeböl
 
   const url = new URL(varmestressAnalysUrl("haga", paramP95, null, "platsens_smhi_p95"), "http://localhost");
   assert.equal(url.searchParams.get("forval"), "platsens_smhi_p95");
+});
+
+test("valjVarmestressLager returnerar lager_fore (bas) för nulage och lager (scenario) för efter i dygnsprofil", () => {
+  const mkSteg = (timme: number) => ({
+    timme,
+    klockslag: `${String(timme).padStart(2, "0")}:00`,
+    solhojd_grad: 40,
+    solazimut_grad: 180,
+    solbelyst_andel_fore_pct: 60,
+    utci_medel_c: 28,
+    utci_max_c: 33,
+    utanfor_giltighetsomrade_pct: 0,
+    lager: {
+      ...EXEMPEL_LAGER("utci_c", "scenario"),
+      id: `vs_test_utci_${timme}_c`,
+    },
+    lager_fore: {
+      ...EXEMPEL_LAGER("utci_c", "bas"),
+      id: `vs_test_utci_${timme}_c_fore`,
+    },
+  });
+  const svarDygn: VarmestressAnalysSvar = {
+    ...EXEMPEL_VARMESTRESS,
+    forval: "sommardag_dygnsprofil",
+    dygnsprofil: {
+      datum: "2026-07-21",
+      tidszon: "CEST",
+      timmar: [9, 12, 15, 18],
+      steg: [9, 12, 15, 18].map(mkSteg),
+      utci_dygn_max_c: {
+        medel_c: 31.2,
+        min_c: 25.0,
+        max_c: 36.4,
+        p90_c: 34.8,
+        lager: {
+          ...EXEMPEL_LAGER("utci_c", "scenario"),
+          id: "vs_test_utci_dygn_max_c",
+        },
+        lager_fore: {
+          ...EXEMPEL_LAGER("utci_c", "bas"),
+          id: "vs_test_utci_dygn_max_c_fore",
+        },
+      },
+    },
+  };
+
+  for (const timme of [9, 12, 15, 18] as const) {
+    const nulage = valjVarmestressLager(svarDygn, "utci_c", "nulage", timme);
+    const efter = valjVarmestressLager(svarDygn, "utci_c", "efter", timme);
+    assert.equal(nulage?.typ, "bas");
+    assert.equal(efter?.typ, "scenario");
+    assert.notEqual(nulage?.id, efter?.id);
+  }
+  const maxNulage = valjVarmestressLager(svarDygn, "utci_c", "nulage", "max");
+  const maxEfter = valjVarmestressLager(svarDygn, "utci_c", "efter", "max");
+  assert.equal(maxNulage?.typ, "bas");
+  assert.equal(maxEfter?.typ, "scenario");
+  assert.notEqual(maxNulage?.id, maxEfter?.id);
+  assert.equal(valjVarmestressLager(svarDygn, "utci_c", "skillnad", 12)?.typ, "skillnad");
 });

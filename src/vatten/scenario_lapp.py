@@ -100,5 +100,6 @@ def tillampa_scenario(
     om = uppdatera_sankgraf_lokalt(
         bas_graf, t.mark_z, t.osakerhet_z, t.markslag, t.andrad_mask,
         brytlinjer=t.alla_brytlinjer, oppningar=t.oppningar,
+        recipient_mask=k1.recipient_mask,
     )
     return ScenarioTillampat(t, om, om.ny_graf, som.ignorerade)

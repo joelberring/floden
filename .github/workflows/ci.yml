@@ -77,6 +77,7 @@ jobs:
             tools/lasclip
             rust/tvad_karna
             rust/sankgraf_karna
+            rust/buller_karna
 
       - name: Bygg lasclip (LAZ, lyft från O-Tid)
         run: cargo build --release --locked --manifest-path tools/lasclip/Cargo.toml
@@ -89,6 +90,11 @@ jobs:
           RUSTFLAGS="-D warnings" cargo test --locked --manifest-path rust/sankgraf_karna/Cargo.toml
           RUSTFLAGS="-D warnings" cargo build --release --locked --manifest-path rust/sankgraf_karna/Cargo.toml
 
+      - name: Testa och bygg buller_karna (Bullerkärnan i Rust)
+        run: |
+          RUSTFLAGS="-D warnings" cargo test --locked --manifest-path rust/buller_karna/Cargo.toml
+          RUSTFLAGS="-D warnings" cargo build --release --locked --manifest-path rust/buller_karna/Cargo.toml
+
       - name: Ladda upp Rust-binärer till testjobb
         uses: actions/upload-artifact@v4
         with:
@@ -98,6 +104,7 @@ jobs:
             tools/lasclip/target/release/lasclip
             rust/tvad_karna/target/release/tvad_karna
             rust/sankgraf_karna/target/release/sankgraf_karna
+            rust/buller_karna/target/release/buller_karna
 
   tester-utan-rust:
     runs-on: ubuntu-latest
@@ -166,6 +173,8 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Enhetstester (${{ matrix.namn }})
+        env:
+          FLODEN_BULLER_RUST: ${{ matrix.namn == 'buller' && '0' || 'auto' }}
         run: python -m pytest -n ${{ matrix.workers }} --dist loadfile ${{ matrix.args }}
 
   vatten-och-rust:
@@ -189,6 +198,7 @@ jobs:
           tools/lasclip/target/release/lasclip
           rust/tvad_karna/target/release/tvad_karna
           rust/sankgraf_karna/target/release/sankgraf_karna
+          rust/buller_karna/target/release/buller_karna
 
       - name: Installera Python 3.12
         uses: actions/setup-python@v5
@@ -217,6 +227,12 @@ jobs:
           tests/data_inlasning
           tests/lantmateriet
           tests/testsvit
+
+      - name: Bullertester med Rust-kärna
+        env:
+          FLODEN_BULLER_RUST: "1"
+          FLODEN_KRAV_RUST_BULLER: "1"
+        run: python -m pytest -n 2 --dist loadfile tests/buller
 
       - name: Kör testsvit grupp A
         run: floden testsvit --grupp A

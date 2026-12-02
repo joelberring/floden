@@ -52,7 +52,7 @@ from dagsljus.ruta import bygg_mosaik, fonster_koordinater, mitt_3011
 from dagsljus.solposition import dygnsfonster_utc, lat_lon_fran_3011, solposition
 from gemensamt.hash import sha256_fil
 from gemensamt.manifest import hamta_kodversion
-from karna.geometri import fasadpunkter, las_markslag, las_terrang
+from karna.geometri import GeometriFel, fasadpunkter, las_markslag, las_terrang
 from karna.geometri.lasa import alla_byggnader
 from karna.paverkan import dagsljus_paverkansradie_m
 from markmodell.byggnadsregister import ByggnadsPost, Ring
@@ -1717,7 +1717,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             extern_rtrace_json=args.extern_rtrace_json,
             docker_image=str(args.docker_image),
         )
-    except (FileNotFoundError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
+    except (FileNotFoundError, ValueError, RuntimeError, json.JSONDecodeError, GeometriFel) as exc:
         print(f"Fel: {exc}", file=sys.stderr)
         return 2
     finally:

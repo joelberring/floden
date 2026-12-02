@@ -12,78 +12,90 @@
 import type { Teckenforklaring, Utbredning } from "../fragor-typer.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
+import {
+  BULLER_FARG_KLASSER,
+  BULLER_HOJD_FORVAL,
+  STANDARD_BULLER_TABELL_SORTERING,
+  bullerFargForDba,
+  bullerNioStegTeckenHtml,
+  bullerVaningarFranRader,
+  byggBullerVagSegmentFranValda,
+  byggTrafikJusteringarPayload,
+  effektivAdtForLank,
+  fasadBullerTabellHtml,
+  filtreraOchSorteraFasadBuller,
+  projektTrafikUrl,
+  tolkaFasadBullerTabell,
+  tolkaProjektTrafikGeoJson,
+  trafikKallmarkeEtikett,
+  trafikTabellHtml,
+  uppdateraValdTrafikLank,
+  valideraValdaTrafikLankar,
+  valjEllerAvmarkeraTrafikLank,
+  type BullerFargKlass,
+  type BullerTabellSortering,
+  type BullerTabellSorteringKolumn,
+  type BullerTystSidaSammanfattning,
+  type BullerVagSegment,
+  type FasadBullerEgenskaper,
+  type FasadBullerSammanfattningRad,
+  type TrafikJusteringPost,
+  type TrafikKallmarke,
+  type TrafikLank,
+  type TrafikScenarioLage,
+  type TrafikTabellOpts,
+  type TrafikValdLank,
+  type TystSidaByggnadPost,
+} from "./buller-tabell.ts";
+
+export {
+  BULLER_FARG_KLASSER,
+  BULLER_HOJD_FORVAL,
+  STANDARD_BULLER_TABELL_SORTERING,
+  bullerFargForDba,
+  bullerNioStegTeckenHtml,
+  bullerVaningarFranRader,
+  byggBullerVagSegmentFranValda,
+  byggTrafikJusteringarPayload,
+  effektivAdtForLank,
+  fasadBullerTabellHtml,
+  filtreraOchSorteraFasadBuller,
+  projektTrafikUrl,
+  tolkaFasadBullerTabell,
+  tolkaProjektTrafikGeoJson,
+  trafikKallmarkeEtikett,
+  trafikTabellHtml,
+  uppdateraValdTrafikLank,
+  valideraValdaTrafikLankar,
+  valjEllerAvmarkeraTrafikLank,
+  type BullerFargKlass,
+  type BullerTabellSortering,
+  type BullerTabellSorteringKolumn,
+  type BullerTystSidaSammanfattning,
+  type BullerVagSegment,
+  type FasadBullerEgenskaper,
+  type FasadBullerSammanfattningRad,
+  type TrafikJusteringPost,
+  type TrafikKallmarke,
+  type TrafikLank,
+  type TrafikScenarioLage,
+  type TrafikTabellOpts,
+  type TrafikValdLank,
+  type TystSidaByggnadPost,
+};
 
 export const BULLER_ANALYS_URL = "/api/analys/buller";
-
-/** URL för projektets klickbara väglänkar (`GET` / `POST /api/projekt/<id>/trafik`). */
-export function projektTrafikUrl(projekt: string): string {
-  return `/api/projekt/${encodeURIComponent(projekt)}/trafik`;
-}
 
 /** Obligatorisk, framträdande varningsbanner i Steg 2 (får aldrig döljas). */
 export const BULLER_SKISS_BANNER =
   "SKISS — ej Nord2000-konform (formell bullerrapport spärrad)";
-
-export type TrafikKallmarke = "NVDB" | "Kommun" | "Egen" | null;
-export type TrafikScenarioLage = "nulage" | "prognos";
-
-/** En klickbar väglänk ur geografins `lager.trafik` (med ev. projektjusteringar, EPSG:3011). */
-export interface TrafikLank {
-  lank_id: string;
-  koordinater: Array<[number, number]>;
-  gatunamn: string | null;
-  vagnummer?: string | null;
-  vaghallare?: string | null;
-  hastighet_km_h: number | null;
-  korfalt?: number | null;
-  adt_fordon_dygn: number | null;
-  prognos_adt_fordon_dygn: number | null;
-  andel_tung_pct: number | null;
-  matar?: number | null;
-  adt_kalla: string | null;
-  kallmarke: TrafikKallmarke;
-  osaker: boolean;
-  har_adt: boolean;
-  egen_justering?: boolean;
-}
-
-/** En vald och redigerbar väglänk i Steg 2-trafiktabellen (delas mellan Buller och Luft). */
-export interface TrafikValdLank {
-  lank_id: string;
-  gatunamn: string | null;
-  koordinater: Array<[number, number]>;
-  adt_fordon_dygn: number | null;
-  prognos_adt_fordon_dygn: number | null;
-  hastighet_km_h: number | null;
-  andel_tung_pct: number | null;
-  matar?: number | null;
-  adt_kalla: string | null;
-  kallmarke: TrafikKallmarke;
-  osaker: boolean;
-}
-
-export interface TrafikJusteringPost {
-  lank_id: string;
-  adt_fordon_dygn: number | null;
-  prognos_adt_fordon_dygn: number | null;
-  hastighet_km_h: number | null;
-  andel_tung_pct: number | null;
-  kalla: string;
-}
-
-export interface BullerVagSegment {
-  id: string;
-  koordinater: Array<[number, number]>;
-  adt_fordon_dygn: number;
-  hastighet_km_h: number;
-  andel_tung_pct: number;
-}
 
 export interface BullerParam {
   adt_fordon_dygn: number | null;
   hastighet_km_h: number | null;
   andel_tung_pct: number | null;
   mottagarhojd_m: number;
+  fokus_2m?: boolean;
   vag_start_e: number | null;
   vag_start_n: number | null;
   vag_slut_e: number | null;
@@ -95,6 +107,7 @@ export const STANDARD_BULLER_PARAM: Readonly<BullerParam> = {
   hastighet_km_h: 50,
   andel_tung_pct: 10,
   mottagarhojd_m: 2.0,
+  fokus_2m: false,
   vag_start_e: null,
   vag_start_n: null,
   vag_slut_e: null,
@@ -133,6 +146,8 @@ export interface BullerSammanfattning {
   antal_fasadpunkter: number;
   fasad_laeq_max_dba: number | null;
   fasad_laeq_medel_dba: number | null;
+  fasad_lafmax_max_dba?: number | null;
+  tyst_sida?: BullerTystSidaSammanfattning | null;
   mottagarhojd_m: number;
   raster_cell_m: number;
   antal_bullerskarmar?: number;
@@ -178,6 +193,22 @@ export interface BullerAnalysSvar {
       properties: Record<string, unknown>;
     }>;
   };
+  fasad_buller_fore?: {
+    type: "FeatureCollection";
+    features: Array<{
+      type: "Feature";
+      geometry: { type: "Point"; coordinates: [number, number] };
+      properties: Record<string, unknown>;
+    }>;
+  } | null;
+  fasad_buller_efter?: {
+    type: "FeatureCollection";
+    features: Array<{
+      type: "Feature";
+      geometry: { type: "Point"; coordinates: [number, number] };
+      properties: Record<string, unknown>;
+    }>;
+  } | null;
   lager: {
     ekvivalent_ljudniva_dba_fore?: BullerLagerRef | null;
     ekvivalent_ljudniva_dba_efter?: BullerLagerRef | null;
@@ -211,15 +242,8 @@ export interface BullerPanelTillstand {
   trafikLaddar?: boolean;
   trafikSparar?: boolean;
   trafikFel?: string | null;
-}
-
-export interface TrafikTabellOpts {
-  tillgangliga: readonly TrafikLank[];
-  valda: readonly TrafikValdLank[];
-  trafikLage: TrafikScenarioLage;
-  laddar?: boolean;
-  sparar?: boolean;
-  fel?: string | null;
+  valdVaning?: number | "alla";
+  tabellSortering?: BullerTabellSortering;
 }
 
 const avrunda01 = (v: number): number => Math.round(v * 10) / 10;
@@ -325,6 +349,7 @@ export function byggBullerBegaran(
   omrade_id: string;
   scenario?: string;
   mottagarhojd_m: number;
+  raster_cell_m?: number;
   vagsegment: BullerVagSegment[];
 } {
   const seg: BullerVagSegment = {
@@ -341,209 +366,9 @@ export function byggBullerBegaran(
     omrade_id,
     ...(scenario ? { scenario } : {}),
     mottagarhojd_m: p.mottagarhojd_m,
+    ...(p.fokus_2m ? { raster_cell_m: 2 } : {}),
     vagsegment: [seg],
   };
-}
-
-function tolkaKallmarke(v: unknown): TrafikKallmarke {
-  if (v === "NVDB" || v === "Kommun" || v === "Egen") return v;
-  return null;
-}
-
-function valfrittTal(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
-
-function valfriText(v: unknown): string | null {
-  if (typeof v !== "string") return null;
-  const s = v.trim();
-  return s ? s : null;
-}
-
-/** Tolkar GeoJSON FeatureCollection från `GET /api/projekt/<id>/trafik` (EPSG:3011) utan att hitta på ÅDT. */
-export function tolkaProjektTrafikGeoJson(geojson: unknown): TrafikLank[] {
-  if (!geojson || typeof geojson !== "object") return [];
-  const features = (geojson as { features?: unknown }).features;
-  if (!Array.isArray(features)) return [];
-
-  const ut: TrafikLank[] = [];
-  for (let i = 0; i < features.length; i += 1) {
-    const feat = features[i];
-    if (!feat || typeof feat !== "object") continue;
-    const geom = (feat as { geometry?: unknown }).geometry;
-    if (!geom || typeof geom !== "object" || (geom as { type?: unknown }).type !== "LineString") {
-      continue;
-    }
-    const rawCoords = (geom as { coordinates?: unknown }).coordinates;
-    if (!Array.isArray(rawCoords) || rawCoords.length < 2) continue;
-    const koordinater: Array<[number, number]> = [];
-    let ok = true;
-    for (const pt of rawCoords) {
-      if (!Array.isArray(pt) || pt.length < 2 || !arTal(pt[0]) || !arTal(pt[1])) {
-        ok = false;
-        break;
-      }
-      koordinater.push([pt[0], pt[1]]);
-    }
-    if (!ok || koordinater.length < 2) continue;
-
-    const propsRaw = (feat as { properties?: unknown }).properties;
-    const props: Record<string, unknown> =
-      propsRaw && typeof propsRaw === "object" ? (propsRaw as Record<string, unknown>) : {};
-    const lid = valfriText(props.lank_id) ?? valfriText((feat as { id?: unknown }).id) ?? `lank_${i + 1}`;
-    const adt = valfrittTal(props.adt_fordon_dygn);
-    const prognos = valfrittTal(props.prognos_adt_fordon_dygn);
-    const harNagonAdt = adt !== null || prognos !== null;
-    const tung = harNagonAdt ? valfrittTal(props.andel_tung_pct) : null;
-    const adtKalla = harNagonAdt ? valfriText(props.adt_kalla) : null;
-    const kallmarke = harNagonAdt ? tolkaKallmarke(props.kallmarke) : null;
-
-    ut.push({
-      lank_id: lid,
-      koordinater,
-      gatunamn: valfriText(props.gatunamn),
-      vagnummer: valfriText(props.vagnummer),
-      vaghallare: valfriText(props.vaghallare),
-      hastighet_km_h: valfrittTal(props.hastighet_km_h),
-      korfalt: valfrittTal(props.korfalt),
-      adt_fordon_dygn: adt,
-      prognos_adt_fordon_dygn: prognos,
-      andel_tung_pct: tung,
-      matar: valfrittTal(props.matar),
-      adt_kalla: adtKalla,
-      kallmarke,
-      osaker: Boolean(props.osaker),
-      har_adt: adt !== null,
-      egen_justering: Boolean(props.egen_justering),
-    });
-  }
-  return ut;
-}
-
-/** Visningstext för källmärke (`NVDB 2025`, `Kommun`, `Egen` eller `ÅDT saknas`). */
-export function trafikKallmarkeEtikett(
-  lank: Pick<TrafikLank, "kallmarke" | "adt_kalla" | "matar" | "adt_fordon_dygn">,
-): string {
-  if (lank.kallmarke === "Egen") return "Egen";
-  if (lank.kallmarke === "NVDB") {
-    return arTal(lank.matar) ? `NVDB ${Math.round(lank.matar)}` : "NVDB";
-  }
-  if (lank.kallmarke === "Kommun") {
-    return arTal(lank.matar) ? `Kommun ${Math.round(lank.matar)}` : "Kommun";
-  }
-  if (!arTal(lank.adt_fordon_dygn)) return "ÅDT saknas";
-  return lank.adt_kalla ?? "Okänd källa";
-}
-
-/** Returnerar aktivt ÅDT-värde för Nuläge eller Prognos (faller tillbaka på nuläge i prognosläge). */
-export function effektivAdtForLank(
-  lank: Pick<TrafikValdLank, "adt_fordon_dygn" | "prognos_adt_fordon_dygn">,
-  lage: TrafikScenarioLage,
-): number | null {
-  if (lage === "prognos") {
-    if (arTal(lank.prognos_adt_fordon_dygn)) return lank.prognos_adt_fordon_dygn;
-    return arTal(lank.adt_fordon_dygn) ? lank.adt_fordon_dygn : null;
-  }
-  return arTal(lank.adt_fordon_dygn) ? lank.adt_fordon_dygn : null;
-}
-
-/** Klick på en väglänk lägger till den i trafiktabellen (eller tar bort den om den redan är vald). */
-export function valjEllerAvmarkeraTrafikLank(
-  valda: readonly TrafikValdLank[],
-  lank: TrafikLank,
-): TrafikValdLank[] {
-  if (valda.some((v) => v.lank_id === lank.lank_id)) {
-    return valda.filter((v) => v.lank_id !== lank.lank_id);
-  }
-  const ny: TrafikValdLank = {
-    lank_id: lank.lank_id,
-    gatunamn: lank.gatunamn,
-    koordinater: lank.koordinater.map(([e, n]) => [e, n]),
-    adt_fordon_dygn: lank.adt_fordon_dygn,
-    prognos_adt_fordon_dygn: lank.prognos_adt_fordon_dygn,
-    hastighet_km_h: lank.hastighet_km_h,
-    andel_tung_pct: lank.andel_tung_pct,
-    matar: lank.matar,
-    adt_kalla: lank.adt_kalla,
-    kallmarke: lank.kallmarke,
-    osaker: lank.osaker,
-  };
-  return [...valda, ny];
-}
-
-/** Uppdaterar användarredigerade trafikvärden på en vald väglänk och märker källan som `Egen`. */
-export function uppdateraValdTrafikLank(
-  valda: readonly TrafikValdLank[],
-  lankId: string,
-  andring: Partial<
-    Pick<
-      TrafikValdLank,
-      "adt_fordon_dygn" | "prognos_adt_fordon_dygn" | "hastighet_km_h" | "andel_tung_pct"
-    >
-  >,
-): TrafikValdLank[] {
-  return valda.map((v) => {
-    if (v.lank_id !== lankId) return v;
-    const nyAdt = "adt_fordon_dygn" in andring ? (andring.adt_fordon_dygn ?? null) : v.adt_fordon_dygn;
-    const nyPrognos =
-      "prognos_adt_fordon_dygn" in andring
-        ? (andring.prognos_adt_fordon_dygn ?? null)
-        : v.prognos_adt_fordon_dygn;
-    const nyHast = "hastighet_km_h" in andring ? (andring.hastighet_km_h ?? null) : v.hastighet_km_h;
-    const nyTung = "andel_tung_pct" in andring ? (andring.andel_tung_pct ?? null) : v.andel_tung_pct;
-    const harNagonAdt = arTal(nyAdt) || arTal(nyPrognos);
-    return {
-      ...v,
-      adt_fordon_dygn: nyAdt,
-      prognos_adt_fordon_dygn: nyPrognos,
-      hastighet_km_h: nyHast,
-      andel_tung_pct: nyTung,
-      kallmarke: harNagonAdt ? "Egen" : null,
-      adt_kalla: harNagonAdt ? "Egen uppgift" : null,
-      osaker: false,
-    };
-  });
-}
-
-/** Validerar alla valda väglänkar för aktivt trafikläge (Nuläge eller Prognos). */
-export function valideraValdaTrafikLankar(
-  valda: readonly TrafikValdLank[],
-  lage: TrafikScenarioLage = "nulage",
-): string | null {
-  if (valda.length === 0) {
-    return "Välj minst en väglänk på kartan eller rita en väg manuellt.";
-  }
-  for (const lank of valda) {
-    const etikett = lank.gatunamn ?? lank.lank_id;
-    const adt = effektivAdtForLank(lank, lage);
-    if (!arTal(adt) || adt < 0) {
-      return `ÅDT saknas för "${etikett}" — ange trafikflöde (fordon/dygn >= 0).`;
-    }
-    if (!arTal(lank.hastighet_km_h) || lank.hastighet_km_h <= 0) {
-      return `Hastighet måste vara > 0 km/h för "${etikett}".`;
-    }
-    if (!arTal(lank.andel_tung_pct) || lank.andel_tung_pct < 0 || lank.andel_tung_pct > 100) {
-      return `Ange andel tung trafik (0–100 %) för "${etikett}".`;
-    }
-    if (lank.koordinater.length < 2) {
-      return `Väglänk "${etikett}" saknar giltig linjegeometri.`;
-    }
-  }
-  return null;
-}
-
-/** Konverterar valda väglänkar till `vagsegment` för `POST /api/analys/buller`. */
-export function byggBullerVagSegmentFranValda(
-  valda: readonly TrafikValdLank[],
-  lage: TrafikScenarioLage = "nulage",
-): BullerVagSegment[] {
-  return valda.map((lank) => ({
-    id: lank.lank_id,
-    koordinater: lank.koordinater.map(([e, n]) => [e, n]),
-    adt_fordon_dygn: effektivAdtForLank(lank, lage) as number,
-    hastighet_km_h: lank.hastighet_km_h as number,
-    andel_tung_pct: lank.andel_tung_pct as number,
-  }));
 }
 
 /** Bygger `POST /api/analys/buller`-begäran från klickade väglänkar (+ ev. manuellt ritad väg). */
@@ -556,6 +381,7 @@ export function byggBullerBegaranMedTrafik(
   omrade_id: string;
   scenario?: string;
   mottagarhojd_m: number;
+  raster_cell_m?: number;
   vagsegment: BullerVagSegment[];
 } {
   const scenario = opts?.scenario ?? null;
@@ -589,122 +415,9 @@ export function byggBullerBegaranMedTrafik(
     omrade_id,
     ...(scenario ? { scenario } : {}),
     mottagarhojd_m: p.mottagarhojd_m,
+    ...(p.fokus_2m ? { raster_cell_m: 2 } : {}),
     vagsegment,
   };
-}
-
-/** Bygger JSON-kropp för `POST /api/projekt/<id>/trafik` från användarens valda trafiktabell. */
-export function byggTrafikJusteringarPayload(valda: readonly TrafikValdLank[]): {
-  ersatt: false;
-  justeringar: TrafikJusteringPost[];
-} {
-  return {
-    ersatt: false,
-    justeringar: valda.map((lank) => ({
-      lank_id: lank.lank_id,
-      adt_fordon_dygn: lank.adt_fordon_dygn,
-      prognos_adt_fordon_dygn: lank.prognos_adt_fordon_dygn,
-      hastighet_km_h: lank.hastighet_km_h,
-      andel_tung_pct: lank.andel_tung_pct,
-      kalla: "Egen uppgift",
-    })),
-  };
-}
-
-/** Renderar klickbara väglänkar, Nuläge/Prognos-växlare och redigerbar trafiktabell (Buller + Luft). */
-export function trafikTabellHtml(opts: TrafikTabellOpts): string {
-  const { tillgangliga, valda, trafikLage } = opts;
-  const valdaIdn = new Set(valda.map((v) => v.lank_id));
-  const medAdt = tillgangliga.filter((l) => l.har_adt).length;
-  const utanAdt = tillgangliga.length - medAdt;
-
-  const statusHtml = opts.laddar
-    ? `<p class="flode-liten flode-dampad" role="status">Läser väglänkar ur projektets trafiklager …</p>`
-    : opts.fel
-      ? `<p class="flode-liten flode-fel" role="alert">${esc(opts.fel)}</p>`
-      : tillgangliga.length > 0
-        ? `<p class="flode-liten flode-dampad">Klicka på en gata i kartan eller listan: <strong>${esc(formatera(medAdt, 0))}</strong> med ÅDT (fast linje), <strong>${esc(formatera(utanAdt, 0))}</strong> saknar ÅDT (streckad linje).</p>`
-        : `<p class="flode-liten flode-dampad">Projektets geografi saknar trafiklager — rita väg på kartan nedan.</p>`;
-
-  const snabblistaHtml =
-    tillgangliga.length > 0
-      ? `<div class="ar-bl-trafik-lista" role="group" aria-label="Väglänkar i projektområdet">
-          ${tillgangliga
-            .map((lk) => {
-              const vald = valdaIdn.has(lk.lank_id);
-              const namn = lk.gatunamn ?? lk.lank_id;
-              const marke = trafikKallmarkeEtikett(lk);
-              const metaTxt = arTal(lk.adt_fordon_dygn)
-                ? `${formatera(lk.adt_fordon_dygn, 0)} ÅDT · ${marke}`
-                : "ÅDT saknas";
-              const stilKlass = lk.har_adt ? "har-adt" : "saknar-adt";
-              return `<button type="button" class="flode-knapp liten ar-bl-lank-knapp ${stilKlass}${vald ? " svart" : ""}" data-bl-valj-lank="${esc(lk.lank_id)}" aria-pressed="${vald}">
-                <span>${esc(namn)}</span>
-                <span class="ar-bl-lank-meta">${esc(metaTxt)}</span>
-              </button>`;
-            })
-            .join("")}
-        </div>`
-      : "";
-
-  const tabellHtml =
-    valda.length > 0
-      ? `<div class="ar-bl-trafik-tabell-ram">
-          <div class="ar-bl-trafik-tabell-scroll">
-          <table class="ar-bl-trafik-tabell" aria-label="Valda väglänkar för buller och luft">
-            <thead>
-              <tr>
-                <th>Gata / länk</th>
-                <th>Nuläge ÅDT</th>
-                <th>Prognos-ÅDT</th>
-                <th>Hast. (km/h)</th>
-                <th>Tung (%)</th>
-                <th>Källa</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              ${valda
-                .map((lk) => {
-                  const namn = lk.gatunamn ?? lk.lank_id;
-                  const marke = trafikKallmarkeEtikett(lk);
-                  const badgeKlass = lk.kallmarke ? `ar-kallmarke-${lk.kallmarke.toLowerCase()}` : "ar-kallmarke-saknas";
-                  const osakerHtml = lk.osaker
-                    ? ` <span class="ar-bl-osaker-badge" title="Tvetydig matchning i trafikfil — kontrollera värdet">Osäker</span>`
-                    : "";
-                  return `<tr data-bl-vald-rad="${esc(lk.lank_id)}">
-                    <td><strong>${esc(namn)}</strong>${osakerHtml}</td>
-                    <td><input type="text" inputmode="decimal" aria-label="Nuläge ÅDT för ${esc(namn)}" data-bl-lank-id="${esc(lk.lank_id)}" data-bl-lank-falt="adt_fordon_dygn" value="${esc(fmtInput(lk.adt_fordon_dygn, 0))}" placeholder="ÅDT saknas – ange värde" /></td>
-                    <td><input type="text" inputmode="decimal" aria-label="Prognos-ÅDT för ${esc(namn)}" data-bl-lank-id="${esc(lk.lank_id)}" data-bl-lank-falt="prognos_adt_fordon_dygn" value="${esc(fmtInput(lk.prognos_adt_fordon_dygn, 0))}" placeholder="valfritt" /></td>
-                    <td><input type="text" inputmode="decimal" aria-label="Hastighet km/h för ${esc(namn)}" data-bl-lank-id="${esc(lk.lank_id)}" data-bl-lank-falt="hastighet_km_h" value="${esc(fmtInput(lk.hastighet_km_h, 0))}" placeholder="km/h" /></td>
-                    <td><input type="text" inputmode="decimal" aria-label="Tung andel procent för ${esc(namn)}" data-bl-lank-id="${esc(lk.lank_id)}" data-bl-lank-falt="andel_tung_pct" value="${esc(fmtInput(lk.andel_tung_pct, 1))}" placeholder="%" /></td>
-                    <td><span class="ar-bl-kallmarke ${badgeKlass}" data-bl-kallmarke="${esc(lk.kallmarke ?? "saknas")}">${esc(marke)}</span></td>
-                    <td><button type="button" class="flode-knapp liten" data-bl-ta-bort-lank="${esc(lk.lank_id)}" aria-label="Ta bort ${esc(namn)}">×</button></td>
-                  </tr>`;
-                })
-                .join("")}
-            </tbody>
-          </table>
-          </div>
-          <div class="ar-bl-trafik-atgarder">
-            <button type="button" class="flode-knapp liten" id="ar-bl-spara-trafik"${opts.sparar ? " disabled" : ""}>${opts.sparar ? "Sparar …" : "Spara trafikuppgifter"}</button>
-          </div>
-        </div>`
-      : "";
-
-  return `
-    <div class="ar-bl-trafik-sektion" id="ar-bl-trafik-sektion">
-      <div class="ar-bl-trafik-huvud">
-        <span class="ar-sektion-rubrik">Väglänkar i projektet</span>
-        <div class="flode-segment liten" role="group" aria-label="Trafikläge nuläge eller prognos">
-          <button type="button" data-bl-trafik-lage="nulage" aria-pressed="${trafikLage === "nulage"}">Nuläge</button>
-          <button type="button" data-bl-trafik-lage="prognos" aria-pressed="${trafikLage === "prognos"}">Prognos</button>
-        </div>
-      </div>
-      ${statusHtml}
-      ${snabblistaHtml}
-      ${tabellHtml}
-    </div>`;
 }
 
 /** Beräknar en synlig vägsträcka 10 m innanför projektets södra kant (endast vid aktivt knapptryck). */
@@ -763,6 +476,11 @@ export function bullerLagerTeckenHtml(lager: BullerLagerRef): string {
       <span class="flode-bandtext"><span>${esc(formatera(tf.min, 1))}</span><span>${esc(formatera(tf.max, 1))} ${esc(lager.enhet)}</span></span>
       ${lager.tak_maskat ? `<span class="flode-liten flode-dampad">Ljusgrå yta: tak, inte mark.</span>` : ""}`;
   }
+  if (tf.typ === "klasser") {
+    return `<span class="flode-kort-rubrik">${esc(titel)}</span>
+      <div class="flode-klasser">${tf.klasser.map((k) => `<span><i style="background:${esc(k.farg)}"></i>${esc(k.etikett)}</span>`).join("")}</div>
+      ${lager.tak_maskat ? `<span class="flode-liten flode-dampad">Ljusgrå yta: tak, inte mark.</span>` : ""}`;
+  }
   return `<span class="flode-kort-rubrik">${esc(titel)}</span>`;
 }
 
@@ -811,6 +529,14 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
           )}</span></dd></div>`
         : "";
 
+    const lafmaxHtml = arTal(sam.fasad_lafmax_max_dba)
+      ? `<div><dt>Fasad L<sub>AFmax</sub> max</dt><dd><strong>${esc(formatera(sam.fasad_lafmax_max_dba, 1))} dB(A)</strong></dd></div>`
+      : "";
+
+    const tystSidaSamHtml = sam.tyst_sida
+      ? `<div><dt>Tyst sida / 2015:216</dt><dd><strong>${esc(formatera(sam.tyst_sida.antal_klarar_2015_216, 0))} / ${esc(formatera(sam.tyst_sida.antal_byggnad_vaningar, 0))}</strong> <span class="flode-dampad">byggnadsvåningar (${esc(formatera(sam.tyst_sida.antal_med_tyst_sida, 0))} med tyst sida)</span></dd></div>`
+      : "";
+
     let jfrHtml = "";
     if (s.jamforelse && s.efter) {
       const j = s.jamforelse;
@@ -831,6 +557,25 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
         </div>`;
     }
 
+    const rader = tolkaFasadBullerTabell(sam, s.fasad_buller?.features ?? []);
+    const allaVaningar = bullerVaningarFranRader(rader);
+    const valdVaning =
+      t.valdVaning !== undefined && (t.valdVaning === "alla" || allaVaningar.includes(t.valdVaning))
+        ? t.valdVaning
+        : "alla";
+    const sortering = t.tabellSortering ?? STANDARD_BULLER_TABELL_SORTERING;
+    const filtreradeRader = filtreraOchSorteraFasadBuller(rader, valdVaning, sortering);
+    const fasadTabellBlock =
+      rader.length > 0
+        ? fasadBullerTabellHtml({
+            rader: filtreradeRader,
+            allaVaningar,
+            valdVaning,
+            sortering,
+            antalTotalt: rader.length,
+          }) + bullerNioStegTeckenHtml()
+        : "";
+
     const varningHtml =
       s.varningar.length > 0
         ? `<ul class="flode-liten flode-dampad ar-gyf-varningar">${s.varningar.map((v) => `<li>${esc(v)}</li>`).join("")}</ul>`
@@ -850,9 +595,12 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
         <div><dt>L<sub>Aeq</sub> max / medel</dt><dd><strong>${esc(laeqMax)}</strong> <span class="flode-dampad">/ ${esc(laeqMedel)}</span></dd></div>
         <div><dt>Andel &gt; 55 dB(A) / &gt; 60 dB(A)</dt><dd><strong>${esc(over55)}</strong> <span class="flode-dampad">/ ${esc(over60)}</span></dd></div>
         ${fasadHtml}
+        ${lafmaxHtml}
+        ${tystSidaSamHtml}
         <div><dt>Status</dt><dd><code>${esc(sam.metodstatus)}</code> · <code>nord2000_konform=${String(sam.nord2000_konform)}</code> · rapport spärrad</dd></div>
       </dl>
       ${jfrHtml}
+      ${fasadTabellBlock}
       ${varningHtml}`;
   }
 
@@ -871,6 +619,11 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
         fel: t.trafikFel,
       })
     : "";
+
+  const hojdForvalHtml = BULLER_HOJD_FORVAL.map((h) => {
+    const vald = Math.abs(p.mottagarhojd_m - h) < 0.05;
+    return `<button type="button" data-bl-hojd="${h}" aria-pressed="${vald}">${esc(formateraHogst(h, 0))} m</button>`;
+  }).join("");
 
   return `
     <section class="ar-doman-kort ar-buller-panel" id="ar-buller-panel" aria-label="Buller skissanalys">
@@ -903,6 +656,13 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
             <input id="ar-bl-hojd" type="text" inputmode="decimal" value="${esc(fmtInput(p.mottagarhojd_m, 1))}" />
           </label>
         </div>
+        <div class="flode-segment liten ar-bl-hojd-forval" role="group" aria-label="Snabbval för mottagarhöjd i 2D" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin-top:4px;">
+          ${hojdForvalHtml}
+        </div>
+        <label class="flode-kryss flode-liten" style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+          <input id="ar-bl-fokus-2m" type="checkbox"${p.fokus_2m ? " checked" : ""} />
+          <span>Fokusläge 2 m markraster (finare rutnät i tät stad)</span>
+        </label>
         <details class="flode-detalj ar-bl-koord-detalj">
           <summary class="flode-liten">Justera koordinater manuellt (SWEREF 99 18 00)</summary>
           <div class="ar-vs-grid">
@@ -964,6 +724,7 @@ export interface BullerKontroller {
   vagLinje(): BullerVagLinjeVy | null;
   hjalpText(): string;
   status(): BullerStatus;
+  svar(): BullerAnalysSvar | null;
   sattTrafikLankar(lankar: readonly TrafikLank[]): void;
   klickaTrafikLank(lankId: string): boolean;
   valdaTrafikLankar(): readonly TrafikValdLank[];
@@ -985,6 +746,8 @@ export function kopplaBullerPanel(
     ritarVag: false,
     ritadPunkt1: null,
     aktivtLage: opts.hamtaLage(),
+    valdVaning: "alla",
+    tabellSortering: { ...STANDARD_BULLER_TABELL_SORTERING },
   };
 
   let aktivDoman: string | null = opts.hamtaAktivDoman ? opts.hamtaAktivDoman() : null;
@@ -1032,18 +795,30 @@ export function kopplaBullerPanel(
     opts.onBullerlagerAndrat(valjBullerLager(state.svar, state.visaLager, state.aktivtLage));
   };
 
-  const lasParamUrForm = (): BullerParam => ({
-    adt_fordon_dygn: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-adt")?.value ?? ""),
-    hastighet_km_h: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-hast")?.value ?? ""),
-    andel_tung_pct: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-tung")?.value ?? ""),
-    mottagarhojd_m:
-      tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-hojd")?.value ?? "") ??
-      STANDARD_BULLER_PARAM.mottagarhojd_m,
-    vag_start_e: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-e1")?.value ?? ""),
-    vag_start_n: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-n1")?.value ?? ""),
-    vag_slut_e: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-e2")?.value ?? ""),
-    vag_slut_n: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-n2")?.value ?? ""),
-  });
+  const lasParamUrForm = (): BullerParam => {
+    if (!behallare.querySelector("#ar-bl-hojd")) return state.param;
+    return {
+      adt_fordon_dygn: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-adt")?.value ?? ""),
+      hastighet_km_h: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-hast")?.value ?? ""),
+      andel_tung_pct: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-tung")?.value ?? ""),
+      mottagarhojd_m:
+        tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-hojd")?.value ?? "") ??
+        STANDARD_BULLER_PARAM.mottagarhojd_m,
+      fokus_2m: Boolean(behallare.querySelector<HTMLInputElement>("#ar-bl-fokus-2m")?.checked),
+      vag_start_e: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-e1")?.value ?? ""),
+      vag_start_n: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-n1")?.value ?? ""),
+      vag_slut_e: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-e2")?.value ?? ""),
+      vag_slut_n: tolkaBullerTal(behallare.querySelector<HTMLInputElement>("#ar-bl-n2")?.value ?? ""),
+    };
+  };
+
+  const synkaHojdForvalKnappar = (hojdM: number): void => {
+    for (const knapp of Array.from(behallare.querySelectorAll<HTMLElement>("[data-bl-hojd]"))) {
+      const hVal = Number(knapp.dataset.blHojd);
+      const vald = Number.isFinite(hVal) && Math.abs(hojdM - hVal) < 0.05;
+      knapp.setAttribute("aria-pressed", String(vald));
+    }
+  };
 
   const korBuller = async (): Promise<void> => {
     state.param = lasParamUrForm();
@@ -1087,6 +862,12 @@ export function kopplaBullerPanel(
       });
       if (nr !== seq) return;
       state.svar = svar;
+      const vaningar = bullerVaningarFranRader(
+        tolkaFasadBullerTabell(svar.sammanfattning, svar.fasad_buller?.features ?? []),
+      );
+      if (typeof state.valdVaning === "number" && !vaningar.includes(state.valdVaning)) {
+        state.valdVaning = "alla";
+      }
       state.fel = null;
       state.visaLager = true;
       synkaBullerlager();
@@ -1106,6 +887,7 @@ export function kopplaBullerPanel(
   const sparaTrafik = async (): Promise<void> => {
     const valda = state.valdaTrafikLankar ?? [];
     if (valda.length === 0) return;
+    state.param = lasParamUrForm();
     state.trafikSparar = true;
     state.trafikFel = null;
     rita();
@@ -1134,6 +916,7 @@ export function kopplaBullerPanel(
   const klickaTrafikLank = (lankId: string): boolean => {
     const hittad = (state.trafikLankar ?? []).find((l) => l.lank_id === lankId);
     if (!hittad) return false;
+    state.param = lasParamUrForm();
     state.valdaTrafikLankar = valjEllerAvmarkeraTrafikLank(state.valdaTrafikLankar ?? [], hittad);
     state.fel = null;
     opts.onValdaTrafikAndrade?.(state.valdaTrafikLankar, state.trafikLage ?? "nulage");
@@ -1143,6 +926,7 @@ export function kopplaBullerPanel(
 
   const avbrytVagRitning = (): boolean => {
     if (!state.ritarVag) return false;
+    state.param = lasParamUrForm();
     state.ritarVag = false;
     state.ritadPunkt1 = null;
     forhandPunkt = null;
@@ -1155,7 +939,13 @@ export function kopplaBullerPanel(
   behallare.addEventListener(
     "change",
     (h) => {
-      const inp = (h.target as Element).closest<HTMLInputElement>("[data-bl-lank-falt]");
+      const target = h.target as Element;
+      if (target.id === "ar-bl-fokus-2m" || target.id === "ar-bl-hojd") {
+        state.param = lasParamUrForm();
+        if (target.id === "ar-bl-hojd") synkaHojdForvalKnappar(state.param.mottagarhojd_m);
+        return;
+      }
+      const inp = target.closest<HTMLInputElement>("[data-bl-lank-falt]");
       if (!inp) return;
       const lid = inp.dataset.blLankId;
       const falt = inp.dataset.blLankFalt as
@@ -1165,6 +955,7 @@ export function kopplaBullerPanel(
         | "andel_tung_pct"
         | undefined;
       if (!lid || !falt) return;
+      state.param = lasParamUrForm();
       const tal = tolkaBullerTal(inp.value);
       state.valdaTrafikLankar = uppdateraValdTrafikLank(state.valdaTrafikLankar ?? [], lid, {
         [falt]: tal,
@@ -1179,15 +970,46 @@ export function kopplaBullerPanel(
     "click",
     (h) => {
       const m = (h.target as Element).closest<HTMLElement>(
-        "#ar-bl-kor,#ar-bl-fyll-vag,#ar-bl-rita-vag,#ar-bl-spara-trafik,[data-bl-lager],[data-bl-trafik-lage],[data-bl-valj-lank],[data-bl-ta-bort-lank]",
+        "#ar-bl-kor,#ar-bl-fyll-vag,#ar-bl-rita-vag,#ar-bl-spara-trafik,[data-bl-lager],[data-bl-trafik-lage],[data-bl-valj-lank],[data-bl-ta-bort-lank],[data-bl-hojd],[data-bl-vaning],[data-bl-sort]",
       );
       if (!m) return;
+      if (m.dataset.blHojd !== undefined) {
+        const hojd = Number(m.dataset.blHojd);
+        if (Number.isFinite(hojd) && hojd > 0) {
+          state.param = { ...lasParamUrForm(), mottagarhojd_m: hojd };
+          rita();
+        }
+        return;
+      }
+      if (m.dataset.blVaning !== undefined) {
+        const v = m.dataset.blVaning;
+        state.param = lasParamUrForm();
+        state.valdVaning = v === "alla" ? "alla" : Math.round(Number(v));
+        rita();
+        return;
+      }
+      const sortKol = m.dataset.blSort as BullerTabellSorteringKolumn | undefined;
+      if (sortKol) {
+        state.param = lasParamUrForm();
+        const nu = state.tabellSortering ?? STANDARD_BULLER_TABELL_SORTERING;
+        if (nu.kolumn === sortKol) {
+          state.tabellSortering = { kolumn: sortKol, stigande: !nu.stigande };
+        } else {
+          state.tabellSortering = {
+            kolumn: sortKol,
+            stigande: sortKol === "byggnad" || sortKol === "vaning",
+          };
+        }
+        rita();
+        return;
+      }
       if (m.id === "ar-bl-spara-trafik") {
         void sparaTrafik();
         return;
       }
       const trafikLageVal = m.dataset.blTrafikLage;
       if (trafikLageVal === "nulage" || trafikLageVal === "prognos") {
+        state.param = lasParamUrForm();
         state.trafikLage = trafikLageVal;
         opts.onValdaTrafikAndrade?.(state.valdaTrafikLankar ?? [], trafikLageVal);
         rita();
@@ -1200,6 +1022,7 @@ export function kopplaBullerPanel(
       }
       const taBortId = m.dataset.blTaBortLank;
       if (taBortId) {
+        state.param = lasParamUrForm();
         state.valdaTrafikLankar = (state.valdaTrafikLankar ?? []).filter(
           (v) => v.lank_id !== taBortId,
         );
@@ -1245,10 +1068,12 @@ export function kopplaBullerPanel(
       }
       const val = m.dataset.blLager;
       if (val === "visa") {
+        state.param = lasParamUrForm();
         state.visaLager = true;
         synkaBullerlager();
         rita();
       } else if (val === "av") {
+        state.param = lasParamUrForm();
         state.visaLager = false;
         synkaBullerlager();
         rita();
@@ -1264,6 +1089,7 @@ export function kopplaBullerPanel(
       const nySc = opts.hamtaScenario();
       const nyLage = opts.hamtaLage();
       if (nySc !== state.scenario || nyLage !== state.aktivtLage) {
+        state.param = lasParamUrForm();
         state.scenario = nySc;
         state.aktivtLage = nyLage;
         rita();
@@ -1273,12 +1099,14 @@ export function kopplaBullerPanel(
     synkaBullerlager,
     rensaBullerlager: () => {
       if (state.visaLager) {
+        state.param = lasParamUrForm();
         state.visaLager = false;
         opts.onBullerlagerAndrat(null);
         rita();
       }
     },
     sattAktivDoman: (doman: string) => {
+      state.param = lasParamUrForm();
       if (doman !== "buller" && state.ritarVag) {
         state.ritarVag = false;
         state.ritadPunkt1 = null;
@@ -1326,7 +1154,9 @@ export function kopplaBullerPanel(
       harSvar: state.svar !== null,
       ritarVag: Boolean(state.ritarVag),
     }),
+    svar: () => state.svar,
     sattTrafikLankar: (lankar: readonly TrafikLank[]) => {
+      state.param = lasParamUrForm();
       state.trafikLankar = [...lankar];
       rita();
     },

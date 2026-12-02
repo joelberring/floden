@@ -336,6 +336,8 @@ def komplettera_geografi(
     from geografi.mappa import (
         _hamta_api_nyckel,
         _lankar_fran_gator_gpkg,
+        _las_rumslig_trafik_fil,
+        _los_kommun_referens_trafik_fil,
         _sammanfatta_vmi_fil,
     )
 
@@ -559,15 +561,30 @@ def komplettera_geografi(
             nya_kallor.update(mark_kallor)
 
         # 3. Trafik: lager.trafik
-        if trafik_fil is not None or hamta_trafikverket or trafik_fran_baskarta:
+        eff_trafik_fil = trafik_fil
+        trafik_fil_fran_kommun = False
+        kommun_trafik_licens = "CC0-1.0"
+        if eff_trafik_fil is None and (trafik_fran_baskarta or hamta_trafikverket):
+            eff_trafik_fil, k_tlic = _los_kommun_referens_trafik_fil(
+                kommun_obj,
+                konfig_rot=konfig_rot or (konfig_fil.resolve().parent if konfig_fil is not None else None),
+            )
+            if eff_trafik_fil is not None:
+                trafik_fil_fran_kommun = True
+                kommun_trafik_licens = k_tlic or "CC0-1.0"
+
+        if eff_trafik_fil is not None or hamta_trafikverket or trafik_fran_baskarta:
+            from dataclasses import replace as dc_replace
+
             from data_inlasning.trafikverket import (
                 hamta_trafikverket_vagnat,
                 las_kommunal_trafik_fil,
-                las_lastkajen_trafik_gpkg,
             )
             from geografi.trafik_lager import bygg_trafik_lager
 
-            trafik_lankar: list[Any] = []
+            nvdb_lankar: list[Any] = []
+            fil_lankar: list[Any] = []
+            gator_lankar: list[Any] = []
             trafik_kallor_delar: list[str] = []
             trafik_licenser: list[str] = []
             har_trafik_underlag = False
@@ -623,7 +640,7 @@ def komplettera_geografi(
                     )
                 else:
                     try:
-                        trafik_lankar = hamta_trafikverket_vagnat(
+                        nvdb_lankar = hamta_trafikverket_vagnat(
                             extent,
                             api_nyckel=tv_nyckel,
                             hamtare=trafikverket_hamtare,
@@ -631,7 +648,7 @@ def komplettera_geografi(
                         trafik_kallor_delar.append("Trafikverket Öppet API (NVDB)")
                         trafik_licenser.append("CC0-1.0")
                         har_trafik_underlag = True
-                        skriv(f"Trafik (Trafikverket NVDB): {len(trafik_lankar)} väglänkar hämtade.")
+                        skriv(f"Trafik (Trafikverket NVDB): {len(nvdb_lankar)} väglänkar hämtade.")
                     except (DataInlasningFel, OSError) as exc:
                         fel_txt = str(exc).replace(tv_nyckel, "***")
                         if tv_nyckel.strip():
@@ -640,74 +657,124 @@ def komplettera_geografi(
                             f"Trafikverket Öppet API misslyckades ({fel_txt}); fortsätter utan NVDB-trafik."
                         )
 
-            if trafik_fil is not None:
-                tf_path = Path(trafik_fil)
-                try:
-                    if tf_path.suffix.lower() == ".csv":
-                        if not trafik_lankar and gator_k1_fil is not None:
-                            trafik_lankar = _lankar_fran_gator_gpkg(gator_k1_fil, extent)
-                        trafik_lankar = las_kommunal_trafik_fil(
-                            tf_path,
-                            vagnat_lankar=trafik_lankar if trafik_lankar else None,
-                            bbox_3011=extent,
-                            kall_epsg=publicering_epsg,
-                        )
-                    elif trafik_lankar:
-                        trafik_lankar = las_kommunal_trafik_fil(
-                            tf_path,
-                            vagnat_lankar=trafik_lankar,
-                            bbox_3011=extent,
-                            kall_epsg=publicering_epsg,
-                        )
-                    else:
-                        trafik_lankar = las_lastkajen_trafik_gpkg(
-                            tf_path,
-                            bbox_3011=extent,
-                            kall_epsg=publicering_epsg,
-                        )
-                    trafik_kallor_delar.append(f"Trafikfil ({tf_path.name})")
-                    trafik_licenser.append("intern" if stangd_baskarta else "CC0-1.0")
-                    har_trafik_underlag = True
-                    skriv(f"Trafikfil ({tf_path.name}): {len(trafik_lankar)} väglänkar inlästa.")
-                except (DataInlasningFel, OSError) as exc:
-                    gator_tips = (
-                        " (gator.gpkg saknas i geografin för gatumatchning utan koordinater; "
-                        "använd GeoPackage/CSV med koordinater eller --hamta-trafikverket)"
-                        if (tf_path.suffix.lower() == ".csv" and gator_k1_fil is None and not trafik_lankar)
-                        else ""
-                    )
-                    raise GeografiFel(
-                        f"Trafikfilen '{tf_path.name}' kunde inte läsas: {exc}{gator_tips}"
-                    ) from exc
-
-            if not trafik_lankar and (
-                trafik_fran_baskarta or (gator_k1_fil is not None and hamta_trafikverket)
-            ):
+            skall_lasa_gator = trafik_fran_baskarta or (
+                gator_k1_fil is not None
+                and (
+                    hamta_trafikverket
+                    or (eff_trafik_fil is not None and Path(eff_trafik_fil).suffix.lower() == ".csv")
+                )
+            )
+            if skall_lasa_gator:
                 if gator_k1_fil is not None:
-                    trafik_lankar = _lankar_fran_gator_gpkg(gator_k1_fil, extent)
-                    trafik_kallor_delar.append(f"{kommun_namn} baskarta (gator.gpkg, utan ÅDT)")
-                    bk_lic = (
-                        fk.baskarta.licens
-                        if (fk is not None and fk.baskarta is not None)
-                        else (kommun_obj.byggnader.licens if kommun_obj is not None else "CC0-1.0")
-                    )
-                    trafik_licenser.append("intern" if stangd_baskarta else bk_lic)
-                    har_trafik_underlag = True
-                    skriv(
-                        f"Trafik (baskarta gator.gpkg): {len(trafik_lankar)} klickbara väglänkar "
-                        "(ÅDT=null, aldrig påhittat)."
-                    )
+                    gator_lankar = _lankar_fran_gator_gpkg(gator_k1_fil, extent)
                 elif trafik_fran_baskarta:
                     _lagg_till_varning(
                         "trafik_fran_baskarta begärdes men gator.gpkg saknas i geografin "
                         "(varken i k1_rutnat, lager.gator/_lager eller radata); inget trafiklager byggdes."
                     )
 
+            if eff_trafik_fil is not None and not (
+                trafik_fil_fran_kommun
+                and Path(eff_trafik_fil).suffix.lower() == ".csv"
+                and not gator_lankar
+                and not nvdb_lankar
+            ):
+                tf_path = Path(eff_trafik_fil)
+                try:
+                    if tf_path.suffix.lower() == ".csv":
+                        if gator_lankar:
+                            gator_lankar = las_kommunal_trafik_fil(
+                                tf_path,
+                                vagnat_lankar=gator_lankar,
+                                bbox_3011=extent,
+                                kall_epsg=publicering_epsg,
+                            )
+                        if nvdb_lankar:
+                            umatda_nvdb = [lk for lk in nvdb_lankar if lk.adt_fordon_dygn is None]
+                            if umatda_nvdb:
+                                matda_nvdb = [lk for lk in nvdb_lankar if lk.adt_fordon_dygn is not None]
+                                nvdb_lankar = matda_nvdb + las_kommunal_trafik_fil(
+                                    tf_path,
+                                    vagnat_lankar=umatda_nvdb,
+                                    bbox_3011=extent,
+                                    kall_epsg=publicering_epsg,
+                                )
+                        if not gator_lankar and not nvdb_lankar:
+                            fil_lankar = las_kommunal_trafik_fil(
+                                tf_path,
+                                vagnat_lankar=None,
+                                bbox_3011=extent,
+                                kall_epsg=publicering_epsg,
+                            )
+                    else:
+                        fil_lankar, gator_lankar, nvdb_lankar = _las_rumslig_trafik_fil(
+                            tf_path,
+                            extent=extent,
+                            kall_epsg=publicering_epsg,
+                            gator_lankar=gator_lankar,
+                            nvdb_lankar=nvdb_lankar,
+                        )
+                    trafik_kallor_delar.append(f"Trafikfil ({tf_path.name})")
+                    trafik_licenser.append(
+                        "intern"
+                        if stangd_baskarta
+                        else (kommun_trafik_licens if trafik_fil_fran_kommun else "CC0-1.0")
+                    )
+                    har_trafik_underlag = True
+                    skriv(
+                        f"Trafikfil ({tf_path.name}): {len(fil_lankar) or len(gator_lankar) or len(nvdb_lankar)} väglänkar inlästa."
+                    )
+                except (DataInlasningFel, OSError) as exc:
+                    gator_tips = (
+                        " (gator.gpkg saknas i geografin för gatumatchning utan koordinater; "
+                        "använd GeoPackage/CSV med koordinater eller --hamta-trafikverket)"
+                        if (tf_path.suffix.lower() == ".csv" and gator_k1_fil is None and not nvdb_lankar)
+                        else ""
+                    )
+                    raise GeografiFel(
+                        f"Trafikfilen '{tf_path.name}' kunde inte läsas: {exc}{gator_tips}"
+                    ) from exc
+
+            if gator_lankar:
+                bk_lic = (
+                    fk.baskarta.licens
+                    if (fk is not None and fk.baskarta is not None)
+                    else (kommun_obj.byggnader.licens if kommun_obj is not None else "CC0-1.0")
+                )
+                trafik_kallor_delar.append(f"{kommun_namn} baskarta (gator.gpkg, utan ÅDT)")
+                trafik_licenser.append("intern" if stangd_baskarta else bk_lic)
+                har_trafik_underlag = True
+                skriv(
+                    f"Trafik (baskarta gator.gpkg): {len(gator_lankar)} väglänkar "
+                    "(omatchade behåller ÅDT=null, aldrig påhittat)."
+                )
+
             if har_trafik_underlag:
+                sedda_ids: set[str] = set()
+                trafik_lankar: list[Any] = []
+                for lk in (*nvdb_lankar, *fil_lankar, *gator_lankar):
+                    lid = lk.lank_id
+                    if lid in sedda_ids:
+                        n_sfx = 2
+                        while f"{lid}__{n_sfx}" in sedda_ids:
+                            n_sfx += 1
+                        lk = dc_replace(lk, lank_id=f"{lid}__{n_sfx}")
+                    sedda_ids.add(lk.lank_id)
+                    trafik_lankar.append(lk)
                 t_kalla_text = " + ".join(dict.fromkeys(trafik_kallor_delar)) or "Trafikunderlag"
                 t_licens = _strangaste_licens(trafik_licenser) if trafik_licenser else "CC0-1.0"
                 trafik_villkor = (
-                    (eff_villkor_oppna_api if trafik_fil is None else villkor_kontrollerade)
+                    (
+                        eff_villkor_oppna_api
+                        if (
+                            trafik_fil is None
+                            and (
+                                not trafik_fil_fran_kommun
+                                or _normalisera_spdx(kommun_trafik_licens) in _KANDA_OPPNA_LICENSER
+                            )
+                        )
+                        else villkor_kontrollerade
+                    )
                     and not stangd_baskarta
                 )
                 t_lager, t_kalla, t_varn = bygg_trafik_lager(

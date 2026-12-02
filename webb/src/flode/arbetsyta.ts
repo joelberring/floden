@@ -703,6 +703,38 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       sattText: (txt) => { treDText = txt; karta.ritaAvlasning(); },
       sattFel: (txt) => { treDFel = txt; visaHjalp(); },
     });
+  const bullerFasadKontext = () => {
+    if (amne !== "buller") return null;
+    const s = bullerKontroller?.svar();
+    if (!s || !s.fasad_buller?.features?.length) return null;
+    const basNyckel = [
+      s.lager?.ekvivalent_ljudniva_dba_fore?.id ?? "",
+      s.lager?.ekvivalent_ljudniva_dba_efter?.id ?? "",
+      String(s.fasad_buller.features.length),
+      String(s.sammanfattning?.fasad_laeq_max_dba ?? ""),
+      String(s.sammanfattning?.fasad_lafmax_max_dba ?? ""),
+    ].join("|");
+    const aktivFasad =
+      lage === "nulage"
+        ? (s.fasad_buller_fore ?? s.fasad_buller)
+        : (s.fasad_buller_efter ?? s.fasad_buller);
+    const aktivSam = lage === "nulage" ? s.fore : (s.efter ?? s.sammanfattning);
+    const foreFasad = s.fasad_buller_fore ?? (s.efter ? null : s.fasad_buller);
+    return {
+      aktiv: {
+        fasad: aktivFasad,
+        tystSida: aktivSam?.tyst_sida ?? s.sammanfattning?.tyst_sida ?? null,
+        nyckel: `${basNyckel}|${lage}`,
+      },
+      fore: foreFasad
+        ? {
+            fasad: foreFasad,
+            tystSida: s.fore?.tyst_sida ?? null,
+            nyckel: `${basNyckel}|fore`,
+          }
+        : null,
+    };
+  };
   lager3dLista.vidAndring(() => karta.ritaTecken());
   lager3dLista.registrera({ id: "geo:byggnader", grupp: "geometri", namn: "Byggnader", synlig: true, opacitet: 1, hjalp: "Byggnaderna i 3D." });
   lager3dLista.registrera({ id: "plan:aktuellt", grupp: "planforslag", namn: "Aktuellt förslag", synlig: true, opacitet: 1, hjalp: "Det du ritar just nu." });
@@ -720,6 +752,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       vy3dDock = skapa3dVy({
         projekt, lager: lager3dLista, info, dok: t.dok, takform: () => t.takform,
         vy: () => vy, resultat: () => r, lage: () => "fore", svep: () => svep, arRitatResultat: () => kalla === "ritat",
+        amne: () => amne, bullerFasad: bullerFasadKontext,
         kartvy: () => {
           const v = (a as Kartmotor).hamtaVy();
           const [e, n] = wgs84TillSweref(v.lng, v.lat);
@@ -756,7 +789,8 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       vy3d = skapa3dVy({
         projekt, lager: lager3dLista, info, dok: t.dok, takform: () => t.takform,
         vy: () => vy, resultat: () => r, lage: () => (harSkill ? "skillnad" : "fore"),
-        svep: () => svep, arRitatResultat: () => kalla === "ritat", kartvy: kartvy3d,
+        svep: () => svep, arRitatResultat: () => kalla === "ritat",
+        amne: () => amne, bullerFasad: bullerFasadKontext, kartvy: kartvy3d,
         settKartvy: (e, n, mpp) => {
           const [lng, lat] = swerefTillWgs84(e, n);
           a?.settVy({ lng, lat, zoom: zoomFranMeterPerPx(mpp, lat) });

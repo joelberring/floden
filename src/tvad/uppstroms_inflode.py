@@ -490,6 +490,7 @@ def extrahera_uppstroms_inflode(
     grov_subgrid_faktor: int = 4,
     referensdjup_m: float = STANDARD_REFERENSDJUP_M,
     forberakningar_tillrinning_nar_kanten: bool | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
 ) -> RandInflode:
     """Extraherar uppströms randinflöden `Q_k(t)` längs 2D-fönstrets rand ur en yttre K1-mosaik.
 
@@ -535,15 +536,27 @@ def extrahera_uppstroms_inflode(
             f"förväntade {(h_y, b_y)}."
         )
 
-    flow_to, ordning, _ = berakna_avrinningsfalt(
-        z64,
-        aktiv,
-        takvatten_extra_area_m2,
-        pixel_m=dx,
-        x_min=yttre_geo.x_min,
-        y_max=yttre_geo.y_max,
-        brytlinjer=brytlinjer,
-    )
+    if recipient_mask is not None:
+        flow_to, ordning, _ = berakna_avrinningsfalt(
+            z64,
+            aktiv,
+            takvatten_extra_area_m2,
+            pixel_m=dx,
+            x_min=yttre_geo.x_min,
+            y_max=yttre_geo.y_max,
+            brytlinjer=brytlinjer,
+            recipient_mask=recipient_mask,
+        )
+    else:
+        flow_to, ordning, _ = berakna_avrinningsfalt(
+            z64,
+            aktiv,
+            takvatten_extra_area_m2,
+            pixel_m=dx,
+            x_min=yttre_geo.x_min,
+            y_max=yttre_geo.y_max,
+            brytlinjer=brytlinjer,
+        )
 
     i_mal_2d = np.zeros((h_y, b_y), dtype=np.bool_)
     i_mal_2d[r0:r1, c0:c1] = True
@@ -776,21 +789,39 @@ def extrahera_uppstroms_inflode(
                 if q_in > 0.0:
                     buf[b_idx] += q_in * dt_s
 
-        kor_2d_lokal_troghet(
-            yttre_mark_z,
-            yttre_markslag,
-            yttre_geo,
-            regn_tid_s,
-            regn_intensitet_mm_h,
-            slut_tid_s=t_slut,
-            subgrid_faktor=f_grov,
-            oppna_rander=True,
-            manning_tabell=manning_tabell,
-            kalltermer=kt,
-            brytlinjer=brytlinjer,
-            anvand_rust=False,
-            steg_observator=_observera,
-        )
+        if recipient_mask is not None:
+            kor_2d_lokal_troghet(
+                yttre_mark_z,
+                yttre_markslag,
+                yttre_geo,
+                regn_tid_s,
+                regn_intensitet_mm_h,
+                slut_tid_s=t_slut,
+                subgrid_faktor=f_grov,
+                oppna_rander=True,
+                manning_tabell=manning_tabell,
+                kalltermer=kt,
+                brytlinjer=brytlinjer,
+                recipient_mask=recipient_mask,
+                anvand_rust=False,
+                steg_observator=_observera,
+            )
+        else:
+            kor_2d_lokal_troghet(
+                yttre_mark_z,
+                yttre_markslag,
+                yttre_geo,
+                regn_tid_s,
+                regn_intensitet_mm_h,
+                slut_tid_s=t_slut,
+                subgrid_faktor=f_grov,
+                oppna_rander=True,
+                manning_tabell=manning_tabell,
+                kalltermer=kt,
+                brytlinjer=brytlinjer,
+                anvand_rust=False,
+                steg_observator=_observera,
+            )
 
         # Fördela varje grov kants uppmätta inflöde proportionellt efter tillrinningsyta
         for (sida, g_idx), medlemmar in sorted(kant_grupper.items()):

@@ -37,6 +37,12 @@ class DagsljusKontekst:
     """(scenario, jämförelsens namn) för varje alternativ som jämförs med `fore`."""
     ruta: str | None
     mottagare: str | None
+    sam: str | None = None
+    """Analysens id för `dagsljus.soltimmar_sammanhangande`, om körningen har den."""
+    skugga: str | None = None
+    """Analysens id för `dagsljus.skuggmask_vid_klockslag`, om körningen har den."""
+    sol_fasad: str | None = None
+    """Analysens id för `dagsljus.soltimmar_fasad`, om körningen har den."""
 
 
 def kontekst_fran_rapport(rt: RapportTjanst, r: Rapport) -> DagsljusKontekst:
@@ -48,6 +54,9 @@ def kontekst_fran_rapport(rt: RapportTjanst, r: Rapport) -> DagsljusKontekst:
     if sol is None:
         raise ValueError("Körningen har ingen soltimmar-analys (dagsljus.soltimmar_mark).")
     vsc = next((a["analys"] for a in k["analyser"] if a["losare"] == "dagsljus.vsc_fasad"), None)
+    sam = next((a["analys"] for a in k["analyser"] if a["losare"] == "dagsljus.soltimmar_sammanhangande"), None)
+    skugga = next((a["analys"] for a in k["analyser"] if a["losare"] == "dagsljus.skuggmask_vid_klockslag"), None)
+    sol_fasad = next((a["analys"] for a in k["analyser"] if a["losare"] == "dagsljus.soltimmar_fasad"), None)
     jf = [j for j in k["jamforelser"] if j["analys"] == sol]
     if not jf:
         raise ValueError("Körningen har ingen jämförelse av soltimmar före och efter.")
@@ -61,6 +70,9 @@ def kontekst_fran_rapport(rt: RapportTjanst, r: Rapport) -> DagsljusKontekst:
         efter=tuple((j["efter"], j["namn"]) for j in jf if j["fore"] == fore),
         ruta=None if rad is None else rad["ruta"],
         mottagare=r.mottagare[0].namn if r.mottagare else None,
+        sam=sam,
+        skugga=skugga,
+        sol_fasad=sol_fasad,
     )
 
 
@@ -124,6 +136,10 @@ def pastaenden(k: DagsljusKontekst, fragor: Sequence[str] | None = None) -> list
                 f"{_m(fj(e, 'antal_jamforbara'))} jämförbara fasadpunkter under gränsen, och "
                 f"{_m(fj(e, 'antal_under_kvot'))} har en VSC under {_m(kv)} av värdet i nuläget."
             )
+        text += (
+            " Resultatet redovisas per våning som en översiktlig typrumssållning "
+            "(metodstatus skiss) för genererade fasadpunkter, utan antaganden om verkliga fönster."
+        )
         add("DL-02", "underlag_saknas", "ja", text, belagg=bel, mottagare="hela_omradet",
             saknat_underlag=["Sektioner och kritiska fönster. Fasadpunkterna är genererade (en per våning och fasadsteg), inte verkliga fönster."])  # fmt: skip
     else:
@@ -149,7 +165,10 @@ def pastaenden(k: DagsljusKontekst, fragor: Sequence[str] | None = None) -> list
                 f" {_efter(e).capitalize()} går {_m(adr[1])} av {_m(adr[0])} jämförbara punkter från över till under "
                 f"BRE:s gräns på {_m(gr)}, och den största minskningen i en punkt är {_m(adr[2])}."
             )
-        text += " Planlösningarna är okända. Resultatet gäller fasadpunkter, inte rum."
+        text += (
+            " Planlösningarna är okända. Resultatet gäller genererade fasadpunkter per våning "
+            "(översiktlig sållning med metodstatus skiss), inte faktiska rum."
+        )
         add("DL-10", "visat", "ja", text, belagg=list(dict.fromkeys(bel)), mottagare="hela_omradet")
     else:
         saknas("DL-10", "Körningen har ingen beräkning av dagsljus vid fasad.", "Beräkning av vertikal himmelskomponent (VSC) på fasadpunkter.", "ja")
@@ -196,10 +215,21 @@ def pastaenden(k: DagsljusKontekst, fragor: Sequence[str] | None = None) -> list
             f"Solläget beräknas för mittpunkten i varje ruta, till exempel latitud {_m(adr[0], 'avrundning=0,01')} och longitud {_m(adr[1], 'avrundning=0,01')}. Solpositionen är kontrollerad mot en referensalgoritm från NREL.",
             belagg=adr,
             saknat_underlag=["Tidszon och förskjutning mot UTC per datum, geografiskt norr och korrigering av kartnorr."])  # fmt: skip
-        add("SO-04", "underlag_saknas", "ja",
-            f"Soltimmarna är beräknade för {_m(f'matvarde.{sol}.{fore}.{k.ruta}.datum')} datum och gäller hela dygnet.",
-            belagg=[f"matvarde.{sol}.{fore}.{k.ruta}.datum"],
-            saknat_underlag=["Val av dagar och brukstider för platsens användning, till exempel öppettid. Tidsfönster kan inte anges i beräkningen."])  # fmt: skip
+        if k.skugga is not None:
+            adr_sk = [
+                f"matvarde.{sol}.{fore}.{k.ruta}.datum",
+                f"matvarde.{k.skugga}.{fore}.{k.ruta}.antal_klockslag",
+                f"matvarde.{k.skugga}.{fore}.{k.ruta}.solandel_medel",
+            ]
+            add("SO-04", "underlag_saknas", "ja",
+                f"Soltimmarna är beräknade för {_m(adr_sk[0])} datum och gäller hela dygnet, kompletterat med ögonblickliga skuggmasker vid {_m(adr_sk[1], 'enhet=nej')} fasta klockslag (medelbelyst markandel {_m(adr_sk[2], 'avrundning=0,01')}).",
+                belagg=adr_sk,
+                saknat_underlag=["Val av dagar och brukstider för platsens användning, till exempel öppettid. Tidsfönster kan inte anges i dagsljusberäkningen för hela dygnet."])  # fmt: skip
+        else:
+            add("SO-04", "underlag_saknas", "ja",
+                f"Soltimmarna är beräknade för {_m(f'matvarde.{sol}.{fore}.{k.ruta}.datum')} datum och gäller hela dygnet.",
+                belagg=[f"matvarde.{sol}.{fore}.{k.ruta}.datum"],
+                saknat_underlag=["Val av dagar och brukstider för platsens användning, till exempel öppettid. Tidsfönster kan inte anges i beräkningen."])  # fmt: skip
         add("SO-15", "visat", "ja",
             f"Kartorna visar dygnssumman av direkt sol på marken, som medel över {_m(f'matvarde.{sol}.{fore}.{k.ruta}.datum')} datum. Det är ingen ögonblicksbild. Skillnadskartorna visar förändringen i förhållande till nuläget i hela beräkningsområdet.",
             belagg=[f"matvarde.{sol}.{fore}.{k.ruta}.datum"])  # fmt: skip
@@ -246,7 +276,25 @@ def pastaenden(k: DagsljusKontekst, fragor: Sequence[str] | None = None) -> list
         )
     text += " Kartorna före och efter har samma färgskala, så att platser som redan låg i skugga syns."
     add("SO-09", "visat", "ja", text, belagg=bel, mottagare="hela_omradet")
-    saknas("SO-10", "Soltimmarna gäller marken. Sol vid fönster och inne i rum är inte beräknad.", "Referenspunkt, fasadriktning, smyg och avskärmning för sol vid fönster och i rum.")
+    if (k.sam is not None or k.sol_fasad is not None) and k.ruta is not None:
+        bel_10: list[str] = []
+        delar_10: list[str] = []
+        if k.sam is not None:
+            a_sam_med = f"matvarde.{k.sam}.{fore}.{k.ruta}.sammanhangande_medel_h"
+            a_sam_max = f"matvarde.{k.sam}.{fore}.{k.ruta}.sammanhangande_max_h"
+            bel_10.extend([a_sam_med, a_sam_max])
+            delar_10.append(
+                f"På markytan redovisas längsta sammanhängande soltid (medel {_m(a_sam_med)}, störst {_m(a_sam_max)})"
+            )
+        if k.sol_fasad is not None:
+            a_sf = f"matvarde.{k.sol_fasad}.{fore}.{k.ruta}.soltimmar_medel_h"
+            bel_10.append(a_sf)
+            delar_10.append(f"vid genererade fasadpunkter är direkt sol i medel {_m(a_sf)} per dygn")
+        text_10 = ", och ".join(delar_10) + ". Sol vid verkliga fönster och inne i rum är inte beräknad."
+        add("SO-10", "underlag_saknas", "ja", text_10, belagg=bel_10,
+            saknat_underlag=["Referenspunkt, fasadriktning, smyg och avskärmning för sol vid verkliga fönster och i rum."])  # fmt: skip
+    else:
+        saknas("SO-10", "Soltimmarna gäller marken. Sol vid fönster och inne i rum är inte beräknad.", "Referenspunkt, fasadriktning, smyg och avskärmning för sol vid fönster och i rum.")
     bel = []
     text = "Alternativen jämförs med samma mått, förlorad markyta med mer än en timme sol per dygn:"
     for e, n in k.efter:

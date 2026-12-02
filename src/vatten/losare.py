@@ -50,11 +50,17 @@ from vatten.rimlighet import RimlighetsRapport, kontrollera_skyfall_rimlighet
 from vatten.scenario_lapp import tillampa_scenario
 
 MODUL = "vatten"
-K1_ROLLER = ("mark", "osakerhet", "markslag", "brytlinjer", "oppningar")
+K1_ROLLER = ("mark", "osakerhet", "markslag", "brytlinjer", "oppningar", "recipient")
 K2_MAPP = "k2"
 KONTRAKT_SANKGRAF_K2_LAGER = "floden-sankgraf-k2-lager/v1"
 SANKGRAF_K2_META_FIL = "sankgraf_k2_meta.json"
-_K2_KOPIERA_FILER: tuple[str, ...] = (*K2_FILER, "sankgraf.parquet", "run.json")
+_K2_KOPIERA_FILER: tuple[str, ...] = (
+    *K2_FILER,
+    "sankgraf.parquet",
+    "run.json",
+    "recipient.tif",
+    "hav_till_recipient.tif",
+)
 
 _BASER: dict[str, dict[str, Path]] = {}
 _SCENARIER: dict[str, Planscenario] = {}

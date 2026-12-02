@@ -30,6 +30,10 @@ _TOMVARDE_LAGRAD: Final[dict[str, str]] = {
         "Ljusgrått: byggnadernas tak eller celler utan värde. I skillnadskartan är marken vit "
         "där förändringen är mindre än tröskeln."
     ),
+    "luft": (
+        "Ljusgrått: omgivande bebyggelse eller celler utan trafikberäkning. I skillnadskartan är "
+        "marken vit där förändringen är mindre än tröskeln."
+    ),
 }
 _TOMVARDE_SBK: Final[dict[str, str]] = {
     "skyfall": TOMVARDE_SBK,
@@ -40,6 +44,10 @@ _TOMVARDE_SBK: Final[dict[str, str]] = {
     "ekologi": (
         "Ljusgrått: tak, byggnader och ytor utan beräknat värde. I skillnadskartan är marken "
         "vit där förändringen är mindre än tröskelvärdet."
+    ),
+    "luft": (
+        "Ljusgrått: byggnader och ytor utanför vägnätet utan beräknad halt. I skillnadskartan "
+        "är marken vit där förändringen är mindre än tröskelvärdet."
     ),
 }
 EKOLOGI_ENHET: Final[str] = "normaliserad strömtäthet (0-1)"
@@ -85,6 +93,10 @@ def kartrubrik(
 ) -> str:
     """Kartans rubrik i bilden (ritas av Floden), i klarspråk."""
     if amne == "ekologi":
+        if roll == "gyf":
+            if typ == "skillnad":
+                return f"Skillnad i grönytefaktor (GYF), {scenarionamn(efter)} minus {scenarionamn(fore)}"
+            return f"Grönytefaktor (GYF, skiss) {lage(amne, scenario or '')}"
         if roll == "kansighet":
             if typ == "skillnad":
                 return (
@@ -95,7 +107,25 @@ def kartrubrik(
         if typ == "skillnad":
             return f"Skillnad i strömtäthet (flaskhalsar), {scenarionamn(efter)} minus {scenarionamn(fore)}"
         return f"Strömtäthet (flaskhalsar) {lage(amne, scenario or '')}"
+    if amne == "luft":
+        if typ == "skillnad":
+            return f"Skillnad i kvävedioxidhalt (NO₂, skiss), {scenarionamn(efter)} minus {scenarionamn(fore)}"
+        return f"Kvävedioxidhalt längs vägnätet (NO₂, skiss) {lage(amne, scenario or '')}"
     if amne == "dagsljus":
+        if roll == "vsc_fasad":
+            return f"Vertikal himmelskomponent på fasad (VSC) {lage(amne, scenario or '')}"
+        if roll == "sammanhangande_soltimmar":
+            if typ == "skillnad":
+                return f"Skillnad i sammanhängande soltimmar, {scenarionamn(efter)} minus {scenarionamn(fore)}"
+            return f"Sammanhängande soltimmar på marken {lage(amne, scenario or '')}"
+        if roll == "svf":
+            if typ == "skillnad":
+                return f"Skillnad i himmelsexponering (SVF), {scenarionamn(efter)} minus {scenarionamn(fore)}"
+            return f"Himmelsexponering (SVF) på marken {lage(amne, scenario or '')}"
+        if roll == "utci_c":
+            if typ == "skillnad":
+                return f"Skillnad i termisk komfort (UTCI), {scenarionamn(efter)} minus {scenarionamn(fore)}"
+            return f"Termisk komfort (UTCI, skiss) {lage(amne, scenario or '')}"
         if typ == "skillnad":
             return f"Skillnad i soltimmar på marken, {scenarionamn(efter)} minus {scenarionamn(fore)}"
         return f"Soltimmar på marken {lage(amne, scenario or '')}"
@@ -136,6 +166,11 @@ def bildtext_lagrad(
     enhet = meta.get("enhet") or ""
     if amne == "ekologi":
         eff_roll = roll or str(j.get("utdata") or meta.get("roll") or "")
+        if eff_roll == "gyf":
+            return (
+                f"Grönytefaktor (GYF, skiss), {vad}, enhetslös faktor {enhet or '0–1'}. "
+                f"Körning {korning}. Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
+            )
         if eff_roll == "kansighet":
             return (
                 f"Känslighet för motstånd för {EKOLOGI_ETIKETT}, {vad}, i {EKOLOGI_KANSLIGHET_ENHET}. "
@@ -147,7 +182,34 @@ def bildtext_lagrad(
             "Hög strömtäthet: rörelsen genom sambandet är koncentrerad till få passager. "
             f"Körning {korning}. Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
         )
+    if amne == "luft":
+        return (
+            f"Skissad kvävedioxidhalt (NO₂) längs studerade väglänkar, {vad}, i {enhet or 'µg/m³'}. "
+            f"Körning {korning}. Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
+        )
     if amne == "dagsljus":
+        eff_roll = roll or str(j.get("utdata") or meta.get("roll") or "")
+        if eff_roll == "vsc_fasad":
+            return (
+                f"Vertikal himmelskomponent (VSC) på fasadpunkter, {vad}, i {enhet or '%'}. "
+                f"BRE-klasser (5 %, 15 %, 27 %). Körning {korning}. Norr uppåt; skalstock i kartan. "
+                f"{tomvarde_lagrad(amne)}"
+            )
+        if eff_roll == "sammanhangande_soltimmar":
+            return (
+                f"Längsta sammanhängande soltid på marken, {vad}, i {enhet} per dygn. "
+                f"Körning {korning}. Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
+            )
+        if eff_roll == "svf":
+            return (
+                f"Himmelsexponering (Sky View Factor, SVF) på marken, {vad}, skala {enhet or '0–1'}. "
+                f"Körning {korning}. Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
+            )
+        if eff_roll == "utci_c":
+            return (
+                f"Termisk komfort (UTCI, skiss) utomhus, {vad}, i {enhet or '°C'}. "
+                f"Körning {korning}. Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
+            )
         return (
             f"Direkt sol på marken, {vad}, i {enhet} per dygn. Dygnssumma: timmar per dygn, medel "
             f"över de valda datumen. Körning {korning}. Norr uppåt; skalstock i kartan. "
@@ -247,6 +309,9 @@ def bildtext_sbk(
     """Bildtexten i språkprofilen sbk (utan figurnummer och utan råa körnings-slugs)."""
     del korning  # körnings-id hör hemma i teknisk spårbarhetsbilaga
     if amne == "ekologi":
+        if roll == "gyf":
+            vad = f"Grönytefaktor (GYF, skiss) {lage(amne, scenario)}, i skala 0–1."
+            return f"{vad} Norr uppåt. {tomvarde_sbk(amne)}"
         if roll == "kansighet":
             if typ == "skillnad":
                 vad = (
@@ -264,7 +329,25 @@ def bildtext_sbk(
         else:
             vad = f"Strömtäthet (flaskhalsar) {lage(amne, scenario)}, i {EKOLOGI_ENHET}."
         return f"{vad} Gäller {EKOLOGI_ETIKETT} för signalarten. Norr uppåt. {tomvarde_sbk(amne)}"
+    if amne == "luft":
+        vad = f"Skissad kvävedioxidhalt (NO₂) {lage(amne, scenario)}, i µg/m³."
+        return f"{vad} Avser årsmedelhalt längs studerade väglänkar. Norr uppåt. {tomvarde_sbk(amne)}"
     if amne == "dagsljus":
+        if roll == "vsc_fasad":
+            vad = (
+                f"Vertikal himmelskomponent (VSC) på fasad {lage(amne, scenario)}, i %. "
+                "Klassad enligt BRE-gränser (5 %, 15 %, 27 %)."
+            )
+            return f"{vad} Norr uppåt. {tomvarde_sbk(amne)}"
+        if roll == "sammanhangande_soltimmar":
+            vad = f"Längsta sammanhängande soltid på marken {lage(amne, scenario)}, i timmar (h) per dygn."
+            return f"{vad} Norr uppåt. {tomvarde_sbk(amne)}"
+        if roll == "svf":
+            vad = f"Himmelsexponering (SVF) på marken {lage(amne, scenario)}, i skala 0–1."
+            return f"{vad} Norr uppåt. {tomvarde_sbk(amne)}"
+        if roll == "utci_c":
+            vad = f"Termisk komfort (UTCI, skiss) {lage(amne, scenario)}, i °C."
+            return f"{vad} Norr uppåt. {tomvarde_sbk(amne)}"
         if typ == "skillnad":
             vad = (
                 f"Skillnad i direkt sol på marken, {scenarionamn(efter)} minus "

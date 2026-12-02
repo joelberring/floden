@@ -129,6 +129,22 @@ def las_sankgraf_k2(mapp: str | Path) -> SankGraf:
             )
         )
 
+    rec_fil = m / "recipient.tif"
+    recipient_mask = None
+    if rec_fil.is_file():
+        rec_raw, _ = las_geotiff(rec_fil)
+        recipient_mask = np.asarray((rec_raw > 0) & (rec_raw != 255), dtype=np.bool_)
+
+    hav_rec_fil = m / "hav_till_recipient.tif"
+    hav_till_recipient_mask = None
+    if hav_rec_fil.is_file():
+        hrec_raw, _ = las_geotiff(hav_rec_fil)
+        hav_till_recipient_mask = np.asarray((hrec_raw > 0) & (hrec_raw != 255), dtype=np.bool_)
+
+    ut_till_recipient = {
+        int(k): bool(v) for k, v in (topo.get("ut_till_recipient") or {}).items()
+    }
+
     return SankGraf(
         noder=noder,
         cell_till_nod=np.asarray(cell_till_nod, dtype=np.int64),
@@ -147,4 +163,7 @@ def las_sankgraf_k2(mapp: str | Path) -> SankGraf:
             int(k): tuple((int(r), int(c)) for r, c in v)
             for k, v in topo["overfall_celler"].items()
         },
+        recipient_mask=recipient_mask,
+        hav_till_recipient_mask=hav_till_recipient_mask,
+        ut_till_recipient=ut_till_recipient,
     )

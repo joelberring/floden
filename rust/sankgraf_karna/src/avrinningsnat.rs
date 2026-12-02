@@ -197,6 +197,7 @@ pub fn fyll_och_riktning(
     z: &ZData,
     aktiv: &[u8],
     barriarer: &[(u64, f64)],
+    recipient: Option<&[u8]>,
 ) -> Result<AvrinningsnatResultat, String> {
     let n = hojd
         .checked_mul(bredd)
@@ -210,12 +211,22 @@ pub fn fyll_och_riktning(
             aktiv.len()
         ));
     }
+    if let Some(rec) = recipient {
+        if rec.len() != n {
+            return Err(format!(
+                "recipient har längd {}, förväntade {n}.",
+                rec.len()
+            ));
+        }
+    }
     if hojd == 0 || bredd == 0 {
         return Ok(AvrinningsnatResultat {
             flow_to: Vec::new(),
             ordning: Vec::new(),
         });
     }
+
+    let ar_rec = |u: usize| -> bool { recipient.is_some_and(|r| r[u] != 0) };
 
     let mut zf = vec![f64::INFINITY; n];
     let mut klar = vec![1u8; n];
@@ -247,48 +258,21 @@ pub fn fyll_och_riktning(
     };
 
     if barriarer.is_empty() {
-        // 1. Lägg in aktiva randceller i exakt radordning (identiskt med `idx[kant & aktiv]`).
+        // 1. Lägg in aktiva rand- och recipientceller i exakt radordning (identiskt med `idx[seed & aktiv]`).
         for r in 0..hojd {
             let rad_bas = r * bredd;
             let hel_rad = r == 0 || r + 1 == hojd;
-            if hel_rad {
-                for c in 0..bredd {
-                    let u = rad_bas + c;
-                    if aktiv[u] != 0 {
-                        klar[u] = 1;
-                        parent[u] = -1;
-                        ko.push(HeapPost {
-                            z: zf[u],
-                            rakn,
-                            cell: u as u32,
-                        });
-                        rakn += 1;
-                    }
-                }
-            } else {
-                let u0 = rad_bas;
-                if aktiv[u0] != 0 {
-                    klar[u0] = 1;
-                    parent[u0] = -1;
+            for c in 0..bredd {
+                let u = rad_bas + c;
+                if aktiv[u] != 0 && (hel_rad || c == 0 || c + 1 == bredd || ar_rec(u)) {
+                    klar[u] = 1;
+                    parent[u] = -1;
                     ko.push(HeapPost {
-                        z: zf[u0],
+                        z: zf[u],
                         rakn,
-                        cell: u0 as u32,
+                        cell: u as u32,
                     });
                     rakn += 1;
-                }
-                if bredd > 1 {
-                    let u1 = rad_bas + bredd - 1;
-                    if aktiv[u1] != 0 {
-                        klar[u1] = 1;
-                        parent[u1] = -1;
-                        ko.push(HeapPost {
-                            z: zf[u1],
-                            rakn,
-                            cell: u1 as u32,
-                        });
-                        rakn += 1;
-                    }
                 }
             }
         }
@@ -366,44 +350,17 @@ pub fn fyll_och_riktning(
         for r in 0..hojd {
             let rad_bas = r * bredd;
             let hel_rad = r == 0 || r + 1 == hojd;
-            if hel_rad {
-                for c in 0..bredd {
-                    let u = rad_bas + c;
-                    if aktiv[u] != 0 {
-                        best_z[u] = z_raw[u];
-                        parent[u] = -1;
-                        ko.push(HeapPost {
-                            z: z_raw[u],
-                            rakn,
-                            cell: u as u32,
-                        });
-                        rakn += 1;
-                    }
-                }
-            } else {
-                let u0 = rad_bas;
-                if aktiv[u0] != 0 {
-                    best_z[u0] = z_raw[u0];
-                    parent[u0] = -1;
+            for c in 0..bredd {
+                let u = rad_bas + c;
+                if aktiv[u] != 0 && (hel_rad || c == 0 || c + 1 == bredd || ar_rec(u)) {
+                    best_z[u] = z_raw[u];
+                    parent[u] = -1;
                     ko.push(HeapPost {
-                        z: z_raw[u0],
+                        z: z_raw[u],
                         rakn,
-                        cell: u0 as u32,
+                        cell: u as u32,
                     });
                     rakn += 1;
-                }
-                if bredd > 1 {
-                    let u1 = rad_bas + bredd - 1;
-                    if aktiv[u1] != 0 {
-                        best_z[u1] = z_raw[u1];
-                        parent[u1] = -1;
-                        ko.push(HeapPost {
-                            z: z_raw[u1],
-                            rakn,
-                            cell: u1 as u32,
-                        });
-                        rakn += 1;
-                    }
                 }
             }
         }
@@ -521,7 +478,7 @@ pub fn fyll_och_riktning(
             if aktiv[u] == 0 {
                 continue;
             }
-            if ar_kant_rad || c == 0 || c + 1 == bredd {
+            if ar_kant_rad || c == 0 || c + 1 == bredd || ar_rec(u) {
                 flow_to[u] = -1;
                 continue;
             }
@@ -609,7 +566,7 @@ mod tests {
             }
         }
         let aktiv = vec![1u8; hojd * bredd];
-        let res = fyll_och_riktning(hojd, bredd, &ZData::F64(z), &aktiv, &[]).expect("fyll");
+        let res = fyll_och_riktning(hojd, bredd, &ZData::F64(z), &aktiv, &[], None).expect("fyll");
         assert_eq!(res.flow_to.len(), hojd * bredd);
         assert_eq!(res.ordning.len(), hojd * bredd);
         // Nedre mitten (rad 9, kol 3) är utlopp (-1)
@@ -640,7 +597,7 @@ mod tests {
         }
         // Inre gården sluttar mot (3, 3) med z=8.0
         z[3 * b + 3] = 8.0;
-        let res = fyll_och_riktning(h, b, &ZData::F64(z), &aktiv, &[]).expect("fyll slutet");
+        let res = fyll_och_riktning(h, b, &ZData::F64(z), &aktiv, &[], None).expect("fyll slutet");
         let antal_aktiva = aktiv.iter().filter(|&&x| x != 0).count();
         assert_eq!(res.ordning.len(), antal_aktiva);
         // Lägsta cellen i det slutna området är utlopp (-1)
@@ -677,7 +634,7 @@ mod tests {
             .collect();
         barriarer.sort_unstable_by_key(|&(k, _)| k);
 
-        let res = fyll_och_riktning(h, b, &ZData::F64(z), &aktiv, &barriarer).expect("fyll kantsten");
+        let res = fyll_och_riktning(h, b, &ZData::F64(z), &aktiv, &barriarer, None).expect("fyll kantsten");
         for c in 1..(b - 1) {
             let u = 3 * b + c;
             let mal = res.flow_to[u] as usize;
@@ -716,7 +673,7 @@ mod tests {
             .collect();
         barriarer.sort_unstable_by_key(|&(k, _)| k);
 
-        let res = fyll_och_riktning(h, b, &ZData::F64(z), &aktiv, &barriarer).expect("fyll infart");
+        let res = fyll_och_riktning(h, b, &ZData::F64(z), &aktiv, &barriarer, None).expect("fyll infart");
         // Följ varje inre rännstenscell tills den passerar till rad 5: den MÅSTE passera via c=5 eller c=6!
         for start_c in 1..(b - 1) {
             let mut curr = 4 * b + start_c;
@@ -772,7 +729,7 @@ mod tests {
         }
         barriarer.sort_unstable_by_key(|&(k, _)| k);
 
-        let res = fyll_och_riktning(h, b, &ZData::F64(z), &aktiv, &barriarer).expect("fyll 45 deg");
+        let res = fyll_och_riktning(h, b, &ZData::F64(z), &aktiv, &barriarer, None).expect("fyll 45 deg");
         // Ingen inre cell på gatusidan (c > r) får rinna in på gårdssidan (mc <= mr)
         for r in 1..(h - 1) {
             for c in 1..(b - 1) {

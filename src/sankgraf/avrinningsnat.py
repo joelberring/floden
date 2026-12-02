@@ -33,6 +33,7 @@ import heapq
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -190,25 +191,34 @@ def fyll_och_riktning(
     aktiv: NDArray[np.bool_],
     *,
     kantbarriarer: Mapping[tuple[int, int], float] | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
     anvand_rust: bool | None = None,
 ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
     """Prioritetsfyllning och D8. Returnerar `(flow_to, uppstroms_ordning)`.
 
-    `flow_to` är platt cellindex nedströms, -1 för utlopp (rutkant eller lägsta cell i ett slutet
-    område) och -2 för inaktiva celler. `uppstroms_ordning` listar de aktiva cellerna så att
-    varje cell kommer före sin mottagare i omvänd ordning (bearbetas bakifrån för att summera)."""
+    `flow_to` är platt cellindex nedströms, -1 för utlopp (rutkant, öppen recipient eller lägsta
+    cell i ett slutet område) och -2 för inaktiva celler. `uppstroms_ordning` listar de aktiva
+    cellerna så att varje cell kommer före sin mottagare i omvänd ordning (bearbetas bakifrån
+    för att summera)."""
     h, b = z.shape
     n = h * b
+    rec_arr = np.asarray(recipient_mask, dtype=np.bool_) if recipient_mask is not None else None
+    if rec_arr is not None and rec_arr.shape != (h, b):
+        raise ValueError(f"recipient_mask har form {rec_arr.shape}, förväntade {(h, b)}.")
     barriarer = _kanonisera_kantbarriarer(kantbarriarer)
     rust_program = valj_sankgraf_karna(n, anvand_rust=anvand_rust)
     if rust_program is not None:
+        rust_kw: dict[str, Any] = {"kantbarriarer": barriarer, "binar": rust_program}
+        if rec_arr is not None:
+            rust_kw["recipient_mask"] = rec_arr
         flow_rs, ordn_rs = kor_avrinningsnat_rust(
             z,
             aktiv,
-            kantbarriarer=barriarer,
-            binar=rust_program,
+            **rust_kw,
         )
         return np.asarray(flow_rs, dtype=np.int64), np.asarray(ordn_rs, dtype=np.int64)
+    if rec_arr is not None:
+        return _fyll_och_riktning_python(z, aktiv, kantbarriarer=barriarer, recipient_mask=rec_arr)
     return _fyll_och_riktning_python(z, aktiv, kantbarriarer=barriarer)
 
 
@@ -216,10 +226,14 @@ def _fyll_och_riktning_python(
     z: NDArray[np.float64],
     aktiv: NDArray[np.bool_],
     kantbarriarer: Mapping[tuple[int, int], float] | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
 ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
     """Ren Python-referens för prioritetsfyllning och D8 (bitidentisk med Rust-kärnan)."""
     h, b = z.shape
     n = h * b
+    rec_2d = np.asarray(recipient_mask, dtype=np.bool_) if recipient_mask is not None else None
+    if rec_2d is not None and rec_2d.shape != (h, b):
+        raise ValueError(f"recipient_mask har form {rec_2d.shape}, förväntade {(h, b)}.")
     barriarer = _kanonisera_kantbarriarer(kantbarriarer)
     zf = np.where(aktiv, z, np.inf).ravel().astype(np.float64, copy=True)
     akt = np.asarray(aktiv, dtype=np.bool_).ravel()
@@ -230,11 +244,13 @@ def _fyll_och_riktning_python(
     kant = np.zeros((h, b), dtype=bool)
     if h > 0 and b > 0:
         kant[0, :] = kant[-1, :] = kant[:, 0] = kant[:, -1] = True
+    seed_2d = (kant | rec_2d) if rec_2d is not None else kant
+    rec_flat = rec_2d.ravel() if rec_2d is not None else None
     ordning: list[int] = []
 
     if not barriarer:
         klar = ~akt.copy()
-        for u in idx[kant & aktiv].tolist():
+        for u in idx[seed_2d & aktiv].tolist():
             klar[u] = True
             parent[u] = -1
             heapq.heappush(ko, (float(zf[u]), rakn, u))
@@ -286,7 +302,7 @@ def _fyll_och_riktning_python(
         platt = akt & (flow < 0)
         flow[platt] = parent[platt]
         flow[~akt] = -2
-        flow[(kant.ravel()) & akt] = -1  # rutkanten är utlopp: vattnet rinner inte längs kanten
+        flow[(seed_2d.ravel()) & akt] = -1  # rutkant & öppen recipient är utlopp
         return flow, np.asarray(ordning, dtype=np.int64)
 
     # Barriärmedveten minimax-Priority-Flood + D8 (bitidentisk med `avrinningsnat.rs`)
@@ -299,7 +315,7 @@ def _fyll_och_riktning_python(
     klar_ba = bytearray(0 if a_v else 1 for a_v in akt_ba)
     parent_list = [-2] * n
 
-    for u in idx[kant & aktiv].tolist():
+    for u in idx[seed_2d & aktiv].tolist():
         zu = z_raw_list[u]
         best_z[u] = zu
         parent_list[u] = -1
@@ -381,14 +397,14 @@ def _fyll_och_riktning_python(
     platt = akt & (flow < 0)
     flow[platt] = parent[platt]
     flow[~akt] = -2
-    flow[(kant.ravel()) & akt] = -1
+    flow[(seed_2d.ravel()) & akt] = -1
 
     # Räkna om exakt barriärmedveten D8 för alla inre celler som berör minst en barriär.
     for u in np.flatnonzero(np.frombuffer(nar_barriar, dtype=np.uint8)).tolist():
         if not akt_ba[u]:
             continue
         r, c = divmod(u, b)
-        if r == 0 or r == h - 1 or c == 0 or c == b - 1:
+        if r == 0 or r == h - 1 or c == 0 or c == b - 1 or (rec_flat is not None and rec_flat[u]):
             flow[u] = -1
             continue
         zu = zf_list[u]
@@ -895,6 +911,7 @@ def berakna_avrinningsfalt(
     y_max: float | None = None,
     brytlinjer: Sequence[BrytlinjePost] = (),
     kantbarriarer: Mapping[tuple[int, int], float] | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
     anvand_rust: bool | None = None,
 ) -> tuple[NDArray[np.int32], NDArray[np.int32], NDArray[np.float64]]:
     """Beräknar `(flow_to, uppstroms_ordning, tillrinning_m2)` oberoende av `min_yta_m2`.
@@ -905,6 +922,9 @@ def berakna_avrinningsfalt(
     n = h * b
     z64 = np.asarray(z, dtype=np.float64)
     aktiv_b = np.asarray(aktiv, dtype=np.bool_)
+    rec_arr = np.asarray(recipient_mask, dtype=np.bool_) if recipient_mask is not None else None
+    if rec_arr is not None and rec_arr.shape != (h, b):
+        raise ValueError(f"recipient_mask har form {rec_arr.shape}, förväntade {(h, b)}.")
 
     barriarer: dict[tuple[int, int], float]
     if kantbarriarer is not None:
@@ -928,20 +948,31 @@ def berakna_avrinningsfalt(
     else:
         barriarer = {}
 
-    egen = np.where(aktiv_b, pixel_m * pixel_m, 0.0)
+    land_akt = aktiv_b & (~rec_arr) if rec_arr is not None else aktiv_b
+    egen = np.where(land_akt, pixel_m * pixel_m, 0.0)
     if extra_yta_m2 is not None:
-        egen = egen + np.where(aktiv_b, extra_yta_m2, 0.0)
+        egen = egen + np.where(land_akt, extra_yta_m2, 0.0)
     egen_f64 = np.asarray(egen, dtype=np.float64)
     rust_program = valj_sankgraf_karna(n, anvand_rust=anvand_rust)
     if rust_program is not None:
+        rust_kw: dict[str, Any] = {"kantbarriarer": barriarer, "binar": rust_program}
+        if rec_arr is not None:
+            rust_kw["recipient_mask"] = rec_arr
         return kor_avrinningsnat_tillrinning_rust(
             z64,
             aktiv_b,
             egen_f64,
-            kantbarriarer=barriarer,
-            binar=rust_program,
+            **rust_kw,
         )
-    flow64, ordn64 = _fyll_och_riktning_python(z64, aktiv_b, kantbarriarer=barriarer)
+    if rec_arr is not None:
+        flow64, ordn64 = _fyll_och_riktning_python(
+            z64,
+            aktiv_b,
+            kantbarriarer=barriarer,
+            recipient_mask=rec_arr,
+        )
+    else:
+        flow64, ordn64 = _fyll_och_riktning_python(z64, aktiv_b, kantbarriarer=barriarer)
     a = tillrinning(flow64, ordn64, egen_f64)
     return (
         np.asarray(flow64, dtype=np.int32),
@@ -1101,6 +1132,7 @@ def avrinningsnat_ur_falt(
     min_yta_m2: float = STANDARD_MIN_YTA_M2,
     forenkling_m: float = FORENKLING_M,
     brytlinjer: Sequence[BrytlinjePost] = (),
+    recipient_mask: NDArray[np.bool_] | None = None,
     anvand_rust: bool | None = None,
 ) -> list[Stracka]:
     """Avrinningsnätet ur en höjdmodell som linjer med tillrinning och Strahler-ordning."""
@@ -1114,6 +1146,7 @@ def avrinningsnat_ur_falt(
         x_min=x_min,
         y_max=y_max,
         brytlinjer=brytlinjer,
+        recipient_mask=recipient_mask,
         anvand_rust=anvand_rust,
     )
     return strackor_fran_falt(
@@ -1137,7 +1170,7 @@ def avrinningsnat(
     *,
     brytlinjer: Sequence[BrytlinjePost] = (),
 ) -> list[Stracka]:
-    """Avrinningsnätet för en sänkgraf (markmodell, byggnadshinder och takvatten som grafen har)."""
+    """Avrinningsnätet för en sänkgraf (markmodell, byggnadshinder, recipient och takvatten)."""
     geo = graf.geo
     pixel = float(geo.pixelstorlek_x)
     z = np.asarray(graf.mark_z, dtype=np.float64)
@@ -1156,4 +1189,5 @@ def avrinningsnat(
         pixel_m=pixel,
         min_yta_m2=min_yta_m2,
         brytlinjer=brytlinjer,
+        recipient_mask=graf.recipient_mask,
     )

@@ -109,6 +109,24 @@ class VattenKonfig:
 
 
 @dataclass(frozen=True)
+class BroarKonfig:
+    """Broar ur baskartan (`[filpaket.baskarta.broar]`) som öppnar kanaler och klassar recipienter."""
+
+    lager_monster: str
+    objekt_falt: str
+    objekt_monster: str
+    vatten_lager_monster: str = "(?i)^hydrografi_l$"
+    vatten_objekt_monster: str = "(?i)^(strandlinje|kaj|bäck|dike)"
+    vatten_avstand_m: float = 5.0
+    min_bredd_m: float = 2.0
+    max_spann_m: float = 60.0
+    recipient_min_yta_m2: float = 2500.0
+    huvudvattendrag_monster: str = "(?i)^bäck"
+    huvudvattendrag_avstand_m: float = 35.0
+    kaj_koppling_monster: str = "(?i)^kaj"
+
+
+@dataclass(frozen=True)
 class BrytlinjeRegel:
     """En regel under `[[filpaket.baskarta.brytlinjer]]` för 3D-brytlinjer (t.ex. kantsten, mur)."""
 
@@ -161,6 +179,7 @@ class PaketKalla:
     objekt_falt: str = ""   # bara baskartan (GeoPackage/Shapefile): attribut som väljer objekt, t.ex. "typ"
     objekt_monster: str = ""  # uttryck mot objekt_falt, t.ex. "(?i)^tak"; tomt = alla objekt i lagret
     vatten: VattenKonfig | None = None  # bara baskartan: strandlinjer som vattenytor (valfritt)
+    broar: BroarKonfig | None = None    # bara baskartan: vattenkorsande broar & recipienter (valfritt)
     brytlinjer: tuple[BrytlinjeRegel, ...] = ()  # bara baskartan: 3D-brytlinjer (kantsten, mur)
     vektorbakgrund: VektorbakgrundKonfig | None = None  # bara baskartan: gator & träd
 
@@ -240,6 +259,17 @@ class LuftKonfig:
 
 
 @dataclass(frozen=True)
+class TrafikKonfig:
+    """Valfritt `[trafik]`-avsnitt: öppen kommunal lokalgatstrafik (t.ex. ÅMVD-CSV + `gator.gpkg`)."""
+
+    referens_csv: str
+    kalla: str = ""
+    kalla_url: str = ""
+    licens: str = "CC0-1.0"
+    anmarkning: str = ""
+
+
+@dataclass(frozen=True)
 class KommunKonfig:
     id: str
     namn: str
@@ -257,6 +287,7 @@ class KommunKonfig:
     fil: Path = field(default=Path("."), compare=False)
     ekologi: EkologiForval | None = None
     luft: LuftKonfig | None = None
+    trafik: TrafikKonfig | None = None
 
     def omrade(self, omrade_id: str | None) -> Testomrade:
         valt = omrade_id or self.standard_omrade
@@ -438,6 +469,23 @@ def _tolka_luft(raw: Any) -> LuftKonfig | None:
     )
 
 
+def _tolka_trafik(raw: Any) -> TrafikKonfig | None:
+    """Valfritt avsnitt `[trafik]` för öppen kommunal lokalgatstrafik (t.ex. ÅMVD-CSV)."""
+    if raw is None:
+        return None
+    var = "[trafik]"
+    if not isinstance(raw, Mapping):
+        raise KommunKonfigFel(f"{var} ska vara ett avsnitt.")
+    _stram(raw, var, ("referens_csv", "kalla", "kalla_url", "licens", "anmarkning"))
+    return TrafikKonfig(
+        referens_csv=_text(raw, "referens_csv", var),
+        kalla=_text(raw, "kalla", var, tom_ok=True) if "kalla" in raw else "",
+        kalla_url=_text(raw, "kalla_url", var, tom_ok=True) if "kalla_url" in raw else "",
+        licens=_text(raw, "licens", var) if "licens" in raw else "CC0-1.0",
+        anmarkning=_text(raw, "anmarkning", var, tom_ok=True) if "anmarkning" in raw else "",
+    )
+
+
 def tolka_kommun(data: Mapping[str, Any], fil: Path = Path(".")) -> KommunKonfig:
     """Validerar en inläst kommunfil. Se `data/kommuner/goteborg.toml` för formatet."""
     _stram(
@@ -446,7 +494,7 @@ def tolka_kommun(data: Mapping[str, Any], fil: Path = Path(".")) -> KommunKonfig
         (
             "kontrakt", "id", "namn", "publicering_epsg", "intern_epsg", "standard_omrade",
             "omraden", "geografier", "lantmateriet", "hojd", "filpaket", "byggnader", "baskarta", "dagsljus", "skyfall",
-            "ekologi", "luft",
+            "ekologi", "luft", "trafik",
         ),
     )  # fmt: skip
     if data.get("kontrakt") != KONTRAKT:
@@ -559,7 +607,7 @@ def tolka_kommun(data: Mapping[str, Any], fil: Path = Path(".")) -> KommunKonfig
                 t, var,
                 (
                     "urlar", "index_url", "epsg", "lager_monster", "licens", "licens_anmarkning", "objekt_falt",
-                    "objekt_monster", *(("vatten", "brytlinjer", "vektorbakgrund") if med_lager else ()),
+                    "objekt_monster", *(("vatten", "broar", "brytlinjer", "vektorbakgrund") if med_lager else ()),
                 ),
             )  # fmt: skip
             urlar = _textlista(t, "urlar", var)
@@ -608,6 +656,59 @@ def tolka_kommun(data: Mapping[str, Any], fil: Path = Path(".")) -> KommunKonfig
                     marginal_m=_tal(vt, "marginal_m", vvar) if "marginal_m" in vt else 0.2,
                     max_avstand_m=_tal(vt, "max_avstand_m", vvar, minst=0.1) if "max_avstand_m" in vt else 2.0,
                     barriar_monster=barriar_m,
+                )  # fmt: skip
+            broar: BroarKonfig | None = None
+            if med_lager and t.get("broar") is not None:
+                bt = t["broar"]
+                brvar = f"{var}.broar"
+                if not isinstance(bt, Mapping):
+                    raise KommunKonfigFel(f"{brvar} ska vara en tabell.")
+                _stram(
+                    bt, brvar,
+                    (
+                        "lager_monster", "objekt_falt", "objekt_monster",
+                        "vatten_lager_monster", "vatten_objekt_monster",
+                        "vatten_avstand_m", "min_bredd_m", "max_spann_m",
+                        "recipient_min_yta_m2", "huvudvattendrag_monster",
+                        "huvudvattendrag_avstand_m", "kaj_koppling_monster",
+                    ),
+                )
+                bm = {k: _text(bt, k, brvar) for k in ("lager_monster", "objekt_falt", "objekt_monster")}
+                vlm = _text(bt, "vatten_lager_monster", brvar) if "vatten_lager_monster" in bt else "(?i)^hydrografi_l$"
+                vom = _text(bt, "vatten_objekt_monster", brvar) if "vatten_objekt_monster" in bt else "(?i)^(strandlinje|kaj|bäck|dike)"
+                hvm = _text(bt, "huvudvattendrag_monster", brvar, tom_ok=True) if "huvudvattendrag_monster" in bt else "(?i)^bäck"
+                kkm = _text(bt, "kaj_koppling_monster", brvar, tom_ok=True) if "kaj_koppling_monster" in bt else "(?i)^kaj"
+                for k, expr in (
+                    ("lager_monster", bm["lager_monster"]),
+                    ("objekt_monster", bm["objekt_monster"]),
+                    ("vatten_lager_monster", vlm),
+                    ("vatten_objekt_monster", vom),
+                    *((("huvudvattendrag_monster", hvm),) if hvm else ()),
+                    *((("kaj_koppling_monster", kkm),) if kkm else ()),
+                ):
+                    try:
+                        re.compile(expr)
+                    except re.error as exc:
+                        raise KommunKonfigFel(f"{brvar}: '{k}' är inte ett giltigt uttryck: {exc}") from exc
+                broar = BroarKonfig(
+                    **bm,
+                    vatten_lager_monster=vlm,
+                    vatten_objekt_monster=vom,
+                    vatten_avstand_m=_tal(bt, "vatten_avstand_m", brvar, minst=0.0) if "vatten_avstand_m" in bt else 5.0,
+                    min_bredd_m=_tal(bt, "min_bredd_m", brvar, minst=0.1) if "min_bredd_m" in bt else 2.0,
+                    max_spann_m=_tal(bt, "max_spann_m", brvar, minst=0.5) if "max_spann_m" in bt else 60.0,
+                    recipient_min_yta_m2=(
+                        _tal(bt, "recipient_min_yta_m2", brvar, minst=0.0)
+                        if "recipient_min_yta_m2" in bt
+                        else 2500.0
+                    ),
+                    huvudvattendrag_monster=hvm,
+                    huvudvattendrag_avstand_m=(
+                        _tal(bt, "huvudvattendrag_avstand_m", brvar, minst=0.0)
+                        if "huvudvattendrag_avstand_m" in bt
+                        else 35.0
+                    ),
+                    kaj_koppling_monster=kkm,
                 )  # fmt: skip
             brytlinjer_regler: list[BrytlinjeRegel] = []
             if med_lager and t.get("brytlinjer") is not None:
@@ -702,7 +803,7 @@ def tolka_kommun(data: Mapping[str, Any], fil: Path = Path(".")) -> KommunKonfig
                 urlar=urlar, index_url=index_url, epsg=int(_tal(t, "epsg", var, minst=1.0)),
                 lager_monster=monster_p, licens=_text(t, "licens", var),
                 licens_anmarkning=_text(t, "licens_anmarkning", var),
-                objekt_falt=objekt_falt, objekt_monster=objekt_monster, vatten=vatten,
+                objekt_falt=objekt_falt, objekt_monster=objekt_monster, vatten=vatten, broar=broar,
                 brytlinjer=tuple(brytlinjer_regler), vektorbakgrund=vektorbakgrund,
             )  # fmt: skip
 
@@ -854,6 +955,7 @@ def tolka_kommun(data: Mapping[str, Any], fil: Path = Path(".")) -> KommunKonfig
         fil=fil,
         ekologi=_tolka_ekologi(data.get("ekologi")),
         luft=_tolka_luft(data.get("luft")),
+        trafik=_tolka_trafik(data.get("trafik")),
     )
 
 

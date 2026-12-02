@@ -273,3 +273,31 @@ def test_arbetsyta_ts_bevarar_publika_reexports() -> None:
     )
     saknade = [namn for namn in kravda if namn not in exporter]
     assert not saknade, f"Saknade exporter/re-exports i arbetsyta.ts: {saknade}"
+
+
+def test_cad_buller_api_och_buller_hjalp_modulgranser() -> None:
+    """`cad_buller_api.py` & `buller_hjalp.py` är < 2 000 rader, acykliska och re-exporterade."""
+    cad_fil = _WEBB_PY / "cad_buller_api.py"
+    hjalp_fil = _WEBB_PY / "buller_hjalp.py"
+    assert _radantal(cad_fil) < 1350, f"cad_buller_api.py är {_radantal(cad_fil)} rader (>= 1350)"
+    assert _radantal(hjalp_fil) < 1400, f"buller_hjalp.py är {_radantal(hjalp_fil)} rader (>= 1400)"
+    assert _radantal(cad_fil) < _MAX_RADER and _radantal(hjalp_fil) < _MAX_RADER
+
+    # `buller_hjalp.py` får aldrig importera `cad_buller_api` (globalt eller i funktion).
+    trad = ast.parse(hjalp_fil.read_text(encoding="utf-8"), filename=hjalp_fil.name)
+    for nod in ast.walk(trad):
+        if isinstance(nod, ast.Import):
+            for alias in nod.names:
+                assert "cad_buller_api" not in alias.name
+        elif isinstance(nod, ast.ImportFrom) and nod.module:
+            assert "cad_buller_api" not in nod.module
+
+    import webb.buller_hjalp as hjalp_mod
+    import webb.cad_buller_api as cad_mod
+
+    for namn in hjalp_mod.__all__:
+        assert hasattr(cad_mod, namn), f"cad_buller_api saknar re-export av {namn}"
+        assert getattr(cad_mod, namn) is getattr(hjalp_mod, namn)
+    assert cad_mod.NORD2000_KONFORM is False
+    assert cad_mod.RAPPORT_SPARRAD is True
+    assert cad_mod.BULLER_METODSTATUS == "skiss"

@@ -34,6 +34,7 @@ from markmodell.hinder_oppningar import (
     Oppning,
     brann_in_byggnader,
     brann_in_oppningar,
+    oppning_mask_i_ruta,
 )
 from markmodell.interpolering import interpolera_markpunkter
 from markmodell.k1_skrivare import (
@@ -198,6 +199,7 @@ def bygg_markmodell_ruta(
     extra_kallor: Sequence[KallPost] = (),
     kodversion: str | None = None,
     start_tid: str | None = None,
+    recipient_mask: NDArray[np.bool_] | None = None,
 ) -> RutaResultat:
     """Kör hela markmodellkedjan för en ruta och skriver komplett K1-katalog + `run.json`.
 
@@ -422,6 +424,40 @@ def bygg_markmodell_ruta(
         mal_katalog / "brytlinjer.gpkg", snappade_linjer, ruta
     )
     oppningar_gpkg = skriv_oppningar_gpkg(mal_katalog / "oppningar.gpkg", oppningar, ruta)
+    recipient_tif: Path | None = None
+    rec_arr: NDArray[np.bool_] | None = None
+    if recipient_mask is not None:
+        rec_arr = np.asarray(recipient_mask, dtype=bool).copy()
+        if rec_arr.shape != ruta.form_rc:
+            raise PipelineFel(
+                f"recipient_mask har form {rec_arr.shape}, förväntade {ruta.form_rc}."
+            )
+        for opp in oppningar:
+            if opp.kalla != "baskarta_bro":
+                continue
+            traff = oppning_mask_i_ruta(opp, ruta)
+            if traff is None:
+                continue
+            omask, (or0, or1, ok0, ok1) = traff
+            # Kontrollera 4-grannskap (inkl. 1 cell utanför subfönstret) mot befintlig recipient.
+            pr0, pr1 = max(0, or0 - 1), min(rader, or1 + 1)
+            pk0, pk1 = max(0, ok0 - 1), min(kolumner, ok1 + 1)
+            sub_rec = rec_arr[pr0:pr1, pk0:pk1]
+            if np.any(sub_rec):
+                from scipy import ndimage
+
+                dil_rec = ndimage.binary_dilation(
+                    sub_rec, structure=ndimage.generate_binary_structure(2, 1)
+                )
+                lo_r, hi_r = or0 - pr0, or1 - pr0
+                lo_k, hi_k = ok0 - pk0, ok1 - pk0
+                if np.any(omask & dil_rec[lo_r:hi_r, lo_k:hi_k]):
+                    rec_arr[or0:or1, ok0:ok1] |= omask
+        recipient_tif = skriv_geotiff(
+            mal_katalog / "recipient.tif", rec_arr.astype(np.uint8), ruta, nodata=255
+        )
+    elif (mal_katalog / "recipient.tif").exists():
+        (mal_katalog / "recipient.tif").unlink()
 
     ver = kodversion if kodversion is not None else hamta_kodversion()
     kallor = _hasha_array_och_parametrar(
@@ -433,6 +469,14 @@ def bygg_markmodell_ruta(
         byggnader,
         oppningar,
     ) + list(extra_kallor)
+    if rec_arr is not None:
+        kallor.append(
+            KallPost(
+                roll="recipient_mask",
+                kalla="in_memory:recipient_mask",
+                sha256=sha256_bytes(np.ascontiguousarray(rec_arr, dtype=np.uint8).tobytes()),
+            )
+        )
     if byggnadskandidater:
         kallor.append(
             KallPost(
@@ -539,6 +583,10 @@ def bygg_markmodell_ruta(
         utdata_poster.append(
             FilPost(roll="markslag_kalla", fil="markslag_kalla.tif", sha256=sha256_fil(kalla_tif))
         )
+    if recipient_tif is not None:
+        utdata_poster.append(
+            FilPost(roll="recipient", fil="recipient.tif", sha256=sha256_fil(recipient_tif))
+        )
     indata_poster = [
         FilPost(roll=k.roll, fil=k.kalla, sha256=k.sha256) for k in recept.kallor
     ]
@@ -599,6 +647,7 @@ def bygg_markmodell_ruta(
             "byggnader": byggnader_gpkg,
             **({"vegetation": vegetation_tif} if vegetation_tif is not None else {}),
             **({"markslag_kalla": kalla_tif} if kalla_tif is not None else {}),
+            **({"recipient": recipient_tif} if recipient_tif is not None else {}),
             "brytlinjer": brytlinjer_gpkg,
             "oppningar": oppningar_gpkg,
             "recept": recept_fil,

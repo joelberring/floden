@@ -223,6 +223,47 @@ def _distans_till_segment(
     return np.hypot(e_rutnat - proj_e, n_rutnat - proj_n)
 
 
+def oppning_mask_i_ruta(
+    oppning: Oppning,
+    ruta: Ruta,
+) -> tuple[NDArray[np.bool_], tuple[int, int, int, int]] | None:
+    """Returnerar `(delmask, (rad0, rad1, kol0, kol1))` för en `Oppning` i `ruta`, eller `None`."""
+    halv_bredd = 0.5 * oppning.bredd_m
+    le = [p[0] for p in oppning.linje]
+    ln = [p[1] for p in oppning.linje]
+    e_min_y, n_min_y, e_max_y, n_max_y = ruta.yttre_bbox
+    rader, kolumner = ruta.form_rc
+    o_emin, o_emax = min(le) - halv_bredd, max(le) + halv_bredd
+    o_nmin, o_nmax = min(ln) - halv_bredd, max(ln) + halv_bredd
+
+    if o_emax < e_min_y or o_emin > e_max_y or o_nmax < n_min_y or o_nmin > n_max_y:
+        return None
+
+    kol0 = max(0, int(math.floor((o_emin - e_min_y) / ruta.upplosning_m)) - 1)
+    kol1 = min(kolumner, int(math.ceil((o_emax - e_min_y) / ruta.upplosning_m)) + 1)
+    rad0 = max(0, int(math.floor((n_max_y - o_nmax) / ruta.upplosning_m)) - 1)
+    rad1 = min(rader, int(math.ceil((n_max_y - o_nmin) / ruta.upplosning_m)) + 1)
+    if kol1 <= kol0 or rad1 <= rad0:
+        return None
+
+    e_vektor, n_vektor = ruta.cell_centra_en()
+    sub_e, sub_n = np.meshgrid(e_vektor[kol0:kol1], n_vektor[rad0:rad1])
+    oppning_mask = np.zeros(sub_e.shape, dtype=bool)
+
+    for idx in range(len(oppning.linje) - 1):
+        e0, n0 = oppning.linje[idx]
+        e1, n1 = oppning.linje[idx + 1]
+        dist = _distans_till_segment(sub_e, sub_n, e0, n0, e1, n1)
+        oppning_mask |= dist <= halv_bredd
+        for rad, kol in _supercover_segment(e0, n0, e1, n1, ruta):
+            if rad0 <= rad < rad1 and kol0 <= kol < kol1:
+                oppning_mask[rad - rad0, kol - kol0] = True
+
+    if not np.any(oppning_mask):
+        return None
+    return oppning_mask, (rad0, rad1, kol0, kol1)
+
+
 def brann_in_oppningar(
     mark_z: NDArray[np.float32],
     markslag: NDArray[np.uint8],
@@ -235,7 +276,8 @@ def brann_in_oppningar(
     `botten_rh2000` (så att en trumma genom en vägbank eller en port genom en
     byggnad bildar en obruten passage). Dessutom inkluderas 4-sammanhängande
     supercover-celler längs mittlinjen så att även smala öppningar garanterat
-    inte bryts diagonalt. Celler som tidigare var `BYGGNAD` ändras till `HARDGJORT`.
+    inte bryts diagonalt. Celler som tidigare var `BYGGNAD` ändras till `HARDGJORT`,
+    utom automatiska broöppningar (`kalla == 'baskarta_bro'`) som markeras `VATTEN` (8).
     """
     if mark_z.shape != ruta.form_rc or markslag.shape != ruta.form_rc:
         raise HinderOppningFel(
@@ -248,41 +290,11 @@ def brann_in_oppningar(
     if not oppningar:
         return ny_z, ny_slag
 
-    e_vektor, n_vektor = ruta.cell_centra_en()
-    e_min_y, n_min_y, e_max_y, n_max_y = ruta.yttre_bbox
-    rader, kolumner = ruta.form_rc
-
     for oppning in oppningar:
-        halv_bredd = 0.5 * oppning.bredd_m
-        le = [p[0] for p in oppning.linje]
-        ln = [p[1] for p in oppning.linje]
-        o_emin, o_emax = min(le) - halv_bredd, max(le) + halv_bredd
-        o_nmin, o_nmax = min(ln) - halv_bredd, max(ln) + halv_bredd
-
-        if o_emax < e_min_y or o_emin > e_max_y or o_nmax < n_min_y or o_nmin > n_max_y:
+        traff = oppning_mask_i_ruta(oppning, ruta)
+        if traff is None:
             continue
-
-        kol0 = max(0, int(math.floor((o_emin - e_min_y) / ruta.upplosning_m)) - 1)
-        kol1 = min(kolumner, int(math.ceil((o_emax - e_min_y) / ruta.upplosning_m)) + 1)
-        rad0 = max(0, int(math.floor((n_max_y - o_nmax) / ruta.upplosning_m)) - 1)
-        rad1 = min(rader, int(math.ceil((n_max_y - o_nmin) / ruta.upplosning_m)) + 1)
-        if kol1 <= kol0 or rad1 <= rad0:
-            continue
-
-        sub_e, sub_n = np.meshgrid(e_vektor[kol0:kol1], n_vektor[rad0:rad1])
-        oppning_mask = np.zeros(sub_e.shape, dtype=bool)
-
-        for idx in range(len(oppning.linje) - 1):
-            e0, n0 = oppning.linje[idx]
-            e1, n1 = oppning.linje[idx + 1]
-            dist = _distans_till_segment(sub_e, sub_n, e0, n0, e1, n1)
-            oppning_mask |= dist <= halv_bredd
-            for rad, kol in _supercover_segment(e0, n0, e1, n1, ruta):
-                if rad0 <= rad < rad1 and kol0 <= kol < kol1:
-                    oppning_mask[rad - rad0, kol - kol0] = True
-
-        if not np.any(oppning_mask):
-            continue
+        oppning_mask, (rad0, rad1, kol0, kol1) = traff
 
         z_sub = ny_z[rad0:rad1, kol0:kol1]
         slag_sub = ny_slag[rad0:rad1, kol0:kol1]
@@ -290,7 +302,10 @@ def brann_in_oppningar(
         botten = np.float32(oppning.botten_rh2000)
         z_sub[oppning_mask] = np.minimum(z_sub[oppning_mask], botten)
 
-        var_byggnad = oppning_mask & (slag_sub == BYGGNAD)
-        slag_sub[var_byggnad] = np.uint8(HARDGJORT)
+        if oppning.kalla == "baskarta_bro":
+            slag_sub[oppning_mask] = np.uint8(VATTEN)
+        else:
+            var_byggnad = oppning_mask & (slag_sub == BYGGNAD)
+            slag_sub[var_byggnad] = np.uint8(HARDGJORT)
 
     return ny_z, ny_slag

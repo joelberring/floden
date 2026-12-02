@@ -1,0 +1,16 @@
+[package]
+name = "buller_karna"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Flodens bullerkärna (homogen Nord2000, banfinnare och klustring) i ren Rust"
+publish = false
+
+[dependencies]
+rayon = "1.10"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+strip = "symbols"

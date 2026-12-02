@@ -355,11 +355,20 @@ def _hantera_kartverktyg(
     if (
         verb == "GET"
         and len(rest) == 2
-        and rest[0] == "varmestress"
+        and rest[0] in ("varmestress", "gyf")
         and rest[1].endswith(".png")
     ):
         png, extra = app.varmestress_lager_png(projekt, rest[1].removesuffix(".png"))
         status, huvud, ut = _binart_svar(200, png, "image/png")
+        return status, {**huvud, **extra}, ut
+    if (
+        verb == "GET"
+        and len(rest) == 2
+        and rest[0] == "varmestress"
+        and rest[1].endswith(".tif")
+    ):
+        tif, extra = app.varmestress_lager_tif(projekt, rest[1].removesuffix(".tif"))
+        status, huvud, ut = _binart_svar(200, tif, "image/tiff")
         return status, {**huvud, **extra}, ut
     if (
         verb == "GET"
@@ -942,8 +951,11 @@ def _projekt_for_analys(
         "/api/analys/ekologi",
         "/api/analys/gyf",
         "/api/analys/varmestress",
+        "/api/analys/luft_skiss",
     ):
         vals = (query or {}).get("omrade_id")
+        if (vals is None or not vals) and ren == "/api/analys/luft_skiss":
+            vals = (query or {}).get("projekt_id")
         omrade_id = vals[0] if vals else None
     elif verb == "POST" and ren in (
         "/api/analys/bifurkationer",

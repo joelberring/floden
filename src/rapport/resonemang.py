@@ -43,6 +43,7 @@ from rapport.pastaende import (
     ordna_fordjupning,
     siffror_utanfor_platshallare,
     standardsteg,
+    text_utan_platshallare,
 )
 
 if TYPE_CHECKING:
@@ -242,6 +243,11 @@ def fyllt(stycke: Resonemangsstycke, r: Rapport, kapitel: str) -> str:
     return fyll_text(stycke.text, _belagg_for(stycke, tillatna))
 
 
+_SAMLAD_TECKEN_KORT: Final = 1200
+_SAMLAD_TECKEN_TACKANDE: Final = 1350
+_SAMLAD_KORTA_KAPITEL: Final[frozenset[str]] = frozenset({"sammanfattning", "diskussion"})
+
+
 def max_stycken_for(r: Rapport, kapitel: str | None = None) -> int:
     """Högsta tillåtna antal stycken i ett kapitel (skalar per domän i samlade täckande kapitel)."""
     if getattr(r, "amne", None) == "samlad" and kapitel in _TACKANDE:
@@ -249,6 +255,46 @@ def max_stycken_for(r: Rapport, kapitel: str | None = None) -> int:
 
         return MAX_STYCKEN * max(1, len(aktiva_amnen(r)))
     return MAX_STYCKEN
+
+
+def max_tecken_for(r: Rapport, kapitel: str | None = None) -> int:
+    """Högsta tillåtna antal tecken per stycke (stramare budget i samlade rapporter)."""
+    if getattr(r, "amne", None) == "samlad":
+        if kapitel in _SAMLAD_KORTA_KAPITEL:
+            return _SAMLAD_TECKEN_KORT
+        return _SAMLAD_TECKEN_TACKANDE
+    return MAX_TECKEN
+
+
+def _samlad_upprepningsfel(var: str, text: str) -> list[str]:
+    """Avvisar upprepade meningar eller schablonfraser inom samma stycke i samlade rapporter."""
+    ren = text_utan_platshallare(text)
+    meningar = [
+        " ".join(m.lower().split()).rstrip(".")
+        for m in re.split(r"(?<=[.!?])\s+", ren)
+        if m.strip()
+    ]
+    sedda_meningar: dict[str, int] = {}
+    for m in meningar:
+        if len(m) < 30:
+            continue
+        sedda_meningar[m] = sedda_meningar.get(m, 0) + 1
+        if sedda_meningar[m] >= 2:
+            return [
+                f"{var}: upprepar samma mening flera gånger; skriv koncist utan upprepning."
+            ]
+    ord_lista = re.findall(r"[0-9a-zåäö]+", ren.lower())
+    if len(ord_lista) >= 24:
+        ngram_antal: dict[tuple[str, ...], int] = {}
+        for idx in range(len(ord_lista) - 7):
+            ng = tuple(ord_lista[idx : idx + 8])
+            ngram_antal[ng] = ngram_antal.get(ng, 0) + 1
+            if ngram_antal[ng] >= 3:
+                return [
+                    f"{var}: upprepar samma schablonfras flera gånger; "
+                    "skriv koncist utan upprepning."
+                ]
+    return []
 
 
 def styckefel(
@@ -267,20 +313,35 @@ def styckefel(
     ps = kapitelpastaenden(r)[kapitel]
     tillatna = {p.pastaende_id: p for p in ps}
     tillaten_max = max_stycken_for(r, kapitel) if max_stycken is None else max_stycken
+    tillaten_tecken = max_tecken_for(r, kapitel)
+    ar_samlad = getattr(r, "amne", None) == "samlad"
     fel: list[str] = []
     if not stycken:
         return [f"{namn}: inga stycken."]
     if len(stycken) > tillaten_max:
         fel.append(f"{namn}: {len(stycken)} stycken, högst {tillaten_max}.")
     burna: set[str] = set()
+    sedda_kapitel_meningar: dict[str, int] = {}
     for i, s in enumerate(stycken, start=1):
         var = f"{namn}, stycke {i}"
         text = s.text.strip()
         if not text:
             fel.append(f"{var}: tomt.")
             continue
-        if len(text) > MAX_TECKEN:
-            fel.append(f"{var}: {len(text)} tecken, högst {MAX_TECKEN}.")
+        if len(text) > tillaten_tecken:
+            fel.append(f"{var}: {len(text)} tecken, högst {tillaten_tecken}.")
+        if ar_samlad:
+            fel.extend(_samlad_upprepningsfel(var, text))
+            for m in re.split(r"(?<=[.!?])\s+", text):
+                norm_m = " ".join(m.lower().split()).rstrip(".")
+                if len(norm_m) >= 45:
+                    sedda_kapitel_meningar[norm_m] = sedda_kapitel_meningar.get(norm_m, 0) + 1
+                    if sedda_kapitel_meningar[norm_m] >= 3:
+                        fel.append(
+                            f"{var}: upprepar samma formulering genom kapitlet; "
+                            "upprepa inte allmän metodtext."
+                        )
+                        break
         if "\n" in text or text.lstrip().startswith(("-", "•", "*", "#")):
             fel.append(
                 f"{var}: ska vara ett stycke löpande text utan radbrytning, lista eller rubrik."
@@ -517,10 +578,21 @@ _UPPDRAG_LAGE_IDAG: Final[dict[str, str]] = {
 }
 
 
+_SAMLAD_UPPDRAG_TILLAGG: Final = (
+    " Samlad rapport: skriv koncist med fokus på skillnader, målkonflikter och vad som behöver "
+    "utredas vidare; upprepa inte allmänna metodbeskrivningar eller samma förbehåll."
+)
+
+
 def _uppdrag_for(r: Rapport, kapitel: str) -> str:
-    if _ar_enbart_lage_idag(r) and kapitel in _UPPDRAG_LAGE_IDAG:
-        return _UPPDRAG_LAGE_IDAG[kapitel]
-    return _UPPDRAG[kapitel]
+    bas = (
+        _UPPDRAG_LAGE_IDAG[kapitel]
+        if _ar_enbart_lage_idag(r) and kapitel in _UPPDRAG_LAGE_IDAG
+        else _UPPDRAG[kapitel]
+    )
+    if getattr(r, "amne", None) == "samlad":
+        return bas + _SAMLAD_UPPDRAG_TILLAGG
+    return bas
 
 
 _SYSTEM_SKRIBENT: Final = """\
@@ -650,6 +722,9 @@ def prompthash() -> str:
             "granskare": _SYSTEM_GRANSKARE,
             "uppdrag": _UPPDRAG,
             "uppdrag_lage_idag": _UPPDRAG_LAGE_IDAG,
+            "samlad_tillagg": _SAMLAD_UPPDRAG_TILLAGG,
+            "samlad_tecken_kort": _SAMLAD_TECKEN_KORT,
+            "samlad_tecken_tackande": _SAMLAD_TECKEN_TACKANDE,
         }
     )
 
@@ -663,10 +738,11 @@ def skribentprompt(
     pastaenden_urval: Sequence[Pastaende] | None = None,
     max_stycken: int | None = None,
 ) -> tuple[str, str]:
-    eff_max = MAX_STYCKEN if max_stycken is None else max_stycken
+    eff_max = max_stycken_for(r, kapitel) if max_stycken is None else max_stycken
+    eff_tecken = max_tecken_for(r, kapitel)
     delar = [
         f"Uppdrag: {_uppdrag_for(r, kapitel)}",
-        f"Högst {eff_max} stycken, vart och ett högst {MAX_TECKEN} tecken.",
+        f"Högst {eff_max} stycken, vart och ett högst {eff_tecken} tecken.",
         "Underlag (JSON):",
         json.dumps(
             underlag(r, kapitel, pastaenden_urval=pastaenden_urval),
@@ -1034,6 +1110,8 @@ __all__ = [
     "gallande",
     "kapitelpastaenden",
     "kontrollera_forutsattningar",
+    "max_stycken_for",
+    "max_tecken_for",
     "notistext",
     "pastaendehash",
     "prompthash",

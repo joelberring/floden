@@ -622,6 +622,7 @@ _S3_K1_TILLATNA_FILER: frozenset[str] = frozenset(
         "brytlinjer.gpkg",
         "oppningar.gpkg",
         "vegetation.tif",
+        "recipient.tif",
     }
 )
 _S3_SANKGRAF_K2_TILLATNA_FILER: frozenset[str] = frozenset(
@@ -633,6 +634,8 @@ _S3_SANKGRAF_K2_TILLATNA_FILER: frozenset[str] = frozenset(
         "mark_bearbetad.tif",
         "markslag.tif",
         "flodesvagar.gpkg",
+        "recipient.tif",
+        "hav_till_recipient.tif",
     }
 )
 _S3_HORISONT_TILLATNA_FILER: frozenset[str] = frozenset({"horisont.npz", "horisont.json"})
