@@ -248,7 +248,7 @@ def _kontrollera_skiss_brasklappar(text: str, underlag: RapportUnderlag) -> list
                 "Bullerrapporten saknar obligatorisk skissmarkering ('skiss')."
             )
         if (
-            "nord2000_konform = false" not in low
+            not re.search(r"\bnord2000_konform\s*=\s*false\b", low)
             and "ej nord2000-konformt" not in low
             and "inte nord2000-konformt" not in low
         ):
@@ -256,7 +256,7 @@ def _kontrollera_skiss_brasklappar(text: str, underlag: RapportUnderlag) -> list
                 "Bullerrapporten saknar obligatorisk begränsningsbrasklapp "
                 "(NORD2000_KONFORM = False / ej Nord2000-konformt)."
             )
-        if "nord2000_konform = true" in low:
+        if re.search(r"\bnord2000_konform\s*=\s*true\b", low):
             avvikelser.append(
                 "Bullerrapporten påstår felaktigt att NORD2000_KONFORM = True."
             )

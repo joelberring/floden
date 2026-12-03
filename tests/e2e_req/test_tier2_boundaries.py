@@ -972,7 +972,8 @@ def test_f9_t2_skisskontroll_rejects_buller_without_skiss_or_nord2000_disclaimer
     assert "verifierad" in fel_claim or "uppfyller kravet" in fel_claim
     assert "55" in fel_claim or "belägg" in fel_claim
 
-    # 2. Claiming NORD2000_KONFORM = True in narrative must fail osakerhet check
+    # 2. Claiming NORD2000_KONFORM = True in narrative must fail osakerhet check cleanly
+    # (p_bas has fordjupning="ja", so kapitelpastaenden routes p-001 to sammanfattning/analys)
     r_med_p = r.med(pastaenden=(p_bas,))
     res_obj = Resonemang(
         kapitel={
@@ -982,12 +983,6 @@ def test_f9_t2_skisskontroll_rejects_buller_without_skiss_or_nord2000_disclaimer
                         "Beräkningen är NORD2000_KONFORM = True med "
                         "{{matt:matvarde.buller.fore.laeq_max_dba}}."
                     ),
-                    stoder=("p-001",),
-                ),
-            ),
-            "resultat": (
-                Resonemangsstycke(
-                    text="Högsta ljudnivå på mark är {{matt:matvarde.buller.fore.laeq_max_dba}}.",
                     stoder=("p-001",),
                 ),
             ),
@@ -1008,9 +1003,14 @@ def test_f9_t2_skisskontroll_rejects_buller_without_skiss_or_nord2000_disclaimer
     r_bad_konform = r_med_p.med(resonemang=res_obj.till_dict())
     res_konform = kontrollera_skissrapport(r_bad_konform, tj)
     assert res_konform["godkand"] is False
+    for pkt_id in ("sparbarhet", "matt", "metodstatus"):
+        pkt = next(p for p in res_konform["punkter"] if p["id"] == pkt_id)
+        assert pkt["godkand"] is True, (
+            f"Dokumentet ska bygga rent utan fel i {pkt_id}: {pkt['fel']}"
+        )
     osak_pkt = next(pkt for pkt in res_konform["punkter"] if pkt["id"] == "osakerhet")
     assert osak_pkt["godkand"] is False
-    assert any("nord2000_konform" in f.lower() for f in osak_pkt["fel"])
+    assert any("nord2000_konform = true" in f.lower() for f in osak_pkt["fel"]), osak_pkt["fel"]
 
 
 @pytest.mark.tier2

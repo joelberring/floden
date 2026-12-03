@@ -244,12 +244,26 @@ _LUFT_BERAKNAT: Final[re.Pattern[str]] = re.compile(
     re.I,
 )
 _LUFT_EXTERN: Final[re.Pattern[str]] = re.compile(
-    r"\b(inte|ej|ingen|extern\w*|given\w*|utanför floden|annat verktyg|annan modell)\b", re.I
+    r"\b(extern\w*|given\w*|utanför floden|annat verktyg|annan modell)\b", re.I
 )
+_LUFT_NEG_FORE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:inte|ej|ingen|utan)\b(?:(?!\b(?:och|men)\b)[^,;.]){0,40}$", re.I
+)
+_LUFT_INTE_FLODEN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:inte|ej)\s+(?:av|i|från|med)\s+floden\b", re.I
+)
+_LUFT_FLODEN_SUBJ: Final[re.Pattern[str]] = re.compile(r"^\s*floden\b", re.I)
 
 
 def _meningar(text: str) -> list[str]:
-    return [m.strip() for m in re.split(r"(?<=[.!?])\s+|\n+", text) if m.strip()]
+    norm = re.sub(r"\r\n?", "\n", text)
+    ut: list[str] = []
+    for stycke in re.split(r"\n\s*\n+", norm):
+        samlat = re.sub(r"\s+", " ", stycke).strip()
+        if not samlat:
+            continue
+        ut.extend(m.strip() for m in re.split(r"(?<=[.!?])\s+", samlat) if m.strip())
+    return ut
 
 
 def luftfel(p: Pastaende, text: str) -> list[str]:
@@ -266,11 +280,18 @@ def luftfel(p: Pastaende, text: str) -> list[str]:
     fel: list[str] = []
     ren = text_utan_platshallare(text)
     for mening in _meningar(ren):
-        if (m := _LUFT_BERAKNAT.search(mening)) and not _LUFT_EXTERN.search(mening):
+        for m in _LUFT_BERAKNAT.finditer(mening):
+            if _LUFT_NEG_FORE.search(mening[: m.start()]):
+                continue
+            if not _LUFT_FLODEN_SUBJ.match(m.group(0)) and (
+                _LUFT_EXTERN.search(mening) or _LUFT_INTE_FLODEN.search(mening)
+            ):
+                continue
             fel.append(
                 f"{_pid(p)}: texten säger '{m.group(0)}', men det lokala haltbidraget är en given timserie som "
                 "har räknats fram utanför Floden. Floden har inte beräknat halten eller spridningen."
             )
+            break
     low = ren.lower()
     if "konfidens" in low and not re.search(r"\b(inte|ingen|ej)\b[^.]{0,60}konfidens", low):
         fel.append(
@@ -840,11 +861,15 @@ def _bullertext(r: Rapport, text: str) -> list[str]:
     if not NORD2000_KONFORM:
         if "buller" not in low or "skiss" not in low:
             fel.append("Rapporten saknar tydlig skissmarkering för buller.")
-        if "nord2000_konform = false" not in low and "ej nord2000-konformt" not in low and "inte nord2000-konformt" not in low:
+        if (
+            not re.search(r"\bnord2000_konform\s*=\s*false\b", low)
+            and "ej nord2000-konformt" not in low
+            and "inte nord2000-konformt" not in low
+        ):
             fel.append(
                 "Rapporten anger inte uttryckligen att buller inte är Nord2000-konformt (NORD2000_KONFORM = False)."
             )
-        if "nord2000_konform = true" in low:
+        if re.search(r"\bnord2000_konform\s*=\s*true\b", low):
             fel.append("Dokumentet påstår felaktigt att buller är Nord2000-konformt (NORD2000_KONFORM = True).")
     return fel
 

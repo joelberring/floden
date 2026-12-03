@@ -19,8 +19,9 @@ from karna.utredning import fraga_fran_dict
 from markmodell.byggnadsregister import ByggnadsPost
 from rapport.export import generera_rapport
 from rapport.kontroll import RapportKontrollFel, kontrollera_rapport
+from rapport.pastaende import Belagg, Pastaende
 from rapport.referensflode import gardens_mottagare
-from rapport.skisskontroll import _bullertext, _lufttext
+from rapport.skisskontroll import _bullertext, _lufttext, luftfel
 from rapport.skissrapport import Rapport, RapportTjanst
 from rapport.underlag import RapportUnderlag, TabellData
 from rapport.webbflode import pastaenden_for
@@ -539,3 +540,90 @@ def test_lufttext_kombinerad_mkn_och_halt_kraver_cedval_brasklapp() -> None:
 
     med_cedval = f"{mkn_utan_cedval} 3D-modellen saknar CEDVAL-vindtunnelvalidering."
     assert _lufttext(r, med_cedval) == []
+
+
+def test_bullertext_och_kontrollera_rapport_avvisar_nord2000_konform_utan_mellanslag() -> None:
+    """`NORD2000_KONFORM=true`/`False` utan mellanslag runt `=` hanteras konsekvent i `_bullertext` och `kontrollera_rapport`."""
+    r_dummy = Rapport(
+        rapport_id="rap-buller-regex",
+        niva=1,
+        amne="buller",
+        projekt="demokvarteret",
+        titel="Buller regex-test",
+        skapad="2026-12-03T00:00:00Z",
+        fragor=("BU-01",),
+        korningar=(),
+        mottagare=(),
+        pastaenden=(),
+        kartor=(),
+        metoder=(),
+        metodnotis={},
+        dataklass="oppen",
+        handelser=(),
+    )
+    fel_true = _bullertext(r_dummy, "Buller skiss NORD2000_KONFORM = False NORD2000_KONFORM=true")
+    assert any("NORD2000_KONFORM = True" in f for f in fel_true), fel_true
+
+    assert _bullertext(r_dummy, "Buller skiss NORD2000_KONFORM=False") == []
+
+    underlag_buller = _syntetiskt_underlag(
+        "karna:buller.nord2000", nyckel="laeq_max_dba", varde=64.2
+    )
+    with pytest.raises(RapportKontrollFel, match="NORD2000_KONFORM = True"):
+        kontrollera_rapport(
+            "# Bullerutredning (skiss)\n\nNORD2000_KONFORM = False\nNORD2000_KONFORM=true.\n",
+            underlag_buller,
+        )
+
+
+def test_luftfel_avvisar_radbrytning_och_kombinerad_konfidensnegation() -> None:
+    """`luftfel` fångar radbrytningar mitt i fras och kombinerad konfidensnegation utan falsklarm på giltiga förbehåll."""
+    bel = Belagg(
+        adress="mkn.fore.lagst_antal_dygn",
+        korning_id="k-luft",
+        fil="mkn.json",
+        fil_sha256="a" * 64,
+        manifest="run.json",
+        manifest_sha256="b" * 64,
+        analys="mkn",
+        losare="luft.mkn",
+        scenarier=("bas",),
+        mottagare="mark",
+        namnare="hel",
+        matt="lagst_antal_dygn",
+        storhet="dygn",
+        enhet="dygn",
+        tidsdefinition="dygn",
+        statistik="min",
+        varde=5.0,
+        upplosning=1.0,
+        jamforbarhet="j" * 64,
+    )
+    p = Pastaende(
+        pastaende_id="p-luft-1",
+        fraga_id="LU-01",
+        status="visat",
+        text="Platshållare.",
+        belagg=(bel,),
+        fordjupning="nej",
+    )
+
+    fel_radbrytning = luftfel(p, "Floden har\nberäknat halten.")
+    assert any("given timserie" in f for f in fel_radbrytning), fel_radbrytning
+
+    fel_kombo = luftfel(
+        p,
+        "Floden har\nberäknat halten och intervallet är inte en statistisk konfidens: {{matt:mkn.fore.lagst_antal_dygn}}.",
+    )
+    assert any("given timserie" in f for f in fel_kombo), fel_kombo
+
+    fel_mkn_radbrytning = luftfel(p, "MKN\nklaras.")
+    assert any("belägg" in f for f in fel_mkn_radbrytning), fel_mkn_radbrytning
+
+    for giltig_text in (
+        "Haltbidraget är en given serie och inte beräknat av Floden.",
+        "Spridningen är beräknad\ni ett annat verktyg.",
+        "Beräknad halt och spridning kommer från en extern modell.",
+        "Det är inte så att Floden har beräknat halten.",
+    ):
+        assert luftfel(p, giltig_text) == [], f"Oväntat fel för {giltig_text!r}"
