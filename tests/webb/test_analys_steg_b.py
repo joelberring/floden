@@ -64,6 +64,40 @@ def test_analys_buller_skarmar_och_skuggzon(tmp_path: Path) -> None:
     assert bad_status == 400
 
 
+def test_analys_buller_skarmar_avvisar_ogiltiga_avstand_m(tmp_path: Path) -> None:
+    """Gap 5: NaN/Inf/<=0/bool i `avstand_m` och NaN i `dc_dz_intervall` ger HTTP 400."""
+    app = _skapa_app(tmp_path)
+    for bad_avstand in (
+        [float("nan")],
+        [float("inf")],
+        [0.0],
+        [-10.0],
+        [True],
+        ["x"],
+    ):
+        kropp = json.dumps(
+            {
+                "bas_niva_db": [60.0],
+                "skarm_reduktion_db": {"s1": [5.0]},
+                "avstand_m": bad_avstand,
+            }
+        ).encode("utf-8")
+        status, _, svar_bytes = app.hantera_forfragan("POST", "/api/analys/buller-skarmar", kropp)
+        assert status == 400, (bad_avstand, status, svar_bytes)
+        assert "NaN" not in svar_bytes.decode("utf-8")
+
+    kropp_dc = json.dumps(
+        {
+            "bas_niva_db": [60.0],
+            "skarm_reduktion_db": {"s1": [5.0]},
+            "avstand_m": [100.0],
+            "dc_dz_intervall": [float("nan"), 0.05],
+        }
+    ).encode("utf-8")
+    st_dc, _, _ = app.hantera_forfragan("POST", "/api/analys/buller-skarmar", kropp_dc)
+    assert st_dc == 400
+
+
 def test_analys_luft_mkn_intervall_och_validering(tmp_path: Path) -> None:
     app = _skapa_app(tmp_path)
     # 60 dygn * 24 timmar: 40 dygn med 42 ug/m3 lokal + 10 ug/m3 bakgrund

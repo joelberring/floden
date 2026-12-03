@@ -728,13 +728,78 @@ def _tolka_forluster(
     )
 
 
+def _las_lapp_lista(lapp_data: Mapping[str, Any], falt: str) -> list[Any]:
+    raw = lapp_data.get(falt)
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise FlodenWebbFel(f"Fältet '{falt}' måste vara en lista.")
+    return raw
+
+
+def _validera_lapp_punktlista(raw_pts: Any, sammanhang: str) -> list[tuple[float, float]]:
+    if isinstance(raw_pts, str | bytes) or not isinstance(raw_pts, Sequence):
+        raise LappFel(f"{sammanhang} måste vara en lista av punkter [E, N].")
+    ut: list[tuple[float, float]] = []
+    for p_idx, p in enumerate(raw_pts):
+        if isinstance(p, str | bytes) or not isinstance(p, Sequence) or len(p) != 2:
+            raise LappFel(f"{sammanhang}[{p_idx}] måste vara en punkt [E, N].")
+        raw_e, raw_n = p[0], p[1]
+        if (
+            isinstance(raw_e, bool)
+            or isinstance(raw_n, bool)
+            or not isinstance(raw_e, int | float)
+            or not isinstance(raw_n, int | float)
+        ):
+            raise LappFel(f"{sammanhang}[{p_idx}] måste ha numeriska koordinater [E, N].")
+        e_val = float(raw_e)
+        n_val = float(raw_n)
+        if not (math.isfinite(e_val) and math.isfinite(n_val)):
+            raise LappFel(f"{sammanhang}[{p_idx}] måste ha ändliga koordinater.")
+        ut.append((e_val, n_val))
+    return ut
+
+
+def _validera_lapp_tal_falt(
+    kopia: Mapping[str, Any], faltnamn: tuple[str, ...], sammanhang: str
+) -> None:
+    for namn in faltnamn:
+        if namn not in kopia or kopia[namn] is None:
+            continue
+        val = kopia[namn]
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, int | float)
+            or not math.isfinite(float(val))
+        ):
+            raise LappFel(f"{sammanhang}.{namn} måste vara ett ändligt tal, fick {val!r}.")
+
+
+def _validera_lapp_heltal_falt(
+    kopia: Mapping[str, Any], faltnamn: tuple[str, ...], sammanhang: str
+) -> None:
+    for namn in faltnamn:
+        if namn not in kopia or kopia[namn] is None:
+            continue
+        val = kopia[namn]
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, int | float)
+            or not math.isfinite(float(val))
+            or not float(val).is_integer()
+        ):
+            raise LappFel(f"{sammanhang}.{namn} måste vara ett heltal, fick {val!r}.")
+
+
 def _bygg_projektlapp_fran_payload(
     kropp: Mapping[str, Any],
     bas_recept_sha256: str,
 ) -> ProjektLapp | None:
     """Bygger en K3/v1 `ProjektLapp` från JSON-kropp, eller `None` om ingen lapp skickats."""
     raw_lapp = kropp.get("lapp")
-    lapp_data: Mapping[str, Any] = raw_lapp if isinstance(raw_lapp, Mapping) else kropp
+    if raw_lapp is not None and not isinstance(raw_lapp, Mapping):
+        raise FlodenWebbFel("Fältet 'lapp' måste vara ett JSON-objekt.")
+    lapp_data: Mapping[str, Any] = raw_lapp if raw_lapp is not None else kropp
 
     hojdytor: list[HojdYta] = []
     landxml_raw = lapp_data.get("landxml")
@@ -748,82 +813,113 @@ def _bygg_projektlapp_fran_payload(
             )
         )
 
-    for idx, item in enumerate(lapp_data.get("hojdytor", []) or []):
-        if isinstance(item, Mapping):
-            kopia = dict(item)
-            kopia.setdefault("yta_id", f"yta-{idx + 1}")
-            hojdytor.append(HojdYta.fran_dict(kopia))
-        else:
+    for idx, item in enumerate(_las_lapp_lista(lapp_data, "hojdytor")):
+        if not isinstance(item, Mapping):
             raise FlodenWebbFel("Poster i 'hojdytor' måste vara JSON-objekt.")
+        kopia = dict(item)
+        kopia.setdefault("yta_id", f"yta-{idx + 1}")
+        sammanhang = f"HojdYta '{kopia['yta_id']}'"
+        if "polygon" in kopia:
+            _validera_lapp_punktlista(kopia["polygon"], f"{sammanhang}.polygon")
+        _validera_lapp_tal_falt(
+            kopia,
+            ("hojd_rh2000", "osakerhet_m", "delta_m", "slant_forhallande", "slant_bredd_m"),
+            sammanhang,
+        )
+        _validera_lapp_heltal_falt(kopia, ("markslag", "slant_markslag"), sammanhang)
+        try:
+            hojdytor.append(HojdYta.fran_dict(kopia))
+        except (TypeError, ValueError, IndexError) as exc:
+            raise LappFel(f"Ogiltig {sammanhang}: {exc}") from exc
 
     gator: list[LappGata] = []
-    for idx, item in enumerate(lapp_data.get("gator", []) or []):
+    for idx, item in enumerate(_las_lapp_lista(lapp_data, "gator")):
         if not isinstance(item, Mapping):
             raise FlodenWebbFel("Poster i 'gator' måste vara JSON-objekt.")
         kopia = dict(item)
         kopia.setdefault("gata_id", f"gata-{idx + 1}")
         kopia.setdefault("sektion", "standard-12m")
-        gator.append(LappGata.fran_dict(kopia))
+        sammanhang = f"LappGata '{kopia['gata_id']}'"
+        if "mittlinje" in kopia:
+            _validera_lapp_punktlista(kopia["mittlinje"], f"{sammanhang}.mittlinje")
+        if kopia.get("profil_rh2000") is not None:
+            raw_prof = kopia["profil_rh2000"]
+            if isinstance(raw_prof, str | bytes) or not isinstance(raw_prof, Sequence):
+                raise LappFel(f"{sammanhang}.profil_rh2000 måste vara en lista av tal.")
+            for z_idx, z_val in enumerate(raw_prof):
+                if (
+                    isinstance(z_val, bool)
+                    or not isinstance(z_val, int | float)
+                    or not math.isfinite(float(z_val))
+                ):
+                    raise LappFel(
+                        f"{sammanhang}.profil_rh2000[{z_idx}] måste vara ett ändligt tal."
+                    )
+        _validera_lapp_tal_falt(kopia, ("osakerhet_m",), sammanhang)
+        _validera_lapp_heltal_falt(kopia, ("markslag_korbana", "markslag_gangbana"), sammanhang)
+        try:
+            gator.append(LappGata.fran_dict(kopia))
+        except (TypeError, ValueError, IndexError) as exc:
+            raise LappFel(f"Ogiltig {sammanhang}: {exc}") from exc
 
     byggnader: list[LappByggnad] = []
-    for idx, item in enumerate(lapp_data.get("byggnader", []) or []):
+    for idx, item in enumerate(_las_lapp_lista(lapp_data, "byggnader")):
         if not isinstance(item, Mapping):
             raise FlodenWebbFel("Poster i 'byggnader' måste vara JSON-objekt.")
         kopia = dict(item)
         kopia.setdefault("byggnad_id", f"byggnad-{idx + 1}")
+        bid = kopia["byggnad_id"]
         if (
             "entre_punkt" not in kopia
             and isinstance(kopia.get("polygon"), list)
             and kopia["polygon"]
         ):
-            pts = kopia["polygon"]
-            bid = kopia["byggnad_id"]
-            rensade_pts: list[tuple[float, float]] = []
-            for p_idx, p in enumerate(pts):
-                if isinstance(p, str | bytes) or not isinstance(p, Sequence) or len(p) != 2:
-                    raise LappFel(
-                        f"LappByggnad '{bid}'.polygon[{p_idx}] måste vara en punkt [E, N]."
-                    )
-                raw_e, raw_n = p[0], p[1]
-                if isinstance(raw_e, bool) or isinstance(raw_n, bool):
-                    raise LappFel(
-                        f"LappByggnad '{bid}'.polygon[{p_idx}] får inte ha bool-koordinater."
-                    )
-                try:
-                    e_val = float(raw_e)
-                    n_val = float(raw_n)
-                except (TypeError, ValueError) as exc:
-                    raise LappFel(
-                        f"LappByggnad '{bid}'.polygon[{p_idx}] ogiltig koordinat: {exc}"
-                    ) from exc
-                if not (math.isfinite(e_val) and math.isfinite(n_val)):
-                    raise LappFel(
-                        f"LappByggnad '{bid}'.polygon[{p_idx}] måste ha ändliga koordinater."
-                    )
-                rensade_pts.append((e_val, n_val))
+            rensade_pts = _validera_lapp_punktlista(
+                kopia["polygon"], f"LappByggnad '{bid}'.polygon"
+            )
             mean_e = sum(p[0] for p in rensade_pts) / len(rensade_pts)
             mean_n = sum(p[1] for p in rensade_pts) / len(rensade_pts)
             kopia["entre_punkt"] = [mean_e, mean_n]
+        _validera_lapp_tal_falt(
+            kopia,
+            ("entre_rh2000", "hinderhojd_m", "tak_rh2000", "gransdjup_m"),
+            f"LappByggnad '{bid}'",
+        )
         try:
             byggnader.append(LappByggnad.fran_dict(kopia))
         except (TypeError, ValueError, IndexError) as exc:
-            raise LappFel(f"Ogiltig LappByggnad '{kopia['byggnad_id']}': {exc}") from exc
+            raise LappFel(f"Ogiltig LappByggnad '{bid}': {exc}") from exc
 
     magasin: list[LappMagasin] = []
-    for idx, item in enumerate(lapp_data.get("magasin", []) or []):
+    for idx, item in enumerate(_las_lapp_lista(lapp_data, "magasin")):
         if not isinstance(item, Mapping):
             raise FlodenWebbFel("Poster i 'magasin' måste vara JSON-objekt.")
         kopia = dict(item)
         kopia.setdefault("magasin_id", f"magasin-{idx + 1}")
-        magasin.append(LappMagasin.fran_dict(kopia))
+        sammanhang = f"LappMagasin '{kopia['magasin_id']}'"
+        if "polygon" in kopia:
+            _validera_lapp_punktlista(kopia["polygon"], f"{sammanhang}.polygon")
+        _validera_lapp_tal_falt(kopia, ("volym_m3", "botten_rh2000", "osakerhet_m"), sammanhang)
+        _validera_lapp_heltal_falt(kopia, ("markslag",), sammanhang)
+        try:
+            magasin.append(LappMagasin.fran_dict(kopia))
+        except (TypeError, ValueError, IndexError) as exc:
+            raise LappFel(f"Ogiltig {sammanhang}: {exc}") from exc
 
     markslag_andringar: list[LappMarkslag] = []
-    for idx, item in enumerate(lapp_data.get("markslag", []) or []):
+    for idx, item in enumerate(_las_lapp_lista(lapp_data, "markslag")):
         if not isinstance(item, Mapping):
             raise FlodenWebbFel("Poster i 'markslag' måste vara JSON-objekt.")
         kopia = dict(item)
         kopia.setdefault("omrade_id", f"markslag-{idx + 1}")
-        markslag_andringar.append(LappMarkslag.fran_dict(kopia))
+        sammanhang = f"LappMarkslag '{kopia['omrade_id']}'"
+        if "polygon" in kopia:
+            _validera_lapp_punktlista(kopia["polygon"], f"{sammanhang}.polygon")
+        _validera_lapp_heltal_falt(kopia, ("markslag",), sammanhang)
+        try:
+            markslag_andringar.append(LappMarkslag.fran_dict(kopia))
+        except (TypeError, ValueError, IndexError) as exc:
+            raise LappFel(f"Ogiltig {sammanhang}: {exc}") from exc
 
     if not (hojdytor or gator or byggnader or magasin or markslag_andringar):
         return None
@@ -843,7 +939,7 @@ def _bygg_projektlapp_fran_payload(
 
 def _kopiera_entreer_fran_payload(kropp: Mapping[str, Any]) -> list[EntrePunkt]:
     raw = kropp.get("grann_entreer")
-    if not raw:
+    if raw is None:
         return []
     if not isinstance(raw, list):
         raise FlodenWebbFel("'grann_entreer' måste vara en lista.")
@@ -854,12 +950,40 @@ def _kopiera_entreer_fran_payload(kropp: Mapping[str, Any]) -> list[EntrePunkt]:
         for falt in ("e_m", "n_m"):
             if falt not in item:
                 raise FlodenWebbFel(f"grann_entreer[{idx}] saknar '{falt}'.")
+            val = item[falt]
+            if (
+                isinstance(val, bool)
+                or not isinstance(val, int | float)
+                or not math.isfinite(float(val))
+            ):
+                raise FlodenWebbFel(
+                    f"grann_entreer[{idx}].{falt} måste vara ett ändligt tal."
+                )
+        grans_raw = item.get("gransdjup_m", 0.10)
+        if (
+            isinstance(grans_raw, bool)
+            or not isinstance(grans_raw, int | float)
+            or not math.isfinite(float(grans_raw))
+            or float(grans_raw) < 0.0
+        ):
+            raise FlodenWebbFel(
+                f"grann_entreer[{idx}].gransdjup_m måste vara ett ändligt tal >= 0."
+            )
+        raw_eid = item.get("entre_id")
+        if raw_eid is None:
+            eid = f"grann-entre-{idx + 1}"
+        elif isinstance(raw_eid, str) and raw_eid.strip():
+            eid = raw_eid.strip()
+        else:
+            raise FlodenWebbFel(
+                f"grann_entreer[{idx}].entre_id måste vara en icke-tom text."
+            )
         ut.append(
             EntrePunkt(
-                entre_id=str(item.get("entre_id", f"grann-entre-{idx + 1}")),
+                entre_id=eid,
                 e_m=float(item["e_m"]),
                 n_m=float(item["n_m"]),
-                gransdjup_m=float(item.get("gransdjup_m", 0.10)),
+                gransdjup_m=float(grans_raw),
             )
         )
     return ut

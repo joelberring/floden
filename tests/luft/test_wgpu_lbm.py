@@ -69,3 +69,43 @@ def test_wgpu_lbm_paritet_mot_cpu_numpy() -> None:
     assert rel_u < 1e-3
     assert rel_nut < 5e-3
     assert rel_std < 5e-3
+
+
+def test_kor_les_auto_fallback_vid_vagg_provhojd_och_explicit_wgpu_nekar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gap 6: `backend='auto'` faller tillbaka vid `vagg_provhojd_celler > 0`, `wgpu` nekar."""
+    hojd = np.zeros((10, 8), dtype=np.float64)
+    hojd[3:6, 2:5] = 8.0
+    grid = voxelisera(
+        hojd,
+        dx_m=4.0,
+        hojd_doman_m=20.0,
+        raster_dx_m=4.0,
+        raster_origo_x_m=0.0,
+        raster_origo_y_m=32.0,
+        buffert_uppstroms_m=8.0,
+        buffert_nedstroms_m=16.0,
+        buffert_sidor_m=4.0,
+    )
+    infl = Inflode(5.0, 10.0, 0.5, turbulensintensitet=0.05)
+    param = LbmParametrar(
+        upprampning_genomstromningar=0.25,
+        medel_genomstromningar=0.25,
+        vaggmodell="loglag",
+        vagg_provhojd_celler=1,
+        z0_vagg_m=0.5,
+    )
+
+    loggar: list[str] = []
+    # Simulera att wgpu är primär auto-backend oavsett värdmaskin
+    monkeypatch.setattr("luft.backend.cuda_tillganglig", lambda: False)
+    monkeypatch.setattr("luft.backend.wgpu_tillganglig", lambda *, tillat_mjukvara=False: True)
+    res_auto = kor_les(grid, infl, param, backend="auto", logg=loggar.append)
+    assert res_auto.metadata["backend"] == "numpy"
+    assert np.all(np.isfinite(res_auto.u_m_s))
+    assert any("vagg_provhojd_celler > 0" in msg for msg in loggar)
+
+    if wgpu_tillganglig():
+        with pytest.raises(LuftFel, match="vagg_provhojd_celler=0"):
+            kor_les(grid, infl, param, backend="wgpu")

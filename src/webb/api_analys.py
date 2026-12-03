@@ -844,15 +844,28 @@ def kor_buller_optimering_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[
         if avstand_raw is not None:
             if not isinstance(avstand_raw, list) or not (1 <= len(avstand_raw) <= 5000):
                 raise FlodenWebbFel("Fältet 'avstand_m' ska vara en lista med 1–5000 tal.")
-            if any(isinstance(v, bool) or not isinstance(v, int | float) for v in avstand_raw):
-                raise FlodenWebbFel("Fältet 'avstand_m' får bara innehålla tal.")
+            if any(
+                isinstance(v, bool)
+                or not isinstance(v, int | float)
+                or not math.isfinite(float(v))
+                or float(v) <= 0.0
+                for v in avstand_raw
+            ):
+                raise FlodenWebbFel(
+                    "Fältet 'avstand_m' får bara innehålla ändliga positiva tal."
+                )
             h_kalla = _tolka_tal(payload, "h_kalla_m", 0.5)
             h_mott = _tolka_tal(payload, "h_mottagare_m", 4.0)
             dc_raw = payload.get("dc_dz_intervall", [-0.05, 0.05])
             if not isinstance(dc_raw, list | tuple) or len(dc_raw) != 2:
                 raise FlodenWebbFel("Fältet 'dc_dz_intervall' ska vara [min, max].")
-            if any(isinstance(v, bool) or not isinstance(v, int | float) for v in dc_raw):
-                raise FlodenWebbFel("Fältet 'dc_dz_intervall' ska innehålla två tal.")
+            if any(
+                isinstance(v, bool)
+                or not isinstance(v, int | float)
+                or not math.isfinite(float(v))
+                for v in dc_raw
+            ):
+                raise FlodenWebbFel("Fältet 'dc_dz_intervall' ska innehålla två ändliga tal.")
             bifs = detektera_akustiska_bifurkationer(
                 np.asarray(avstand_raw, dtype=np.float64),
                 h_kalla,

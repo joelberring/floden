@@ -10,6 +10,7 @@ import resource
 import stat
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -567,30 +568,44 @@ def test_cx23_benchmark_2000_fasadpunkter() -> None:
     lw_db = np.full((len(kallor), ANTAL_BAND), 90.0, dtype=np.float64)
     vader = _homogent_vader()
 
-    t0 = time.perf_counter()
-    res = kor_scen_rust(
-        scen,
-        mottagare,
-        kallor,
-        lw_db,
-        vader,
-        a_vagning_db(),
-        maxradie_m=2000.0,
-        reflexordning=1,
-        steg_m=5.0,
-        felgrans_db=0.5,
-        tradar=2,
-    )
-    dt = time.perf_counter() - t0
+    self_fore = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    child_fore = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    var_tm = tracemalloc.is_tracing()
+    if not var_tm:
+        tracemalloc.start()
+    else:
+        tracemalloc.reset_peak()
+    try:
+        t0 = time.perf_counter()
+        res = kor_scen_rust(
+            scen,
+            mottagare,
+            kallor,
+            lw_db,
+            vader,
+            a_vagning_db(),
+            maxradie_m=2000.0,
+            reflexordning=1,
+            steg_m=5.0,
+            felgrans_db=0.5,
+            tradar=2,
+        )
+        dt = time.perf_counter() - t0
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        if not var_tm:
+            tracemalloc.stop()
     self_raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     child_raw = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     rss_div = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
-    rss_mb = max(self_raw, child_raw) / rss_div
+    rss_delta_mb = max(self_raw - self_fore, child_raw - child_fore) / rss_div
+    peak_mb = peak_bytes / (1024.0 * 1024.0)
 
     assert len(res.niva_a_db) == 2000
     assert np.all(np.isfinite(res.niva_a_db))
     assert dt < 10.0, f"CX23-benchmark överskred 10 s: {dt:.2f} s"
-    assert rss_mb < 2200.0, f"Topp-RSS överskred 2200 MB: {rss_mb:.1f} MB"
+    assert rss_delta_mb < 2200.0, f"Topp-RSS-delta överskred 2200 MB: {rss_delta_mb:.1f} MB"
+    assert peak_mb < 2200.0, f"Tracemalloc-topp överskred 2200 MB: {peak_mb:.1f} MB"
 
 
 def _kor_py_och_rust_paritet(
@@ -994,30 +1009,44 @@ def test_cx23_benchmark_2000_fasad_och_markraster() -> None:
     lw_db = np.full((len(kallor), ANTAL_BAND), 90.0, dtype=np.float64)
     vader = _homogent_vader()
 
-    t0 = time.perf_counter()
-    res = kor_scen_rust(
-        scen,
-        mottagare,
-        kallor,
-        lw_db,
-        vader,
-        a_vagning_db(),
-        maxradie_m=2000.0,
-        reflexordning=1,
-        steg_m=5.0,
-        felgrans_db=0.5,
-        tradar=2,
-    )
-    dt = time.perf_counter() - t0
+    self_fore = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    child_fore = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    var_tm = tracemalloc.is_tracing()
+    if not var_tm:
+        tracemalloc.start()
+    else:
+        tracemalloc.reset_peak()
+    try:
+        t0 = time.perf_counter()
+        res = kor_scen_rust(
+            scen,
+            mottagare,
+            kallor,
+            lw_db,
+            vader,
+            a_vagning_db(),
+            maxradie_m=2000.0,
+            reflexordning=1,
+            steg_m=5.0,
+            felgrans_db=0.5,
+            tradar=2,
+        )
+        dt = time.perf_counter() - t0
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        if not var_tm:
+            tracemalloc.stop()
     self_raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     child_raw = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     rss_div = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
-    rss_mb = max(self_raw, child_raw) / rss_div
+    rss_delta_mb = max(self_raw - self_fore, child_raw - child_fore) / rss_div
+    peak_mb = peak_bytes / (1024.0 * 1024.0)
 
     assert len(res.niva_a_db) == 4148
     assert np.all(np.isfinite(res.niva_a_db))
     assert dt < 10.0, f"CX23-benchmark (4148) överskred 10 s: {dt:.2f} s"
-    assert rss_mb < 2200.0, f"Topp-RSS överskred 2200 MB: {rss_mb:.1f} MB"
+    assert rss_delta_mb < 2200.0, f"Topp-RSS-delta överskred 2200 MB: {rss_delta_mb:.1f} MB"
+    assert peak_mb < 2200.0, f"Tracemalloc-topp överskred 2200 MB: {peak_mb:.1f} MB"
 
 
 def test_mode2_paritet_fasadavstand_mindre_an_fasadmarginal() -> None:

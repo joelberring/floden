@@ -305,5 +305,111 @@ class TestExempelfilen(unittest.TestCase):
         self.assertNotEqual(plan.jobb[0].nyckel, plan.jobb[1].nyckel)
 
 
+class TestTomtEllerMinimaltVindbibliotek(unittest.TestCase):
+    def test_hjalpare_och_losare_hanterar_tomt_och_minimalt_bibliotek(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from karna.analyslosare import LosarKontext
+        from karna.luft_losare import (
+            LuftHalt,
+            LuftVindkomfort,
+            _antal_luftceller,
+            _forsta_riktning_metadata,
+        )
+        from karna.resultatcache import ResultatCache
+        from karna.rutscenario import materialisera_scenario
+        from karna.utredning import ScenarioSpec
+        from luft.export import RasterRuta
+        from luft.kedja import Domanspec
+        from luft.typer import Inflode, Vindfalt, Voxelgrid
+
+        # 1. Tomt / minimalt bib i hjälpare
+        assert _forsta_riktning_metadata(object()) == {}
+        assert _antal_luftceller(object()) == 0
+        tom_bib = SimpleNamespace(riktningar_grad=[], for_riktning=lambda _r: None)
+        assert _forsta_riktning_metadata(tom_bib) == {}
+        assert _antal_luftceller(tom_bib) == 0
+
+        # 2. LuftVindkomfort.kor med tomt bib (riktningar_grad=[]) kraschar inte
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        kand = [rektangel(E0 + 8.0, E0 + 20.0, N0 + 8.0, N0 + 20.0, 10.0, "a")]
+        bas = bygg_rutnat(tmp / "bas", kand, e_min_m=E0, n_min_m=N0, antal=1, rutstorlek_m=40.0)
+        sc = materialisera_scenario(ScenarioSpec("bas", bas), ResultatCache(tmp / "cache"))
+        vader = tmp / "vader.csv"
+        vader.write_text(
+            "tid,vindriktning_grad,vindhastighet_m_s\n0,0,4.0\n1,180,4.0\n",
+            encoding="utf-8",
+        )
+        ut = tmp / "ut"
+        ut.mkdir()
+        geom_stub = SimpleNamespace(
+            mosaik=SimpleNamespace(
+                utbredning=Domanspec(
+                    np.zeros((10, 10)), 4.0, E0, N0 + 40.0, 4.0, 20.0, 20.0, 20.0, 10.0
+                ).utbredning,
+                cell_m=4.0,
+            ),
+            z0_markyta_m=0.5,
+            matvarden={"antal_rutor": 1.0},
+            varningar=[],
+        )
+        res_stub = SimpleNamespace(
+            komfortklass=np.zeros((10, 10), dtype=np.float32),
+            faraklass=np.zeros((10, 10), dtype=np.float32),
+            forstarkning_per_riktning=[np.ones((10, 10), dtype=np.float32)],
+            ruta=RasterRuta(origo_x_m=E0, origo_y_m=N0 + 40.0, dx_m=4.0, rader=10, kolumner=10),
+            kriterium=SimpleNamespace(namn="nen8100"),
+            varningar=[],
+        )
+        los = LuftVindkomfort()
+        par = los.validera_parametrar({"backend": "numpy", "metod": "snabbvind"})
+        with (
+            patch("karna.luft_losare._bygg_bibliotek", return_value=(geom_stub, tom_bib, [])),
+            patch("luft.vindkomfort.berakna_komfort", return_value=res_stub),
+        ):
+            utdata = los.kor(
+                LosarKontext(
+                    utmapp=ut,
+                    scenario=sc,
+                    parametrar=par,
+                    indata={"vader": vader},
+                    beroenden={},
+                )
+            )
+        self.assertEqual(utdata.matvarden["luftceller_rutnat"], 0)
+        self.assertEqual(utdata.matvarden["backend"], "numpy")
+        self.assertEqual(utdata.matvarden["berakningsplats"], "cpu_f32")
+
+        # 3. Verifiera även giltigt LuftHalt-bibliotek med 0 celler / saknad metadata
+        grid = Voxelgrid(
+            fast=np.zeros((3, 3, 2), dtype=np.bool_),
+            dx_m=4.0,
+            origo_x_m=E0,
+            origo_y_m=N0 + 12.0,
+            lad_m2_m3=np.zeros((3, 3, 2), dtype=np.float32),
+        )
+        falt = Vindfalt(
+            grid=grid,
+            inflode=Inflode(5.0, 10.0, 0.5),
+            u_m_s=np.ones((3, 3, 3, 2), dtype=np.float32),
+            nu_t_m2_s=np.ones((3, 3, 2), dtype=np.float32),
+            medelperiod_s=1.0,
+            metadata={"backend": "numpy", "berakningsplats": "cpu_f32"},
+        )
+        self.assertEqual(
+            _antal_luftceller(SimpleNamespace(riktningar_grad=[0.0], for_riktning=lambda _r: falt)),
+            18,
+        )
+        self.assertEqual(
+            _forsta_riktning_metadata(
+                SimpleNamespace(riktningar_grad=[0.0], for_riktning=lambda _r: falt)
+            )["backend"],
+            "numpy",
+        )
+        _ = LuftHalt()
+
+
 if __name__ == "__main__":
     unittest.main()

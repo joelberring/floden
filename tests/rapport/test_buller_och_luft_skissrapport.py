@@ -984,8 +984,35 @@ def test_tier5_gap4_gap5_gap6_luft_cedval_och_nord2000_prosakontroll() -> None:
         "Buller skiss, ej Nord2000-konformt.",
         "Buller skiss, inte Nord2000-konformt. Saknat underlag: Nord2000-konform meteorologisk årsmedelviktning samt Lden-viktning (dag/kväll/natt).",
         "Buller skiss. Beräkningen är inte Nord2000-konform (NORD2000_KONFORM = False). Saknat underlag: Konform Nord2000-beräkning.",
+        "Buller skiss. Beräkningen är inte i dagsläget Nord2000-konform.",
     ):
         assert _bullertext(r_buller, giltig_nord) == [], giltig_nord
         assert kontrollera_rapport(giltig_nord, underlag_buller).godkand is True
         har_avs, har_falsk = bedom_nord2000_brasklapp(giltig_nord)
         assert (har_avs, har_falsk) == (True, False), giltig_nord
+
+    # Gap 7 (Iter 3): adverbiella fraser före Nord2000-konform + kedjade modaler i luftfel
+    for falsk_adv in (
+        "Buller skiss, ej Nord2000-konformt. Beräkningen är i dagsläget Nord2000-konform.",
+        "Buller skiss, ej Nord2000-konformt. Modellen är i nuläget konform med Nord2000.",
+        "Buller skiss, ej Nord2000-konformt. Resultatet blir i praktiken Nord2000-konformt.",
+    ):
+        fel_adv = _bullertext(r_buller, falsk_adv)
+        assert any("Nord2000-konformt" in f for f in fel_adv), (falsk_adv, fel_adv)
+        with pytest.raises(RapportKontrollFel, match="Nord2000-konformt"):
+            kontrollera_rapport(falsk_adv, underlag_buller)
+
+    for otillaten_kedja in (
+        "Floden skulle kunna beräkna halten.",
+        "Floden skulle kunna räkna ut halten.",
+        "Floden skulle kunna ha modellerat spridningen.",
+        "Det lokala haltbidraget skulle kunna beräknas i Floden.",
+    ):
+        fel_k = luftfel(p_mkn, otillaten_kedja)
+        assert any("given timserie" in f for f in fel_k), (otillaten_kedja, fel_k)
+
+    for tillaten_kedja in (
+        "Floden skulle inte kunna beräkna halten.",
+        "Det lokala haltbidraget skulle kunna beräknas i ett annat verktyg.",
+    ):
+        assert luftfel(p_mkn, tillaten_kedja) == [], tillaten_kedja

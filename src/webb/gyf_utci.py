@@ -76,7 +76,7 @@ from karna.geometri import (
 from karna.geometri.lasa import vegetation_pa_marknat
 from karna.ritat import RitatFel
 from karna.scenario import Andring, ScenarioFel, las_scenario
-from markmodell.byggnadsregister import ByggnadsPost
+from markmodell.byggnadsregister import ByggnadsPost, ByggnadsregisterFel
 from markmodell.hinder_oppningar import HARDGJORT, VATTEN
 from mikroklimat import (
     UTCI_STRESSKLASSER,
@@ -1233,7 +1233,14 @@ def _ladda_scenario_andringar(
             andringar.extend(a.till_dict() for a in sc_obj.andringar)
 
     if inline_ritlager is not None or inline_andringar is not None:
-        fria = [dict(a) for a in (inline_andringar or ())]
+        fria: list[dict[str, Any]] = []
+        for idx, a in enumerate(inline_andringar or ()):
+            if not isinstance(a, Mapping):
+                raise FlodenWebbFel(
+                    f"Ogiltig K9-ändring på index {idx}: måste vara ett JSON-objekt.",
+                    status_kod=400,
+                )
+            fria.append(dict(a))
         try:
             ihop, _ = ritl.sla_ihop(fria, inline_ritlager)
         except RitatFel as exc:
@@ -1251,6 +1258,55 @@ def _ladda_scenario_andringar(
         )
     )[:16]
     return andringar, nyckel
+
+
+def _k9_andligt_tal(v: Any, falt: str, a: Andring) -> float:
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        raise FlodenWebbFel(
+            f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara ett ändligt tal.",
+            status_kod=400,
+        )
+    try:
+        fv = float(v)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise FlodenWebbFel(
+            f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara ett ändligt tal.",
+            status_kod=400,
+        ) from exc
+    if not math.isfinite(fv):
+        raise FlodenWebbFel(
+            f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara ett ändligt tal.",
+            status_kod=400,
+        )
+    return fv
+
+
+def _k9_heltal(
+    v: Any, falt: str, a: Andring, *, minst: int | None = None, max_v: int | None = None
+) -> int:
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        raise FlodenWebbFel(
+            f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara ett heltal.",
+            status_kod=400,
+        )
+    fv = float(v)
+    if not math.isfinite(fv) or not fv.is_integer():
+        raise FlodenWebbFel(
+            f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara ett heltal.",
+            status_kod=400,
+        )
+    iv = int(fv)
+    if minst is not None and iv < minst:
+        raise FlodenWebbFel(
+            f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara >= {minst}.",
+            status_kod=400,
+        )
+    if max_v is not None and iv > max_v:
+        raise FlodenWebbFel(
+            f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara <= {max_v}.",
+            status_kod=400,
+        )
+    return iv
 
 
 def _tillampa_scenario_i_minnet(
@@ -1272,7 +1328,7 @@ def _tillampa_scenario_i_minnet(
     for ra in andringar:
         try:
             a = Andring.fran_dict(ra)
-        except ScenarioFel as exc:
+        except (ScenarioFel, KeyError, TypeError, ValueError, IndexError) as exc:
             raise FlodenWebbFel(f"Ogiltig K9-ändring: {exc}", status_kod=400) from exc
         e = a.egenskaper
 
@@ -1285,12 +1341,22 @@ def _tillampa_scenario_i_minnet(
         elif a.typ == "byggnad_hojd":
             bid = str(e.get("byggnads_id", ""))
             bef = bygg_per_id.get(bid)
+            ny_tak_val = (
+                _k9_andligt_tal(e["tak_rh2000"], "tak_rh2000", a)
+                if "tak_rh2000" in e and e["tak_rh2000"] is not None
+                else None
+            )
+            ny_hojd_val = (
+                _k9_andligt_tal(e["hojd_m"], "hojd_m", a)
+                if "hojd_m" in e and e["hojd_m"] is not None
+                else None
+            )
             if bef is not None:
-                if "tak_rh2000" in e and not isinstance(e["tak_rh2000"], bool):
-                    ny_tak = float(e["tak_rh2000"])
+                if ny_tak_val is not None:
+                    ny_tak = ny_tak_val
                     ny_hojd = max(0.1, ny_tak - bef.markhojd_rh2000)
-                elif "hojd_m" in e and not isinstance(e["hojd_m"], bool):
-                    ny_hojd = max(0.1, float(e["hojd_m"]))
+                elif ny_hojd_val is not None:
+                    ny_hojd = max(0.1, ny_hojd_val)
                     ny_tak = bef.markhojd_rh2000 + ny_hojd
                 else:
                     continue
@@ -1302,85 +1368,144 @@ def _tillampa_scenario_i_minnet(
                 )
 
         elif a.typ == "byggnad_ny":
-            mask = _rasterisera_polygon(a.geometri, geo)
+            if "tak_rh2000" in e and e["tak_rh2000"] is not None:
+                tak_rh_forval: float | None = _k9_andligt_tal(
+                    e["tak_rh2000"], "tak_rh2000", a
+                )
+            else:
+                tak_rh_forval = None
+            hojd_raw = e.get("hojd_m", 9.0)
+            hojd_forval = (
+                max(0.1, _k9_andligt_tal(hojd_raw, "hojd_m", a))
+                if hojd_raw is not None
+                else 9.0
+            )
+            vaningar_val = (
+                _k9_heltal(e["vaningar"], "vaningar", a, minst=1)
+                if e.get("vaningar") is not None
+                else None
+            )
+            try:
+                mask = _rasterisera_polygon(a.geometri, geo)
+            except (TypeError, ValueError, IndexError) as exc:
+                raise FlodenWebbFel(
+                    f"Ogiltig geometri i byggnad_ny '{a.andring_id}': {exc}", status_kod=400
+                ) from exc
             if mask is None:
                 continue
-            koord = (a.geometri or {}).get("coordinates") or []
-            yttre = tuple((float(p[0]), float(p[1])) for p in koord[0])
-            if len(yttre) > 1 and yttre[0] == yttre[-1]:
-                yttre = yttre[:-1]
-            hal_ringar = tuple(
-                tuple(
-                    (float(p[0]), float(p[1]))
-                    for p in (r[:-1] if len(r) > 1 and r[0] == r[-1] else r)
+            try:
+                koord = (a.geometri or {}).get("coordinates") or []
+                yttre = tuple((float(p[0]), float(p[1])) for p in koord[0])
+                if len(yttre) > 1 and yttre[0] == yttre[-1]:
+                    yttre = yttre[:-1]
+                hal_ringar = tuple(
+                    tuple(
+                        (float(p[0]), float(p[1]))
+                        for p in (r[:-1] if len(r) > 1 and r[0] == r[-1] else r)
+                    )
+                    for r in koord[1:]
                 )
-                for r in koord[1:]
-            )
+            except (TypeError, ValueError, IndexError) as exc:
+                raise FlodenWebbFel(
+                    f"Ogiltig geometri i byggnad_ny '{a.andring_id}': {exc}", status_kod=400
+                ) from exc
             terr_saker = np.where(np.isfinite(terrang), terrang, np.float32(0.0))
             try:
                 mark_under = float(_markhojd_under_byggnad_geo(terr_saker, geo, yttre, hal_ringar))
             except Exception:  # noqa: BLE001 - fallback till medelvärde inom fotavtrycket
                 vals = terrang[mask & np.isfinite(terrang)]
                 mark_under = float(np.median(vals)) if vals.size else 0.0
-            if "tak_rh2000" in e and not isinstance(e["tak_rh2000"], bool):
-                tak_rh = float(e["tak_rh2000"])
+            if tak_rh_forval is not None:
+                tak_rh = tak_rh_forval
                 hojd_m = max(0.1, tak_rh - mark_under)
             else:
-                hojd_raw = e.get("hojd_m", 9.0)
-                hojd_m = max(0.1, float(hojd_raw)) if not isinstance(hojd_raw, bool) else 9.0
+                hojd_m = hojd_forval
                 tak_rh = mark_under + hojd_m
-            bygg_per_id[a.andring_id] = ByggnadsPost(
-                byggnad_id=a.andring_id,
-                polygon=yttre,
-                hal=hal_ringar,
-                takhojd_rh2000=tak_rh,
-                markhojd_rh2000=mark_under,
-                hojd_m=hojd_m,
-                takform=str(e["takform"]) if e.get("takform") is not None else None,
-                andamal=str(e["andamal"]) if e.get("andamal") is not None else None,
-                vaningar=int(e["vaningar"]) if e.get("vaningar") is not None else None,
-                kalla="plan",
-                osakerhet_hojd_m=None,
-                hojdkalla="andring",
-            )
+            try:
+                bygg_per_id[a.andring_id] = ByggnadsPost(
+                    byggnad_id=a.andring_id,
+                    polygon=yttre,
+                    hal=hal_ringar,
+                    takhojd_rh2000=tak_rh,
+                    markhojd_rh2000=mark_under,
+                    hojd_m=hojd_m,
+                    takform=str(e["takform"]) if e.get("takform") is not None else None,
+                    andamal=str(e["andamal"]) if e.get("andamal") is not None else None,
+                    vaningar=vaningar_val,
+                    kalla="plan",
+                    osakerhet_hojd_m=None,
+                    hojdkalla="andring",
+                )
+            except (ByggnadsregisterFel, TypeError, ValueError) as exc:
+                raise FlodenWebbFel(
+                    f"Ogiltig byggnad_ny '{a.andring_id}': {exc}", status_kod=400
+                ) from exc
             markslag[mask & proj_geom.har_data] = float(K1_MARKSLAG_BYGGNAD)
             veg[mask] = np.float32(0.0)
             nya_trad_mask &= ~mask
             nya_busk_mask &= ~mask
 
         elif a.typ == "markhojd":
-            mask = _rasterisera_polygon(a.geometri, geo)
+            niva_val = (
+                _k9_andligt_tal(e["niva_rh2000"], "niva_rh2000", a)
+                if "niva_rh2000" in e and e["niva_rh2000"] is not None
+                else None
+            )
+            delta_val = (
+                _k9_andligt_tal(e["delta_m"], "delta_m", a)
+                if "delta_m" in e and e["delta_m"] is not None
+                else None
+            )
+            ms_val = (
+                _k9_heltal(e["markslag"], "markslag", a, minst=0, max_v=9)
+                if "markslag" in e and e["markslag"] is not None
+                else None
+            )
+            try:
+                mask = _rasterisera_polygon(a.geometri, geo)
+            except (TypeError, ValueError, IndexError) as exc:
+                raise FlodenWebbFel(
+                    f"Ogiltig geometri i markhojd '{a.andring_id}': {exc}", status_kod=400
+                ) from exc
             if mask is None:
                 continue
-            if "niva_rh2000" in e and not isinstance(e["niva_rh2000"], bool):
-                terrang[mask] = np.float32(float(e["niva_rh2000"]))
-            elif "delta_m" in e and not isinstance(e["delta_m"], bool):
-                terrang[mask] = terrang[mask] + np.float32(float(e["delta_m"]))
-            if (
-                "markslag" in e
-                and e["markslag"] is not None
-                and not isinstance(e["markslag"], bool)
-            ):
-                markslag[mask & proj_geom.har_data] = float(int(e["markslag"]))
+            if niva_val is not None:
+                terrang[mask] = np.float32(niva_val)
+            elif delta_val is not None:
+                terrang[mask] = terrang[mask] + np.float32(delta_val)
+            if ms_val is not None:
+                markslag[mask & proj_geom.har_data] = float(ms_val)
 
         elif a.typ == "markslag":
-            mask = _rasterisera_polygon(a.geometri, geo)
+            kod = e.get("kod")
+            kod_val = _k9_heltal(kod, "kod", a, minst=0, max_v=9) if kod is not None else None
+            try:
+                mask = _rasterisera_polygon(a.geometri, geo)
+            except (TypeError, ValueError, IndexError) as exc:
+                raise FlodenWebbFel(
+                    f"Ogiltig geometri i markslag '{a.andring_id}': {exc}", status_kod=400
+                ) from exc
             if mask is None:
                 continue
-            kod = e.get("kod")
-            if kod is not None and not isinstance(kod, bool):
-                markslag[mask & proj_geom.har_data] = float(int(kod))
+            if kod_val is not None:
+                markslag[mask & proj_geom.har_data] = float(kod_val)
 
         elif a.typ == "magasin":
-            mask = _rasterisera_polygon(a.geometri, geo)
+            ms_mag = (
+                _k9_heltal(e["markslag"], "markslag", a, minst=0, max_v=9)
+                if "markslag" in e and e["markslag"] is not None
+                else None
+            )
+            try:
+                mask = _rasterisera_polygon(a.geometri, geo)
+            except (TypeError, ValueError, IndexError) as exc:
+                raise FlodenWebbFel(
+                    f"Ogiltig geometri i magasin '{a.andring_id}': {exc}", status_kod=400
+                ) from exc
             if mask is None:
                 continue
-            if (
-                "markslag" in e
-                and e["markslag"] is not None
-                and not isinstance(e["markslag"], bool)
-            ):
-                markslag[mask & proj_geom.har_data] = float(int(e["markslag"]))
+            if ms_mag is not None:
+                markslag[mask & proj_geom.har_data] = float(ms_mag)
             else:
                 bef_regn = yt_overlagring.get("regnbadd")
                 yt_overlagring["regnbadd"] = (
@@ -1388,12 +1513,22 @@ def _tillampa_scenario_i_minnet(
                 )
 
         elif a.typ == "vegetation":
-            mask = _rasterisera_polygon(a.geometri, geo)
+            hojd_raw = e.get("hojd_m")
+            h_veg_val = (
+                max(0.0, _k9_andligt_tal(hojd_raw, "hojd_m", a))
+                if hojd_raw is not None
+                else None
+            )
+            try:
+                mask = _rasterisera_polygon(a.geometri, geo)
+            except (TypeError, ValueError, IndexError) as exc:
+                raise FlodenWebbFel(
+                    f"Ogiltig geometri i vegetation '{a.andring_id}': {exc}", status_kod=400
+                ) from exc
             if mask is None:
                 continue
-            hojd_raw = e.get("hojd_m")
-            if hojd_raw is not None and not isinstance(hojd_raw, bool):
-                h_m = max(0.0, float(hojd_raw))
+            if h_veg_val is not None:
+                h_m = h_veg_val
                 veg[mask] = np.float32(h_m)
                 if h_m >= TRAD_HOJD_GRANS_M:
                     nya_trad_mask |= mask

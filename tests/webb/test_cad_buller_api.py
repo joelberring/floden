@@ -1435,3 +1435,91 @@ def test_buller_skiss_fokus_2m(
     assert st_2m == 200, body_2m.decode("utf-8", errors="replace")
     svar_2m = json.loads(body_2m.decode("utf-8"))
     assert svar_2m["sammanfattning"]["raster_cell_m"] == pytest.approx(2.0)
+
+
+def test_tier5_buller_malformed_andringar_ger_400(tmp_path: Path, konto_miljo: Miljo) -> None:
+    """Gap 4: felformaterade `andringar` på `/api/analys/buller` ger HTTP 400 (aldrig HTTP 500)."""
+    pm = tmp_path / "proj" / "buller-gap4"
+    _skapa_k1_v2_ruta_med_hus(pm / "k1_vatten" / "mm_150000_6580000", sida_m=60.0, pixel_m=5.0)
+    geo_rot = tmp_path / "geo"
+    k1_tmp = tmp_path / "k1_tmp"
+    _skapa_k1_v2_ruta_med_hus(k1_tmp / "mm_150000_6580000", sida_m=60.0, pixel_m=5.0)
+    k1_lager = lagra(geo_rot, k1_tmp)
+    _, man_sha = skriv_manifest(
+        geo_rot,
+        {
+            "kontrakt": KONTRAKT_GEOGRAFI,
+            "id": "syntgeo-gap4",
+            "version": "v1",
+            "kommun": "goteborg",
+            "karna_3011": [E0, N0, E0 + 60.0, N0 + 60.0],
+            "gransen_3011": [E0, N0, E0 + 60.0, N0 + 60.0],
+            "lager": {"k1_rutnat": {"sha256": k1_lager.sha256}},
+            "kallor": {"hojd": {"licens": "CC0-1.0", "kalla": "Syntetisk"}},
+            "oppen_for_mcp": True,
+        },
+    )
+    anna = konto_miljo.register.forbered_konto("anna@example.test")
+    org = konto_miljo.register.skapa_organisation("Gap4 Org")
+    konto_miljo.register.gor_organisationsadmin(anna, org)
+    pid, _ = konto_miljo.register.registrera_projekt_for_konto(anna, org, "Gap4 Buller")
+    (pm / "projekt.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": KONTRAKT_PROJEKT,
+                "projekt_id": "buller-gap4",
+                "register_id": pid,
+                "geografi": "syntgeo-gap4@v1",
+                "geografi_manifest_sha256": man_sha,
+                "avgransning_3011": [E0, N0, E0 + 60.0, N0 + 60.0],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (pm / "oppenhet.toml").write_text(
+        'kontrakt = "floden-oppenhet/v1"\noppen = true\nlicens = "CC0-1.0"\n',
+        encoding="utf-8",
+    )
+    fdir = pm / "fragor"
+    fdir.mkdir()
+    (fdir / "skyfall.toml").write_text(
+        'kontrakt = "K20/v1"\nfraga_id = "gap4-skyfall"\nbeskrivning = "Skyfall"\n\n'
+        '[scenarier.bas]\nbas = "../k1_vatten"\n\n'
+        '[[analyser]]\nid = "skyfall"\nlosare = "vatten.statisk_fyllning"\n'
+        "parametrar = { regn_mm = 40.0 }\n",
+        encoding="utf-8",
+    )
+    konfig = tmp_path / "config.toml"
+    konfig.write_text('[webb]\ncachemapp = "cache"\nkorningsmapp = "korningar"\n', encoding="utf-8")
+    tom = tmp_path / "tom_ts"
+    tom.mkdir()
+    app = FlodenApiApp(
+        testsvit_rot=tom,
+        konfig_fil=konfig,
+        konto=konto_miljo.adapter,
+        geomapp=geo_rot,
+        projektmapp=tmp_path / "proj",
+        kartverktygsmapp=tmp_path / "kv",
+    )
+    w = konto_miljo.webblasare()
+    assert w.logga_in(konto_miljo.idp, ANNA)[0] == 302
+    rub = {"Cookie": "; ".join(f"{k}={v}" for k, v in w.kakor.items()), "Origin": ORIGIN, **w.csrf_headers()}
+
+    vag = [
+        {
+            "id": "v1",
+            "koordinater": [[E0 + 5.0, N0 + 5.0], [E0 + 5.0, N0 + 55.0]],
+            "adt_fordon_dygn": 6000.0,
+            "hastighet_km_h": 50.0,
+            "andel_tung_pct": 8.0,
+        }
+    ]
+    for bad_andr in (
+        [{"typ": "byggnad_bort", "egenskaper": {"byggnads_id": "b_v8_hus_1"}}],
+        [{"typ": "byggnad_bort", "andring_id": "r1", "egenskaper": ["bad"]}],
+        [{"typ": "byggnad_hojd", "andring_id": "h1", "egenskaper": {"byggnads_id": "b_v8_hus_1", "hojd_m": "abc"}}],
+        [123],
+    ):
+        raw = json.dumps({"omrade_id": pid, "vagsegment": vag, "andringar": bad_andr}).encode("utf-8")
+        st, _, body = app.hantera_http("POST", "/api/analys/buller", rub, lambda raw=raw: raw)
+        assert st == 400, (bad_andr, st, body.decode("utf-8", errors="replace"))

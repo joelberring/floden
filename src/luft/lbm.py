@@ -997,9 +997,19 @@ def kor_les(
     """
     valt = valj_backend(backend)
     if valt == "wgpu":
-        from luft.wgpu_lbm import kor_les_wgpu
+        if backend == "auto" and param.vaggmodell == "loglag" and param.vagg_provhojd_celler > 0:
+            from gemensamt.gpu import cuda_tillganglig
 
-        return kor_les_wgpu(grid, inflode, param, logg=logg)
+            valt = "cupy" if cuda_tillganglig() else "numpy"
+            if logg is not None:
+                logg(
+                    "backend='auto': wgpu stöder inte vagg_provhojd_celler > 0; "
+                    f"faller tillbaka till '{valt}'."
+                )
+        else:
+            from luft.wgpu_lbm import kor_les_wgpu
+
+            return kor_les_wgpu(grid, inflode, param, logg=logg)
 
     xp = hamta_backend(valt)
     backend = valt

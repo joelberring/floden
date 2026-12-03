@@ -130,7 +130,7 @@ _NORD2000_KONTRAST_PASTAENDE_RE: Final[re.Pattern[str]] = re.compile(
 _NORD2000_PASTAENDE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:"
     r"\b(?:är|blir|blev|var|anses(?:\s+vara)?|bedöms(?:\s+vara)?|klassas\s+som|utgör)\s+"
-    r"(?:nu\s+|numera\s+|en\s+|ett\s+|fullt\s+|helt\s+|helt\s+och\s+hållet\s+|också\s+|dessutom\s+|fortfarande\s+){0,4}"
+    r"(?:(?!\b(?:ej|inte|icke|aldrig|saknar|saknas|utan|ingen|inga|inget)\b)[^\s]+\s+){0,4}"
     r"(?:nord2000[-\s]*konform\w*|konform\w*\s+med\s+nord2000)\b"
     r"|\b(?:fullt|helt)\s+(?:nord2000[-\s]*konform\w*|konform\w*\s+med\s+nord2000)\b"
     r"|\b(?:nord2000[-\s]*konform\w*)\s+(?:modell\w*|beräkning\w*|kärna\w*|resultat\w*|utredning\w*|metod\w*|bullerberäkning\w*|ljudberäkning\w*)\b"

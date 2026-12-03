@@ -98,8 +98,27 @@ class TestLuftMkn(unittest.TestCase):
         losare = hamta_losare("luft.mkn")
         with self.assertRaises(LosarFel):
             losare.validera_parametrar({})  # bakgrund saknas
-        for fel in ({"bakgrund_ug_m3": -1.0}, {"bakgrund_ug_m3": 5.0, "x": 1},
-                    {"bakgrund_ug_m3": 5.0, "emissionsfaktor_intervall": [1.0]}):
+        for fel in (
+            {"bakgrund_ug_m3": -1.0},
+            {"bakgrund_ug_m3": 5.0, "x": 1},
+            {"bakgrund_ug_m3": 5.0, "emissionsfaktor_intervall": [1.0]},
+            {"bakgrund_ug_m3": 5.0, "max_dygn_ar": 35.5},
+            {"bakgrund_ug_m3": 5.0, "max_dygn_ar": True},
+            {"bakgrund_ug_m3": 5.0, "max_dygn_ar": -1},
+            {"bakgrund_ug_m3": 5.0, "max_dygn_ar": "35"},
+            {"bakgrund_ug_m3": 5.0, "emissionsfaktor_intervall": [1.5, 0.5]},
+            {"bakgrund_ug_m3": 5.0, "emissionsfaktor_intervall": [float("nan"), 1.0]},
+            {"bakgrund_ug_m3": 5.0, "emissionsfaktor_intervall": [float("inf"), 1.0]},
+            {"bakgrund_ug_m3": 5.0, "emissionsfaktor_intervall": [-0.1, 1.0]},
+            {"bakgrund_ug_m3": 5.0, "emissionsfaktor_intervall": [True, 1.0]},
+            {"bakgrund_ug_m3": 5.0, "depositionsfaktor_intervall": [1.5, 0.5]},
+            {"bakgrund_ug_m3": 5.0, "depositionsfaktor_intervall": [0.0, 1.0]},
+            {"bakgrund_ug_m3": 5.0, "depositionsfaktor_intervall": [float("nan"), 1.0]},
+        ):
             with self.subTest(fel=fel), self.assertRaises(LosarFel):
                 losare.validera_parametrar(fel)
+        self.assertEqual(
+            losare.validera_parametrar({"bakgrund_ug_m3": 5.0, "max_dygn_ar": 35.0})["max_dygn_ar"],
+            35,
+        )
         self.assertIsNone(losare.paverkansradie_m(losare.validera_parametrar({"bakgrund_ug_m3": 5.0})))

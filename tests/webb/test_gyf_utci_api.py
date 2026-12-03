@@ -992,3 +992,91 @@ def test_varmebolja_dygnsprofil_kontinuerlig_fargskala_och_timmar_stress(tmp_pat
     assert st_som == 200, data_som
     assert data_som["parametrar"]["t_luft_c"] == pytest.approx(25.0)
     assert data_som["parametrar"]["vind_10m_m_s"] == pytest.approx(2.5)
+
+
+def test_tier5_malformed_andringar_gyf_och_varmestress_ger_400(tmp_path: Path) -> None:
+    """Gap 4: felformaterade `andringar` på `/api/analys/gyf` och `/api/analys/varmestress` ger 400."""
+    app, _ = _bygg_demo_app(tmp_path)
+    giltig_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [151250.0, 6580250.0],
+                [151280.0, 6580250.0],
+                [151280.0, 6580280.0],
+                [151250.0, 6580280.0],
+                [151250.0, 6580250.0],
+            ]
+        ],
+    }
+    ogiltiga_andringar: list[Any] = [
+        [{"typ": "byggnad_bort", "egenskaper": {"byggnads_id": "hus_bas"}}],
+        [{"typ": "byggnad_bort", "andring_id": "r1", "egenskaper": ["bad"]}],
+        [
+            {
+                "typ": "byggnad_hojd",
+                "andring_id": "h1",
+                "egenskaper": {"byggnads_id": "hus_bas", "tak_rh2000": "abc"},
+            }
+        ],
+        [
+            {
+                "typ": "byggnad_hojd",
+                "andring_id": "h2",
+                "egenskaper": {"byggnads_id": "hus_bas", "hojd_m": True},
+            }
+        ],
+        [
+            {
+                "typ": "byggnad_ny",
+                "andring_id": "b1",
+                "geometri": giltig_poly,
+                "egenskaper": {"hojd_m": "abc"},
+            }
+        ],
+        [
+            {
+                "typ": "byggnad_ny",
+                "andring_id": "b2",
+                "geometri": giltig_poly,
+                "egenskaper": {"hojd_m": 10.0, "vaningar": "tre"},
+            }
+        ],
+        [
+            {
+                "typ": "byggnad_ny",
+                "andring_id": "b3",
+                "geometri": {
+                    "type": "Polygon",
+                    "coordinates": [[["x", 1], [150080.0, 6580050.0], [150080.0, 6580080.0]]],
+                },
+                "egenskaper": {"hojd_m": 10.0},
+            }
+        ],
+        [
+            {
+                "typ": "markslag",
+                "andring_id": "m1",
+                "geometri": giltig_poly,
+                "egenskaper": {"kod": "abc"},
+            }
+        ],
+        [
+            {
+                "typ": "vegetation",
+                "andring_id": "v1",
+                "geometri": giltig_poly,
+                "egenskaper": {"hojd_m": float("nan")},
+            }
+        ],
+        [123],
+    ]
+
+    for ep in ("/api/analys/gyf", "/api/analys/varmestress"):
+        for andr in ogiltiga_andringar:
+            st, svar = _post_json(
+                app,
+                ep,
+                {"omrade_id": "demokvarteret", "andringar": andr},
+            )
+            assert st == 400, (ep, andr, st, svar)

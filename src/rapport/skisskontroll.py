@@ -241,8 +241,8 @@ _LUFT_FORBEHALL: Final[re.Pattern[str]] = re.compile(
 )
 _LUFT_BERAKNAT: Final[re.Pattern[str]] = re.compile(
     r"\b(?:beräkna[dt]\w*|framräkna[dt]\w*|modellera[dt]\w*)\s+(?:(?:den|det|de|en|ett)\s+)?(?:lokal\w*\s+)?(?:halt\w*|spridning\w*)\b|"
-    r"\b(?:halt\w*|spridning\w*|haltbidrag\w*)\s+(?:är\s+|har\s+|kan\s+|skulle\s+)?(?:beräkna[dt]\w*|beräknas|beräknats|framräkna[dt]\w*|framräknas|framräknats|modellera[dt]\w*|modelleras|modellerats)\b|"
-    r"\bfloden\s+(?:(?:kan|skulle)\s+ha\s+|har\s+|kan\s+|skulle\s+)?(?:beräkna|beräknat|beräknar|beräknade|framräkna|framräknat|framräknar|framräknade|räkna|räknat|räknar|räknade|modellera|modellerat|modellerar|modellerade)\s+(?:ut\s+|fram\s+)?(?:(?:den|det|de|en|ett)\s+)?(?:lokal\w*\s+)?(?:halt\w*|spridning\w*|haltbidrag\w*)\b",
+    r"\b(?:halt\w*|spridning\w*|haltbidrag\w*)\s+(?:(?:skulle\s+kunna|kan|skulle)\s+(?:ha\s+)?|(?:är|har)\s+)?(?:beräkna[dt]\w*|beräknas|beräknats|framräkna[dt]\w*|framräknas|framräknats|modellera[dt]\w*|modelleras|modellerats)\b|"
+    r"\bfloden\s+(?:(?:skulle\s+kunna|kan|skulle)\s+(?:ha\s+)?|har\s+)?(?:beräkna|beräknat|beräknar|beräknade|framräkna|framräknat|framräknar|framräknade|räkna|räknat|räknar|räknade|modellera|modellerat|modellerar|modellerade)\s+(?:ut\s+|fram\s+)?(?:(?:den|det|de|en|ett)\s+)?(?:lokal\w*\s+)?(?:halt\w*|spridning\w*|haltbidrag\w*)\b",
     re.I,
 )
 _LUFT_EXTERN: Final[re.Pattern[str]] = re.compile(

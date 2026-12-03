@@ -6,6 +6,7 @@ import json
 import resource
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -483,17 +484,29 @@ def test_inline_ritlager_skrivskyddat_och_cx23_prestanda(tmp_path: Path) -> None
         ],
     }
 
-    t0 = time.perf_counter()
-    st_v, _, d_v = _post(
-        app, "/api/analys/intervall", {"omrade_id": PROJEKT_ID, "ritlager": ritlager}
-    )
-    st_s, _, d_s = _post(
-        app,
-        "/api/analys/svf-intervall",
-        {"omrade_id": PROJEKT_ID, "ritlager": ritlager, "antal_riktningar": 8},
-    )
-    tid_s = time.perf_counter() - t0
-    rss = _rss_mb()
+    rss_fore = _rss_mb()
+    var_tracemalloc = tracemalloc.is_tracing()
+    if not var_tracemalloc:
+        tracemalloc.start()
+    else:
+        tracemalloc.reset_peak()
+    try:
+        t0 = time.perf_counter()
+        st_v, _, d_v = _post(
+            app, "/api/analys/intervall", {"omrade_id": PROJEKT_ID, "ritlager": ritlager}
+        )
+        st_s, _, d_s = _post(
+            app,
+            "/api/analys/svf-intervall",
+            {"omrade_id": PROJEKT_ID, "ritlager": ritlager, "antal_riktningar": 8},
+        )
+        tid_s = time.perf_counter() - t0
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        if not var_tracemalloc:
+            tracemalloc.stop()
+    rss_delta = _rss_mb() - rss_fore
+    peak_mb = peak_bytes / (1024.0 * 1024.0)
 
     assert st_v == 200 and d_v["lage"] == "efter" and d_v["scenario"] is None
     assert (
@@ -502,7 +515,8 @@ def test_inline_ritlager_skrivskyddat_och_cx23_prestanda(tmp_path: Path) -> None
         and d_s["gemensam_oppen_mark"]["antal_nya_byggceller"] > 0
     )
     assert tid_s < 5.0
-    assert rss < 2200.0
+    assert rss_delta < 2200.0
+    assert peak_mb < 2200.0
     filer_efter = sorted(p.relative_to(tmp_path).as_posix() for p in demo.rglob("*") if p.is_file())
     kv_efter = (
         sorted(p.relative_to(tmp_path).as_posix() for p in kv_rot.rglob("*") if p.is_file())
@@ -800,3 +814,64 @@ def test_inline_lapp_byggnader_ogiltiga_polygonkoordinater_ger_http_400(tmp_path
             {"omrade_id": PROJEKT_ID, "lapp": {"byggnader": [byggnad]}},
         )
         assert st == 400, (byggnad, st, svar)
+
+
+def test_tier5_inline_lapp_och_grann_entreer_ogiltiga_payloads_ger_400(tmp_path: Path) -> None:
+    """Gap 3: ogiltiga HojdYta/LappGata/LappMagasin/LappMarkslag och grann_entreer ger HTTP 400."""
+    demo = tmp_path / "varld"
+    _skriv_k1_v2_demokvarter(demo, terrang=np.full((24, 24), 10.0, dtype=np.float32), byggnader=[])
+    app = _skapa_app(tmp_path, demomapp=demo)
+
+    tri = [[150004.0, 6580004.0], [150016.0, 6580004.0], [150004.0, 6580016.0]]
+    lin = [[150004.0, 6580004.0], [150016.0, 6580016.0]]
+    ogiltiga_lappar: list[dict[str, Any]] = [
+        {"hojdytor": [{"polygon": [["x", 1], [1, 0], [0, 1]], "hojd_rh2000": 10.0}]},
+        {"hojdytor": [{"polygon": [[None, 1], [1, 0], [0, 1]], "hojd_rh2000": 10.0}]},
+        {"hojdytor": [{"polygon": [[True, 1], [1, 0], [0, 1]], "hojd_rh2000": 10.0}]},
+        {"hojdytor": [{"polygon": [[float("nan"), 1], [1, 0], [0, 1]], "hojd_rh2000": 10.0}]},
+        {"hojdytor": [{"polygon": tri, "hojd_rh2000": "abc"}]},
+        {"hojdytor": [{"polygon": tri, "hojd_rh2000": True}]},
+        {"hojdytor": [{"polygon": tri, "hojd_rh2000": 10.0, "markslag": "abc"}]},
+        {"hojdytor": [{"polygon": tri, "hojd_rh2000": 10.0, "markslag": 1.5}]},
+        {"hojdytor": [{"polygon": tri, "delta_m": "abc"}]},
+        {"gator": [{"mittlinje": None}]},
+        {"gator": [{"mittlinje": [["x", 1], [1, 1]]}]},
+        {"gator": [{"mittlinje": lin, "profil_rh2000": ["x", 1]}]},
+        {"gator": [{"mittlinje": lin, "profil_rh2000": 123}]},
+        {"gator": [{"mittlinje": lin, "markslag_korbana": "abc"}]},
+        {"magasin": [{"polygon": [["x", 1], [1, 0], [0, 1]], "volym_m3": 10.0}]},
+        {"magasin": [{"polygon": tri, "volym_m3": "abc"}]},
+        {"magasin": [{"polygon": tri, "volym_m3": True}]},
+        {"magasin": [{"polygon": tri, "volym_m3": 10.0, "botten_rh2000": "abc"}]},
+        {"markslag": [{"polygon": [["x", 1], [1, 0], [0, 1]], "markslag": 4}]},
+        {"markslag": [{"polygon": tri, "markslag": "abc"}]},
+        {"markslag": [{"polygon": tri, "markslag": True}]},
+        {"markslag": [{"polygon": tri, "markslag": 4.5}]},
+        {"hojdytor": "inte-en-lista"},
+    ]
+
+    for lapp_obj in ogiltiga_lappar:
+        st_iv, _, sv_iv = _post(
+            app, "/api/analys/intervall", {"omrade_id": PROJEKT_ID, "lapp": lapp_obj}
+        )
+        assert st_iv == 400, (lapp_obj, st_iv, sv_iv)
+
+        st_kor, _, sv_kor = _post(
+            app, "/api/kor", {"omrade_id": "A1_enkel_sanka", "lapp": lapp_obj}
+        )
+        assert st_kor == 400, (lapp_obj, st_kor, sv_kor)
+
+    for bad_entreer in (
+        [{"e_m": None, "n_m": 1.0}],
+        [{"e_m": True, "n_m": 1.0}],
+        [{"e_m": float("nan"), "n_m": 1.0}],
+        [{"e_m": 150010.0, "n_m": 6580010.0, "gransdjup_m": "abc"}],
+        [{"e_m": 150010.0, "n_m": 6580010.0, "gransdjup_m": -0.1}],
+        "inte-en-lista",
+    ):
+        st_e, _, sv_e = _post(
+            app,
+            "/api/kor",
+            {"omrade_id": "A1_enkel_sanka", "grann_entreer": bad_entreer},
+        )
+        assert st_e == 400, (bad_entreer, st_e, sv_e)

@@ -177,6 +177,37 @@ def _bygg_bibliotek(k: LosarKontext) -> tuple[Any, Any, list[str]]:
     return geom, bib, list(geom.varningar)
 
 
+def _forsta_riktning_metadata(bib: Any) -> Mapping[str, Any]:
+    for_riktn = getattr(bib, "for_riktning", None)
+    riktningar = getattr(bib, "riktningar_grad", None)
+    if not callable(for_riktn) or not riktningar:
+        return {}
+    try:
+        falt = for_riktn(riktningar[0])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return {}
+    meta = getattr(falt, "metadata", None)
+    return meta if isinstance(meta, Mapping) else {}
+
+
+def _antal_luftceller(bib: Any) -> int:
+    for_riktn = getattr(bib, "for_riktning", None)
+    riktningar = getattr(bib, "riktningar_grad", None)
+    if not callable(for_riktn) or not riktningar:
+        return 0
+    total = 0
+    for r in riktningar:
+        try:
+            falt = for_riktn(r)
+        except (IndexError, KeyError, TypeError, ValueError):
+            continue
+        grid = getattr(falt, "grid", None)
+        luft = getattr(grid, "luft", None)
+        if luft is not None:
+            total += int(luft.sum())
+    return total
+
+
 class LuftVindkomfort(Analyslosare):
     """Vindkomfort och vindfara på gånghöjd (NEN 8100 / Lawson) på K1 v2-rutor."""
 
@@ -250,15 +281,13 @@ class LuftVindkomfort(Analyslosare):
             )
         except LuftFel as exc:
             raise LosarFel(str(exc)) from exc
-        forsta_meta = bib.for_riktning(bib.riktningar_grad[0]).metadata
+        forsta_meta = _forsta_riktning_metadata(bib)
         k = res.komfortklass
         giltig = np.isfinite(k)
         matv: dict[str, Any] = dict(geom.matvarden)
         matv.update(
             {
-                "luftceller_rutnat": int(
-                    sum(int(bib.for_riktning(r).grid.luft.sum()) for r in bib.riktningar_grad)
-                ),
+                "luftceller_rutnat": _antal_luftceller(bib),
                 "komfortklass_max": float(np.nanmax(k)) if giltig.any() else None,
                 "forstarkning_max": float(np.nanmax(forst)) if np.isfinite(forst).any() else None,
                 "kriterium": res.kriterium.namn,
@@ -412,7 +441,7 @@ class LuftHalt(Analyslosare):
             )
         except LuftFel as exc:
             raise LosarFel(str(exc)) from exc
-        forsta_meta = bib.for_riktning(bib.riktningar_grad[0]).metadata
+        forsta_meta = _forsta_riktning_metadata(bib)
         matv: dict[str, Any] = dict(geom.matvarden)
         matv.update(res.matvarden)
         matv.update(maxcell_meta)
@@ -533,19 +562,30 @@ class LuftMkn(Analyslosare):
                 "luft.mkn: parametern 'bakgrund_ug_m3' måste anges (urbana bakgrunden i µg/m³ med "
                 "källa i frågans beskrivning); ett förval vore ett gissat tal."
             )
+        raw_max_dygn = parametrar.get("max_dygn_ar", 35)
+        if (
+            isinstance(raw_max_dygn, bool)
+            or not isinstance(raw_max_dygn, int | float)
+            or not math.isfinite(float(raw_max_dygn))
+            or not float(raw_max_dygn).is_integer()
+            or int(raw_max_dygn) < 0
+        ):
+            raise LosarFel(
+                f"Parametern 'max_dygn_ar' måste vara ett heltal >= 0, fick {raw_max_dygn!r}."
+            )
         ut: dict[str, Any] = {
             "bakgrund_ug_m3": _tal(parametrar, "bakgrund_ug_m3", 0.0, minst=0.0),
             "grans_dygn_ug_m3": _tal(parametrar, "grans_dygn_ug_m3", 50.0, over=0.0),
-            "max_dygn_ar": int(_tal(parametrar, "max_dygn_ar", 35.0, minst=0.0)),
+            "max_dygn_ar": int(raw_max_dygn),
         }
         rec = parametrar.get("receptor")
         if rec is not None:
             if not isinstance(rec, str) or not rec.strip():
                 raise LosarFel(f"receptor måste vara en icke-tom text, fick {rec!r}.")
             ut["receptor"] = rec.strip()
-        for namn, standard in (
-            ("emissionsfaktor_intervall", (0.8, 1.25)),
-            ("depositionsfaktor_intervall", (0.8, 1.25)),
+        for namn, standard, over_noll in (
+            ("emissionsfaktor_intervall", (0.8, 1.25), False),
+            ("depositionsfaktor_intervall", (0.8, 1.25), True),
         ):
             v = parametrar.get(namn, list(standard))
             if (
@@ -554,7 +594,18 @@ class LuftMkn(Analyslosare):
                 or any(isinstance(x, bool) or not isinstance(x, int | float) for x in v)
             ):
                 raise LosarFel(f"{namn} måste vara två tal [lägst, högst], fick {v!r}.")
-            ut[namn] = [float(v[0]), float(v[1])]
+            lo, hi = float(v[0]), float(v[1])
+            if (
+                not math.isfinite(lo)
+                or not math.isfinite(hi)
+                or lo > hi
+                or (lo <= 0.0 if over_noll else lo < 0.0)
+            ):
+                grans_txt = "> 0" if over_noll else ">= 0"
+                raise LosarFel(
+                    f"{namn} måste ha ändliga tal med {grans_txt} och lägst <= högst, fick {v!r}."
+                )
+            ut[namn] = [lo, hi]
         return ut
 
     def paverkansradie_m(self, parametrar: Mapping[str, Any]) -> float | None:

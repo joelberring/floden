@@ -196,9 +196,8 @@ def kor_simulering(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
         regn_tid = koppl.effektiv_regn_tid_s
         regn_int = koppl.effektiv_regn_intensitet_mm_h
         forluster_meta = koppl.till_dict()
-    grann_entreer = _kopiera_entreer_fran_payload(payload)
-
     try:
+        grann_entreer = _kopiera_entreer_fran_payload(payload)
         lapp = _bygg_projektlapp_fran_payload(payload, omrade.bas_recept_sha256)
         sektioner = app.hamta_sektioner()
 
@@ -299,7 +298,16 @@ def kor_simulering(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
 
         scenarier = _skapa_ensemble_scenarier(regn_tid, regn_int)
         ens_res = kor_ensemble(efter_graf, scenarier, percentiler=(10.0, 50.0, 90.0))
-    except (LappFel, ExperimentFel, DynamikFel, SankGrafFel, RenderingFel, ValueError) as exc:
+    except (
+        LappFel,
+        ExperimentFel,
+        DynamikFel,
+        SankGrafFel,
+        RenderingFel,
+        ValueError,
+        TypeError,
+        IndexError,
+    ) as exc:
         raise FlodenWebbFel(f"Simuleringsfel: {exc}", status_kod=400) from exc
 
     kortid_s = time.perf_counter() - t_start

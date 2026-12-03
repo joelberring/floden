@@ -191,8 +191,8 @@ def detektera_akustiska_bifurkationer(
         raise BullerOptimeringFel(f"Ogiltigt dc_dz_intervall: {dc_dz_intervall}.")
 
     d_arr = np.asarray(avstand_m, dtype=np.float64)
-    if d_arr.ndim != 1 or np.any(d_arr <= 0.0):
-        raise BullerOptimeringFel("avstand_m måste vara 1D med positiva avstånd.")
+    if d_arr.ndim != 1 or not np.all(np.isfinite(d_arr)) or np.any(d_arr <= 0.0):
+        raise BullerOptimeringFel("avstand_m måste vara 1D med ändliga positiva avstånd.")
 
     term = math.sqrt(2.0 * float(h_kalla_m)) + math.sqrt(2.0 * float(h_mottagare_m))
     taljare = -float(c0_m_s) * (term * term)
