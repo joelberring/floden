@@ -12,7 +12,7 @@ Mönstret är lyft från O-Tid (github.com/joelberring/otid, MIT): `Dockerfile`,
 
 | Del | Vad |
 | --- | --- |
-| `Dockerfile` | Fyra steg: webbklienten (Node 24, `npm run build`), Rust-verktygen (`lasclip`, `tvad_karna`), LibreDWG `dwgread` 0.13.3 (statiskt länkad, GPL v3, `FLODEN_DWGREAD`), samt körning (Python 3.12, `pip install -e ".[konto,mcp,rapport,s3,server]"` inkl. `boto3` för S3 och `uvicorn` för ASGI). Kör som användare `floden` (uid 1000). |
+| `Dockerfile` | Fyra steg: webbklienten (Node 24, `npm run build`), Rust-verktygen (`lasclip`, `tvad_karna`, `sankgraf_karna`, `buller_karna`), LibreDWG `dwgread` 0.13.3 (statiskt länkad, GPL v3, `FLODEN_DWGREAD`), samt körning (Python 3.12, `pip install -e ".[konto,mcp,rapport,s3,server]"` inkl. `boto3` för S3 och `uvicorn` för ASGI). Kör som användare `floden` (uid 1000). |
 | `deploy/start.sh` | Vägrar starta om inloggningen är av (utom med `FLODEN_TILLAT_UTAN_INLOGGNING=1`), bygger demovärlden första gången om `data/demo/varld/demo.json` saknas (`FLODEN_DEMO=1`), startar `floden webb` på port 8765 i containern i serverläget `FLODEN_SERVER` (`asgi` som förval: uvicorn med `src/webb/asgi.py`, 25 MB kroppstak även vid chunked överföring, semafor på tunga beräknings-/rapport-/projekt-POST och kötak `max_ko` som svarar 503 med `Retry-After`, låsfri `/api/halsa` samt ren avstängning via `lifespan.shutdown`; `trad` är standardbibliotekets trådserver som reserv med stöd för `GET`/`POST`/`PUT`/`DELETE`). |
 | `docker-compose.prod.yml` | `floden` (ingen port utåt, konfigurerbart minnestak `FLODEN_MEM_LIMIT`, förval `3g`, fail-fast celltak `FLODEN_MAX_SANKGRAF_CELLER`, miljövariabler för OAuth, nyckelhemlighet samt valfri S3-objektlagring och lokal LRU-cache: `FLODEN_S3_TYP`, `FLODEN_S3_ENDPOINT`, `FLODEN_S3_BUCKET`, `FLODEN_S3_REGION`, `FLODEN_S3_ACCESS_KEY`, `FLODEN_S3_SECRET_KEY`, `FLODEN_S3_PREFIX`, `FLODEN_LOKAL_CACHE_MAPP`, `FLODEN_LOKAL_CACHE_MAX_GB`) och `caddy` (`caddy:2.11.7`, HTTPS, HSTS, `noindex`, 25 MB-gräns). |
 | `.github/workflows/avbildning.yml` | Bygger och röktestar avbildningen på grenar; efter grön CI på `main` läggs den upp som `ghcr.io/joelberring/floden:<sha>`, `:<kort sha>` och `:main`. |
@@ -488,7 +488,7 @@ Använd webbserverns läs-/projektnyckel i `.env` (aldrig batch-skrivnyckeln) oc
 
 1. **Lager 1:** tillfälliga rådatakataloger i batchkörning rensas direkt i `finally` (`floden forberakna` med `--lagring s3`, `--max-arbetare`).
 2. **Lager 2:** S3-livscykelregler (`tmp/radata/` 2 d, `tmp/skiss/` 14 d, ofullständiga multiparts 1 d) installeras med `docker compose -f docker-compose.prod.yml exec floden floden lagring installera-livscykel`.
-3. **Lager 3:** lokal LRU-cache städas dagligen kl. 03:00 av `deploy/floden-cache-stada.service` (`WorkingDirectory=/srv/floden`, kör `docker compose -f docker-compose.prod.yml exec -T floden floden lagring stada`) och `deploy/floden-cache-stada.timer` (provkör med `--torrkor`).
+3. **Lager 3:** lokal LRU-cache städas dagligen kl. 03:00 av `deploy/floden-cache-stada.service` (`WorkingDirectory=/srv/floden`, kör `docker compose -f docker-compose.prod.yml exec -T floden floden lagring stada --alla`) och `deploy/floden-cache-stada.timer` (provkör med `--torrkor`).
 
 ### Online SQLite-backup och driftskontroll av kontodatabasen (`floden konto`)
 

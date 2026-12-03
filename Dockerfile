@@ -72,6 +72,9 @@ COPY --from=libredwg /opt/libredwg/bin/dwgread /usr/local/bin/dwgread
 RUN dwgread --version \
  && sankgraf_karna --version \
  && buller_karna --version \
+ && test -x /usr/local/bin/lasclip \
+ && test -x /usr/local/bin/tvad_karna \
+ && python -c "from webb.asgi import skapa_asgi_app; assert callable(skapa_asgi_app)" \
  && mkdir -p data/cache data/konto data/demo data/lokal \
  && chown -R floden:floden data \
  && chmod 755 deploy/start.sh

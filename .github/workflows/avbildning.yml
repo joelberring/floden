@@ -59,10 +59,13 @@ jobs:
             sleep 2
           done
           if [ "$ok" != "1" ]; then docker logs prov; exit 1; fi
+          curl -fsS http://127.0.0.1:8765/api/halsa | python3 -c "import json, sys; d = json.load(sys.stdin); assert d.get('status') == 'ok', d"
           curl -fsS http://127.0.0.1:8765/ | grep -qi "<html"
           docker exec prov floden --help > /dev/null
           docker exec prov tvad_karna --help > /dev/null 2>&1 || docker exec prov test -x /usr/local/bin/tvad_karna
+          docker exec prov sankgraf_karna --version > /dev/null
           docker exec prov buller_karna --version > /dev/null
+          docker exec prov dwgread --version > /dev/null
           docker exec prov test -x /usr/local/bin/lasclip
           docker logs prov
           docker rm -f prov

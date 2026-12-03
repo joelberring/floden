@@ -21,9 +21,9 @@ aktiv = false
 # Objektlagring mot Hetzner Object Storage (nycklar läggs i .env som FLODEN_S3_*, aldrig här).
 # [lagring]
 # typ = "s3"                                    # "lokal" | "s3"
-# endpoint = "https://fsn1.your-objectstorage.com"
-# bucket = "floden-oppen-eu"
-# region = "fsn1"
+# endpoint = "https://nbg1.your-objectstorage.com"
+# bucket = "floden"
+# region = "nbg1"
 #
 # [lagring.lokal_cache]
 # mapp = "data/cache/s3_lru"
