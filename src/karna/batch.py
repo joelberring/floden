@@ -393,9 +393,9 @@ def _las_dagsljus_dsm(
     *,
     k1_v1: Any | None = None,
     vegetation: bool = False,
-) -> tuple[NDArray[np.float64], GeoTransformInfo, int]:
+) -> tuple[NDArray[np.float64], NDArray[np.float32] | None, GeoTransformInfo, int]:
     """Läser ytmodell (DSM) för batch-dagsljus: K1 v2 via `las_ytmodell`, K1 v1 via `mark.tif`."""
-    from karna.geometri import GeometriFel, k1_version, las_mark, las_ytmodell
+    from karna.geometri import GeometriFel, k1_version, las_mark, las_terrang, las_ytmodell
     from markmodell.byggnadsregister import ByggnadsregisterFel
     from markmodell.hinder_oppningar import HinderOppningFel
     from testsvit.k1_io import K1FormatFel
@@ -405,13 +405,16 @@ def _las_dagsljus_dsm(
     except GeometriFel as exc:
         raise BatchFel(f"Ogiltig K1-ruta {ruta_namn} för dagsljus: {exc}") from exc
 
+    terrang_z: NDArray[np.float32] | None = None
     if version == 2:
         try:
             dsm_raw, geo = las_ytmodell(k1_mapp, vegetation=vegetation)
+            terr_raw, _ = las_terrang(k1_mapp)
         except (GeometriFel, ByggnadsregisterFel, HinderOppningFel, K1FormatFel) as exc:
             raise BatchFel(
                 f"Kunde inte läsa K1 v2-ytmodell (DSM) för {ruta_namn}: {exc}"
             ) from exc
+        terrang_z = np.asarray(terr_raw, dtype=np.float32)
     elif k1_v1 is not None:
         dsm_raw, geo = k1_v1.mark_z, k1_v1.geo
     else:
@@ -425,7 +428,7 @@ def _las_dagsljus_dsm(
             f"Dagsljus för {ruta_namn}: icke-kvadratiska celler stöds inte "
             f"({geo.pixelstorlek_x}×{geo.pixelstorlek_y} m)."
         )
-    return np.asarray(dsm_raw, dtype=np.float64), geo, version
+    return np.asarray(dsm_raw, dtype=np.float64), terrang_z, geo, version
 
 
 def _berakna_svf_med_nan_hantering(
@@ -433,6 +436,7 @@ def _berakna_svf_med_nan_hantering(
     geo: GeoTransformInfo,
     ruta_namn: str,
     *,
+    terrang_z: NDArray[np.floating[Any]] | None = None,
     azimutriktningar: int,
     radie_m: float,
     enhet: str,
@@ -458,11 +462,28 @@ def _berakna_svf_med_nan_hantering(
     else:
         z_fylld = dsm_z
 
+    terr_fylld: NDArray[np.float32] | None = None
+    if terrang_z is not None:
+        if terrang_z.shape != dsm_z.shape:
+            raise BatchFel(
+                f"Dagsljus för {ruta_namn}: terrang.tif har form {terrang_z.shape}, "
+                f"förväntade {dsm_z.shape}."
+            )
+        terr_f32 = np.asarray(terrang_z, dtype=np.float32)
+        terr_ogiltig = ~np.isfinite(terr_f32)
+        if bool(np.any(terr_ogiltig)):
+            under_m = float(np.min(dsm_z[giltig])) - 1000.0
+            terr_fylld = np.array(terr_f32, dtype=np.float32, copy=True)
+            terr_fylld[terr_ogiltig] = np.float32(under_m)
+        else:
+            terr_fylld = terr_f32
+
     falt = Hojdfalt(
         z_m=z_fylld,
         cell_m=float(geo.pixelstorlek_x),
         x_min_m=float(geo.x_min),
         y_max_m=float(geo.y_max),
+        terrang_z_m=terr_fylld,
     )
     summa = np.zeros(dsm_z.shape, dtype=np.float64)
     for _k, _phi, h_rad, _tr in horisont_ruta_iter(
@@ -555,13 +576,14 @@ def skapa_k1_rutkorare(
         if "dagsljus" in konfig.moduler:
             d_mapp = arbetsmapp / "dagsljus"
             d_mapp.mkdir(parents=True, exist_ok=True)
-            dsm_z, dsm_geo, k1_ver = _las_dagsljus_dsm(
+            dsm_z, terrang_z, dsm_geo, k1_ver = _las_dagsljus_dsm(
                 k1_mapp, ruta.namn, k1_v1=k1, vegetation=vegetation
             )
             svf_forb = _forsok_svf_fran_forberaknad_horisont(
                 k1_mapp / "horisont",
                 dsm_z,
                 dsm_geo,
+                terrang_z=terrang_z,
                 azimutriktningar=azimutriktningar,
                 radie_m=dagsljus_radie_m,
                 vegetation=vegetation,
@@ -574,6 +596,7 @@ def skapa_k1_rutkorare(
                     dsm_z,
                     dsm_geo,
                     ruta.namn,
+                    terrang_z=terrang_z,
                     azimutriktningar=azimutriktningar,
                     radie_m=dagsljus_radie_m,
                     enhet=konfig.enhet,
@@ -655,6 +678,7 @@ def _forsok_svf_fran_forberaknad_horisont(
     dsm_z: NDArray[np.float64],
     geo: GeoTransformInfo,
     *,
+    terrang_z: NDArray[np.floating[Any]] | None = None,
     azimutriktningar: int,
     radie_m: float,
     vegetation: bool,
@@ -665,6 +689,10 @@ def _forsok_svf_fran_forberaknad_horisont(
     if not (npz_fil.is_file() and meta_fil.is_file()):
         return None
     if not bool(np.all(np.isfinite(dsm_z))):
+        return None
+    if terrang_z is not None and (
+        terrang_z.shape != dsm_z.shape or not bool(np.all(np.isfinite(terrang_z)))
+    ):
         return None
     try:
         meta = json.loads(meta_fil.read_text(encoding="utf-8"))
@@ -683,13 +711,24 @@ def _forsok_svf_fran_forberaknad_horisont(
     except (TypeError, ValueError):
         return None
 
-    import hashlib
+    from dagsljus.floden_losare import _dsm_sha256
+    from dagsljus.horisont import Hojdfalt, HorisontFel, las_horisont_profil
 
-    dsm_sha = hashlib.sha256(np.ascontiguousarray(dsm_z, dtype=np.float64).tobytes()).hexdigest()
+    try:
+        falt_kontroll = Hojdfalt(
+            z_m=dsm_z,
+            cell_m=float(geo.pixelstorlek_x),
+            x_min_m=float(geo.x_min),
+            y_max_m=float(geo.y_max),
+            terrang_z_m=(
+                None if terrang_z is None else np.asarray(terrang_z, dtype=np.float32)
+            ),
+        )
+    except HorisontFel:
+        return None
+    dsm_sha = _dsm_sha256(falt_kontroll)
     if meta.get("dsm_sha256") != dsm_sha:
         return None
-
-    from dagsljus.horisont import HorisontFel, las_horisont_profil
 
     try:
         h_rad, _ = las_horisont_profil(npz_fil)
