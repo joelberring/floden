@@ -750,7 +750,20 @@ def test_granskningspaket_k37_och_a12_integritet() -> None:
             assert det["vsc_floden"]["antal_giltiga_valda"] >= 200
             assert det["rad_export"]["rad_validering"]["giltig"] is True
             assert det["rad_export"]["rad_validering"]["float32_saker_forskjutning"] is True
-            assert det["jamford_mot_radiance"] is False
+            assert det["jamford_mot_radiance"] is True
+            rad_det = det["radiance_detektering"]
+            assert rad_det["tillganglig"] is True
+            for nyckel in ("oconv", "rtrace", "gensky"):
+                assert rad_det[nyckel] is None or "/" not in str(rad_det[nyckel])
+            a13 = det["a13_utvardering"]
+            assert a13["komplett_a13_uppfylld"] is True
+            assert a13["vsc_matt"]["n_punkter"] >= A13_DAGSLJUS_GRANSER["vsc_min_punkter"]
+            assert a13["vsc_matt"]["mae"] <= A13_DAGSLJUS_GRANSER["vsc_max_mae_procentenheter"]
+            assert a13["vsc_matt"]["p95_abs_fel"] <= A13_DAGSLJUS_GRANSER["vsc_max_p95_procentenheter"]
+            assert abs(a13["vsc_matt"]["bias"]) <= A13_DAGSLJUS_GRANSER["vsc_max_abs_bias_procentenheter"]
+            assert a13["sol_samlat_matt"]["mae"] <= A13_DAGSLJUS_GRANSER["sol_max_mae_h"]
+            assert a13["sol_samlat_matt"]["p95_abs_fel"] <= A13_DAGSLJUS_GRANSER["sol_max_p95_h"]
+            assert det["svf_floden"]["radiance_jamforelse"]["n_punkter"] >= 200
             assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["rtrace_vsc"]
             assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["docker_exempel"]
 
