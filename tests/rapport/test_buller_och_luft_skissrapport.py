@@ -1,0 +1,541 @@
+# ruff: noqa: E501
+"""Regressionstester för upplåst skissrapportexport av `buller` (fristående & samlad) och 3D-`luft` med brasklappar."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from buller.losare_k21 import METODSTATUS, NORD2000_KONFORM, RAPPORT_SPARRAD
+from floden_mcp.karna_api import FlodenTjanst
+from gemensamt.manifest import FilPost, RunManifest, skriv_manifest
+from karna.korplan import kor_utredning
+from karna.resultatcache import ResultatCache
+from karna.utredning import fraga_fran_dict
+from markmodell.byggnadsregister import ByggnadsPost
+from rapport.export import generera_rapport
+from rapport.kontroll import RapportKontrollFel, kontrollera_rapport
+from rapport.referensflode import gardens_mottagare
+from rapport.skisskontroll import _bullertext, _lufttext
+from rapport.skissrapport import Rapport, RapportTjanst
+from rapport.underlag import RapportUnderlag, TabellData
+from rapport.webbflode import pastaenden_for
+from tests.buller.test_buller_k21 import _skapa_k1_v2_ruta
+from tests.demovarld.test_demo import Demo
+from tests.rapport.test_skissrapport import _norm, _text_docx, _text_pdf
+from webb.api import FlodenApiApp
+
+REPO = Path(__file__).resolve().parents[2]
+E0 = 150000.0
+N0 = 6580000.0
+
+
+def _bygg_buller_och_skyfall_korning(
+    korningsmapp: Path,
+    fragemapp: Path,
+    cachemapp: Path,
+    korning_id: str,
+    projekt_id: str,
+) -> None:
+    hus = ByggnadsPost(
+        byggnad_id="reg_hus_1",
+        polygon=(
+            (E0 + 25.0, N0 + 20.0),
+            (E0 + 40.0, N0 + 20.0),
+            (E0 + 40.0, N0 + 40.0),
+            (E0 + 25.0, N0 + 40.0),
+        ),
+        hal=(),
+        takhojd_rh2000=16.0,
+        markhojd_rh2000=10.0,
+        hojd_m=6.0,
+        kalla="test",
+    )
+    ruta_dir, _ = _skapa_k1_v2_ruta(
+        cachemapp.parent / "k1_ruta",
+        sida_m=60.0,
+        pixel_m=5.0,
+        byggnader=(hus,),
+    )
+
+    fraga_dict: dict[str, Any] = {
+        "kontrakt": "K20/v1",
+        "fraga_id": korning_id,
+        "beskrivning": "Syntetisk testkörning för skissrapport (buller och skyfall)",
+        "scenarier": {"bas": {"bas": str(ruta_dir)}},
+        "analyser": [
+            {
+                "id": "skyfall",
+                "losare": "vatten.statisk_fyllning",
+                "parametrar": {"regn_mm": 60.0, "avtappning_mm_h": 10.0, "varaktighet_min": 60},
+            },
+            {
+                "id": "buller",
+                "losare": "buller.nord2000",
+                "parametrar": {
+                    "vagsegment": [
+                        {
+                            "id": "v_reg_1",
+                            "koordinater": [[E0 + 5.0, N0 + 5.0], [E0 + 5.0, N0 + 55.0]],
+                            "adt_fordon_dygn": 9000.0,
+                            "hastighet_km_h": 50.0,
+                            "andel_tung_pct": 8.0,
+                        }
+                    ],
+                    "mottagarhojd_m": 2.0,
+                    "raster_cell_m": 5.0,
+                    "segment_langd_m": 15.0,
+                    "fasad_steg_m": 10.0,
+                    "max_vaningar": 1,
+                    "reflexordning": 0,
+                },
+            },
+        ],
+    }
+    fraga_fil = fragemapp / f"{korning_id}.json"
+    fraga_fil.write_text(json.dumps(fraga_dict, ensure_ascii=False), encoding="utf-8")
+
+    fraga = fraga_fran_dict(fraga_dict, cachemapp.parent)
+    kmapp = korningsmapp / korning_id
+    res_mapp = kmapp / "resultat"
+    kor_utredning(fraga, ResultatCache(cachemapp), res_mapp)
+    (kmapp / "korning.json").write_text(
+        json.dumps(
+            {
+                "korning_id": korning_id,
+                "ref": korning_id,
+                "fraga_id": korning_id,
+                "fraga_fil": str(fraga_fil),
+                "status": "klar",
+                "skapad": "2026-12-03T00:00:00Z",
+                "projekt_id": projekt_id,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def _miljo_med_korning(demo: Demo, rot: Path) -> tuple[FlodenApiApp, RapportTjanst]:
+    km = rot / "korningar"
+    fm = rot / "fragor"
+    cm = rot / "cache"
+    km.mkdir(parents=True, exist_ok=True)
+    fm.mkdir(parents=True, exist_ok=True)
+    cm.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(demo.rot / "korningar" / "demo-vatten", km / "demo-vatten")
+    _bygg_buller_och_skyfall_korning(km, fm, cm, "reg-buller-skyfall", "demokvarteret")
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor, fm],
+        cachemapp=cm,
+        korningsmapp=km,
+        kartverktygsmapp=rot / "kartverktyg",
+        datamappar=[rot / "data"],
+        rapportmapp=rot / "rapporter",
+    )
+    app.fragor.demomapp = demo.varld
+    tjanst = FlodenTjanst(app, rot=REPO, mcp_mapp=rot / "mcp")
+    rt = RapportTjanst(tjanst, lokala_forval={})
+    return app, rt
+
+
+def test_fristaende_och_samlad_buller_skissrapport_med_brasklappar(
+    demo: Demo, tmp_path: Path
+) -> None:
+    """Buller kan exporteras både fristående (`amne='buller'`) och i `samlad`, alltid med skiss & NORD2000_KONFORM=False."""
+    assert NORD2000_KONFORM is False
+    assert METODSTATUS == "skiss"
+    assert RAPPORT_SPARRAD is False
+
+    app, rt = _miljo_med_korning(demo, tmp_path / "miljo")
+    try:
+        # 1. Fristående bullerskissrapport (BU-01..BU-15)
+        best = rt.bestallning_skapa(
+            syfte="Skissa orienterande trafikbuller vid planstart",
+            amnen=["buller"],
+            projekt="demokvarteret",
+            skede="skiss",
+            mottagare_roll="planhandlaggare",
+        )
+        r = rt.skapa(
+            projekt="demokvarteret",
+            bestallning=best,
+            korningar=["reg-buller-skyfall"],
+            ai_stod=False,
+            av="test",
+        )
+        assert r.amne == "buller"
+        assert len(r.fragor) == 15
+        for kw in pastaenden_for(rt, r):
+            rt.lagg_till_pastaende(r.rapport_id, forfattare="referensflode", av="test", **kw)
+
+        kontroll = rt.kontrollera(r.rapport_id, av="test")
+        assert kontroll["godkand"] is True, kontroll
+        assert len(kontroll["punkter"]) == 9
+
+        pdf_fil = Path(rt.exportera(r.rapport_id, "pdf", av="test"))
+        docx_fil = Path(rt.exportera(r.rapport_id, "word", av="test"))
+        assert pdf_fil.is_file() and docx_fil.is_file()
+        for txt in (_norm("\n".join(_text_pdf(pdf_fil)[1])), _norm(_text_docx(docx_fil))):
+            assert "skiss" in txt.lower()
+            assert "NORD2000_KONFORM = False" in txt
+            assert "33/80" in txt
+            assert "homogen" in txt.lower()
+            assert "riktvärdesprövning" in txt.lower()
+
+        # 2. Samlad rapport som inkluderar buller tillsammans med skyfall
+        r_sam = rt.skapa(
+            projekt="demokvarteret",
+            amne="samlad",
+            amnen=["skyfall", "buller"],
+            korningar=["reg-buller-skyfall"],
+            fragor=["SK-01", "SK-06", "BU-01", "BU-05", "BU-15"],
+            mottagare=[gardens_mottagare()],
+            ai_stod=False,
+            av="test",
+        )
+        for kw in pastaenden_for(rt, r_sam):
+            rt.lagg_till_pastaende(r_sam.rapport_id, forfattare="referensflode", av="test", **kw)
+        assert rt.kontrollera(r_sam.rapport_id, av="test")["godkand"] is True
+        sam_pdf = Path(rt.exportera(r_sam.rapport_id, "pdf", av="test"))
+        sam_txt = _norm("\n".join(_text_pdf(sam_pdf)[1]))
+        assert "NORD2000_KONFORM = False" in sam_txt
+        assert "buller.nord2000" in sam_txt
+
+        # 3. Skisskontroll avvisar manipulering (saknad skiss/NORD2000_KONFORM=False eller falskt True)
+        r_farsk = rt.hamta(r.rapport_id)
+        assert _bullertext(r_farsk, "Rapport utan anmärkning")
+        assert _bullertext(r_farsk, "Buller skiss NORD2000_KONFORM = True")
+
+        # 4. rapport.export.generera_rapport (MD + HTML + DOCX) bär också toppbrasklapp för buller
+        underlag = RapportUnderlag(
+            rapport_typ="planbeskrivning",
+            titel="Buller skissunderlag",
+            omrade="Demokvarteret",
+            metod="Nord2000 skiss",
+            osakerhet_text="NORD2000_KONFORM = False; testsvit grupp N inte godkänd.",
+            kalla_angivelser=("Trafikindata syntetisk",),
+            manifest=RunManifest(
+                modul="buller.nord2000",
+                kodversion="0.1.0",
+                start="2026-12-03T00:00:00Z",
+                indata=[FilPost(roll="trafik", fil="trafik.json", sha256="b" * 64)],
+                parametrar={"metodstatus": "skiss"},
+                utdata=[FilPost(roll="sammanfattning", fil="buller_sammanfattning.json", sha256="a" * 64)],
+            ),
+            tal={"laeq_max_dba": 61.5},
+            gransvarden=[],
+            tabeller=[
+                TabellData(
+                    titel="Nyckeltal buller (skiss)",
+                    kolumner=["Mått", "Värde"],
+                    rader=[["LAeq,24h max", 61.5]],
+                ),
+            ],
+        )
+        exp_res = generera_rapport(underlag, tmp_path / "exp_buller")
+        for fmt_key in ("md", "html"):
+            innehall = exp_res.filer[fmt_key].read_text(encoding="utf-8")
+            assert "NORD2000_KONFORM = False" in innehall
+            assert "skiss" in innehall.lower()
+        assert exp_res.filer["docx"].is_file()
+    finally:
+        app.stang()
+
+
+def test_luft_3d_skissrapport_utan_luft_mkn_och_cedval_brasklapp(
+    demo: Demo, tmp_path: Path
+) -> None:
+    """Fristående `amne='luft'` med `luft.halt` + `luft.vindkomfort` (utan `luft.mkn`) klarar kontroll och export med CEDVAL-brasklapp."""
+    rot = tmp_path / "luft3d"
+    km = rot / "korningar"
+    fm = rot / "fragor"
+    km.mkdir(parents=True)
+    fm.mkdir(parents=True)
+
+    kid = "reg-luft-3d"
+    res_mapp = km / kid / "resultat"
+    (res_mapp / "halt" / "bas").mkdir(parents=True)
+    (res_mapp / "vk" / "bas").mkdir(parents=True)
+
+    halt_manifest = RunManifest(
+        modul="luft",
+        kodversion="0.1.0",
+        start="2026-12-03T00:00:00Z",
+        indata=[],
+        parametrar={"metodstatus": "skiss"},
+        utdata=[],
+        matvarden={"max_arsmedel_ug_m3": 18.4, "antal_linjer": 3},
+        varningar=["Förenklad fotokemisk jämvikt; saknar CEDVAL-vindtunnelvalidering."],
+    )
+    vind_manifest = RunManifest(
+        modul="luft",
+        kodversion="0.1.0",
+        start="2026-12-03T00:00:00Z",
+        indata=[],
+        parametrar={"metodstatus": "skiss"},
+        utdata=[],
+        matvarden={
+            "komfortklass_max": 2.0,
+            "forstarkning_max": 1.42,
+            "z0_markyta_m": 0.3,
+            "luftceller_rutnat": 4096,
+        },
+        varningar=["NEN 8100 / Lawson LDDC utan svensk norm."],
+    )
+    skriv_manifest(halt_manifest, res_mapp / "halt" / "bas" / "run.json")
+    skriv_manifest(vind_manifest, res_mapp / "vk" / "bas" / "run.json")
+    skriv_manifest(
+        RunManifest(
+            modul="karna",
+            kodversion="0.1.0",
+            start="2026-12-03T00:00:00Z",
+            indata=[],
+            parametrar={},
+            utdata=[],
+        ),
+        res_mapp / "run.json",
+    )
+    (res_mapp / "sammanstallning.json").write_text(
+        json.dumps(
+            {
+                "kontrakt": "K21/v1",
+                "fraga_id": kid,
+                "beskrivning": "3D-skiss luft och vindkomfort",
+                "scenarier": {"bas": {"nyckel": "n1", "rutor": {}, "lappar": []}},
+                "jamforelser": [],
+                "jobb": [
+                    {
+                        "analys": "halt",
+                        "losare": "luft.halt",
+                        "version": "1",
+                        "scenario": "bas",
+                        "ruta": None,
+                        "nyckel": "nh",
+                        "fran_cache": False,
+                        "kortid_s": 0.1,
+                        "matvarden": halt_manifest.matvarden,
+                        "varningar": halt_manifest.varningar,
+                    },
+                    {
+                        "analys": "vk",
+                        "losare": "luft.vindkomfort",
+                        "version": "1",
+                        "scenario": "bas",
+                        "ruta": None,
+                        "nyckel": "nv",
+                        "fran_cache": False,
+                        "kortid_s": 0.1,
+                        "matvarden": vind_manifest.matvarden,
+                        "varningar": vind_manifest.varningar,
+                    },
+                ],
+                "sammanfattning": {"jobb": 2, "i_cache": 0, "att_kora": 2, "total_tid_s": 0.2},
+            }
+        ),
+        encoding="utf-8",
+    )
+    fraga_fil = fm / f"{kid}.json"
+    fraga_fil.write_text(json.dumps({"kontrakt": "K20/v1", "fraga_id": kid}), encoding="utf-8")
+    (km / kid / "korning.json").write_text(
+        json.dumps(
+            {
+                "korning_id": kid,
+                "ref": kid,
+                "fraga_id": kid,
+                "fraga_fil": str(fraga_fil),
+                "status": "klar",
+                "skapad": "2026-12-03T00:00:00Z",
+                "projekt_id": "demokvarteret",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor, fm],
+        cachemapp=rot / "cache",
+        korningsmapp=km,
+        kartverktygsmapp=rot / "kartverktyg",
+        datamappar=[rot / "data"],
+        rapportmapp=rot / "rapporter",
+    )
+    app.fragor.demomapp = demo.varld
+    try:
+        rt = RapportTjanst(FlodenTjanst(app, rot=REPO, mcp_mapp=rot / "mcp"), lokala_forval={})
+        r = rt.skapa(
+            projekt="demokvarteret",
+            amne="luft",
+            korningar=[kid],
+            ai_stod=False,
+            av="test",
+        )
+        assert len(r.fragor) == 15
+        for kw in pastaenden_for(rt, r):
+            rt.lagg_till_pastaende(r.rapport_id, forfattare="referensflode", av="test", **kw)
+
+        kontroll = rt.kontrollera(r.rapport_id, av="test")
+        assert kontroll["godkand"] is True, kontroll
+        pdf_fil = Path(rt.exportera(r.rapport_id, "pdf", av="test"))
+        docx_fil = Path(rt.exportera(r.rapport_id, "word", av="test"))
+        for txt in (_norm("\n".join(_text_pdf(pdf_fil)[1])), _norm(_text_docx(docx_fil))):
+            assert "skiss" in txt.lower()
+            assert "inte en statistisk konfidens" in txt.lower()
+            assert "cedval" in txt.lower()
+
+        r_farsk = rt.hamta(r.rapport_id)
+        assert _lufttext(r_farsk, "Text som saknar begränsning")
+        assert _lufttext(r_farsk, "Metoden är en skiss. Inte en statistisk konfidens. Saknar CEDVAL.") == []
+    finally:
+        app.stang()
+
+
+def _syntetiskt_underlag(modul: str, *, nyckel: str, varde: float) -> RapportUnderlag:
+    return RapportUnderlag(
+        rapport_typ="planbeskrivning",
+        titel=f"Skissunderlag ({modul})",
+        omrade="Göteborg centrum",
+        metod="Skissmetod",
+        osakerhet_text="Orienterande skissunderlag.",
+        kalla_angivelser=("Öppen testdata",),
+        manifest=RunManifest(
+            modul=modul,
+            kodversion="0.1.0",
+            start="2026-12-03T00:00:00Z",
+            indata=[FilPost(roll="indata", fil="indata.json", sha256="c" * 64)],
+            parametrar={"metodstatus": "skiss"},
+            utdata=[FilPost(roll="sammanfattning", fil="sammanfattning.json", sha256="d" * 64)],
+        ),
+        tal={nyckel: varde},
+        gransvarden=[],
+        tabeller=[
+            TabellData(
+                titel="Nyckeltal",
+                kolumner=["Mått", "Värde"],
+                rader=[[nyckel, varde]],
+            ),
+        ],
+    )
+
+
+def test_generera_rapport_karna_prefix_och_text_leverantor_kan_inte_kringga_brasklappar(
+    tmp_path: Path,
+) -> None:
+    """`generera_rapport` med `karna:`-prefix och/eller `text_leverantor` bär alltid skiss-brasklappar i MD/HTML/DOCX, och `kontrollera_rapport` stoppar avskalad text."""
+    underlag_buller = _syntetiskt_underlag(
+        "karna:buller.nord2000", nyckel="laeq_max_dba", varde=64.2
+    )
+    underlag_luft = _syntetiskt_underlag(
+        "karna:luft.halt", nyckel="max_arsmedel_ug_m3", varde=18.4
+    )
+
+    # 1. Standardmall med karna:-prefix för buller och luft (MD, HTML, DOCX)
+    res_b = generera_rapport(underlag_buller, tmp_path / "karna_buller")
+    for text_b in (
+        res_b.filer["md"].read_text(encoding="utf-8"),
+        res_b.filer["html"].read_text(encoding="utf-8"),
+        _norm(_text_docx(res_b.filer["docx"])),
+    ):
+        assert "skiss" in text_b.lower()
+        assert "NORD2000_KONFORM = False" in text_b
+
+    res_l = generera_rapport(underlag_luft, tmp_path / "karna_luft")
+    for text_l in (
+        res_l.filer["md"].read_text(encoding="utf-8"),
+        res_l.filer["html"].read_text(encoding="utf-8"),
+        _norm(_text_docx(res_l.filer["docx"])),
+    ):
+        assert "skiss" in text_l.lower()
+        assert "cedval" in text_l.lower()
+        assert "inte en statistisk konfidens" in text_l.lower()
+
+    # 2. Custom text_leverantor kan inte strippa bort toppbrasklappen
+    res_b_lev = generera_rapport(
+        underlag_buller,
+        tmp_path / "lev_buller",
+        text_leverantor=lambda _u: "# {{meta:titel}}\n\nLjudnivå: {{tal:laeq_max_dba}} dBA.\n",
+    )
+    for text_b_lev in (
+        res_b_lev.filer["md"].read_text(encoding="utf-8"),
+        res_b_lev.filer["html"].read_text(encoding="utf-8"),
+        _norm(_text_docx(res_b_lev.filer["docx"])),
+    ):
+        assert "skiss" in text_b_lev.lower()
+        assert "NORD2000_KONFORM = False" in text_b_lev
+
+    res_l_lev = generera_rapport(
+        underlag_luft,
+        tmp_path / "lev_luft",
+        text_leverantor=lambda _u: "# {{meta:titel}}\n\nHalt: {{tal:max_arsmedel_ug_m3}} ug/m3.\n",
+    )
+    for text_l_lev in (
+        res_l_lev.filer["md"].read_text(encoding="utf-8"),
+        res_l_lev.filer["html"].read_text(encoding="utf-8"),
+        _norm(_text_docx(res_l_lev.filer["docx"])),
+    ):
+        assert "skiss" in text_l_lev.lower()
+        assert "cedval" in text_l_lev.lower()
+
+    # 3. Direkt kontrollera_rapport avvisar avskalad text eller falskt NORD2000_KONFORM = True
+    with pytest.raises(RapportKontrollFel):
+        kontrollera_rapport(
+            "# Bullerutredning\n\nLjudnivå: 64.2 dBA.\n",
+            underlag_buller,
+        )
+    with pytest.raises(RapportKontrollFel):
+        kontrollera_rapport(
+            "# Bullerutredning (skiss)\n\nNORD2000_KONFORM = True.\n",
+            underlag_buller,
+        )
+    with pytest.raises(RapportKontrollFel):
+        kontrollera_rapport(
+            "# Luftutredning\n\nHalt: 18.4 ug/m3.\n",
+            underlag_luft,
+        )
+
+
+def test_lufttext_kombinerad_mkn_och_halt_kraver_cedval_brasklapp() -> None:
+    """Om en rapport kombinerar `luft.mkn` och 3D `luft.halt` måste `_lufttext` kontrollera både MKN- och CEDVAL-brasklappar."""
+    r = Rapport(
+        rapport_id="rap-kombo-luft",
+        niva=1,
+        amne="luft",
+        projekt="demokvarteret",
+        titel="Kombinerad luftskiss",
+        skapad="2026-12-03T00:00:00Z",
+        fragor=("LU-01",),
+        korningar=(
+            {
+                "korning_id": "k-kombo",
+                "analyser": [
+                    {"id": "mkn", "losare": "luft.mkn"},
+                    {"id": "halt3d", "losare": "luft.halt"},
+                ],
+                "antaganden": [],
+            },
+        ),
+        mottagare=(),
+        pastaenden=(),
+        kartor=(),
+        metoder=(),
+        metodnotis={},
+        dataklass="oppen",
+        handelser=(),
+    )
+    mkn_utan_cedval = (
+        "Haltbidraget har räknats fram utanför Floden. Bakgrunden är ett antagande. "
+        "Intervallet är inte en statistisk konfidens. Metoden är en skiss. "
+        "Före och efter kräver två serier."
+    )
+    fel = _lufttext(r, mkn_utan_cedval)
+    assert any("CEDVAL" in f for f in fel), fel
+
+    med_cedval = f"{mkn_utan_cedval} 3D-modellen saknar CEDVAL-vindtunnelvalidering."
+    assert _lufttext(r, med_cedval) == []

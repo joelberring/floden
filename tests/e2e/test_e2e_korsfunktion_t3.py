@@ -1429,7 +1429,7 @@ def test_t3_f10_f11_rust_paritet_lafmax_tyst_sida_och_sparrar(tmp_path: Path) ->
     sam = json.loads((utmapp / "buller_sammanfattning.json").read_text(encoding="utf-8"))
     assert "tyst_sida" in sam or "per_byggnad_vaning" in sam
     assert NORD2000_KONFORM is False
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
 
 
 # ---------------------------------------------------------------------------
@@ -1582,7 +1582,7 @@ def test_t3_f11_f14_amvd_och_anvandaredigerad_har_adt_matar_buller(
         )
         assert st_b == 200, b_res
         assert b_res["nord2000_konform"] is False
-        assert b_res["rapport_sparrad"] is True
+        assert b_res["rapport_sparrad"] is False
         sam = b_res["sammanfattning"]
         tyst = sam.get("tyst_sida")
         rader_tv = (
@@ -1923,7 +1923,7 @@ def test_t3_f11_f12_grupp_n_sparrar_bevaras_med_4a_utdata_och_a18(tmp_path: Path
     )
     assert kontroll["sparrar_ok"] is True, kontroll
     assert kontroll["nord2000_konform"] is False
-    assert kontroll["rapport_sparrad"] is True
+    assert kontroll["rapport_sparrad"] is False
     assert kontroll["alla_metoder_skiss"] is True
     assert len(kontroll["metodstatusar"]) == 16
 
@@ -1973,9 +1973,9 @@ def test_t3_f11_f12_grupp_n_sparrar_bevaras_med_4a_utdata_och_a18(tmp_path: Path
     fasad = json.loads((utmapp / "fasad_buller.geojson").read_text(encoding="utf-8"))
     sam = json.loads((utmapp / "buller_sammanfattning.json").read_text(encoding="utf-8"))
     assert fasad["properties"]["nord2000_konform"] is False
-    assert fasad["properties"]["rapport_sparrad"] is True
+    assert fasad["properties"]["rapport_sparrad"] is False
     assert sam["nord2000_konform"] is False
-    assert sam["rapport_sparrad"] is True
+    assert sam["rapport_sparrad"] is False
     assert any(
         isinstance(f["properties"].get("lafmax_dba"), int | float) for f in fasad["features"]
     )

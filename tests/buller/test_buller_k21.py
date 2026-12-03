@@ -143,7 +143,7 @@ def test_buller_nord2000_registrerad_i_k21() -> None:
     assert NORD2000_KONFORM is False
     assert Nord2000Karna.nord2000_konform is False
     assert METODSTATUS == "skiss"
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
 
 
 def test_avstandsdampning_fri_vag_utan_hinder(tmp_path: Path) -> None:
@@ -208,7 +208,7 @@ def test_avstandsdampning_fri_vag_utan_hinder(tmp_path: Path) -> None:
     assert sam["laeq_max_dba"] >= sam["laeq_medel_dba"] > 0.0
     assert sam["nord2000_konform"] is False
     assert sam["metodstatus"] == "skiss"
-    assert sam["rapport_sparrad"] is True
+    assert sam["rapport_sparrad"] is False
 
     jobb = res.sammanstallning["jobb"][0]
     utdata = las_jobbutdata(cache, jobb["nyckel"])
@@ -581,7 +581,7 @@ def test_invarianter_validering_och_bitidentisk_reproducerbarhet(tmp_path: Path)
     assert sam_noll["laeq_max_dba"] is None
     assert sam_noll["nord2000_konform"] is False
     assert sam_noll["metodstatus"] == "skiss"
-    assert sam_noll["rapport_sparrad"] is True
+    assert sam_noll["rapport_sparrad"] is False
 
     # 3. Bitidentisk reproducerbarhet över två helt separata körningar utan delad cache.
     fraga_dict: dict[str, Any] = {
@@ -630,13 +630,13 @@ def test_invarianter_validering_och_bitidentisk_reproducerbarhet(tmp_path: Path)
     assert mv1 == mv2
     assert sam1["nord2000_konform"] is False
     assert sam1["metodstatus"] == "skiss"
-    assert sam1["rapport_sparrad"] is True
+    assert sam1["rapport_sparrad"] is False
     assert sam1["markning"] == SKISSMARKNING_K21
     assert "skiss" in sam1["skissvarning"].lower()
     assert sam1["skissvarning"] in sam1["varningar"]
     assert mv1["nord2000_konform"] is False
     assert mv1["metodstatus"] == "skiss"
-    assert mv1["rapport_sparrad"] is True
+    assert mv1["rapport_sparrad"] is False
     assert 0.0 <= sam1["andel_over_60_dba_pct"] <= sam1["andel_over_55_dba_pct"] <= 100.0
 
 
@@ -752,7 +752,7 @@ def test_overlappande_byggnader_klipps_med_hojdforetrade_och_bullerscen_forblir_
     assert sam["laeq_max_dba"] is not None
     assert sam["nord2000_konform"] is False
     assert sam["metodstatus"] == "skiss"
-    assert sam["rapport_sparrad"] is True
+    assert sam["rapport_sparrad"] is False
     assert any("Överlappande byggnadspolygoner" in v for v in sam["varningar"])
 
 

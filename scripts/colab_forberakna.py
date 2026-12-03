@@ -7,12 +7,17 @@ Exempel i en Colab-cell (med GPU aktiverad under Körtid -> Ändra körtidstyp -
     %cd floden
     !pip install -e ".[s3]" cupy-cuda12x
 
-    # Lokal lagring (t.ex. Google Drive):
+    # Lokal lagring (t.ex. Google Drive, enbart öppen data):
     !python scripts/colab_forberakna.py \\
-        --omrade /content/drive/MyDrive/floden/stockholm.geojson \\
+        --omrade /content/drive/MyDrive/floden/goteborg.geojson \\
         --moduler vatten2d,dagsljus \\
         --upplosning-m 1.0 \\
-        --utdata /content/drive/MyDrive/floden/cache_stockholm
+        --utdata /content/drive/MyDrive/floden/cache_goteborg
+
+    # Eller kör snabb syntetisk GPU-benchmark för buller och luft (öppen testdata):
+    !python scripts/colab_forberakna.py \\
+        --buller-luft-benchmark \\
+        --enhet auto
 
     # Eller direkt från & till S3 / Hetzner Object Storage (kräver FLODEN_S3_* i miljön):
     !python scripts/colab_forberakna.py \\
@@ -46,17 +51,22 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from gemensamt.gpu import cuda_tillganglig, tillgangligt_vram_mb
-from gemensamt.konfig import KonfigFel, las_konfig
-from gemensamt.objektlagring import (
+_ROT = Path(__file__).resolve().parents[1]
+for _p in (_ROT, _ROT / "src"):
+    if _p.is_dir() and str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from gemensamt.gpu import cuda_tillganglig, tillgangligt_vram_mb  # noqa: E402
+from gemensamt.konfig import KonfigFel, las_konfig  # noqa: E402
+from gemensamt.objektlagring import (  # noqa: E402
     LokalLagring,
     ObjektLagring,
     ObjektLagringFel,
     las_lagring_konfig,
     skapa_lagring,
 )
-from geografi.stadsbatch import StadsbatchFel, StadsbatchKonfig, kor_stadsbatch
-from karna.batch import (
+from geografi.stadsbatch import StadsbatchFel, StadsbatchKonfig, kor_stadsbatch  # noqa: E402
+from karna.batch import (  # noqa: E402
     BatchFel,
     BatchKonfig,
     ar_molnmiljo,
@@ -313,6 +323,15 @@ def bygg_parser() -> argparse.ArgumentParser:
         default=False,
         help="Lista rutor som täcker området utan att starta beräkning.",
     )
+    parser.add_argument(
+        "--buller-luft-benchmark",
+        action="store_true",
+        default=False,
+        help=(
+            "Kör öppen syntetisk GPU-benchmark och CPU-paritetskontroll för både "
+            "buller (BaslinjeKarna) och luft (D3Q19 LBM)."
+        ),
+    )
     return parser
 
 
@@ -401,6 +420,18 @@ def main(
     vram = tillgangligt_vram_mb()
     print(f"Molnmiljö: {'ja' if ar_molnmiljo() else 'nej'}")
     print(f"CUDA tillgänglig: {'ja' if cuda_tillganglig() else 'nej'} (VRAM: {vram} MB)")
+
+    if getattr(args, "buller_luft_benchmark", False):
+        from scripts.colab_gpu_benchmark import kor_benchmark
+
+        mod_set = {m.strip() for m in str(args.moduler).split(",") if m.strip()}
+        if mod_set == {"vatten2d", "dagsljus"}:
+            mod_set = {"luft", "buller"}
+        kor_benchmark(
+            moduler=tuple(sorted(mod_set & {"luft", "buller"}) or ("luft", "buller")),
+            enhet=args.enhet,
+        )
+        return 0
 
     if args.stadsgeografi:
         try:

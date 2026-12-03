@@ -847,7 +847,7 @@ def test_f10_t1_python_fallback_and_baseline_solver(
     assert sam["antal_fasadpunkter"] > 0
     assert len(fasad["features"]) == sam["antal_fasadpunkter"]
     assert sam["nord2000_konform"] is False
-    assert sam["rapport_sparrad"] is True
+    assert sam["rapport_sparrad"] is False
 
 
 @pytest.mark.tier2
@@ -1373,7 +1373,7 @@ def test_f11_t1_api_floor_height_selector_and_skiss_metadata(
         )
         assert svar["nord2000_konform"] is False
         assert svar["metodstatus"] == "skiss"
-        assert svar["rapport_sparrad"] is True
+        assert svar["rapport_sparrad"] is False
     finally:
         sele.stang()
 
@@ -1382,14 +1382,14 @@ def test_f11_t1_api_floor_height_selector_and_skiss_metadata(
 @pytest.mark.feature("F11")
 @pytest.mark.target_milestone("baseline")
 def test_f11_t1_locked_flags_and_metodstatus_untouched() -> None:
-    """Låsta spärrar (`NORD2000_KONFORM=False`, `RAPPORT_SPARRAD=True`, `16/16 skiss`) är orörda."""
+    """Invarianter (`NORD2000_KONFORM=False`, `RAPPORT_SPARRAD=False`, `16/16 skiss`) är intakta."""
     assert NORD2000_KONFORM is False
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
     assert METODSTATUS == "skiss"
     status = kontrollera_a18_och_sparrar(REPO_ROT)
     assert status["sparrar_ok"] is True
     assert status["nord2000_konform"] is False
-    assert status["rapport_sparrad"] is True
+    assert status["rapport_sparrad"] is False
     assert status["alla_metoder_skiss"] is True
     assert len(status["metodstatusar"]) == 16
 
@@ -1835,7 +1835,7 @@ def test_f12_t1_grupp_n_uppdrag_1_och_2_konformitet() -> None:
         assert isinstance(per_id[fall_id].kommentar, str) and len(per_id[fall_id].kommentar) > 0
 
     assert NORD2000_KONFORM is False
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
 
 
 @pytest.mark.tier1
@@ -2015,9 +2015,10 @@ def test_f12_t1_uppdrag2_arsmedel_viktinvariant_och_lden() -> None:
 def test_f12_t1_sparrar_och_metodstatus_ororda_efter_grupp_n() -> None:
     """`NORD2000_KONFORM=False`, `RAPPORT_SPARRAD=True` och `metodstatus.toml` förblir orörda."""
     assert NORD2000_KONFORM is False
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
     assert Nord2000Karna.nord2000_konform is False
-    assert buller_sparr_info()["sparrad"] is True
+    assert buller_sparr_info()["sparrad"] is False
+    assert buller_sparr_info()["skissrapport_tillaten"] is True
     status = kontrollera_a18_och_sparrar(REPO_ROT)
     assert status["sparrar_ok"] is True
 
@@ -2279,8 +2280,10 @@ def test_f12_t2_rapport_och_sammanfattning_nekar_upplasning(
             reflexordning=rapport_profil.reflexordning,
         )
 
-    with pytest.raises(ValueError, match="konform|spärrat"):
-        skapa_r2_fleromans_sammanfattning("E2E-test", inkludera_buller=True)
+    sam_r2 = skapa_r2_fleromans_sammanfattning("E2E-test", inkludera_buller=True)
+    assert sam_r2["domaner"]["buller"]["metodstatus"] == "skiss"
+    assert sam_r2["domaner"]["buller"]["nord2000_konform"] is False
+    assert "NORD2000_KONFORM = False" in sam_r2["domaner"]["buller"]["brasklapp"]
 
     hus = _bygg_post("b_sparr", E0 + 25.0, N0 + 20.0, E0 + 38.0, N0 + 35.0, hojd_m=6.0)
     sele = _BullerApiSele(tmp_path, e2e_miljo, sida_m=60.0, pixel_m=5.0, byggnader=(hus,))

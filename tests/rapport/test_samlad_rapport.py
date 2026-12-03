@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import pytest
 
 from buller.losare_k21 import NORD2000_KONFORM, RAPPORT_SPARRAD
-from rapport.bestallning import BestallningFel
 from rapport.korningsval import korningar_for_samlad
 from rapport.referensflode import gardens_mottagare
 from rapport.referensflode_ekologi import kontekst_fran_rapport as ekologi_kontekst
@@ -39,23 +38,26 @@ def m(demo: Demo, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Miljo]:
 
 def test_buller_ar_hart_sparrat_i_bestallning_och_skissrapport(m: Miljo) -> None:
     assert NORD2000_KONFORM is False
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
     sparr = buller_sparr_info()
-    assert sparr["sparrad"] is True
+    assert sparr["sparrad"] is False
+    assert sparr["skissrapport_tillaten"] is True
     assert sparr["nord2000_konform"] is False
-    assert sparr["rapport_sparrad"] is True
+    assert sparr["rapport_sparrad"] is False
+    assert "NORD2000_KONFORM = False" in sparr["brasklapp"]
 
-    for amnen in (["buller"], ["buller.nord2000"], ["skyfall", "buller"]):
-        with pytest.raises(BestallningFel, match=r"(Nord2000|NORD2000_KONFORM)"):
-            m.rt.bestallning_skapa(
-                syfte="Bullerprov",
-                amnen=amnen,
-                projekt="demokvarteret",
-                skede="skiss",
-                mottagare_roll="planhandlaggare",
-            )
+    for amnen in (["buller"], ["skyfall", "buller"]):
+        best_b = m.rt.bestallning_skapa(
+            syfte="Bullerprov",
+            amnen=amnen,
+            projekt="demokvarteret",
+            skede="skiss",
+            mottagare_roll="planhandlaggare",
+        )
+        assert "buller" in best_b.amnen
 
-    with pytest.raises(RapportFel, match=r"(ingen skissrapport|Nord2000|NORD2000_KONFORM)"):
+    # Demokvarteret har ingen körd bulleranalys i basdemon -> tydligt RapportFel om saknad bulleranalys
+    with pytest.raises(RapportFel, match=r"bulleranalys|buller\.nord2000|Nord2000"):
         m.rt.skapa(
             projekt="demokvarteret",
             amne="buller",
@@ -119,8 +121,9 @@ def test_samlad_rapport_alla_domaner_kontroll_och_export_pdf_docx(m: Miljo) -> N
         assert "ekologi" in text.lower()
         assert "luft" in text.lower()
         assert "NORD2000_KONFORM = False" in text
-        assert "RAPPORT_SPARRAD = True" in text
+        assert "RAPPORT_SPARRAD = False" in text
         assert "buller.nord2000" in text
+        assert "skiss" in text.lower()
         assert "potentiell livsmiljö, okänd kvalitet" in text
         assert "känslighetsintervall" in text or "känslighet" in text
         # Svenska tecken åäöÅÄÖ bevaras
@@ -213,9 +216,19 @@ def test_samlad_kontroll_kraver_disclaimers_och_ekologi_lage_idag(
     res_ok = kontrollera_skissrapport(r_farsk, m.rt)
     assert not res_ok["godkand"]
     alla_fel = json.dumps(res_ok, ensure_ascii=False).lower()
-    assert "buller" in alla_fel and "spärrat" in alla_fel
+    assert "buller" in alla_fel and ("nord2000" in alla_fel or "skiss" in alla_fel)
     assert "potentiell livsmiljö" in alla_fel
     assert "statistisk konfidens" in alla_fel
+
+    # I upplåst läge (RAPPORT_SPARRAD = False) krävs alltid skiss + NORD2000_KONFORM = False,
+    # och påståendet får aldrig hävda NORD2000_KONFORM = True.
+    assert _bullertext(r_farsk, "Buller skiss NORD2000_KONFORM = False") == []
+    assert any("skiss" in f.lower() for f in _bullertext(r_farsk, "Buller utan märkning"))
+    assert any("nord2000" in f.lower() for f in _bullertext(r_farsk, "Buller skiss"))
+    assert any("True" in f for f in _bullertext(r_farsk, "Buller skiss NORD2000_KONFORM = False NORD2000_KONFORM = True"))
+
+    # När RAPPORT_SPARRAD = True blockeras alla ljudnivåer i dB utom ID/hex-hashar.
+    monkeypatch.setattr("buller.losare_k21.RAPPORT_SPARRAD", True)
     for buller_prov in (
         "55 dB",
         "55dB",

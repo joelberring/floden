@@ -543,6 +543,6 @@ def kontrollera_a18_och_sparrar(repo_rot: Path = REPO_ROT) -> dict[str, Any]:
         "metodstatusar": metod_statusar,
         "alla_metoder_skiss": alla_skiss,
         "sparrar_ok": (
-            nord2000_konform is False and rapport_sparrad is True and alla_skiss
+            nord2000_konform is False and rapport_sparrad is False and alla_skiss
         ),
     }

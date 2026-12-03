@@ -47,6 +47,8 @@ _GEMENSAMMA = {
     "genomstromningar",
     "vaggmodell",
     "z0_vagg_m",
+    "backend",
+    "metod",
 }
 
 
@@ -89,6 +91,14 @@ def _gemensamma(p: Mapping[str, Any]) -> dict[str, Any]:
     vagg = p.get("vaggmodell", "ingen")
     if vagg not in ("ingen", "loglag"):
         raise LosarFel(f"vaggmodell måste vara 'ingen' eller 'loglag', fick {vagg!r}.")
+    backend = p.get("backend", "numpy")
+    if backend not in ("numpy", "cupy", "wgpu", "auto"):
+        raise LosarFel(
+            f"backend måste vara 'numpy', 'cupy', 'wgpu' eller 'auto', fick {backend!r}."
+        )
+    metod = p.get("metod", "lbm")
+    if metod not in ("lbm", "snabbvind"):
+        raise LosarFel(f"metod måste vara 'lbm' eller 'snabbvind', fick {metod!r}.")
     dx = _tal(p, "dx_m", 4.0, over=0.0)
     return {
         "dx_m": dx,
@@ -106,6 +116,8 @@ def _gemensamma(p: Mapping[str, Any]) -> dict[str, Any]:
         "genomstromningar": _tal(p, "genomstromningar", 2.0, over=0.0),
         "vaggmodell": vagg,
         "z0_vagg_m": _valfritt_tal(p, "z0_vagg_m"),
+        "backend": backend,
+        "metod": metod,
     }
 
 
@@ -157,6 +169,8 @@ def _bygg_bibliotek(k: LosarKontext) -> tuple[Any, Any, list[str]]:
             [i * 360.0 / n for i in range(n)],
             Inflode(float(p["u_ref_m_s"]), float(p["z_ref_m"]), float(p["z0_m"])),
             param,
+            backend=str(p["backend"]),
+            metod=str(p["metod"]),
         )
     except (GeometriFel, LuftFel) as exc:
         raise LosarFel(str(exc)) from exc
@@ -236,6 +250,7 @@ class LuftVindkomfort(Analyslosare):
             )
         except LuftFel as exc:
             raise LosarFel(str(exc)) from exc
+        forsta_meta = bib.for_riktning(bib.riktningar_grad[0]).metadata
         k = res.komfortklass
         giltig = np.isfinite(k)
         matv: dict[str, Any] = dict(geom.matvarden)
@@ -248,6 +263,9 @@ class LuftVindkomfort(Analyslosare):
                 "forstarkning_max": float(np.nanmax(forst)) if np.isfinite(forst).any() else None,
                 "kriterium": res.kriterium.namn,
                 "z0_markyta_m": geom.z0_markyta_m,
+                "backend": str(forsta_meta.get("backend", p["backend"])),
+                "metod": str(p["metod"]),
+                "berakningsplats": str(forsta_meta.get("berakningsplats", "cpu_f32")),
             }
         )
         return LosarUtdata(
@@ -394,11 +412,15 @@ class LuftHalt(Analyslosare):
             )
         except LuftFel as exc:
             raise LosarFel(str(exc)) from exc
+        forsta_meta = bib.for_riktning(bib.riktningar_grad[0]).metadata
         matv: dict[str, Any] = dict(geom.matvarden)
         matv.update(res.matvarden)
         matv.update(maxcell_meta)
         matv["max_arsmedel_ug_m3"] = max_arsmedel_ug_m3
         matv["antal_linjer"] = len(linjer)
+        matv["backend"] = str(forsta_meta.get("backend", p["backend"]))
+        matv["metod"] = str(p["metod"])
+        matv["berakningsplats"] = str(forsta_meta.get("berakningsplats", "cpu_f32"))
         varningar += [v for rp in res.kallrapporter for v in rp.varningar]
         return LosarUtdata(
             filer={"arsmedel": "arsmedel.tif", "timserie": "timserie.csv"},

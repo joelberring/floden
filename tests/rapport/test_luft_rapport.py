@@ -335,7 +335,7 @@ def test_luft_i_andra_amnen_och_scenario_vagras(m: Miljo) -> None:
     best = m.rt.bestallning_skapa(syfte=SYFTE, amnen=["luft"], projekt="demokvarteret", scenario={"fore": "bas", "efter": ["x"]})
     with pytest.raises(RapportFel, match="inte som scenarier"):
         m.rt.skapa(projekt="demokvarteret", korningar=["demo-luft"], bestallning=best)
-    with pytest.raises(RapportFel, match="ingen analys med lösaren luft.mkn"):
+    with pytest.raises(RapportFel, match=r"ingen luftanalys|luft\.mkn"):
         m.rt.skapa(projekt="demokvarteret", amne="luft", korningar=["demo-ekologi"])
 
 

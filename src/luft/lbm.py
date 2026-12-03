@@ -120,7 +120,7 @@ from typing import Any
 
 import numpy as np
 
-from luft.backend import hamta_backend, till_numpy
+from luft.backend import hamta_backend, till_numpy, valj_backend
 from luft.typer import KONTRAKT_KL1, FloatArray, Inflode, LuftFel, Vindfalt, Voxelgrid
 
 # --------------------------------------------------------------------------------------
@@ -995,7 +995,14 @@ def kor_les(
     Kastar `LuftFel` om fältet blir NaN/Inf, om Machtalet överstiger `param.mach_max`
     eller om antalet steg överstiger `param.max_steg`.
     """
-    xp = hamta_backend(backend)
+    valt = valj_backend(backend)
+    if valt == "wgpu":
+        from luft.wgpu_lbm import kor_les_wgpu
+
+        return kor_les_wgpu(grid, inflode, param, logg=logg)
+
+    xp = hamta_backend(valt)
+    backend = valt
     nx, ny, nz = grid.form
     dx = grid.dx_m
     if isinstance(param.u_lattice, str):
@@ -1146,10 +1153,12 @@ def kor_les(
 
     mlups = losare.n * n_tot / tid / 1e6
     _logg(f"klar: {n_tot} steg på {tid:.1f} s ({n_tot / tid:.1f} steg/s, {mlups:.2f} MLUPS)")
+    plats = "cuda_f32" if valt == "cupy" else "cpu_f32"
     meta: dict[str, Any] = {
         "kontrakt": KONTRAKT_KL1,
         "metod": "D3Q19 reguljariserad BGK + Smagorinsky (LES), Guo-kraft",
         "backend": backend,
+        "berakningsplats": plats,
         "lbm_parametrar": asdict(param),
         "u_lattice": ul,
         "vaggmodell": param.vaggmodell,

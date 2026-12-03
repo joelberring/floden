@@ -237,13 +237,54 @@ def _kontrollera_slutsatser(text: str, underlag: RapportUnderlag) -> list[str]:
     return avvikelser
 
 
+def _kontrollera_skiss_brasklappar(text: str, underlag: RapportUnderlag) -> list[str]:
+    modul = str(underlag.manifest.modul or "").strip().lower().removeprefix("karna:")
+    low = " ".join(text.lower().split())
+    avvikelser: list[str] = []
+
+    if modul == "buller" or modul.startswith("buller."):
+        if "skiss" not in low:
+            avvikelser.append(
+                "Bullerrapporten saknar obligatorisk skissmarkering ('skiss')."
+            )
+        if (
+            "nord2000_konform = false" not in low
+            and "ej nord2000-konformt" not in low
+            and "inte nord2000-konformt" not in low
+        ):
+            avvikelser.append(
+                "Bullerrapporten saknar obligatorisk begränsningsbrasklapp "
+                "(NORD2000_KONFORM = False / ej Nord2000-konformt)."
+            )
+        if "nord2000_konform = true" in low:
+            avvikelser.append(
+                "Bullerrapporten påstår felaktigt att NORD2000_KONFORM = True."
+            )
+    elif modul == "luft" or modul.startswith("luft."):
+        if "skiss" not in low:
+            avvikelser.append(
+                "Luftrapporten saknar obligatorisk skissmarkering ('skiss')."
+            )
+        if (
+            "cedval" not in low
+            and "inte en statistisk konfidens" not in low
+            and "inte statistisk konfidens" not in low
+        ):
+            avvikelser.append(
+                "Luftrapporten saknar obligatorisk begränsningsbrasklapp "
+                "(avsaknad av CEDVAL-validering / inte en statistisk konfidens)."
+            )
+
+    return avvikelser
+
+
 def kontrollera_rapport(
     text: str,
     underlag: RapportUnderlag,
     *,
     kart_rot: str | Path | None = None,
 ) -> KontrollResultat:
-    """Kontrollerar tal, kartreferenser och slutsatser mot rapportunderlaget.
+    """Kontrollerar tal, kartreferenser, skissbrasklappar och slutsatser mot rapportunderlaget.
 
     Kastar `RapportKontrollFel` vid minsta avvikelse.
     """
@@ -255,8 +296,14 @@ def kontrollera_rapport(
         text, underlag, kart_rot=kart_rot
     )
     slutsats_avvikelser = _kontrollera_slutsatser(text, underlag)
+    skiss_avvikelser = _kontrollera_skiss_brasklappar(text, underlag)
 
-    avvikelser = [*tal_avvikelser, *kart_avvikelser, *slutsats_avvikelser]
+    avvikelser = [
+        *tal_avvikelser,
+        *kart_avvikelser,
+        *slutsats_avvikelser,
+        *skiss_avvikelser,
+    ]
     if avvikelser:
         raise RapportKontrollFel(avvikelser)
 

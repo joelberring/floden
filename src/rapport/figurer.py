@@ -385,6 +385,8 @@ _ROLL_TILL_STIL: Final[dict[str, str]] = {
     "buller": "buller_dba",
     "ljudniva": "buller_dba",
     "laeq": "buller_dba",
+    "ekvivalent_ljudniva": "buller_dba",
+    "ekvivalent_ljudniva_dba": "buller_dba",
     "utci": "mikroklimat_utci",
     "utci_c": "mikroklimat_utci",
     "utci_dygn_medel_c": "mikroklimat_utci",
@@ -437,6 +439,11 @@ def _runda_skillnadsgranser(
     ar_skyfall = enhet == "m" or doman in ("vatten", "skyfall") or roll == "max_djup"
     ar_sol = enhet in ("h", "tim") or roll in ("soltimmar", "sammanhangande_soltimmar")
     ar_eko = roll in ("stromtathet", "kansighet") or doman == "ekologi"
+    ar_buller = (
+        enhet in ("dBA", "dB")
+        or doman == "buller"
+        or roll in ("buller", "ljudniva", "laeq", "ekvivalent_ljudniva", "ekvivalent_ljudniva_dba")
+    )
 
     if ar_skyfall:
         if hi < 0.02:
@@ -463,6 +470,13 @@ def _runda_skillnadsgranser(
         if hi <= 0.30:
             return 0.02, 0.10, 0.20, None, 2
         return 0.05, 0.20, 0.50, None, 2
+
+    if ar_buller:
+        if hi < 0.5:
+            return 0.5, 1.5, 3.0, "Ingen förändring ≥ 0,5 dB", 1
+        if hi <= 5.0:
+            return 0.5, 1.5, 3.0, None, 1
+        return 1.0, 3.0, 6.0, None, 1
 
     golv = max(tr, 0.02) if hi <= 2.0 else max(tr, 0.5)
     if hi < golv:

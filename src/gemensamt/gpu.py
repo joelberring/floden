@@ -67,11 +67,122 @@ def ar_gpu_backend(xp: Any) -> bool:
     return xp is not np
 
 
-def berakningsplats(enhet_namn: BackendNamn, dtyp: Any = np.float64) -> str:
-    """Returnerar K0-etikett för beräkningsplats (`cpu_f64`, `cuda_f64`, `cuda_f32`, ...)."""
+def berakningsplats(enhet_namn: str, dtyp: Any = np.float64) -> str:
+    """Returnerar K0-etikett för beräkningsplats (`cpu_f64`, `cuda_f64`, `wgpu_metal_f32`, ...)."""
     dt = np.dtype(dtyp)
     prec = "f32" if dt == np.float32 else "f64" if dt == np.float64 else str(dt)
     return f"{enhet_namn}_{prec}"
+
+
+def _hamta_wgpu() -> Any | None:
+    """Returnerar `wgpu`-modulen om den är installerad, annars `None`."""
+    try:
+        return importlib.import_module("wgpu")
+    except Exception:
+        return None
+
+
+def _wgpu_adapter_metadata(adapter: Any) -> dict[str, Any]:
+    """Extraherar deterministisk adapter-metadata från en wgpu-adapter."""
+    info = dict(getattr(adapter, "info", {}) or {})
+    limits_raw = dict(getattr(adapter, "limits", {}) or {})
+    limits = {
+        str(k): int(v)
+        for k, v in limits_raw.items()
+        if isinstance(v, int) and not isinstance(v, bool)
+    }
+    return {
+        "vendor": str(info.get("vendor", "")),
+        "architecture": str(info.get("architecture", "")),
+        "device": str(info.get("device", "")),
+        "description": str(info.get("description", "")),
+        "adapter_type": str(info.get("adapter_type", "")),
+        "backend_type": str(info.get("backend_type", "")),
+        "limits": limits,
+    }
+
+
+def hamta_wgpu_enhet(*, tillat_mjukvara: bool = False) -> tuple[Any, dict[str, Any]]:
+    """Initierar wgpu-enhet för lokal GPU-beräkning (Metal/Vulkan/DX12).
+
+    Returnerar `(device, metadata)`. Kastar `GpuFel` om `wgpu` saknas eller ingen
+    hårdvaruadapter finns (om inte `tillat_mjukvara=True`).
+    """
+    wgpu_mod = _hamta_wgpu()
+    if wgpu_mod is None:
+        raise GpuFel(
+            "Lokal WebGPU/wgpu begärdes, men paketet 'wgpu' är inte installerat. "
+            "Installera lokalt med `uv pip install wgpu` eller `pip install wgpu`."
+        )
+    try:
+        adapter = wgpu_mod.gpu.request_adapter_sync(power_preference="high-performance")
+    except Exception as exc:
+        raise GpuFel(f"Kunde inte begära wgpu-adapter: {exc}") from exc
+    if adapter is None:
+        raise GpuFel("Ingen wgpu-adapter hittades på värddatorn.")
+    meta = _wgpu_adapter_metadata(adapter)
+    if not tillat_mjukvara and meta.get("adapter_type", "").lower() == "cpu":
+        raise GpuFel(
+            f"Endast mjukvaruadapter '{meta.get('device', '')}' hittades; hårdvaru-GPU krävs."
+        )
+    try:
+        device = adapter.request_device_sync()
+    except Exception as exc:
+        raise GpuFel(f"Kunde inte öppna wgpu-enhet ({meta.get('device', '')}): {exc}") from exc
+    return device, meta
+
+
+def wgpu_tillganglig(*, tillat_mjukvara: bool = False) -> bool:
+    """Returnerar True om `wgpu` kan öppna en hårdvaruadapter (t.ex. Apple M4 Metal)."""
+    wgpu_mod = _hamta_wgpu()
+    if wgpu_mod is None:
+        return False
+    try:
+        adapter = wgpu_mod.gpu.request_adapter_sync(power_preference="high-performance")
+    except Exception:
+        return False
+    if adapter is None:
+        return False
+    meta = _wgpu_adapter_metadata(adapter)
+    return not (not tillat_mjukvara and meta.get("adapter_type", "").lower() == "cpu")
+
+
+def wgpu_berakningsplats(meta: dict[str, Any], dtyp: Any = np.float32) -> str:
+    """Returnerar specifik K0-etikett för wgpu, t.ex. `wgpu_metal_f32`."""
+    backend_typ = str(meta.get("backend_type", "")).strip().lower()
+    if backend_typ:
+        return berakningsplats(f"wgpu_{backend_typ}", dtyp)
+    return berakningsplats("wgpu", dtyp)
+
+
+def gpu_diagnostik() -> dict[str, Any]:
+    """Deterministisk hårdvarudiagnostik för tillgängliga GPU-backends (CUDA & wgpu/Metal)."""
+    cuda_ok = cuda_tillganglig()
+    cuda_vram = tillgangligt_vram_mb() if cuda_ok else None
+    wgpu_meta: dict[str, Any] | None = None
+    wgpu_ok = False
+    wgpu_fel: str | None = None
+    try:
+        _dev, wgpu_meta = hamta_wgpu_enhet(tillat_mjukvara=False)
+        wgpu_ok = True
+    except GpuFel as exc:
+        wgpu_fel = str(exc)
+
+    if cuda_ok:
+        rekommenderad = "cuda_f64"
+    elif wgpu_ok and wgpu_meta is not None:
+        rekommenderad = wgpu_berakningsplats(wgpu_meta, np.float32)
+    else:
+        rekommenderad = "cpu_f64"
+
+    return {
+        "cuda_tillganglig": cuda_ok,
+        "cuda_vram_mb": cuda_vram,
+        "wgpu_tillganglig": wgpu_ok,
+        "wgpu_adapter": wgpu_meta,
+        "wgpu_fel": wgpu_fel,
+        "rekommenderad_berakningsplats": rekommenderad,
+    }
 
 
 def till_enhet(arr: Any, xp: Any, *, dtype: Any = None) -> Any:

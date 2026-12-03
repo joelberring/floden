@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from buller.optimering import valj_bullerskarmar_k
 from luft.kanslighet import kor_monoton_mkn_intervall
@@ -119,11 +118,18 @@ def test_skapa_r2_fleromans_sammanfattning_hard_sparr_pa_buller_och_nya_domaner(
         k=1,
         riktvarde_db=55.0,
     )
-    # Hård spärr: buller med NORD2000_KONFORM=False / RAPPORT_SPARRAD=True vägrar alltid bullerdata
-    with pytest.raises(ValueError, match="Nord2000|spärrat"):
-        skapa_r2_fleromans_sammanfattning("Demokvarteret", bullerskarmar=val)
-    with pytest.raises(ValueError, match="Nord2000|spärrat"):
-        skapa_r2_fleromans_sammanfattning("Demokvarteret", inkludera_buller=True)
+    # Med RAPPORT_SPARRAD = False tillåts bullerskärmar i R2 med obligatorisk skiss-brasklapp
+    med_buller = skapa_r2_fleromans_sammanfattning(
+        "Demokvarteret",
+        bullerskarmar=val,
+        inkludera_buller=True,
+    )
+    assert med_buller["domaner"]["buller"]["metodstatus"] == "skiss"
+    assert med_buller["domaner"]["buller"]["nord2000_konform"] is False
+    assert med_buller["domaner"]["buller"]["rapport_sparrad"] is False
+    assert "NORD2000_KONFORM = False" in med_buller["domaner"]["buller"]["brasklapp"]
+    assert "Skärm A" in med_buller["markdown"]
+    assert "NORD2000_KONFORM = False" in med_buller["markdown"]
 
     sam = skapa_r2_fleromans_sammanfattning(
         "Demokvarteret",
@@ -189,7 +195,7 @@ def test_skapa_r2_fleromans_sammanfattning_hard_sparr_pa_buller_och_nya_domaner(
     assert sam["format"] == "floden-r2-sammanfattning/v1"
     assert set(sam["domaner"].keys()) == {"skyfall", "dagsljus", "ekologi", "gyf", "utci", "luft"}
     assert "buller" not in sam["domaner"]
-    assert sam["sparrade_domaner"]["buller"]["sparrad"] is True
+    assert sam["sparrade_domaner"] == {}
     assert "25,0 %" in sam["markdown"]
     assert "0,42–0,51" in sam["markdown"]
     assert "Gård syd" in sam["markdown"]

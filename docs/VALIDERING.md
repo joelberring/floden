@@ -225,7 +225,8 @@ följande obligatoriska tvåhandsprincip för all teknisk granskning av kod, val
 ## Grupp L – Luft
 
 Testfall L1–L8 och gränser finns i `docs/LUFT.md` avsnitt 6. De körs som enhetstester i `tests/luft/`
-(`pytest tests/luft`).
+(`pytest tests/luft`). Kända modellbegränsningar och verifieringsstatus för både `buller` och `luft`
+dokumenteras samlat i `docs/buller-och-luft-brister.md`.
 
 ## Prestanda- och resursbudget för CX23 (R1)
 

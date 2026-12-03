@@ -27,18 +27,18 @@ AMNESPREFIX: Final[dict[str, tuple[str, ...]]] = {
     "dagsljus": ("DL", "SO"),
     "ekologi": ("EK",),
     "luft": ("LU",),
-    "samlad": ("SK", "DL", "SO", "EK", "LU"),
     "buller": ("BU",),
+    "samlad": ("SK", "DL", "SO", "EK", "LU", "BU"),
 }
 """Rapportämne -> frågornas id-prefix. Rapportämnet `dagsljus` omfattar katalogens områden
-`dagsljus` (DL) och `solstudier` (SO). Skissrapport finns för skyfall (R1), dagsljus, ekologi, luft och samlad (R2)."""
+`dagsljus` (DL) och `solstudier` (SO). Skissrapport finns för skyfall (R1), dagsljus, ekologi, luft, buller (med brasklapp) och samlad (R2)."""
 AMNESOMRADEN: Final[dict[str, tuple[str, ...]]] = {
     "skyfall": ("skyfall",),
     "dagsljus": ("dagsljus", "solstudier"),
     "ekologi": ("ekologi",),
     "luft": ("luft",),
-    "samlad": ("skyfall", "dagsljus", "solstudier", "ekologi", "luft"),
     "buller": ("buller",),
+    "samlad": ("skyfall", "dagsljus", "solstudier", "ekologi", "luft", "buller"),
 }
 """Rapportämne -> katalogens `omrade`."""
 OMRADESALIAS: Final[dict[str, str]] = {"sol": "solstudier"}
@@ -778,6 +778,132 @@ FLODEN_FORMAGA.update(
             "Station eller beräknad mottagare, tidsmått och år knyts inte till en figur: luft-MKN har ingen karta, och serien "
             "anger varken plats eller år.",
             (_LU_MV,),
+            "underlag_saknas",
+        ),
+        "BU-01": Formaga(
+            "saknas",
+            "",
+            "Regelval och behov av bullerredovisning i planbeskrivningen är en bedömning i ärendet; Floden ger enbart orienterande skissnivåer (NORD2000_KONFORM = False).",
+            (),
+            "ej_tillampligt",
+        ),
+        "BU-02": Formaga(
+            "saknas",
+            "",
+            "Endast vägtrafik via uttryckligt angivna vägsegment (ÅDT, hastighet, andel tung trafik) ingår; spårtrafik, industri, flyg och verksamhetstider saknas.",
+            (),
+            "underlag_saknas",
+        ),
+        "BU-03": Formaga(
+            "delvis",
+            "Antal vägsegment, mottagarhöjd och använd skisskärna (Nord2000 Road-emission + orienterande utbredning i skissläge).",
+            "Utbredningskärnan har NORD2000_KONFORM = False (33/80 godkända i testsvit grupp N) och Rust-kärnan saknar meteorologisk årsmedelviktning (VTT-R-02530-06); resultat får inte användas för formell prövning.",
+            (
+                "matvarde.<analys>.<scenario>.antal_vagsegment",
+                "matvarde.<analys>.<scenario>.antal_kallsegment",
+                "matvarde.<analys>.<scenario>.mottagarhojd_m",
+            ),
+            "underlag_saknas",
+        ),
+        "BU-04": Formaga(
+            "delvis",
+            "Byggnader och brytlinje-/parameterskärmar som ingår upp till första ordningens fasadreflex (reflexordning <= 1).",
+            "Avvikelser kvarstår i Nord2000-kärnan för medvind i dalgång, motvind i terräng, mjuk kulle/upphöjd väg och gaturum; högre reflexordningar saknas.",
+            (
+                "matvarde.<analys>.<scenario>.antal_byggnader",
+                "matvarde.<analys>.<scenario>.antal_bullerskarmar",
+            ),
+            "underlag_saknas",
+        ),
+        "BU-05": Formaga(
+            "delvis",
+            "Orienterande skissnivåer vid genererade fasadpunkter per våningsplan (ekvivalent LAeq,24h och maximal LAFmax).",
+            "NORD2000_KONFORM = False (ej godkänd testsvit N) och Lden saknas; riktvärdesprövning och detaljdimensionering av bullerskydd kan inte göras på detta skissunderlag.",
+            (
+                "matvarde.<analys>.<scenario>.antal_fasadpunkter",
+                "matvarde.<analys>.<scenario>.fasad_laeq_max_dba",
+                "matvarde.<analys>.<scenario>.fasad_lafmax_max_dba",
+            ),
+            "underlag_saknas",
+        ),
+        "BU-06": Formaga(
+            "delvis",
+            "Geometrisk indikation på tyst sida vid fasadpunkter per våning i skissläge.",
+            "Planlösning, genomgående lägenheter och faktiska rumsfönster finns inte i modellen; kärnan är en skiss (NORD2000_KONFORM = False).",
+            (
+                "matvarde.<analys>.<scenario>.antal_fasadpunkter",
+                "matvarde.<analys>.<scenario>.fasad_laeq_max_dba",
+            ),
+            "underlag_saknas",
+        ),
+        "BU-07": Formaga(
+            "saknas",
+            "",
+            "Uteplatser och koppling mellan specifik bostad och uteplats saknas i modellen.",
+            (),
+            "underlag_saknas",
+        ),
+        "BU-08": Formaga(
+            "delvis",
+            "Översiktlig andel av giltiga markceller i beräkningsytan med orienterande nivå över 55 respektive 60 dBA (skissläge).",
+            "Faktiska vistelseytor är inte avgränsade och beräkningen är inte Nord2000-konform (NORD2000_KONFORM = False).",
+            (
+                "matvarde.<analys>.<scenario>.andel_over_55_dba_pct",
+                "matvarde.<analys>.<scenario>.andel_over_60_dba_pct",
+            ),
+            "underlag_saknas",
+        ),
+        "BU-09": Formaga(
+            "saknas",
+            "",
+            "Flygbuller ingår inte i Floden.",
+            (),
+            "ej_tillampligt",
+        ),
+        "BU-10": Formaga(
+            "saknas",
+            "",
+            "Industri-, fläkt-, leverans- och övriga särskilda driftfall modelleras inte.",
+            (),
+            "underlag_saknas",
+        ),
+        "BU-11": Formaga(
+            "saknas",
+            "",
+            "Etappvis utbyggnad prövas bara om ett separat etappscenario definieras och beräknas.",
+            (),
+            "underlag_saknas",
+        ),
+        "BU-12": Formaga(
+            "delvis",
+            "Spårbara skissbelägg mellan karta, fasadpunkter, K0-manifest och klustringsfelgräns i buller_sammanfattning.json.",
+            "Underlaget har status skiss (NORD2000_KONFORM = False) och uppfyller inte krav för formell utredningshandling.",
+            (
+                "matvarde.<analys>.<scenario>.laeq_max_dba",
+                "matvarde.<analys>.<scenario>.fasad_laeq_max_dba",
+                "matvarde.<analys>.<scenario>.garanterad_klustringsfelgrans_max_db",
+            ),
+            "underlag_saknas",
+        ),
+        "BU-13": Formaga(
+            "saknas",
+            "",
+            "Kräver full Nord2000-konformitet (testsvit grupp N godkänd) samt VTT-R-02530-06 årsmedelväder, vilket ännu saknas.",
+            (),
+            "underlag_saknas",
+        ),
+        "BU-14": Formaga(
+            "saknas",
+            "",
+            "Spårtrafik och trafikförvaltningens riktlinjer ingår inte i Floden.",
+            (),
+            "ej_tillampligt",
+        ),
+        "BU-15": Formaga(
+            "saknas",
+            "",
+            "Trafikens prognosår styrs av anroparens angivna vägsegment och kontrolleras inte automatiskt av Floden.",
+            (),
             "underlag_saknas",
         ),
     }

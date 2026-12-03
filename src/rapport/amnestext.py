@@ -34,6 +34,10 @@ _TOMVARDE_LAGRAD: Final[dict[str, str]] = {
         "Ljusgrått: omgivande bebyggelse eller celler utan trafikberäkning. I skillnadskartan är "
         "marken vit där förändringen är mindre än tröskeln."
     ),
+    "buller": (
+        "Ljusgrått: byggnadernas tak eller celler utan beräknad ljudnivå. I skillnadskartan är "
+        "marken vit där förändringen är mindre än tröskeln."
+    ),
 }
 _TOMVARDE_SBK: Final[dict[str, str]] = {
     "skyfall": TOMVARDE_SBK,
@@ -49,6 +53,10 @@ _TOMVARDE_SBK: Final[dict[str, str]] = {
         "Ljusgrått: byggnader och ytor utanför vägnätet utan beräknad halt. I skillnadskartan "
         "är marken vit där förändringen är mindre än tröskelvärdet."
     ),
+    "buller": (
+        "Ljusgrått: tak och ytor utan beräknat värde. I skillnadskartan är marken vit där "
+        "förändringen är mindre än tröskelvärdet."
+    ),
 }
 EKOLOGI_ENHET: Final[str] = "normaliserad strömtäthet (0-1)"
 EKOLOGI_KANSLIGHET_ENHET: Final[str] = "relativ känslighet (0-1)"
@@ -59,6 +67,7 @@ TITEL: Final[dict[str, str]] = {
     "dagsljus": "Skissunderlag dagsljus och sol",
     "ekologi": "Skissunderlag ekologi: grön infrastruktur och spridningssamband",
     "luft": "Skissunderlag luft: PM10 mot miljökvalitetsnormen som intervall",
+    "buller": "Skissunderlag buller (ej Nord2000-konformt)",
     "samlad": "Samlat skissunderlag",
 }
 
@@ -111,6 +120,13 @@ def kartrubrik(
         if typ == "skillnad":
             return f"Skillnad i kvävedioxidhalt (NO₂, skiss), {scenarionamn(efter)} minus {scenarionamn(fore)}"
         return f"Kvävedioxidhalt längs vägnätet (NO₂, skiss) {lage(amne, scenario or '')}"
+    if amne == "buller":
+        if typ == "skillnad":
+            return (
+                f"Skillnad i orienterande ljudnivå LAeq,24h (skiss, ej Nord2000-konformt), "
+                f"{scenarionamn(efter)} minus {scenarionamn(fore)}"
+            )
+        return f"Orienterande ljudnivå LAeq,24h (skiss, ej Nord2000-konformt) {lage(amne, scenario or '')}"
     if amne == "dagsljus":
         if roll == "vsc_fasad":
             return f"Vertikal himmelskomponent på fasad (VSC) {lage(amne, scenario or '')}"
@@ -185,6 +201,12 @@ def bildtext_lagrad(
     if amne == "luft":
         return (
             f"Skissad kvävedioxidhalt (NO₂) längs studerade väglänkar, {vad}, i {enhet or 'µg/m³'}. "
+            f"Körning {korning}. Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
+        )
+    if amne == "buller":
+        return (
+            f"Orienterande ekvivalent ljudnivå LAeq,24h (skiss, NORD2000_KONFORM = False), {vad}, "
+            f"i {enhet or 'dBA'}. Homogen atmosfär i skisskärnan ({losare}). "
             f"Körning {korning}. Norr uppåt; skalstock i kartan. {tomvarde_lagrad(amne)}"
         )
     if amne == "dagsljus":
@@ -332,6 +354,12 @@ def bildtext_sbk(
     if amne == "luft":
         vad = f"Skissad kvävedioxidhalt (NO₂) {lage(amne, scenario)}, i µg/m³."
         return f"{vad} Avser årsmedelhalt längs studerade väglänkar. Norr uppåt. {tomvarde_sbk(amne)}"
+    if amne == "buller":
+        vad = (
+            f"Orienterande ekvivalent ljudnivå LAeq,24h (skiss, ej Nord2000-konformt) "
+            f"{lage(amne, scenario)}, i dBA."
+        )
+        return f"{vad} Avser beräkning i skissläge utan formell Nord2000-konformitet. Norr uppåt. {tomvarde_sbk(amne)}"
     if amne == "dagsljus":
         if roll == "vsc_fasad":
             vad = (
@@ -397,6 +425,8 @@ def fragenamn(r: Rapport) -> str:
         return "ekologifrågorna"
     if r.amne == "luft":
         return "luftfrågorna"
+    if r.amne == "buller":
+        return "bullerfrågorna"
     prefix = {f[:2] for f in r.fragor}
     if prefix == {"DL"}:
         return "dagsljusfrågorna"
@@ -410,7 +440,22 @@ def amnesnamn(r: Rapport) -> str:
         from rapport.samlad import samlad_amnesnamn
 
         return samlad_amnesnamn(r)
-    return {"skyfall": "Skyfall", "dagsljus": "Dagsljus och sol", "ekologi": "Ekologi", "luft": "Luft"}[r.amne]
+    return {
+        "skyfall": "Skyfall",
+        "dagsljus": "Dagsljus och sol",
+        "ekologi": "Ekologi",
+        "luft": "Luft",
+        "buller": "Buller (skiss)",
+    }[r.amne]
+
+
+def _luft_losare(r: Rapport) -> set[str]:
+    return {
+        str(a.get("losare", ""))
+        for k in r.korningar
+        for a in k.get("analyser", ())
+        if str(a.get("losare", "")).startswith("luft.")
+    }
 
 
 def ingress(r: Rapport, sbk: bool, demo: bool) -> str:
@@ -443,8 +488,17 @@ def ingress(r: Rapport, sbk: bool, demo: bool) -> str:
     elif r.amne == "ekologi":
         sak = "grön infrastruktur och spridningssamband för en signalart före och efter förslaget"
     elif r.amne == "luft":
+        luft_los = _luft_losare(r)
+        if luft_los and "luft.mkn" not in luft_los:
+            sak = "3D-spridning av luftföroreningar och/eller vindkomfort på gånghöjd i skissläge"
+        else:
+            sak = (
+                "PM10 mot dygnsnormen för luft som intervall, ur en given timserie och en angiven bakgrund"
+            )
+    elif r.amne == "buller":
         sak = (
-            "PM10 mot dygnsnormen för luft som intervall, ur en given timserie och en angiven bakgrund"
+            "orienterande trafikbullernivåer i skissläge (NORD2000_KONFORM = False; "
+            "får inte användas för formell riktvärdesprövning)"
         )
     else:
         sak = "skyfall före och efter förslaget"
@@ -516,6 +570,18 @@ def resultatintro(r: Rapport, sbk: bool, bilref: str) -> str:
         return samlad_resultatintro(r, sbk, bilref)
     har_jfr = any(bool(k.get("jamforelser")) for k in r.korningar)
     if r.amne == "luft":
+        luft_los = _luft_losare(r)
+        if luft_los and "luft.mkn" not in luft_los:
+            if sbk:
+                return (
+                    "Resultatet redovisas i skissläge för lokal 3D-luftmiljö (luft.halt och/eller "
+                    "luft.vindkomfort). Modellerna är en tidig sållning och saknar ännu verifierad "
+                    f"validering mot vindtunneldata. Varje tal har ett belägg i {bilref}."
+                )
+            return (
+                "Resultatet avser 3D-skissmodell för luftmiljö (luft.halt / luft.vindkomfort); "
+                f"varje tal har ett belägg i {bilref}. Modellen saknar ännu CEDVAL-vindtunnelvalidering."
+            )
         if sbk:
             return (
                 "Resultatet redovisas som intervall för PM10: antal dygn över gränsen per år, årsmedel och "
@@ -527,6 +593,17 @@ def resultatintro(r: Rapport, sbk: bool, bilref: str) -> str:
             "Resultatet är intervall för PM10 (antal dygn över gränsen, årsmedel och 90,4-percentil) ur en given "
             "timserie och en angiven bakgrund; ingen karta. Talen i texten är ifyllda av Floden ur körningen; "
             f"varje tal har ett belägg i {bilref}. Intervallet är en känslighet, ingen statistisk konfidens."
+        )
+    if r.amne == "buller":
+        if sbk:
+            return (
+                "Kartorna och tabellerna nedan visar orienterande ekvivalent ljudnivå LAeq,24h och "
+                "fasadnivåer i skissläge. Beräkningen har metodstatus skiss (NORD2000_KONFORM = False; "
+                f"33/80 godkända i testsvit N). Varje tal har ett belägg i {bilref}."
+            )
+        return (
+            "Kartor och värden avser orienterande ljudnivå LAeq,24h i skissläge (NORD2000_KONFORM = False). "
+            f"Talen är ifyllda av Floden ur körningen; varje tal har ett belägg i {bilref}."
         )
     if r.amne == "ekologi":
         if not har_jfr:
@@ -605,6 +682,26 @@ def osakerhet(r: Rapport, sbk: bool, bilaga1: str) -> tuple[str, list[str]]:
 
         return samlad_osakerhet(r, sbk, bilaga1)
     if r.amne == "luft":
+        luft_los = _luft_losare(r)
+        if luft_los and "luft.mkn" not in luft_los:
+            if sbk:
+                return "Resultatet ska läsas med följande begränsningar:", [
+                    "Metoden är en skiss. 3D-modellen (luft.halt / luft.vindkomfort) saknar ännu "
+                    "verifierad validering mot vindtunneldata (CEDVAL).",
+                    "Resultatet är inte en statistisk konfidens och kan inte ensamt användas för formell "
+                    "prövning av miljökvalitetsnormer.",
+                    "Spridningsberäkningen (luft.halt) bygger på förenklad emissionsschablon och fotokemisk "
+                    "jämvikt utan dynamisk timvis 3D-NO₂-kemi eller fullständig vägslitage-/resuspensionsmodell.",
+                    "Vindkomfort (luft.vindkomfort) klassas enligt NEN 8100 / Lawson LDDC i avsaknad av svensk norm.",
+                    f"{bilaga1} anger för varje tal vad det mäter och vilken körning och fil det kommer ur.",
+                ]
+            return "Begränsningar:", [
+                "Metoden är en skiss: 3D-modellen saknar ännu CEDVAL-vindtunnelvalidering.",
+                "Resultatet är inte en statistisk konfidens och ersätter inte formell MKN-utredning.",
+                "luft.halt använder förenklad fotokemisk jämvikt och emissionsschablon.",
+                "luft.vindkomfort använder NEN 8100 / Lawson LDDC utan svensk norm.",
+                f"Varje beläggs tidsdefinition och statistik står i {bilaga1}.",
+            ]
         if sbk:
             return "Resultatet ska läsas med följande begränsningar:", [
                 "Metoden är en skiss. Floden räknar inte fram halten: det lokala haltbidraget är en given "
@@ -676,6 +773,25 @@ def osakerhet(r: Rapport, sbk: bool, bilaga1: str) -> tuple[str, list[str]]:
             "Byggnadernas tak räknas inte som mark i jämförelserna (samma takmask som webben).",
             f"Varje beläggs tidsdefinition och statistik står i {bilaga1}.",
         ]
+    if r.amne == "buller":
+        if sbk:
+            return "Resultatet ska läsas med följande begränsningar:", [
+                "Metoden är en skiss och inte Nord2000-konform (NORD2000_KONFORM = False): "
+                "endast 33 av 80 referensfall är godkända i testsvit grupp N.",
+                "Beräkningen i Rust-kärnan antar homogen atmosfär och upp till en reflexordning "
+                "(reflexordning <= 1). Årsmedelviktning enligt VTT-R-02530-06 och Lden saknas.",
+                "Detaljerade terrängfall (motvind_terrang, kulle_och_bank) och icke-stödda käll-/skärmtyper "
+                "ingår inte eller faller tillbaka till skissapproximation.",
+                "Underlaget ger enbart orienterande värden och får inte användas för formell "
+                "riktvärdesprövning enligt förordning (2015:216) om trafikbuller vid bostadsbyggnader.",
+                f"{bilaga1} anger för varje tal vad det mäter och vilken körning och fil det kommer ur.",
+            ]
+        return "Begränsningar:", [
+            "Metoden är en skiss (NORD2000_KONFORM = False; 33/80 godkända i testsvit grupp N).",
+            "Homogen atmosfär i Rust-kärnan, reflexordning <= 1; årsmedel (VTT-R-02530-06) och Lden saknas.",
+            "Får inte användas för formell riktvärdesprövning eller detaljdimensionering av bullerskydd.",
+            f"Varje beläggs tidsdefinition och statistik står i {bilaga1}.",
+        ]
     raise KeyError(r.amne)
 
 
@@ -740,6 +856,14 @@ _KRAV: dict[str, tuple[str, ...]] = {
         "och var människor kommer att vistas. Underlaget redovisar beräknade halter som "
         "intervall för givna lägen. Det ersätter inte en spridningsberäkning med fastställda "
         "trafikflöden och bakgrundshalter.",
+    ),
+    "buller": (
+        "Vid planläggning ska bebyggelse lokaliseras till mark som är lämpad med hänsyn till "
+        "möjligheterna att förebygga olägenhet för människors hälsa i fråga om omgivningsbuller "
+        "(PBL 2 kap. 5 § och förordning 2015:216 om trafikbuller vid bostadsbyggnader).",
+        "Flodens bullerberäkning har metodstatus skiss och NORD2000_KONFORM = False. Den ger "
+        "orienterande värden för tidig sållning och ersätter inte en konform Nord2000-utredning "
+        "eller akustikers bedömning vid detaljplanering.",
     ),
 }
 _KRAV_SLUT = (

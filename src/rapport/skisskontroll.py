@@ -813,51 +813,77 @@ def _ekologitext(r: Rapport, text: str) -> list[str]:
 
 
 def _bullertext(r: Rapport, text: str) -> list[str]:
-    """Kontrollerar att samlad rapport uttryckligen anger bullerspärren utan påhittade bullersiffror."""
+    """Kontrollerar buller-spärr eller obligatoriska skiss-brasklappar (`NORD2000_KONFORM = False`)."""
     from buller.losare_k21 import NORD2000_KONFORM, RAPPORT_SPARRAD
 
-    if not (RAPPORT_SPARRAD or not NORD2000_KONFORM):
-        return []
+    del r
     fel: list[str] = []
     low = " ".join(text.lower().split())
-    if "buller" not in low or "spärrat" not in low:
-        fel.append(
-            "Den samlade rapporten anger inte uttryckligen att buller är spärrat och exkluderat."
-        )
-    for m_db in re.finditer(
-        r"(?<![0-9A-Za-z_-])\d+(?:[.,]\d+)?\s*[dD][bB](?:[Ll](?:_?[dD][eE][nN]|[aA][eE][qQ])?|[ACZacz]|\((?:[ACZacz]|[Ll](?:_?[dD][eE][nN]|[aA][eE][qQ]))\))?(?![0-9A-Za-z_])",
-        text,
-    ):
-        if re.fullmatch(r"[0-9a-f]{8,}", m_db.group(0)):
-            continue
-        fel.append(
-            "Dokumentet innehåller ljudnivå i dB trots att buller är spärrat (NORD2000_KONFORM = False)."
-        )
-        break
+    if RAPPORT_SPARRAD:
+        if not NORD2000_KONFORM:
+            if "buller" not in low or "spärrat" not in low:
+                fel.append(
+                    "Den samlade rapporten anger inte uttryckligen att buller är spärrat och exkluderat."
+                )
+            for m_db in re.finditer(
+                r"(?<![0-9A-Za-z_-])\d+(?:[.,]\d+)?\s*[dD][bB](?:[Ll](?:_?[dD][eE][nN]|[aA][eE][qQ])?|[ACZacz]|\((?:[ACZacz]|[Ll](?:_?[dD][eE][nN]|[aA][eE][qQ]))\))?(?![0-9A-Za-z_])",
+                text,
+            ):
+                if re.fullmatch(r"[0-9a-f]{8,}", m_db.group(0)):
+                    continue
+                fel.append(
+                    "Dokumentet innehåller ljudnivå i dB trots att buller är spärrat (NORD2000_KONFORM = False)."
+                )
+                break
+        return fel
+
+    if not NORD2000_KONFORM:
+        if "buller" not in low or "skiss" not in low:
+            fel.append("Rapporten saknar tydlig skissmarkering för buller.")
+        if "nord2000_konform = false" not in low and "ej nord2000-konformt" not in low and "inte nord2000-konformt" not in low:
+            fel.append(
+                "Rapporten anger inte uttryckligen att buller inte är Nord2000-konformt (NORD2000_KONFORM = False)."
+            )
+        if "nord2000_konform = true" in low:
+            fel.append("Dokumentet påstår felaktigt att buller är Nord2000-konformt (NORD2000_KONFORM = True).")
     return fel
 
 
 def _lufttext(r: Rapport, text: str) -> list[str]:
-    """Luftrapportens fasta villkor: serien är extern, bakgrunden ett antagande, intervallet en känslighet, före/efter."""
+    """Luftrapportens fasta villkor för `luft.mkn` eller `luft.halt`/`luft.vindkomfort` i skissläge."""
     fel: list[str] = []
     low = " ".join(text.lower().split())
-    for fras, vad in (
-        ("räknats fram utanför floden", "att haltbidraget är en given serie som räknats fram utanför Floden"),
-        ("bakgrunden är ett antagande", "att bakgrunden är ett antagande"),
-        ("inte en statistisk konfidens", "att intervallet inte är en statistisk konfidens"),
-        ("metoden är en skiss", "att metoden är en skiss"),
-    ):
-        if fras not in low:
-            fel.append(f"Dokumentet säger inte {vad}.")
-    analyser = [a for k in r.korningar for a in k["analyser"] if a["losare"] == "luft.mkn"]
-    if len(analyser) >= 2 and "två separata serier" not in low:
-        fel.append("Dokumentet säger inte att före och efter bygger på två separata serier.")
-    if len(analyser) == 1 and "kräver två serier" not in low:
-        fel.append("Dokumentet säger inte att före och efter kräver två serier (underlaget har bara en).")
-    if not analyser:
-        fel.append("Rapporten har ingen analys med lösaren luft.mkn.")
-    if any("bakgrund" in a.lower() and "olika" in a.lower() and "varning" in a.lower() for k in r.korningar for a in k.get("antaganden", [])):
-        fel.append("Analyserna för före och efter har olika bakgrund, faktorintervall eller gräns: de kan inte jämföras.")
+    analyser_mkn = [a for k in r.korningar for a in k["analyser"] if a["losare"] == "luft.mkn"]
+    analyser_3d = [
+        a
+        for k in r.korningar
+        for a in k["analyser"]
+        if a["losare"] in ("luft.halt", "luft.vindkomfort")
+    ]
+    if analyser_mkn:
+        for fras, vad in (
+            ("räknats fram utanför floden", "att haltbidraget är en given serie som räknats fram utanför Floden"),
+            ("bakgrunden är ett antagande", "att bakgrunden är ett antagande"),
+            ("inte en statistisk konfidens", "att intervallet inte är en statistisk konfidens"),
+            ("metoden är en skiss", "att metoden är en skiss"),
+        ):
+            if fras not in low:
+                fel.append(f"Dokumentet säger inte {vad}.")
+        if len(analyser_mkn) >= 2 and "två separata serier" not in low:
+            fel.append("Dokumentet säger inte att före och efter bygger på två separata serier.")
+        if len(analyser_mkn) == 1 and "kräver två serier" not in low:
+            fel.append("Dokumentet säger inte att före och efter kräver två serier (underlaget har bara en).")
+        if any("bakgrund" in a.lower() and "olika" in a.lower() and "varning" in a.lower() for k in r.korningar for a in k.get("antaganden", [])):
+            fel.append("Analyserna för före och efter har olika bakgrund, faktorintervall eller gräns: de kan inte jämföras.")
+    if analyser_3d:
+        if "skiss" not in low:
+            fel.append("Dokumentet saknar tydlig skissmarkering för 3D-luftmodellen.")
+        if "inte en statistisk konfidens" not in low:
+            fel.append("Dokumentet säger inte att resultatet inte är en statistisk konfidens.")
+        if "cedval" not in low and "vindtunnel" not in low:
+            fel.append("Dokumentet anger inte att 3D-luftmodellen saknar CEDVAL-vindtunnelvalidering.")
+    if not analyser_mkn and not analyser_3d:
+        fel.append("Rapporten har ingen analys med lösaren luft.mkn, luft.halt eller luft.vindkomfort.")
     return fel
 
 
@@ -910,7 +936,7 @@ def _osakerhet(
     if "luft" in aktiva and dokumenttext is not None:
         dok_text = dok_text if dok_text is not None else dokumenttext()
         fel += _lufttext(r, dok_text)
-    if r.amne == "samlad" and dokumenttext is not None:
+    if (r.amne in ("samlad", "buller") or "buller" in aktiva) and dokumenttext is not None:
         dok_text = dok_text if dok_text is not None else dokumenttext()
         fel += _bullertext(r, dok_text)
     for k in r.korningar:
@@ -1020,6 +1046,8 @@ def kontrollera_skissrapport(r: Rapport, tj: RapportTjanst) -> dict[str, Any]:
         regler.append(_ekologitext)
     if "luft" in aktiva:
         regler.append(_lufttext)
+    if r.amne in ("samlad", "buller") or "buller" in aktiva:
+        regler.append(_bullertext)
     if res_antal and not res_spar and regler:
         try:
             huvud_med = dokumentets_text(bygg_dokument(r, tj, korlogg_rader=[]))

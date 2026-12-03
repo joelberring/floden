@@ -379,6 +379,113 @@ def sammanfatta_luft_underlag(
     }
 
 
+def skiss_pastaenden(
+    rt: RapportTjanst,
+    r: Rapport,
+    fragor: Sequence[str] | None = None,
+) -> list[Mapping[str, Any]]:
+    """Bygger LU-01..LU-15-påståenden i skissläge när rapporten bygger på `luft.halt` / `luft.vindkomfort` / `luft_skiss` (utan `luft.mkn`)."""
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "luft") or r.korningar[0]
+    halt_a = next((a for a in k.get("analyser", ()) if a.get("losare") == "luft.halt" and a.get("scenarier")), None)
+    vind_a = next((a for a in k.get("analyser", ()) if a.get("losare") == "luft.vindkomfort" and a.get("scenarier")), None)
+    del rt
+
+    bel_halt: list[str] = []
+    halt_text_del = ""
+    if halt_a is not None:
+        ha, hs = str(halt_a["analys"]), str(halt_a["scenarier"][0])
+        h_max = f"matvarde.{ha}.{hs}.max_arsmedel_ug_m3"
+        h_lin = f"matvarde.{ha}.{hs}.antal_linjer"
+        bel_halt = [h_max, h_lin]
+        halt_text_del = (
+            f"Den tredimensionella spridningsmodellen luft.halt (skiss) ger en högsta beräknad årsmedelhalt om {_m(h_max)} "
+            f"utifrån {_m(h_lin)} väglinjekällor, med förenklad fotokemisk jämvikt utan CEDVAL-validering."
+        )
+
+    bel_vind: list[str] = []
+    vind_text_del = ""
+    if vind_a is not None:
+        va, vs = str(vind_a["analys"]), str(vind_a["scenarier"][0])
+        v_kl = f"matvarde.{va}.{vs}.komfortklass_max"
+        v_fo = f"matvarde.{va}.{vs}.forstarkning_max"
+        bel_vind = [v_kl, v_fo]
+        vind_text_del = (
+            f"Vindkomfortmodellen luft.vindkomfort (skiss) redovisar högsta komfortklass {_m(v_kl)} "
+            f"och störst vindförstärkning {_m(v_fo)} på gånghöjd enligt NEN 8100 / Lawson LDDC utan svensk norm."
+        )
+
+    sammanfattning = " ".join(x for x in (halt_text_del, vind_text_del) if x) or (
+        "Luftunderlaget har körts i skissläge utan extern MKN-serie (luft.mkn)."
+    )
+    alla_bel = list(dict.fromkeys([*bel_halt, *bel_vind]))
+
+    ut: list[dict[str, Any]] = []
+
+    def add(fid: str, status: str, fordj: str, text: str, **kw: Any) -> None:
+        if alla_bel and "belagg" in kw and not kw["belagg"]:
+            kw.pop("belagg")
+        ut.append({"fraga_id": fid, "status": status, "fordjupning": fordj, "text": text, **kw})
+
+    add("LU-01", "ej_tillampligt", "nej",
+        "Underlaget är ett skissunderlag för lokal tredimensionell luftmiljö (metodstatus skiss). Vilka miljökvalitetsnormer som behöver prövas i ärendet avgörs i planarbetet.",
+        motivering="Skissmodellerna i Floden ersätter inte en formell normprövning.")
+    add("LU-02", "underlag_saknas", "ja",
+        f"Bakgrundshalter, stationsmätningar och årsserier ingår inte i denna förenklade skissberäkning. {sammanfattning}",
+        belagg=alla_bel,
+        saknat_underlag=["Representativ urban/regional bakgrundshalt, referensstation och mätår."])
+    add("LU-03", "underlag_saknas", "ja",
+        f"Utredningen visar skissresultat för angivna körningsscenarier ({sammanfattning}). Fullständig prognosjämförelse för nuläge, nollalternativ och planförslag med jämförbar trafik och meteorologi saknas.",
+        belagg=alla_bel,
+        saknat_underlag=["Jämförbara trafik- och bakgrundsantaganden för nuläge, framtid utan plan och med plan."])
+    add("LU-04", "underlag_saknas", "ja",
+        "Utsläppen bygger i skissberäkningen på förenklad emissionsschablon utan fullständig slitage- och dubbdäcksmodell (NORTRIP).",
+        belagg=bel_halt,
+        saknat_underlag=["Fastställda trafikflöden (ÅDT), tung andel, dubbdäcksandel, hastighet och sandning/resuspension."])
+    add("LU-05", "underlag_saknas", "ja",
+        f"Beräkningen sker i skissläge med förenklad lokal tredimensionell spridning/LBM utan vindtunnelvalidering mot CEDVAL. {sammanfattning}",
+        belagg=alla_bel,
+        saknat_underlag=["Fastställd meteorologisk statistik (vindros/stabilitet) och vindtunnel- eller fältkalibrering."])
+    add("LU-06", "underlag_saknas", "ja",
+        "Lokal gaturumsgeometri och skärmverkan modelleras förenklat i skissrutnätet; vegetation och detaljerad fasadgeometri valideras inte mot mätdata.",
+        belagg=alla_bel,
+        saknat_underlag=["Detaljerad gaturumsvalidering i trånga gaturum, korsningar och gårdar."])
+    add("LU-07", "underlag_saknas", "ja",
+        f"Skissberäkningen redovisar maximivärden i beräkningsdomänen ({sammanfattning}) men avgränsar inte automatiskt juridiska vistelseytor.",
+        belagg=alla_bel,
+        saknat_underlag=["Karta med definierade vistelseytor, trottoarer, entréer och undantagna ytor enligt MKN."])
+    add("LU-08", "visat", "ja",
+        f"Modellen har metodstatus skiss och saknar CEDVAL-vindtunnelvalidering; resultatet är inte en statistisk konfidens. {sammanfattning}",
+        belagg=alla_bel)
+    add("LU-09", "underlag_saknas", "ja",
+        "Underlaget gör ingen formell normbedömning mot gräns- och miljökvalitetsmål.",
+        saknat_underlag=["Formell bedömning mot MKN (PM10, NO2, PM2,5) samt alternativa placeringar av vistelseytor."])
+    add("LU-10", "underlag_saknas", "ja",
+        "Känslighet i emissionsschablon, fotokemisk jämvikt och meteorologi prövas inte statistiskt; resultatet har inte kalibrerats mot mätningar.",
+        belagg=alla_bel,
+        saknat_underlag=["Känslighetsanalys av trafik, meteorologi och mätjämförelse."])
+    add("LU-11", "underlag_saknas", "ja",
+        "Underlaget föreslår inga byggnads- eller trafikåtgärder utöver beräknad geometri.",
+        saknat_underlag=["Jämförelse av alternativa gatubredder, öppningar och trafikalternativ."])
+    add("LU-12", "underlag_saknas", "ja",
+        "Byggskedets arbetsmaskiner och byggdamm ingår inte i beräkningen.",
+        saknat_underlag=["Bedömning av byggskedets damm, transporter och skyddsåtgärder."])
+    add("LU-13", "ej_tillampligt", "nej",
+        "Bedömning av om länsstyrelsens kriterier för fördjupad luftutredning utlöses görs i ärendet.",
+        motivering="Floden prövar inte planens samlade trafikalstring eller ärendekriterier.")
+    add("LU-14", "underlag_saknas", "ja",
+        "Särskild avgränsning av skolgårdar och förskolegårdar saknas i körningen.",
+        saknat_underlag=["Gårdsavgränsning och specifik utvärdering för lek- och vistelseytor."])
+    add("LU-15", "underlag_saknas", "ja",
+        f"Varje tal i skissunderlaget spåras till aktuell körning i bilagan ({sammanfattning}), men saknar formell mätstationskalibrering.",
+        belagg=alla_bel,
+        saknat_underlag=["Kalibrering mot referensstation och komplett utredningsunderlag."])
+
+    valda = None if fragor is None else set(fragor)
+    return [p for p in ut if valda is None or p["fraga_id"] in valda]
+
+
 __all__ = [
     "Lage",
     "LuftKontekst",
@@ -388,4 +495,5 @@ __all__ = [
     "las_luft_vindkomfort_underlag",
     "pastaenden",
     "sammanfatta_luft_underlag",
+    "skiss_pastaenden",
 ]

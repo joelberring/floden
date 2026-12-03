@@ -100,7 +100,9 @@ def test_fraga_med_formaga_ger_markning_och_adresser() -> None:
     f = Fragekatalog.las().hamta("DL-10")
     d = fraga_med_formaga(f)
     assert d["floden"]["markning"] == "visat" and d["floden"]["adresser"]
-    assert fraga_med_formaga(Fragekatalog.las().hamta("BU-01"))["floden"] is None
+    bu01 = fraga_med_formaga(Fragekatalog.las().hamta("BU-01"))
+    assert bu01["floden"]["markning"] == "ej_tillampligt"
+    assert "NORD2000_KONFORM = False" in bu01["floden"]["saknat"]
 
 
 # ------------------------------------------------------------------ beställning (K30)
@@ -129,7 +131,7 @@ def test_bestallningens_urval_och_rundtur(m: Miljo) -> None:
         ({"syfte": " "}, "syftet"),
         ({"syfte": "x", "skede": "slutgiltig"}, "skede"),
         ({"syfte": "x", "mottagare_roll": "chef"}, "mottagare"),
-        ({"syfte": "x", "amnen": ["buller"]}, "Nord2000"),
+        ({"syfte": "x", "amnen": ["okant"]}, "Okänt ämne"),
         ({"syfte": "x", "amnen": ["dagsljus"], "fragor": ["SK-01"]}, "hör inte till"),
         ({"syfte": "Mejla till a.b@example.se", "amnen": ["dagsljus"]}, "e-post"),
     ],

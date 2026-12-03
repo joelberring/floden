@@ -1126,7 +1126,7 @@ def test_e2e_nya_webb_endpoints_rbac_csrf_idor_och_max_flackar_120(
         )
         assert st == 200, buller_svar
         assert buller_svar["nord2000_konform"] is False
-        assert buller_svar["rapport_sparrad"] is True
+        assert buller_svar["rapport_sparrad"] is False
         assert buller_svar["metodstatus"] == "skiss"
     finally:
         app.stang()

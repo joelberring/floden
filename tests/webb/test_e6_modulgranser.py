@@ -299,5 +299,5 @@ def test_cad_buller_api_och_buller_hjalp_modulgranser() -> None:
         assert hasattr(cad_mod, namn), f"cad_buller_api saknar re-export av {namn}"
         assert getattr(cad_mod, namn) is getattr(hjalp_mod, namn)
     assert cad_mod.NORD2000_KONFORM is False
-    assert cad_mod.RAPPORT_SPARRAD is True
+    assert cad_mod.RAPPORT_SPARRAD is False
     assert cad_mod.BULLER_METODSTATUS == "skiss"

@@ -23,15 +23,16 @@ if TYPE_CHECKING:
     from rapport.skissmall import Dokument, Nyckeltal
     from rapport.skissrapport import Karta, PlanerarFigurer, Rapport, RapportTjanst
 
-KORBARA_AMNEN: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft")
+KORBARA_AMNEN: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft", "buller")
 RAPPORTAMNEN: Final[tuple[str, ...]] = (*KORBARA_AMNEN, "samlad")
-AMNESORDNING: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft")
+AMNESORDNING: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft", "buller")
 
 AMNES_ETIKETT: Final[dict[str, str]] = {
     "skyfall": "Skyfall",
     "dagsljus": "Dagsljus och sol",
     "ekologi": "Ekologi",
     "luft": "Luft",
+    "buller": "Buller",
 }
 
 AMNE_TILL_PREFIX: Final[dict[str, tuple[str, ...]]] = {
@@ -39,6 +40,7 @@ AMNE_TILL_PREFIX: Final[dict[str, tuple[str, ...]]] = {
     "dagsljus": ("DL", "SO"),
     "ekologi": ("EK",),
     "luft": ("LU",),
+    "buller": ("BU",),
 }
 
 PREFIX_TILL_AMNE: Final[dict[str, str]] = {
@@ -47,6 +49,7 @@ PREFIX_TILL_AMNE: Final[dict[str, str]] = {
     "SO": "dagsljus",
     "EK": "ekologi",
     "LU": "luft",
+    "BU": "buller",
 }
 
 
@@ -59,24 +62,27 @@ def ar_buller_amne(amne: str) -> bool:
 
 
 def buller_sparr_info() -> dict[str, Any]:
-    """Aktuell spärrstatus för buller direkt från `buller.losare_k21` och `r2_domaner`."""
-    from buller.losare_k21 import NORD2000_KONFORM, RAPPORT_SPARRAD
-    from rapport.r2_domaner import buller_spar
+    """Aktuell spärr- och skissstatus för buller direkt från `buller.losare_k21` och `r2_domaner`."""
+    from buller.losare_k21 import METODSTATUS, NORD2000_KONFORM, RAPPORT_SPARRAD
+    from rapport.r2_domaner import buller_brasklapp, buller_spar
 
     sparr = buller_spar()
-    ar_sparrat = sparr is not None or bool(RAPPORT_SPARRAD) or not bool(NORD2000_KONFORM)
+    ar_sparrat = sparr is not None or bool(RAPPORT_SPARRAD)
+    brasklapp = buller_brasklapp()
     return {
         "sparrad": ar_sparrat,
+        "skissrapport_tillaten": not ar_sparrat,
         "namn": "Buller",
-        "skal": sparr
-        or "Buller är spärrat för rapport (NORD2000_KONFORM = False / RAPPORT_SPARRAD = True).",
+        "skal": sparr or brasklapp,
+        "brasklapp": brasklapp,
+        "metodstatus": str(METODSTATUS),
         "nord2000_konform": bool(NORD2000_KONFORM),
         "rapport_sparrad": bool(RAPPORT_SPARRAD),
     }
 
 
 def buller_avvisningsmeddelande() -> str:
-    """Tydligt avvisningsbesked när `buller` eller `buller.nord2000` begärs i beställning/rapport."""
+    """Tydligt avvisningsbesked när `buller` är spärrat (t.ex. om RAPPORT_SPARRAD sätts True)."""
     info = buller_sparr_info()
     return (
         f"Buller är spärrat för rapport (NORD2000_KONFORM = {info['nord2000_konform']}, "
@@ -85,14 +91,21 @@ def buller_avvisningsmeddelande() -> str:
 
 
 def buller_uteslutningstext() -> str:
-    """Fast upplysning i samlade rapporter om att buller är spärrat (utan påhittade bullersiffror)."""
+    """Fast skiss-brasklapp för buller (`NORD2000_KONFORM = False`, testsvit N 33/80)."""
     from buller.losare_k21 import NORD2000_KONFORM, RAPPORT_SPARRAD
 
+    if RAPPORT_SPARRAD:
+        return (
+            "Buller (buller.nord2000) är spärrat och ingår inte i denna samlade rapport "
+            f"(NORD2000_KONFORM = {NORD2000_KONFORM}, RAPPORT_SPARRAD = {RAPPORT_SPARRAD}): "
+            "Nord2000-kärnan har inte godkänts i testsvit N och inga bullervärden eller ljudnivåer "
+            "redovisas därför."
+        )
     return (
-        "Buller (buller.nord2000) är spärrat och ingår inte i denna samlade rapport "
-        f"(NORD2000_KONFORM = {NORD2000_KONFORM}, RAPPORT_SPARRAD = {RAPPORT_SPARRAD}): "
-        "Nord2000-kärnan har inte godkänts i testsvit N och inga bullervärden eller ljudnivåer "
-        "redovisas därför."
+        "Buller (buller.nord2000) har metodstatus skiss och är inte Nord2000-konformt "
+        f"(NORD2000_KONFORM = {NORD2000_KONFORM}, RAPPORT_SPARRAD = {RAPPORT_SPARRAD}, testsvit "
+        "grupp N 33/80 godkända; Rust-kärnan antar homogen atmosfär). Resultaten är orienterande "
+        "och får inte användas för formell riktvärdesprövning."
     )
 
 
@@ -110,6 +123,8 @@ def amne_for_tabell_losare(losare: str) -> str | None:
         return "ekologi"
     if ren.startswith("luft."):
         return "luft"
+    if ren.startswith("buller."):
+        return "buller"
     return None
 
 
@@ -203,6 +218,8 @@ def amne_for_karta(r: Rapport, k: Karta) -> str:
         return "ekologi"
     if roll in ("luft_skiss", "no2_arsmedel", "arsmedel", "komfortklass", "faraklass", "forstarkning"):
         return "luft"
+    if roll in ("ekvivalent_ljudniva", "ekvivalent_ljudniva_dba", "buller", "ljudniva", "laeq"):
+        return "buller"
     analys = str(getattr(k, "analys", "") or "").lower()
     lager_id = str(getattr(k, "lager_id", "") or "").lower()
     if "ekologi" in analys or "ekologi" in lager_id or "gyf" in analys:
@@ -211,6 +228,8 @@ def amne_for_karta(r: Rapport, k: Karta) -> str:
         return "dagsljus"
     if "luft" in analys:
         return "luft"
+    if "buller" in analys or "buller" in lager_id or "ljud" in lager_id:
+        return "buller"
     return "skyfall"
 
 
@@ -287,6 +306,19 @@ def auto_korning_for_belagg(r: Rapport, adress: str) -> str | None:
             return _for_doman("ekologi")
         if any(s in adress for s in ("max_djup_m", "regn_mm", "avtappning_mm_h")):
             return _for_doman("skyfall")
+        if any(
+            s in adress
+            for s in (
+                "laeq_",
+                "fasad_la",
+                "andel_over_55",
+                "andel_over_60",
+                "antal_vagsegment",
+                "antal_bullerskarmar",
+                "antal_fasadpunkter",
+            )
+        ):
+            return _for_doman("buller")
     return None
 
 
@@ -308,6 +340,7 @@ def samlad_fragenamn(r: Rapport) -> str:
         "dagsljus": "dagsljus- och sol-",
         "ekologi": "ekologi-",
         "luft": "luft-",
+        "buller": "buller-",
     }
     if len(aktiva) == 1:
         return {
@@ -315,6 +348,7 @@ def samlad_fragenamn(r: Rapport) -> str:
             "dagsljus": "dagsljus- och solfrågorna",
             "ekologi": "ekologifrågorna",
             "luft": "luftfrågorna",
+            "buller": "bullerfrågorna",
         }.get(aktiva[0], "planeringsfrågorna")
     delar = [namn_map[a] for a in aktiva if a in namn_map]
     if not delar:
@@ -401,9 +435,13 @@ def samlad_resultatintro(r: Rapport, sbk: bool, bilref: str) -> str:
         )
     if "luft" in aktiva:
         delar.append(
-            "Luft (PM10) redovisas som känslighetsintervall (antal dygn över gränsen, årsmedel och "
-            "90,4-percentil) ur en given timserie och en angiven bakgrund; ingen karta och ingen "
-            "statistisk konfidens."
+            "Luft redovisas som skissunderlag (PM10-känslighetsintervall, 3D-spridning/vindkomfort eller gaturumsskiss); "
+            "ingen statistisk konfidens."
+        )
+    if "buller" in aktiva:
+        delar.append(
+            "Buller visar orienterande ekvivalent ljudnivå LAeq,24h och fasadnivåer i skissläge "
+            "(NORD2000_KONFORM = False, homogen atmosfär)."
         )
     delar.append(buller_uteslutningstext())
     return " ".join(delar)
@@ -423,7 +461,7 @@ def samlad_osakerhet(r: Rapport, sbk: bool, bilaga1: str) -> tuple[str, list[str
         "Resultatet ska läsas med följande begränsningar:" if sbk else "Begränsningar:"
     )
     for amne in aktiva:
-        if amne in ("dagsljus", "ekologi", "luft"):
+        if amne in ("dagsljus", "ekologi", "luft", "buller"):
             with _als(amne) as sub_r:
                 _inl, sub_osak = enskild_osakerhet(sub_r, sbk, bilaga1)
             for punkt in sub_osak:
@@ -540,10 +578,20 @@ def bygg_samlad_nyckeltal(
     if "luft" in aktiva and len(kort) < 3:
         b_e_lo = _hitta_belagg(r, "mkn_efter", ".lagst_antal_dygn") or _hitta_belagg(r, "mkn_fore", ".lagst_antal_dygn")
         b_e_hi = _hitta_belagg(r, "mkn_efter", ".hogst_antal_dygn") or _hitta_belagg(r, "mkn_fore", ".hogst_antal_dygn")
+        b_halt = _hitta_belagg(r, ".max_arsmedel_ug_m3")
         if b_e_lo is not None and b_e_hi is not None:
             v_lo = formatera_tal(b_e_lo.varde, None, 1.0, visa_enhet=False)
             v_hi = formatera_tal(b_e_hi.varde, "dygn", 1.0)
             kort.append(Nyckeltal("PM10 över gräns", f"{v_lo}–{v_hi}", "känslighetsintervall", "4A7D8C"))
+        elif b_halt is not None:
+            kort.append(Nyckeltal("Max årsmedelhalt (skiss)", _fmt_belagg(b_halt), "luft.halt skiss", "4A7D8C"))
+
+    if "buller" in aktiva and len(kort) < 3:
+        b_bull = _hitta_belagg(r, ".fasad_laeq_max_dba") or _hitta_belagg(r, ".laeq_max_dba")
+        if b_bull is not None:
+            kort.append(
+                Nyckeltal("Högsta ljudnivå (skiss)", _fmt_belagg(b_bull), "NORD2000_KONFORM = False", "8F3025")
+            )
 
     return kort[:3]
 
@@ -607,12 +655,39 @@ def bygg_samlad_faktaruta_punkter(
             punkter.append("Ekologi: Tidig sållning av spridningssamband för potentiell livsmiljö, okänd kvalitet.")
 
     if "luft" in aktiva:
-        punkter.append(
-            "Luft (PM10): Känslighetsintervall mot dygnsnormen ur givna externa timserier och angiven "
-            "bakgrundshalt (ingen statistisk konfidens)."
-        )
+        b_halt = _hitta_belagg(r, ".max_arsmedel_ug_m3")
+        b_vk = _hitta_belagg(r, ".forstarkning_max")
+        if b_halt is not None:
+            punkter.append(
+                f"Luft (skiss): Högsta modellerade årsmedelhalt är {_fmt_belagg(b_halt)} (3D-spridning i skissläge)."
+            )
+        elif b_vk is not None:
+            punkter.append(
+                f"Luft / vindkomfort (skiss): Största vindförstärkning U_lok/U_ref är {_fmt_belagg(b_vk)} (NEN 8100/Lawson; ingen svensk norm)."
+            )
+        else:
+            punkter.append(
+                "Luft (PM10): Känslighetsintervall mot dygnsnormen ur givna externa timserier och angiven "
+                "bakgrundshalt (ingen statistisk konfidens)."
+            )
 
-    punkter.append(f"Spärrad domän: {buller_uteslutningstext()}")
+    if "buller" in aktiva:
+        b_bmax = _hitta_belagg(r, ".laeq_max_dba")
+        b_fmax = _hitta_belagg(r, ".fasad_laeq_max_dba")
+        if b_bmax is not None and b_fmax is not None:
+            punkter.append(
+                f"Buller (skiss, NORD2000_KONFORM = False): Orienterande LAeq,24h på mark upp till "
+                f"{_fmt_belagg(b_bmax)} och vid fasad {_fmt_belagg(b_fmax)}; ej verifierad mot testsvit N."
+            )
+        elif b_bmax is not None:
+            punkter.append(
+                f"Buller (skiss, NORD2000_KONFORM = False): Orienterande LAeq,24h upp till {_fmt_belagg(b_bmax)}; "
+                "ej verifierad mot testsvit N."
+            )
+        else:
+            punkter.append(f"Buller (skiss): {buller_uteslutningstext()}")
+    else:
+        punkter.append(f"Buller (brasklapp): {buller_uteslutningstext()}")
     return punkter
 
 
@@ -727,10 +802,13 @@ def lagg_till_samlad_buller_notis(
     sbk: bool,
     rubrik: Any,
 ) -> None:
-    """Lägger till uttrycklig icke-numerisk bullerspärr-notis i samlade rapporter."""
-    if r.amne != "samlad":
+    """Lägger till uttrycklig skiss-brasklapp för buller i samlade och fristående bullerrapporter."""
+    if r.amne not in ("samlad", "buller"):
         return
-    rubrik(2, "" if not sbk else "", "Buller (spärrat ämne)")
+    from buller.losare_k21 import RAPPORT_SPARRAD
+
+    titel = "Buller (spärrat ämne)" if RAPPORT_SPARRAD else "Buller (skiss – NORD2000_KONFORM = False)"
+    rubrik(2, "" if not sbk else "", titel)
     dok.stycke(buller_uteslutningstext(), "notis")
 
 

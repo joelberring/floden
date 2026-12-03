@@ -1670,6 +1670,7 @@ def _registrera_rapportverktyg(
         modell: Modell = None,
         roll: Roll = None,
     ) -> dict[str, Any]:
+        from buller.losare_k21 import RAPPORT_SPARRAD
         from rapport.korningsval import (
             UnderlagFel,
             korningar_for,
@@ -1687,15 +1688,20 @@ def _registrera_rapportverktyg(
         )
         from rapport.skissrapport import RapportFel
 
-        if amne is not None and ar_buller_amne(amne):
+        if RAPPORT_SPARRAD and amne is not None and ar_buller_amne(amne):
             raise RapportFel(buller_avvisningsmeddelande())
+        if amne is not None and ar_buller_amne(amne):
+            amne = "buller"
         valda_delamnen: tuple[str, ...] = ()
         if amnen is not None:
             if not amnen:
                 raise RapportFel("Ange minst ett ämne i 'amnen'.")
-            if any(ar_buller_amne(a) for a in amnen):
+            if RAPPORT_SPARRAD and any(ar_buller_amne(a) for a in amnen):
                 raise RapportFel(buller_avvisningsmeddelande())
-            norm = ["dagsljus" if a == "sol" else str(a).strip() for a in amnen]
+            norm = [
+                "dagsljus" if a == "sol" else ("buller" if ar_buller_amne(a) else str(a).strip())
+                for a in amnen
+            ]
             for a in norm:
                 if a != "samlad" and a not in KORBARA_AMNEN:
                     raise RapportFel(

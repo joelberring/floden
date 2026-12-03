@@ -50,13 +50,14 @@ MOTTAGARTEXT: Final[dict[str, str]] = {
     "byggaktor": "byggaktör",
     "granskare": "granskare",
 }
-BESTALLNINGSAMNEN: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "sol", "ekologi", "luft")
+BESTALLNINGSAMNEN: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "sol", "ekologi", "luft", "buller")
 _AMNE_OMRADE: Final[dict[str, str]] = {
     "skyfall": "skyfall",
     "dagsljus": "dagsljus",
     "sol": "solstudier",
     "ekologi": "ekologi",
     "luft": "luft",
+    "buller": "buller",
 }
 AMNE_TILL_RAPPORTAMNE: Final[dict[str, str]] = {
     "skyfall": "skyfall",
@@ -64,6 +65,7 @@ AMNE_TILL_RAPPORTAMNE: Final[dict[str, str]] = {
     "sol": "dagsljus",
     "ekologi": "ekologi",
     "luft": "luft",
+    "buller": "buller",
 }
 """Beställningens ämne -> rapportens ämne (dagsljus och sol hör till samma rapport; flera olika ger 'samlad')."""
 ROLL_TYPER: Final[dict[str, tuple[str, ...] | None]] = {
@@ -271,9 +273,10 @@ def skapa_bestallning(
     amnen_t = tuple(dict.fromkeys(amnen))
     if not amnen_t:
         raise BestallningFel(f"Ange minst ett ämne ({', '.join(BESTALLNINGSAMNEN)}).")
+    from buller.losare_k21 import RAPPORT_SPARRAD
     from rapport.samlad import ar_buller_amne, buller_avvisningsmeddelande
 
-    if any(ar_buller_amne(a) for a in amnen_t):
+    if RAPPORT_SPARRAD and any(ar_buller_amne(a) for a in amnen_t):
         raise BestallningFel(buller_avvisningsmeddelande())
     if amnen_t == ("samlad",):
         amnen_t = BESTALLNINGSAMNEN

@@ -762,6 +762,216 @@ LUFT_MATT: Final[dict[tuple[str, str], Matt]] = {
 }
 MATTKATALOG.update(LUFT_MATT)
 
+_LUFT_SKISS_TID = "årsmedel/percentil i 3D- eller skissmodell (metodstatus skiss)"
+LUFT_HALT_MATT: Final[dict[tuple[str, str], Matt]] = {
+    ("luft.halt", "matvarde:max_arsmedel_ug_m3"): Matt(
+        "högsta modellerade årsmedelhalt (skiss)",
+        _LUFT_SKISS_TID,
+        "högsta värde bland giltiga utvärderingsceller",
+        0.01,
+        enhet="µg/m³",
+    ),
+    ("luft.halt", "matvarde:antal_linjer"): Matt(
+        "antal väglinjekällor i modellen",
+        "ingen tidsdimension",
+        "antal",
+        1.0,
+        enhet="st",
+    ),
+    ("luft.halt", "arsmedel"): Matt(
+        "modellerad årsmedelhalt på utvärderingshöjd (skiss)",
+        _LUFT_SKISS_TID,
+        "per cell",
+        0.01,
+        enhet="µg/m³",
+    ),
+}
+MATTKATALOG.update(LUFT_HALT_MATT)
+
+LUFT_VIND_MATT: Final[dict[tuple[str, str], Matt]] = {
+    ("luft.vindkomfort", "matvarde:komfortklass_max"): Matt(
+        "högsta vindkomfortklass (NEN 8100 / Lawson LDDC, skiss; ingen svensk norm)",
+        _LUFT_SKISS_TID,
+        "högsta klassindex bland giltiga celler",
+        1.0,
+        enhet="klass",
+    ),
+    ("luft.vindkomfort", "matvarde:forstarkning_max"): Matt(
+        "största vindförstärkning U_lok/U_ref på gånghöjd (skiss)",
+        _LUFT_SKISS_TID,
+        "högsta värde bland giltiga celler",
+        0.01,
+        enhet="-",
+    ),
+    ("luft.vindkomfort", "matvarde:z0_markyta_m"): Matt(
+        "effektiv råhetslängd z0 för markytan",
+        "ingen tidsdimension",
+        "parameter ur markslag",
+        0.01,
+        enhet="m",
+    ),
+    ("luft.vindkomfort", "matvarde:luftceller_rutnat"): Matt(
+        "antal luftceller i 3D-LBM-rutnätet",
+        "ingen tidsdimension",
+        "antal",
+        1.0,
+        enhet="st",
+    ),
+    ("luft.vindkomfort", "komfortklass"): Matt(
+        "vindkomfortklass på gånghöjd (NEN 8100 / Lawson LDDC, skiss)",
+        _LUFT_SKISS_TID,
+        "per cell",
+        1.0,
+        enhet="klass",
+    ),
+    ("luft.vindkomfort", "forstarkning"): Matt(
+        "vindförstärkning U_lok/U_ref på gånghöjd (skiss)",
+        _LUFT_SKISS_TID,
+        "per cell",
+        0.01,
+        enhet="-",
+    ),
+}
+MATTKATALOG.update(LUFT_VIND_MATT)
+
+_BULLER_TID = "ekvivalent 24-timmarsnivå LAeq,24h (homogen atmosfär, NORD2000_KONFORM = False, skiss)"
+BULLER_MATT: Final[dict[tuple[str, str], Matt]] = {
+    ("buller.nord2000", "matvarde:laeq_max_dba"): Matt(
+        "högsta beräknade ekvivalenta ljudnivå på mark (skiss, ej Nord2000-konform)",
+        _BULLER_TID,
+        "högsta värde bland giltiga markceller (byggnadstak maskade)",
+        0.1,
+        enhet="dBA",
+    ),
+    ("buller.nord2000", "matvarde:laeq_medel_dba"): Matt(
+        "aritmetiskt medel av ekvivalent ljudnivå på mark (skiss)",
+        _BULLER_TID,
+        "medel över giltiga markceller",
+        0.1,
+        enhet="dBA",
+    ),
+    ("buller.nord2000", "matvarde:laeq_energimedel_dba"): Matt(
+        "energimedelvärde av ekvivalent ljudnivå på mark (skiss)",
+        _BULLER_TID,
+        "energimedel över giltiga markceller",
+        0.1,
+        enhet="dBA",
+    ),
+    ("buller.nord2000", "matvarde:laeq_min_dba"): Matt(
+        "lägsta beräknade ekvivalenta ljudnivå på mark (skiss)",
+        _BULLER_TID,
+        "lägsta värde bland giltiga markceller",
+        0.1,
+        enhet="dBA",
+    ),
+    ("buller.nord2000", "matvarde:andel_over_55_dba_pct"): Matt(
+        "andel markyta över orienterande nivå 55 dBA (skiss)",
+        _BULLER_TID,
+        "andel av giltiga markceller",
+        0.1,
+        enhet="%",
+    ),
+    ("buller.nord2000", "matvarde:andel_over_60_dba_pct"): Matt(
+        "andel markyta över orienterande nivå 60 dBA (skiss)",
+        _BULLER_TID,
+        "andel av giltiga markceller",
+        0.1,
+        enhet="%",
+    ),
+    ("buller.nord2000", "matvarde:antal_fasadpunkter"): Matt(
+        "antal genererade fasadpunkter",
+        "ingen tidsdimension",
+        "antal",
+        1.0,
+        enhet="st",
+    ),
+    ("buller.nord2000", "matvarde:fasad_laeq_max_dba"): Matt(
+        "högsta ekvivalenta ljudnivå vid fasad (skiss, frifältsvärde)",
+        _BULLER_TID,
+        "högsta värde bland fasadpunkter",
+        0.1,
+        enhet="dBA",
+    ),
+    ("buller.nord2000", "matvarde:fasad_laeq_medel_dba"): Matt(
+        "aritmetiskt medel av ljudnivå vid fasad (skiss, frifältsvärde)",
+        _BULLER_TID,
+        "medel över fasadpunkter",
+        0.1,
+        enhet="dBA",
+    ),
+    ("buller.nord2000", "matvarde:fasad_lafmax_max_dba"): Matt(
+        "högsta beräknade maximala ljudnivå LAFmax vid fasad (skiss)",
+        "enskild fordonspassage, tidsvägning FAST 0,125 s (SP Rapport 2006:12)",
+        "högsta värde bland fasadpunkter",
+        0.1,
+        enhet="dBA",
+    ),
+    ("buller.nord2000", "matvarde:mottagarhojd_m"): Matt(
+        "beräknad mottagarhöjd över mark",
+        "ingen tidsdimension",
+        "parameter (indata)",
+        0.1,
+        enhet="m",
+    ),
+    ("buller.nord2000", "matvarde:raster_cell_m"): Matt(
+        "rastrets cellstorlek",
+        "ingen tidsdimension",
+        "parameter (indata)",
+        0.1,
+        enhet="m",
+    ),
+    ("buller.nord2000", "matvarde:antal_vagsegment"): Matt(
+        "antal angivna vägsegment i trafikindata",
+        "ingen tidsdimension",
+        "antal",
+        1.0,
+        enhet="st",
+    ),
+    ("buller.nord2000", "matvarde:antal_kallsegment"): Matt(
+        "antal aktiva punktkällsegment efter uppdelning",
+        "ingen tidsdimension",
+        "antal",
+        1.0,
+        enhet="st",
+    ),
+    ("buller.nord2000", "matvarde:antal_byggnader"): Matt(
+        "antal byggnader i beräkningsscenen",
+        "ingen tidsdimension",
+        "antal",
+        1.0,
+        enhet="st",
+    ),
+    ("buller.nord2000", "matvarde:antal_bullerskarmar"): Matt(
+        "antal bullerskärmar och murar i beräkningsscenen",
+        "ingen tidsdimension",
+        "antal",
+        1.0,
+        enhet="st",
+    ),
+    ("buller.nord2000", "matvarde:antal_baslinje_reservbanor"): Matt(
+        "antal baneanrop som föll tillbaka på BaslinjeKarna",
+        "ingen tidsdimension",
+        "antal",
+        1.0,
+        enhet="st",
+    ),
+    ("buller.nord2000", "matvarde:garanterad_klustringsfelgrans_max_db"): Matt(
+        "största garanterade klustringsfelgräns",
+        "ingen tidsdimension",
+        "övre felgräns per mottagare",
+        0.01,
+        enhet="dB",
+    ),
+    ("buller.nord2000", "ekvivalent_ljudniva"): Matt(
+        "ekvivalent ljudnivå på mark (skiss, NORD2000_KONFORM = False)",
+        _BULLER_TID,
+        "per cell (byggnadstak maskade)",
+        0.1,
+        enhet="dBA",
+    ),
+}
+MATTKATALOG.update(BULLER_MATT)
+
 JAMFORELSEMATT: Final[dict[str, str]] = {
     "max_okning": "största ökning i en cell på mark (efter minus före)",
     "max_minskning": "största minskning i en cell på mark (före minus efter)",
@@ -1176,9 +1386,68 @@ class FlodenBelaggKalla:
             from rapport.gyf_utci_belagg import gyf_utci_belagg
 
             return gyf_utci_belagg(self, adress, korning_id, delar)
+        if typ == "luft_skiss":
+            return self._luft_skiss_belagg(adress, korning_id, delar)
         raise BelaggFel(
             f"Okänd beläggstyp '{typ}' i '{adress}'. Tillåtna: jamforelse, matvarde, omrade, "
-            "fasad, fasadjamforelse, ekojamforelse, ekonatverk, ekoskrivbord, gyf, utci."
+            "fasad, fasadjamforelse, ekojamforelse, ekonatverk, ekoskrivbord, gyf, utci, luft_skiss."
+        )
+
+    def _luft_skiss_belagg(
+        self, adress: str, korning_id: str, delar: Sequence[str]
+    ) -> Belagg:
+        if len(delar) != 3:
+            raise BelaggFel(f"Adressen '{adress}' ska vara luft_skiss.<scenario>.<mått>.")
+        scen, matt = str(delar[1]).strip(), str(delar[2]).strip()
+        mata_spec = {
+            "no2_arsmedel_ug_m3": ("totalt", "no2_arsmedel_ug_m3", "µg/m³", 0.1, "NO₂ årsmedelhalt (skiss)"),
+            "pm10_arsmedel_ug_m3": ("totalt", "pm10_arsmedel_ug_m3", "µg/m³", 0.1, "PM10 årsmedelhalt (skiss)"),
+            "pm10_dygn_90_4_ug_m3": ("totalt", "pm10_dygn_90_4_ug_m3", "µg/m³", 0.1, "PM10 90,4-percentil dygn (skiss)"),
+            "antal_segment": ("root", "antal_segment", "st", 1.0, "antal väglänkar i luft_skiss"),
+        }
+        if matt not in mata_spec:
+            raise BelaggFel(f"Okänt luft_skiss-mått '{matt}' i '{adress}'.")
+        app = getattr(self.tjanst, "app", None)
+        pm: Path | None = None
+        if app is not None and hasattr(app, "projekt_for_korning") and hasattr(app, "projektmapp"):
+            pid = app.projekt_for_korning(korning_id)
+            if pid:
+                pm = Path(app.projektmapp) / pid
+        if pm is None:
+            raise BelaggFel(f"Kunde inte hitta projektmapp för luft_skiss i '{korning_id}'.")
+        from webb.analys_lagring import las_sparad_luft_skiss
+
+        dok = las_sparad_luft_skiss(pm, nyckel=None if scen == "standard" else scen)
+        if dok is None:
+            raise BelaggFel(f"Inget sparat luft_skiss-resultat hittades för '{scen}'.")
+        grupp, nyckel, enhet, uppl, storhet = mata_spec[matt]
+        ra = dok.get(nyckel) if grupp == "root" else (dok.get(grupp) or {}).get(nyckel)
+        if ra is None or isinstance(ra, bool) or not isinstance(ra, int | float) or not math.isfinite(float(ra)):
+            raise BelaggFel(f"Måttet '{matt}' saknas eller är ogiltigt i luft_skiss-resultatet.")
+        rel_fil = "analys_resultat/luft_skiss/senaste.json"
+        fil_p = pm / rel_fil
+        fil_sha = sha256_fil(fil_p) if fil_p.is_file() else None
+        manifest_sha = self._manifest(korning_id, "run.json")[1]
+        return Belagg(
+            adress=adress,
+            korning_id=korning_id,
+            fil=rel_fil,
+            fil_sha256=fil_sha,
+            manifest="run.json",
+            manifest_sha256=manifest_sha,
+            analys="luft_skiss",
+            losare="luft.skiss",
+            scenarier=(str(dok.get("scenario") or scen),),
+            mottagare="studerade väglänkar (skiss)",
+            namnare="gaturumspunkter längs studerat vägnät",
+            matt=matt,
+            storhet=storhet,
+            enhet=enhet,
+            tidsdefinition="årsmedel/percentil i gaturumsskiss (metodstatus skiss)",
+            statistik="högsta/angivet värde i luft_skiss",
+            varde=float(ra),
+            upplosning=uppl,
+            jamforbarhet=fil_sha or manifest_sha,
         )
 
     def _jamforelse(self, adress: str, korning_id: str, namn: str, matt: str) -> Belagg:

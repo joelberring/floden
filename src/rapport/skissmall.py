@@ -682,6 +682,27 @@ def _bygg_nyckeltalsrad(
             v_lo = formatera_tal(b_am_lo.varde, None, 0.1, visa_enhet=False)
             v_hi = formatera_tal(b_am_hi.varde, "µg/m³", 0.1)
             kort.append(Nyckeltal("Årsmedel PM10", f"{v_lo}–{v_hi}", "känslighetsintervall", "4A7D8C"))
+        if not kort:
+            b_halt = _hitta_belagg(r, ".max_arsmedel_ug_m3")
+            b_kl = _hitta_belagg(r, ".komfortklass_max")
+            b_fo = _hitta_belagg(r, ".forstarkning_max")
+            if b_halt is not None:
+                kort.append(Nyckeltal("Max årsmedelhalt (skiss)", _fmt_belagg(b_halt), "luft.halt skiss", "4A7D8C"))
+            if b_kl is not None:
+                kort.append(Nyckeltal("Vindkomfortklass max (skiss)", _fmt_belagg(b_kl), "NEN 8100 / LDDC", "8C5A00"))
+            if b_fo is not None:
+                kort.append(Nyckeltal("Vindförstärkning max (skiss)", _fmt_belagg(b_fo), "luft.vindkomfort skiss", "234B66"))
+
+    elif r.amne == "buller":
+        b_m = _hitta_belagg(r, ".laeq_max_dba")
+        b_f = _hitta_belagg(r, ".fasad_laeq_max_dba")
+        b_o55 = _hitta_belagg(r, ".andel_over_55_dba_pct")
+        if b_m is not None:
+            kort.append(Nyckeltal("Högsta marknivå (skiss)", _fmt_belagg(b_m), "NORD2000_KONFORM = False", "8F3025"))
+        if b_f is not None:
+            kort.append(Nyckeltal("Högsta fasadnivå (skiss)", _fmt_belagg(b_f), "LAeq,24h frifält (skiss)", "B86A4B"))
+        if b_o55 is not None:
+            kort.append(Nyckeltal("Markyta > 55 dBA (skiss)", _fmt_belagg(b_o55), "orienterande skissandel", "4A7D8C"))
 
     elif r.amne == "samlad":
         from rapport.samlad import bygg_samlad_nyckeltal
@@ -810,11 +831,39 @@ def _bygg_faktaruta(
         from rapport.samlad import bygg_samlad_faktaruta_punkter
 
         punkter.extend(bygg_samlad_faktaruta_punkter(r, pf))
-    else:
+    elif r.amne == "buller":
+        b_m = _hitta_belagg(r, ".laeq_max_dba")
+        b_f = _hitta_belagg(r, ".fasad_laeq_max_dba")
+        delar_b = []
+        if b_m is not None:
+            delar_b.append(f"marknivå LAeq,24h upp till {_fmt_belagg(b_m)}")
+        if b_f is not None:
+            delar_b.append(f"fasadnivå upp till {_fmt_belagg(b_f)}")
+        b_detalj = " och ".join(delar_b) if delar_b else "orienterande ljudnivåer på mark och fasad"
         punkter.append(
-            "Vad beräkningen visar: Känslighetsintervall för PM10 mot dygnsnormen ur givna externa timserier "
-            "och angiven bakgrundshalt."
+            f"Vad beräkningen visar: Skissberäkning för trafikbuller ({b_detalj}); "
+            "metodstatus skiss och NORD2000_KONFORM = False (33/80 i testsvit N; "
+            "får inte användas för formell riktvärdesprövning)."
         )
+    else:
+        b_mkn = _hitta_belagg(r, ".lagst_antal_dygn")
+        if b_mkn is not None:
+            punkter.append(
+                "Vad beräkningen visar: Känslighetsintervall för PM10 mot dygnsnormen ur givna externa timserier "
+                "och angiven bakgrundshalt."
+            )
+        else:
+            b_halt = _hitta_belagg(r, ".max_arsmedel_ug_m3")
+            b_kl = _hitta_belagg(r, ".komfortklass_max")
+            delar_l = []
+            if b_halt is not None:
+                delar_l.append(f"högsta modellerade årsmedelhalt {_fmt_belagg(b_halt)} (luft.halt, skiss)")
+            if b_kl is not None:
+                delar_l.append(f"vindkomfortklass upp till {_fmt_belagg(b_kl)} (luft.vindkomfort, skiss)")
+            punkter.append(
+                f"Vad beräkningen visar: Lokal 3D-skiss för luftmiljö ({', '.join(delar_l) or 'skissmodell'}) "
+                "utan CEDVAL-vindtunnelvalidering."
+            )
 
     # 2. Vilka platser styr?
     platsdelar: list[str] = []
@@ -854,11 +903,22 @@ def _bygg_faktaruta(
                 f"Vad förslaget förändrar: Den ekvivalenta sammanhängande habitatarean ändras med "
                 f"{_fmt_belagg(b_dp, tecken=True)} mellan före och efter."
             )
-    else:
+    elif r.amne == "buller":
         punkter.append(
-            "Vad förslaget förändrar: Intervallet efter förslaget redovisas mot nuläget; "
-            "där intervallet korsar gränsen kan utfallet inte avgöras i detta skede."
+            "Vad förslaget förändrar: Orienterande förändring av ekvivalent ljudnivå LAeq,24h i skissläge "
+            "(NORD2000_KONFORM = False)."
         )
+    else:
+        if _hitta_belagg(r, ".lagst_antal_dygn") is not None:
+            punkter.append(
+                "Vad förslaget förändrar: Intervallet efter förslaget redovisas mot nuläget; "
+                "där intervallet korsar gränsen kan utfallet inte avgöras i detta skede."
+            )
+        else:
+            punkter.append(
+                "Vad förslaget förändrar: Beräknat skissläge för 3D-spridning och/eller vindkomfort "
+                "(ej validerat mot CEDVAL-vindtunneldata)."
+            )
 
     # 4. Vad behöver säkras i nästa skede?
     saknade_topp: list[str] = []
@@ -1569,6 +1629,10 @@ def bygg_dokument(
             ("Underlag", underlag_beskr),
         )
         dok.block.append(Tabell(None, sida1_rader, (0.22, 0.78), liten=True))
+        if r.amne == "buller":
+            from rapport.samlad import buller_uteslutningstext
+
+            dok.stycke(buller_uteslutningstext(), "notis")
 
         # 1. Sammanfattning & nyckeltal --------------------------------------------------------
         rubrik(1, "1", "Sammanfattning")
@@ -1625,17 +1689,31 @@ def bygg_dokument(
         for k in r.korningar:
             k_amne = amne_for_korning(k) if r.amne == "samlad" else r.amne
             if k_amne == "luft":
-                lagen = [luftlage(a["analys"]) for a in k["analyser"]]
-                jfr = (
-                    f"Underlaget gäller lägena {' och '.join(lagen)}, var och ett med en given timserie."
-                    if len(lagen) > 1
-                    else (f"Underlaget gäller läget {lagen[0]} med en given timserie." if lagen else "")
-                )
+                if any(a.get("losare") == "luft.mkn" for a in k["analyser"]):
+                    lagen = [luftlage(a["analys"]) for a in k["analyser"] if a.get("losare") == "luft.mkn"]
+                    jfr = (
+                        f"Underlaget gäller lägena {' och '.join(lagen)}, var och ett med en given timserie."
+                        if len(lagen) > 1
+                        else (f"Underlaget gäller läget {lagen[0]} med en given timserie." if lagen else "")
+                    )
+                else:
+                    unika_par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
+                    jfr = " ".join(
+                        f"Läget {scenarionamn(efter_s)} jämförs med läget {scenarionamn(fore_s)} i 3D-skissläge."
+                        for fore_s, efter_s in unika_par
+                    )
             elif k_amne in ("dagsljus", "ekologi"):
                 unika_par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
                 jfr = " ".join(
                     f"Läget {amnestext.lage(k_amne, efter_s)} jämförs med läget "
                     f"{amnestext.lage(k_amne, fore_s)}."
+                    for fore_s, efter_s in unika_par
+                )
+            elif k_amne == "buller":
+                unika_par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
+                jfr = " ".join(
+                    f"Läget {scenarionamn(efter_s)} jämförs med läget {scenarionamn(fore_s)} "
+                    "i orienterande skissläge (NORD2000_KONFORM = False)."
                     for fore_s, efter_s in unika_par
                 )
             else:
@@ -1847,6 +1925,10 @@ def bygg_dokument(
         ),
     )
     dok.block.append(Tabell(None, rader, (0.26, 0.74), liten=True))
+    if r.amne == "buller":
+        from rapport.samlad import buller_uteslutningstext
+
+        dok.stycke(buller_uteslutningstext(), "notis")
 
     rubrik(1, "1", "Sammanfattning")
     dok.stycke(
@@ -2130,7 +2212,7 @@ def _lagg_till_begransningar(
     bilaga1: str,
     bilref1: str,
 ) -> None:
-    if r.amne in ("dagsljus", "ekologi", "luft", "samlad"):
+    if r.amne in ("dagsljus", "ekologi", "luft", "buller", "samlad"):
         inledning, osak = amnestext.osakerhet(r, sbk, bilaga1 if sbk else bilref1)
         if sbk:
             dok.stycke(inledning)
@@ -2287,11 +2369,19 @@ def _bygg_utredning(
             if b
         ),
         bild=_framsidesbild(r, pf),
-        marke="Skiss – ej för beslut",
+        marke=(
+            "Skiss – ej Nord2000-konformt / ej för beslut"
+            if r.amne == "buller"
+            else "Skiss – ej för beslut"
+        ),
     )
 
     # ---------------------------------------------------------------- Om underlaget
     rubrik(1, "", "Om underlaget")
+    if r.amne == "buller":
+        from rapport.samlad import buller_uteslutningstext
+
+        dok.stycke(buller_uteslutningstext(), "notis")
     underlag_beskr = "; ".join(
         dict.fromkeys(t for k in r.korningar if (t := underlagstext(k.get("underlag"), True)))
     )
@@ -2327,12 +2417,14 @@ def _bygg_utredning(
     )
 
     if r.amne == "samlad":
+        from buller.losare_k21 import RAPPORT_SPARRAD
         from rapport.beslutsmatris import bygg_beslutsmatris
 
         dok.block.append(Sidbrytning())
         rubrik(2, "", "Besluts- och målkonfliktsmatris")
         dok.stycke(
-            "Samlad översikt över beräknade nyckeltal, trösklar och fördjupningsbehov per domän (buller är spärrat).",
+            "Samlad översikt över beräknade nyckeltal, trösklar och fördjupningsbehov per domän "
+            + ("(buller är spärrat)." if RAPPORT_SPARRAD else "(inklusive buller i skissläge, NORD2000_KONFORM = False)."),
             "liten",
         )
         dok.block.append(bygg_beslutsmatris(r, pf=pf, tj=tj))
@@ -2357,16 +2449,30 @@ def _bygg_utredning(
     for k in r.korningar:
         k_amne = amne_for_korning(k) if r.amne == "samlad" else r.amne
         if k_amne == "luft":
-            lagen = [luftlage(a["analys"]) for a in k["analyser"]]
-            jfr = (
-                f"Underlaget gäller lägena {' och '.join(lagen)}, var och ett med en given timserie."
-                if len(lagen) > 1
-                else (f"Underlaget gäller läget {lagen[0]} med en given timserie." if lagen else "")
-            )
+            if any(a.get("losare") == "luft.mkn" for a in k["analyser"]):
+                lagen = [luftlage(a["analys"]) for a in k["analyser"] if a.get("losare") == "luft.mkn"]
+                jfr = (
+                    f"Underlaget gäller lägena {' och '.join(lagen)}, var och ett med en given timserie."
+                    if len(lagen) > 1
+                    else (f"Underlaget gäller läget {lagen[0]} med en given timserie." if lagen else "")
+                )
+            else:
+                par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
+                jfr = " ".join(
+                    f"Läget {scenarionamn(e)} jämförs med läget {scenarionamn(f)} i 3D-skissläge."
+                    for f, e in par
+                )
         elif k_amne in ("dagsljus", "ekologi"):
             par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
             jfr = " ".join(
                 f"Läget {amnestext.lage(k_amne, e)} jämförs med läget {amnestext.lage(k_amne, f)}."
+                for f, e in par
+            )
+        elif k_amne == "buller":
+            par = list(dict.fromkeys((j["fore"], j["efter"]) for j in k["jamforelser"]))
+            jfr = " ".join(
+                f"Läget {scenarionamn(e)} jämförs med läget {scenarionamn(f)} "
+                "i orienterande skissläge (NORD2000_KONFORM = False)."
                 for f, e in par
             )
         else:

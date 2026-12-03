@@ -283,13 +283,13 @@ def test_mcp_samlad_rapport_buller_sparr_och_ai_resonemang(
             return sparr, sam, hamt
 
     sparr, sam, hamt = anyio.run(_kor_lokal)
-    assert sparr.is_error and (
-        "Nord2000" in sparr.content[0].text or "NORD2000_KONFORM" in sparr.content[0].text
-    )
+    assert sparr.is_error  # Demokvarteret saknar bullerkörning -> tydligt underlagsfel
     sam_d = dict(sam.structured_content or {})
     assert sam_d["amne"] == "samlad"
     assert sam_d["aktiva_amnen"] == ["skyfall", "ekologi"]
-    assert sam_d["buller_sparrad"]["sparrad"] is True
+    assert sam_d["buller_sparrad"]["sparrad"] is False
+    assert sam_d["buller_sparrad"]["nord2000_konform"] is False
+    assert sam_d["buller_sparrad"]["skissrapport_tillaten"] is True
     assert sam_d["ai_resonemang"]["status"] == "skrivet"
     assert {"sammanfattning", "analys", "diskussion"}.issubset(set(sam_d["ai_resonemang"]["kapitel"]))
     assert nyckel_lokal not in json.dumps(sam_d)
@@ -433,7 +433,8 @@ def test_mcp_samlad_ett_amne_bestallning_och_amnen_filtrering(
     )
     assert r_1["amne"] == "samlad"
     assert r_1["aktiva_amnen"] == ["skyfall"]
-    assert r_1["buller_sparrad"]["sparrad"] is True
+    assert r_1["buller_sparrad"]["sparrad"] is False
+    assert r_1["buller_sparrad"]["nord2000_konform"] is False
     assert all(f["id"].startswith("SK-") for f in r_1["fragor"])
 
     # Mismatchad 1-domän beställning (ekologi vs amnen=['skyfall']) ska nekas direkt

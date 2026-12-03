@@ -395,7 +395,7 @@ def test_buller_och_cad_3d_export_tak_ger_http_400_och_bevarar_invarianter(
     assert st_bok == 200, res_bok
     assert res_bok["nord2000_konform"] is False
     assert res_bok["metodstatus"] == "skiss"
-    assert res_bok["rapport_sparrad"] is True
+    assert res_bok["rapport_sparrad"] is False
     assert 0 < app._buller_lager.antal_bytes <= 4 * 1024 * 1024  # noqa: SLF001
 
     # 5. CAD/3D-export (OBJ & GLB) K1-celltak 100 < 144 -> HTTP 400 före pixelladdning.

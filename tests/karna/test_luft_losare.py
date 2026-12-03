@@ -192,6 +192,46 @@ class TestLuftLosare(unittest.TestCase):
         sam = json.loads((self.tmp / "ut2" / "sammanstallning.json").read_text(encoding="utf-8"))
         self.assertTrue(all(x["fran_cache"] for x in sam["jobb"] if x["analys"] == "komfort"))
 
+    def test_backend_och_metod_vidarebefordras(self) -> None:
+        from gemensamt.gpu import wgpu_tillganglig
+
+        losare = hamta_losare("luft.vindkomfort")
+        for ogiltig in ({"backend": "opencl"}, {"metod": "ogiltig"}):
+            with self.assertRaises(LosarFel):
+                losare.validera_parametrar(ogiltig)
+
+        cache = ResultatCache(self.tmp / "cache_metod")
+        an_snabb = [
+            {
+                "id": "komfort_snabb",
+                "losare": "luft.vindkomfort",
+                "parametrar": {**PAR, "metod": "snabbvind"},
+                "indata": {"vader": str(self.vader)},
+            }
+        ]
+        kor_utredning(_fraga(self.tmp, self.bas, None, an_snabb), cache, self.tmp / "ut_snabb")
+        sam_snabb = json.loads(
+            (self.tmp / "ut_snabb" / "sammanstallning.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(sam_snabb["jobb"][0]["matvarden"]["metod"], "snabbvind")
+
+        if wgpu_tillganglig():
+            an_wgpu = [
+                {
+                    "id": "komfort_wgpu",
+                    "losare": "luft.vindkomfort",
+                    "parametrar": {**PAR, "backend": "wgpu"},
+                    "indata": {"vader": str(self.vader)},
+                }
+            ]
+            kor_utredning(_fraga(self.tmp, self.bas, None, an_wgpu), cache, self.tmp / "ut_wgpu")
+            sam_wgpu = json.loads(
+                (self.tmp / "ut_wgpu" / "sammanstallning.json").read_text(encoding="utf-8")
+            )
+            matv = sam_wgpu["jobb"][0]["matvarden"]
+            self.assertEqual(matv["backend"], "wgpu")
+            self.assertTrue(str(matv["berakningsplats"]).startswith("wgpu_"))
+
 
 class TestLuftHalt(unittest.TestCase):
     def test_halt_pa_k1_v2_andras_av_nytt_hus(self) -> None:

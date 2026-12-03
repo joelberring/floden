@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 _logg = logging.getLogger(__name__)
 
-AMNEN_ORDNING: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft")
+AMNEN_ORDNING: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft", "buller")
 RAPPORT_AMNEN: Final[tuple[str, ...]] = (*AMNEN_ORDNING, "samlad")
 STEG: Final[tuple[tuple[str, str], ...]] = (
     ("skapar", "Skapar rapporten och ritar kartor"),
@@ -638,6 +638,7 @@ class RapportJobbTjanst:
 
     @classmethod
     def _valj_amne_och_lista(cls, d: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
+        from buller.losare_k21 import RAPPORT_SPARRAD
         from rapport.samlad import AMNESORDNING, ar_buller_amne, buller_avvisningsmeddelande
 
         raw_amne = d.get("amne")
@@ -647,10 +648,10 @@ class RapportJobbTjanst:
         if raw_amnen is not None:
             if not isinstance(raw_amnen, list) or not raw_amnen or not all(isinstance(a, str) for a in raw_amnen):
                 raise FlodenWebbFel("Fältet 'amnen' ska vara en icke-tom lista med ämnesnamn.", status_kod=400)
-            if any(ar_buller_amne(a) for a in raw_amnen):
+            if RAPPORT_SPARRAD and any(ar_buller_amne(a) for a in raw_amnen):
                 raise FlodenWebbFel(buller_avvisningsmeddelande(), status_kod=400)
             unika = list(dict.fromkeys(raw_amnen))
-            norm = ["dagsljus" if a == "sol" else a for a in unika]
+            norm = ["dagsljus" if a == "sol" else ("buller" if ar_buller_amne(a) else a) for a in unika]
             norm_unika = list(dict.fromkeys(norm))
             for a in norm_unika:
                 if a != "samlad" and a not in AMNEN_ORDNING:
@@ -674,8 +675,10 @@ class RapportJobbTjanst:
         if raw_amne is not None:
             if not isinstance(raw_amne, str):
                 raise FlodenWebbFel("Fältet 'amne' ska vara text.", status_kod=400)
-            if ar_buller_amne(raw_amne):
+            if RAPPORT_SPARRAD and ar_buller_amne(raw_amne):
                 raise FlodenWebbFel(buller_avvisningsmeddelande(), status_kod=400)
+            if ar_buller_amne(raw_amne):
+                raw_amne = "buller"
             if amne_fran_lista is not None and raw_amne != "samlad" and amne_fran_lista != raw_amne:
                 raise FlodenWebbFel(
                     f"Fälten 'amne' ({raw_amne}) och 'amnen' ({raw_amne}) stämmer inte överens.",
@@ -814,9 +817,9 @@ class RapportJobbTjanst:
         if raw_luft is not None and not luft_tillaten:
             raise FlodenWebbFel("Fältet 'luft' får bara anges när ämnet är 'luft' eller 'samlad' med luft.", status_kod=400)
         skyfall_troskel_m = _tolka_skyfall_troskel(d, amne, valda_amnen)
-        if amne == "luft" and sc is not None:
+        if amne == "luft" and sc is not None and raw_luft is not None:
             raise FlodenWebbFel(
-                "Luftunderlaget har före och efter som två serier, inte som ett kartscenario; ange inget scenario.",
+                "Luftunderlaget med extern timserie (luft.mkn) använder inte kartscenario; ange inget scenario.",
                 status_kod=400,
             )
 

@@ -304,7 +304,7 @@ def test_f13_t1_samlad_baslinje_skisskontroll_pdf_docx_och_bullersparr(
 ) -> None:
     """Baslinje: samlad rapport med 4 körbara domäner klarar 9/9-kontroll, PDF/DOCX och bullerspärr."""
     assert NORD2000_KONFORM is False
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
 
     r = _skapa_samlad_rapport(
         samlad_miljo,
@@ -325,8 +325,9 @@ def test_f13_t1_samlad_baslinje_skisskontroll_pdf_docx_och_bullersparr(
     docx_txt = _norm(_text_docx(docx_fil))
     for txt in (pdf_txt, docx_txt):
         assert "NORD2000_KONFORM = False" in txt
-        assert "RAPPORT_SPARRAD = True" in txt
+        assert "RAPPORT_SPARRAD = False" in txt
         assert "buller.nord2000" in txt
+        assert "skiss" in txt.lower()
         for ch in ("å", "ä", "ö"):
             assert ch in txt
 
@@ -362,10 +363,10 @@ def test_f13_t1_beslutsmatris_deterministisk_alla_aktiva_domaner_och_trosklar(
     buller_rader = [rad for rad in rader1 if "buller" in " ".join(rad).lower()]
     assert buller_rader, f"Saknar buller-rad i beslutsmatrisen: {rader1}"
     buller_rad_txt = " ".join(" ".join(rad) for rad in buller_rader).lower()
-    assert "spärr" in buller_rad_txt
-    # Inga påhittade bullervärden i matrisen (ordgränsregex så vanliga ord som "radbrytning" tillåts)
+    assert "skiss" in buller_rad_txt and "nord2000_konform = false" in buller_rad_txt
+    # Utan bullerkörning får matrisen aldrig hitta på dB/dBA-värden (ordgränsregex så "radbrytning" tillåts)
     assert re.search(r"\b\d+[.,]?\d*\s*db\b|\bdba?\b", buller_rad_txt) is None, (
-        f"Spärrad buller-rad får inte innehålla dB/dBA-värden: {buller_rader}"
+        f"Buller-rad utan körning får inte innehålla dB/dBA-värden: {buller_rader}"
     )
     # Tröskel- eller riktvärdesindikatorer ska ingå
     assert any(tok in matris_txt for tok in ("20 cm", "0,2", "27", "mkn", "fördjup", "indikator", "tröskel"))
@@ -458,15 +459,15 @@ def test_f13_t1_samlad_skissmall_placerar_konfliktmatris_sida_2_till_3_och_bevar
         all(tok in (sida_norm := _norm_matris_pdf(sida)) for tok in kol_tokens)
         and all(tok in sida_norm for tok in rad_tokens)
         and "buller" in sida_norm
-        and "spärr" in sida_norm
+        and "skiss" in sida_norm
         for sida in huvud_sidor[1:3]
     ), (
-        "Hela målkonfliktsmatrisen (kolumnrubriker, samtliga radceller och spärrat buller) "
+        "Hela målkonfliktsmatrisen (kolumnrubriker, samtliga radceller och buller-skissnotis) "
         "ska rymmas på en enda sida (sida 2 eller 3)"
     )
     full_pdf = _norm("\n".join(huvud_sidor))
     assert "NORD2000_KONFORM = False" in full_pdf
-    assert "RAPPORT_SPARRAD = True" in full_pdf
+    assert "RAPPORT_SPARRAD = False" in full_pdf
 
 
 @pytest.mark.tier1

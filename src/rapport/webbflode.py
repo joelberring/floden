@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from rapport.belaggskalla import HELA_OMRADET_NAMN, PROJEKTOMRADE_NAMN
+from rapport.luftbelagg import LUFT_LOSARE
 from rapport.referensflode import JFR, gardens_mottagare, pastaenden, sk05_pastaende
 from rapport.referensflode_dagsljus import DagsljusKontekst, kontekst_fran_rapport
 from rapport.referensflode_dagsljus import pastaenden as pastaenden_dagsljus
@@ -31,12 +32,13 @@ from rapport.referensflode_ekologi import EkologiKontekst, _kalla_kort
 from rapport.referensflode_ekologi import pastaenden as pastaenden_ekologi
 from rapport.referensflode_luft import kontekst_fran_rapport as kontekst_luft_fran_rapport
 from rapport.referensflode_luft import pastaenden as pastaenden_luft
+from rapport.referensflode_luft import skiss_pastaenden as pastaenden_luft_skiss
 from rapport.skissrapport import AMNEN_NIVA1
 
 if TYPE_CHECKING:
     from rapport.skissrapport import Rapport, RapportTjanst
 
-AMNEN_MED_MALL: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft", "samlad")
+AMNEN_MED_MALL: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft", "buller", "samlad")
 """Ämnen som webbflödet har påståenden för (R1 och R2)."""
 
 AMNESNAMN: Final[dict[str, str]] = {
@@ -44,6 +46,7 @@ AMNESNAMN: Final[dict[str, str]] = {
     "dagsljus": "Dagsljus och sol",
     "ekologi": "Ekologi",
     "luft": "Luft",
+    "buller": "Buller (skiss)",
     "samlad": "Samlad rapport",
 }
 
@@ -1284,9 +1287,145 @@ def luft_pastaenden(
     *,
     har_avgransning: bool = False,
 ) -> list[Mapping[str, Any]]:
-    """Påståenden för luft (LU-01–LU-15) ur `referensflode_luft` (lösaren `luft.mkn`)."""
-    alla = pastaenden_luft(kontekst_luft_fran_rapport(rt, r), r.fragor)
+    """Påståenden för luft (LU-01–LU-15) ur `luft.mkn` eller skissläge (`luft.halt` / `luft.vindkomfort`)."""
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "luft") or r.korningar[0]
+    har_mkn = any(a.get("losare") == LUFT_LOSARE and a.get("scenarier") for a in k.get("analyser", ()))
+    if har_mkn:
+        alla = pastaenden_luft(kontekst_luft_fran_rapport(rt, r), r.fragor)
+    else:
+        alla = pastaenden_luft_skiss(rt, r, r.fragor)
     return [_anpassa_pastaende(p, har_avgransning=har_avgransning) for p in alla]
+
+
+def buller_pastaenden(
+    rt: RapportTjanst,
+    r: Rapport,
+    *,
+    har_avgransning: bool = False,
+) -> list[Mapping[str, Any]]:
+    """Påståenden för buller (BU-01–BU-15) i orienterande skissläge (`NORD2000_KONFORM = False`)."""
+    from buller.losare_k21 import NORD2000_KONFORM
+    from rapport.samlad import korning_for_amne
+
+    k = korning_for_amne(r, "buller") or r.korningar[0]
+    a_info = next(
+        (
+            a
+            for a in k.get("analyser", ())
+            if str(a.get("losare", "")).startswith("buller.") and a.get("scenarier")
+        ),
+        None,
+    )
+    if a_info is None:
+        raise ValueError("Körningen har ingen körd bulleranalys (`buller.nord2000`).")
+    analys = str(a_info["analys"])
+    scen = str(a_info["scenarier"][-1])
+
+    def mv(matt: str) -> str:
+        return f"matvarde.{analys}.{scen}.{matt}"
+
+    b_max = mv("laeq_max_dba")
+    b_med = mv("laeq_medel_dba")
+    b_eme = mv("laeq_energimedel_dba")
+    b_o55 = mv("andel_over_55_dba_pct")
+    b_o60 = mv("andel_over_60_dba_pct")
+    b_nfp = mv("antal_fasadpunkter")
+    b_fmax = mv("fasad_laeq_max_dba")
+    b_flaf = mv("fasad_lafmax_max_dba")
+    b_nvag = mv("antal_vagsegment")
+    b_nkal = mv("antal_kallsegment")
+    b_nbyg = mv("antal_byggnader")
+    b_nskr = mv("antal_bullerskarmar")
+    b_kfel = mv("garanterad_klustringsfelgrans_max_db")
+    b_resv = mv("antal_baslinje_reservbanor")
+
+    har_fasad = True
+    try:
+        rt.kalla.hamta(b_fmax, str(k["korning_id"]), {})
+        rt.kalla.hamta(b_flaf, str(k["korning_id"]), {})
+    except Exception:  # noqa: BLE001
+        har_fasad = False
+
+    skiss_fras = (
+        f"Beräkningen har metodstatus skiss och är inte Nord2000-konform (NORD2000_KONFORM = {NORD2000_KONFORM}; "
+        "referenssvit grupp N är inte godkänd) och får inte användas för formell riktvärdesprövning."
+    )
+
+    ut: list[dict[str, Any]] = []
+
+    def add(fid: str, status: str, fordj: str, text: str, **kw: Any) -> None:
+        ut.append({"fraga_id": fid, "status": status, "fordjupning": fordj, "text": text, **kw})
+
+    add("BU-01", "ej_tillampligt", "nej",
+        f"Regelval och formella riktvärdesbedömningar avgörs i ärendet. Floden redovisar orienterande ekvivalenta skissnivåer på mark upp till {_m(b_max)}. {skiss_fras}",
+        belagg=[b_max],
+        motivering="Skisskärnan ersätter inte formell prövning mot gällande trafikbullerförordning.")
+    add("BU-02", "underlag_saknas", "ja",
+        f"Trafikunderlaget består av {_m(b_nvag)} vägsegment uppdelade i {_m(b_nkal)} källsegment i beräkningsscenen, men trafikårsprognos och fastställd tung andel redovisas inte komplett i skissrapporten. {skiss_fras}",
+        belagg=[b_nvag, b_nkal],
+        saknat_underlag=["Prognosår, fastställt ÅDT, hastighetsskyltning, tung andel och beläggningstyp per vägsegment."])
+    b_fmax_del = f" och {_m(b_fmax)} vid fasad" if har_fasad else ""
+    add("BU-03", "underlag_saknas", "ja",
+        f"Skissberäkningen redovisar ekvivalent dygnsnivå (högst {_m(b_max)} på mark{b_fmax_del}) i homogen atmosfär; meteorologisk årsmedelviktning samt Lden saknas. {skiss_fras}",
+        belagg=[b_max, b_fmax] if har_fasad else [b_max],
+        saknat_underlag=["Nord2000-konform meteorologisk årsmedelviktning samt Lden-viktning (dag/kväll/natt)."])
+    add("BU-04", "underlag_saknas", "ja",
+        f"Beräkningen innefattar {_m(b_nbyg)} byggnader och {_m(b_nskr)} bullerskärmar med homogen ljudutbredning och högst en reflexordning. {skiss_fras}",
+        belagg=[b_nbyg, b_nskr],
+        saknat_underlag=["Konform refraktiv terräng- och mångreflektionsberäkning med krökta ljudbanor och detaljerade marktyper."])
+    if har_fasad:
+        add("BU-05", "visat", "ja",
+            f"Fasadpunkterna ({_m(b_nfp)}) ger orienterande frifältsvärden upp till {_m(b_fmax)} för ekvivalent nivå (markenergimedel {_m(b_eme)}) och {_m(b_flaf)} för maximalnivå. {skiss_fras}",
+            belagg=[b_nfp, b_fmax, b_eme, b_flaf])
+        add("BU-06", "underlag_saknas", "ja",
+            f"Modellen använder genererade fasadpunkter per våningsplan utan planlösning, genomgående lägenheter eller tyst sida-prövning ({_m(b_nfp)} fasadpunkter, högst {_m(b_fmax)}). {skiss_fras}",
+            belagg=[b_nfp, b_fmax],
+            saknat_underlag=["Lägenhetsplanlösningar, rumsfönster, vädringsfönster och faktisk ljuddämpning mot tyst sida."])
+    else:
+        add("BU-05", "visat", "ja",
+            f"Beräkningen innehåller {_m(b_nfp)} fasadpunkter och ger orienterande marknivå upp till {_m(b_max)} (energimedel {_m(b_eme)}). {skiss_fras}",
+            belagg=[b_nfp, b_max, b_eme])
+        add("BU-06", "underlag_saknas", "ja",
+            f"Modellen saknar beräknade fasadpunkter med ljudnivå i körningen ({_m(b_nfp)} fasadpunkter, högst {_m(b_max)} på mark). {skiss_fras}",
+            belagg=[b_nfp, b_max],
+            saknat_underlag=["Byggnadskroppar med genererade fasadpunkter samt lägenhetsplanlösningar och tyst sida-prövning."])
+    add("BU-07", "underlag_saknas", "ja",
+        f"Marknivån i beräkningen överstiger den lägre skissgränsen på {_m(b_o55)} och den högre skissgränsen på {_m(b_o60)} av giltig markyta (medel {_m(b_med)}), men avgränsade uteplatser prövas inte automatiskt. {skiss_fras}",
+        belagg=[b_o55, b_o60, b_med],
+        saknat_underlag=["Fastställd avgränsning av gemensamma och enskilda uteplatser samt lek- och rekreationsytor."])
+    add("BU-08", "underlag_saknas", "ja",
+        f"Scenen innehåller {_m(b_nvag)} vägsegment och tar inte in spår-, industri- eller byggbuller i samma körning. {skiss_fras}",
+        belagg=[b_nvag],
+        saknat_underlag=["Kompletterande redovisning av spårtrafik, industribuller och övriga lokala bullerkällor."])
+    add("BU-09", "ej_tillampligt", "nej",
+        "Flygbuller ingår inte i Flodens bullerberäkning.",
+        motivering="Flygbullerkonturer från Swedavia/Transportstyrelsen hanteras utanför denna beräkningskärna.")
+    add("BU-10", "underlag_saknas", "ja",
+        f"Skissberäkningen omfattar {_m(b_nskr)} skärmobjekt och ger högst {_m(b_max)} på mark, men utvärderar inte byggnadsteknisk fasaddämpning eller detaljdimensionering av skärmar. {skiss_fras}",
+        belagg=[b_nskr, b_max],
+        saknat_underlag=["Akustisk detaljdimensionering av skärmar, absorbenter och fönster-/väggkonstruktioner."])
+    add("BU-11", "underlag_saknas", "ja",
+        "Underlaget gör ingen teknisk eller ekonomisk prövning av bullerskyddande åtgärder eller källåtgärder.",
+        saknat_underlag=["Kostnads-, konstruktions- och gestaltningsteknisk utredning av skärmar och trafikåtgärder."])
+    add("BU-12", "underlag_saknas", "ja",
+        "Osäkerhet och modellavvikelser hanteras i skissläge; byggskedets temporära buller ingår inte. "
+        f"{skiss_fras}",
+        saknat_underlag=["Bedömning av byggbuller enligt gällande allmänna råd samt mätkalibrering på plats."])
+    add("BU-13", "underlag_saknas", "ja",
+        "Eventuell samlad bedömning av flera bullerkällor och riktvärdesjämförelse vid planändring kräver konform utredning.",
+        saknat_underlag=["Konform Nord2000-beräkning för nuläge och planförslag vid samtliga berörda mottagare."])
+    add("BU-14", "underlag_saknas", "ja",
+        f"Särskild bedömning av ljudmiljö för skolor, förskolor och äldreboenden redovisas inte separat i skisskörningen ({_m(b_o55)} av markytan över den lägre skissgränsen). {skiss_fras}",
+        belagg=[b_o55],
+        saknat_underlag=["Riktad utredning av skolgårdar och känsliga verksamheters vistelseytor."])
+    add("BU-15", "visat", "ja",
+        f"Varje tal i skissunderlaget är spårbart till aktuell körning med klustringsfelgräns högst {_m(b_kfel)} och {_m(b_resv)} baslinjereservanrop. {skiss_fras}",
+        belagg=[b_kfel, b_resv])
+
+    valda = set(r.fragor)
+    return [_anpassa_pastaende(p, har_avgransning=har_avgransning) for p in ut if p["fraga_id"] in valda]
 
 
 def _med_korning(
@@ -1481,6 +1620,11 @@ def pastaenden_for(rt: RapportTjanst, r: Rapport) -> list[Mapping[str, Any]]:
         ps = luft_pastaenden(rt, r, har_avgransning=avgransad)
         return list(_med_korning(ps, str(k_lu["korning_id"]) if (flera and k_lu) else None))
 
+    def _buller_for() -> list[Mapping[str, Any]]:
+        k_bu = korning_for_amne(r, "buller") or (r.korningar[0] if r.korningar else None)
+        ps = buller_pastaenden(rt, r, har_avgransning=avgransad)
+        return list(_med_korning(ps, str(k_bu["korning_id"]) if (flera and k_bu) else None))
+
     if r.amne == "skyfall":
         alla = _skyfall_for()
     elif r.amne == "dagsljus":
@@ -1489,6 +1633,8 @@ def pastaenden_for(rt: RapportTjanst, r: Rapport) -> list[Mapping[str, Any]]:
         alla = _ekologi_for()
     elif r.amne == "luft":
         alla = _luft_for()
+    elif r.amne == "buller":
+        alla = _buller_for()
     elif r.amne == "samlad":
         alla = []
         for a in aktiva_amnen(r):
@@ -1500,6 +1646,8 @@ def pastaenden_for(rt: RapportTjanst, r: Rapport) -> list[Mapping[str, Any]]:
                 alla.extend(_ekologi_for())
             elif a == "luft" and korning_for_amne(r, "luft") is not None:
                 alla.extend(_luft_for())
+            elif a == "buller" and korning_for_amne(r, "buller") is not None:
+                alla.extend(_buller_for())
     else:
         raise ValueError(saknad_mall(r.amne) or "Ämnet saknar påståenden.")
     valda = [p for p in alla if p["fraga_id"] in set(r.fragor)]

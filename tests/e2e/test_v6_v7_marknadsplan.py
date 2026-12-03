@@ -1433,13 +1433,13 @@ def test_e2e_v7_u13_buller_k21_fore_efter_skarm_maskning_och_invarianter(tmp_pat
     assert sam["antal_bullerskarmar"] == 1
     assert sam["antal_maskade_byggnadsceller"] == antal_i_hus
     assert sam["nord2000_konform"] is False
-    assert sam["rapport_sparrad"] is True
+    assert sam["rapport_sparrad"] is False
     assert sam["metodstatus"] == "skiss"
 
     for jobb in res.sammanstallning["jobb"]:
         mv = jobb["matvarden"]
         assert mv["nord2000_konform"] is False
-        assert mv["rapport_sparrad"] is True
+        assert mv["rapport_sparrad"] is False
         assert mv["metodstatus"] == "skiss"
 
 

@@ -70,6 +70,9 @@ _TILLATNA_BETECKNINGAR: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"\bd50\b"),  # spridningsavståndet där sannolikheten är hälften (ekologi)
     re.compile(r"\bNMD\s*(?:2018|2023|\d{1,3})\b"),  # NMD-version (NMD 2018/2023) eller klasskod
     re.compile(r"\bPM\s?(?:10|2,5)\b"),  # partikelfraktion (beteckning, inte ett tal)
+    re.compile(r"\bNO2\b"),  # kvävedioxidbeteckning
+    re.compile(r"\bNord\s?2000(?:_KONFORM)?\b", re.IGNORECASE),  # bullermodellbeteckning
+    re.compile(r"\bNEN\s*8100\b", re.IGNORECASE),  # vindkomfortstandard
     re.compile(r"\bLISFLOOD-FP(?:\s+v\d+(?:\.\d+)*)?\b"),  # SMHI:s 2D-modellbeteckning
 )
 _OPTIONER: Final[frozenset[str]] = frozenset({"avrundning", "enhet", "tecken", "format"})

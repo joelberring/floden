@@ -89,6 +89,8 @@ def test_tabellen_nekar_saknat_belagg_och_fel_losare(m: Miljo) -> None:
 
 def test_buller_ar_sparrat_sa_lange_nord2000_inte_ar_konformt() -> None:
     from buller.nord2000.karna import Nord2000Karna
+    from rapport.r2_domaner import buller_brasklapp
 
     assert Nord2000Karna.nord2000_konform is False
-    assert buller_spar() is not None and "Nord2000" in str(buller_spar())
+    assert buller_spar() is None
+    assert "NORD2000_KONFORM = False" in buller_brasklapp()

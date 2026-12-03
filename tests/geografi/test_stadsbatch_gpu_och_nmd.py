@@ -194,8 +194,8 @@ def test_gpu_horisont_engangsuppladdning_och_cpu_paritet_med_partiell_nan(tmp_pa
         enhet_namn="cuda",
     )
 
-    # Engångsuppladdning till VRAM för samtliga K=16 riktningar (högst 1 fält, +1 om standardhöjd finns)
-    assert mock_xp.uppladdningar == 1
+    # Konstant antal 2D-uppladdningar till VRAM (z_m + ev. terrang_z_m <= 2) för samtliga K=16 riktningar
+    assert mock_xp.uppladdningar <= 2
 
     h_cpu, _ = las_horisont_profil(ut_cpu / "horisont.npz")
     h_gpu, _ = las_horisont_profil(ut_gpu / "horisont.npz")
@@ -453,3 +453,141 @@ def test_goteborg_centrum_5km_tacker_referensomraden_och_colab_cli(tmp_path: Pat
     )
     assert rc_stangd == 2
     shutil.rmtree(tmp_path / "s3_stangd", ignore_errors=True)
+
+
+def test_gpu_horisont_terrang_rawkernel_packning_och_cpu_paritet() -> None:
+    """Fuserad `floden_horisont_terrang_alla_f32` RawKernel hanterar lutande terräng + hinder + partiell NaN."""
+    from dagsljus.horisont import (
+        Hojdfalt,
+        horisont_alla_riktningar_pa_enhet,
+        horisont_riktning_ruta,
+        riktningar_rad,
+    )
+
+    ny, nx = 28, 28
+    x_idx = np.arange(nx, dtype=np.float32)
+    terr_raw = np.broadcast_to(10.0 + 0.35 * x_idx, (ny, nx)).copy()
+    z_raw = terr_raw.astype(np.float64).copy()
+    # Byggnad (hinder över tröskel) + partiell NaN-maskning som `bygg_mosaik` gör
+    z_raw[10:15, 14:19] = 24.0
+    terr_raw[0:2, 0:2] = np.nan
+    z_raw[0:2, 0:2] = np.nan
+
+    giltig = np.isfinite(z_raw)
+    under = float(np.min(z_raw[giltig])) - 1000.0
+    z_fylld = np.where(giltig, z_raw, under)
+    terr_fylld = np.where(np.isfinite(terr_raw), terr_raw, np.float32(under))
+
+    falt = Hojdfalt(
+        z_m=z_fylld,
+        cell_m=1.0,
+        x_min_m=0.0,
+        y_max_m=float(ny),
+        terrang_z_m=terr_fylld,
+    )
+    fonster = (4, 24, 4, 24)
+    phi_alla = riktningar_rad(8)
+    anrop: list[tuple[Any, Any, int, int]] = []
+
+    class _FakeTerrangRawKernel:
+        def __init__(self, code: str, name: str) -> None:
+            assert "floden_horisont_terrang_alla_f32" in code
+            assert name == "floden_horisont_terrang_alla_f32"
+
+        def __call__(self, grid: Any, block: Any, args: tuple[Any, ...]) -> None:
+            assert len(args) == 24
+            (
+                z_c,
+                terr_c,
+                ny_i,
+                nx_i,
+                r_a,
+                c_a,
+                fh,
+                fw,
+                antal_k,
+                offsets,
+                bilin_slut,
+                di,
+                dj,
+                w,
+                n_bilin,
+                b_i0,
+                b_j0,
+                b_w00,
+                b_w01,
+                b_w10,
+                b_w11,
+                b_inv_s,
+                hinder_troskel,
+                ut,
+            ) = args
+            anrop.append((grid, block, int(antal_k), int(n_bilin)))
+            for k in range(int(antal_k)):
+                s0, s_split, s1 = int(offsets[k]), int(bilin_slut[k]), int(offsets[k + 1])
+                b0 = k * int(n_bilin)
+                for r_loc in range(int(fh)):
+                    for c_loc in range(int(fw)):
+                        r, c = int(r_a) + r_loc, int(c_a) + c_loc
+                        zb = float(z_c[r, c])
+                        best = 0.0
+                        for b in range(b0, b0 + int(n_bilin)):
+                            ri0, cj0 = r + int(b_i0[b]), c + int(b_j0[b])
+                            if 0 <= ri0 < int(ny_i) - 1 and 0 <= cj0 < int(nx_i) - 1:
+                                zt = (
+                                    float(terr_c[ri0, cj0]) * float(b_w00[b])
+                                    + float(terr_c[ri0, cj0 + 1]) * float(b_w01[b])
+                                    + float(terr_c[ri0 + 1, cj0]) * float(b_w10[b])
+                                    + float(terr_c[ri0 + 1, cj0 + 1]) * float(b_w11[b])
+                                )
+                                v = (zt - zb) * float(b_inv_s[b])
+                                if v > best:
+                                    best = v
+                        for s in range(s0, s_split):
+                            rr, cc = r + int(di[s]), c + int(dj[s])
+                            if 0 <= rr < int(ny_i) and 0 <= cc < int(nx_i):
+                                zs = float(z_c[rr, cc])
+                                if (zs - float(terr_c[rr, cc])) > float(hinder_troskel):
+                                    v = (zs - zb) * float(w[s])
+                                    if v > best:
+                                        best = v
+                        for s in range(s_split, s1):
+                            rr, cc = r + int(di[s]), c + int(dj[s])
+                            if 0 <= rr < int(ny_i) and 0 <= cc < int(nx_i):
+                                v = (float(z_c[rr, cc]) - zb) * float(w[s])
+                                if v > best:
+                                    best = v
+                        ut[k, r_loc, c_loc] = np.float32(np.arctan(best))
+
+    class _FakeCuPyTerrang:
+        float32 = np.float32
+        int32 = np.int32
+        RawKernel = _FakeTerrangRawKernel
+
+        @staticmethod
+        def ascontiguousarray(arr: Any, dtype: Any = None) -> np.ndarray[Any, Any]:
+            return np.ascontiguousarray(arr, dtype=dtype)
+
+        @staticmethod
+        def asarray(arr: Any, dtype: Any = None) -> np.ndarray[Any, Any]:
+            return np.asarray(arr, dtype=dtype)
+
+        @staticmethod
+        def empty(shape: Any, dtype: Any = None) -> np.ndarray[Any, Any]:
+            return np.empty(shape, dtype=dtype)
+
+    h_gpu = horisont_alla_riktningar_pa_enhet(
+        falt,
+        z_fylld.astype(np.float32),
+        phi_alla,
+        20.0,
+        fonster=fonster,
+        xp=_FakeCuPyTerrang(),
+    )
+    assert len(anrop) == 1
+    assert anrop[0][2] == 8 and anrop[0][3] == 20
+    assert np.all(np.isfinite(h_gpu))
+    for k, phi in enumerate(phi_alla):
+        h_ref, _ = horisont_riktning_ruta(falt, float(phi), 20.0, fonster=fonster)
+        np.testing.assert_allclose(h_gpu[k], h_ref, atol=1e-4, rtol=0.0)
+

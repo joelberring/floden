@@ -89,20 +89,21 @@ from rapport.pastaende import (
 _LOGG = logging.getLogger(__name__)
 KONTRAKT_K33: Final[str] = "K33/v1"
 STANDARD_RAPPORTMAPP: Final[str] = "data/lokal/rapporter"
-AMNEN_NIVA1: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft")
-"""Ämnen med skissrapport: skyfall (R1), dagsljus/sol, ekologi och luft (R2). Ordning enligt Joel 2026-11-22:
-skyfall, dagsljus/sol, luft, buller (buller är spärrat: Nord2000 är inte konformt)."""
+AMNEN_NIVA1: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "ekologi", "luft", "buller")
+"""Ämnen med skissrapport: skyfall (R1), dagsljus/sol, ekologi, luft och buller (R2 med skiss-brasklapp)."""
 _AMNESDOMAN: Final[dict[str, str]] = {
     "skyfall": "vatten",
     "dagsljus": "dagsljus",
     "ekologi": "ekologi",
     "luft": "luft",
+    "buller": "buller",
 }
 _PRIMAR_KARTROLL: Final[dict[str, tuple[str, ...]]] = {
     "skyfall": ("max_djup",),
     "dagsljus": ("soltimmar", "vsc_fasad", "sammanhangande_soltimmar", "svf", "utci_c"),
     "ekologi": ("stromtathet", "gyf"),
     "luft": ("luft_skiss",),
+    "buller": ("ekvivalent_ljudniva",),
 }
 _ID_RE: Final[re.Pattern[str]] = re.compile(r"^r-[0-9a-f]{12}$")
 KART_PX: Final[int] = 560
@@ -994,14 +995,14 @@ class RapportTjanst:
         if amne == "luft":
             from rapport.luftbelagg import LUFT_LOSARE
 
-            analyser = [t for t in res["tabeller"] if str(t["losare"]) == LUFT_LOSARE]
+            analyser = [t for t in res["tabeller"] if str(t["losare"]).startswith("luft.")]
+            mkn_analyser = [t for t in analyser if str(t["losare"]) == LUFT_LOSARE]
             if not analyser:
                 raise RapportFel(
-                    f"Körningen '{korning_id}' har ingen analys med lösaren {LUFT_LOSARE}. Skissunderlaget "
-                    "för luft bygger på MKN-intervallet för PM10 ur en given timserie och en angiven bakgrund "
-                    "(en analys per serie, före och efter som två analyser)."
+                    f"Körningen '{korning_id}' har ingen luftanalys (t.ex. {LUFT_LOSARE}, luft.halt "
+                    "eller luft.vindkomfort). Skissunderlaget för luft kräver minst en körd luftlösare."
                 )
-            if scenario is not None:
+            if scenario is not None and mkn_analyser and len(mkn_analyser) == len(analyser):
                 raise RapportFel(
                     "Luftunderlaget har före och efter som två analyser (en serie var), inte som scenarier; "
                     "ange inget scenario i beställningen."
@@ -1079,16 +1080,40 @@ class RapportTjanst:
             if utci_ant:
                 antaganden = list(dict.fromkeys([*antaganden, *utci_ant]))
         if amne == "luft":
-            from rapport.luftbelagg import luftantaganden
+            from rapport.luftbelagg import LUFT_LOSARE, luftantaganden
 
-            antaganden = luftantaganden(
-                self.kalla,
-                korning_id,
-                {t["analys"]: sorted({r["scenario"] for r in t["rader"]}) for t in analyser},
-            )
+            mkn_map = {
+                t["analys"]: sorted({r["scenario"] for r in t["rader"]})
+                for t in analyser
+                if str(t["losare"]) == LUFT_LOSARE
+            }
+            antaganden = luftantaganden(self.kalla, korning_id, mkn_map) if mkn_map else []
+            losare_set = {str(t["losare"]) for t in analyser}
+            if "luft.halt" in losare_set:
+                antaganden.append(
+                    "3D-spridning (luft.halt, skiss): förenklad fotokemisk jämvikt och emissionsschablon "
+                    "utan CEDVAL-vindtunnelvalidering eller dynamisk timvis 3D-NO₂-kemi."
+                )
+            if "luft.vindkomfort" in losare_set:
+                antaganden.append(
+                    "Vindkomfort (luft.vindkomfort, skiss): NEN 8100 / Lawson LDDC redovisas i avsaknad av "
+                    "svensk norm och utan CEDVAL-vindtunnelvalidering."
+                )
             skalnot = _skalfelsantagande(koord)
             if skalnot and skalnot not in antaganden:
                 antaganden = [*antaganden, skalnot]
+        if amne == "buller":
+            from rapport.samlad import buller_uteslutningstext
+
+            buller_notis = buller_uteslutningstext()
+            if buller_notis not in antaganden:
+                antaganden = [buller_notis, *antaganden]
+            antaganden.append(
+                "Nord2000-kärnan har NORD2000_KONFORM = False (33/80 godkända i testsvit grupp N); "
+                "Rust-kärnan kör homogen atmosfär (ingen krökt ljudbana) och saknar årsmedelberäkning "
+                "enligt VTT-R-02530-06 samt Lden."
+            )
+            antaganden = list(dict.fromkeys(antaganden))
         osaker_info = _sammanfatta_osaker_data_i_korning(
             utmapp, getattr(self.tjanst, "fragor", None), korning_id, res
         )
@@ -1212,16 +1237,31 @@ class RapportTjanst:
         if "luft" in funna_amnen:
             from rapport.luftbelagg import luftantaganden
 
-            antaganden.extend(
-                luftantaganden(
-                    self.kalla,
-                    korning_id,
-                    {
-                        t["analys"]: sorted({r["scenario"] for r in t["rader"]})
-                        for t in analyser
-                        if t["losare"] == LUFT_LOSARE
-                    },
+            mkn_map_s = {
+                t["analys"]: sorted({r["scenario"] for r in t["rader"]})
+                for t in analyser
+                if t["losare"] == LUFT_LOSARE
+            }
+            if mkn_map_s:
+                antaganden.extend(luftantaganden(self.kalla, korning_id, mkn_map_s))
+            luft_losare_s = {str(t["losare"]) for t in analyser}
+            if "luft.halt" in luft_losare_s:
+                antaganden.append(
+                    "3D-spridning (luft.halt, skiss): förenklad fotokemisk jämvikt och emissionsschablon "
+                    "utan CEDVAL-vindtunnelvalidering."
                 )
+            if "luft.vindkomfort" in luft_losare_s:
+                antaganden.append(
+                    "Vindkomfort (luft.vindkomfort, skiss): NEN 8100 / Lawson LDDC utan svensk norm och "
+                    "utan CEDVAL-vindtunnelvalidering."
+                )
+        if "buller" in funna_amnen:
+            from rapport.samlad import buller_uteslutningstext
+
+            antaganden.append(buller_uteslutningstext())
+            antaganden.append(
+                "Nord2000-kärnan har NORD2000_KONFORM = False (33/80 godkända i testsvit grupp N) och "
+                "homogen atmosfär utan årsmedelberäkning enligt VTT-R-02530-06."
             )
         skalnot = _skalfelsantagande(koord)
         if skalnot:
@@ -1680,7 +1720,11 @@ class RapportTjanst:
             sedda_id.add(kart_id)
             fil = f"kartor/{kart_id}.png"
             (mapp / f"{kart_id}.png").write_bytes(png)
-            eff_enhet = str(meta.get("enhet") or ("0–1" if roll == "svf" else ""))
+            eff_enhet = str(
+                meta.get("enhet")
+                or ("0–1" if roll == "svf" else ("dBA" if la_amne == "buller" else ""))
+            )
+            eff_skala = meta.get("skala") or ("45–70 dBA" if la_amne == "buller" else None)
             meta_for_bt = {**meta, "enhet": eff_enhet} if eff_enhet != meta.get("enhet") else meta
             ut.append(
                 Karta(
@@ -1716,6 +1760,7 @@ class RapportTjanst:
                         )
                     }
                     | ({"enhet": eff_enhet} if eff_enhet else {})
+                    | ({"skala": eff_skala} if eff_skala else {})
                     | {
                         key: meta[key]
                         for key in ("kartmotor", "figurstil", "kodversion")
@@ -1832,7 +1877,14 @@ class RapportTjanst:
                                         )
                                     }
                                     if j_amne == "ekologi"
-                                    else {}
+                                    else (
+                                        {
+                                            "enhet": meta.get("enhet") or "dBA",
+                                            "skala": meta.get("skala") or "45–70 dBA",
+                                        }
+                                        if j_amne == "buller"
+                                        else {}
+                                    )
                                 )
                                 | {
                                     "utsnitt": utsnitt,
@@ -2200,6 +2252,7 @@ class RapportTjanst:
 
         `bestallning` (K30, objekt eller id) styr ämne, frågor, scenario och ingress; då anges
         varken `amne` eller `fragor` (de kommer ur beställningen)."""
+        from buller.losare_k21 import RAPPORT_SPARRAD
         from rapport.bestallning import AMNE_TILL_RAPPORTAMNE
         from rapport.samlad import (
             KORBARA_AMNEN,
@@ -2235,7 +2288,7 @@ class RapportTjanst:
                 for a in best.amnen
                 if a in AMNE_TILL_RAPPORTAMNE
             }
-            if amnen is not None and any(ar_buller_amne(a) for a in amnen):
+            if RAPPORT_SPARRAD and amnen is not None and any(ar_buller_amne(a) for a in amnen):
                 raise RapportFel(
                     f"Ämnet 'buller' har ingen skissrapport: {buller_avvisningsmeddelande()}"
                 )
@@ -2275,7 +2328,7 @@ class RapportTjanst:
             fragor = list(best.urval)
             amnen = req_amnen or list(best.amnen)
         elif amnen is not None:
-            if any(ar_buller_amne(a) for a in amnen):
+            if RAPPORT_SPARRAD and any(ar_buller_amne(a) for a in amnen):
                 raise RapportFel(
                     f"Ämnet 'buller' har ingen skissrapport: {buller_avvisningsmeddelande()}"
                 )
@@ -2287,7 +2340,7 @@ class RapportTjanst:
                 "Bara nivå 1 (skissunderlag) finns i R1. Nivå 2 (publicerbart planunderlag med "
                 "metodnotis och ansvarig utredare) kommer i R3."
             )
-        if ar_buller_amne(amne) or (amnen and any(ar_buller_amne(a) for a in amnen)):
+        if RAPPORT_SPARRAD and (ar_buller_amne(amne) or (amnen and any(ar_buller_amne(a) for a in amnen))):
             raise RapportFel(
                 f"Ämnet 'buller' har ingen skissrapport: {buller_avvisningsmeddelande()}"
             )
@@ -2960,6 +3013,8 @@ class RapportTjanst:
             return self._adresser_ekologi(r)
         if r.amne == "luft":
             return self._adresser_luft(r)
+        if r.amne == "buller":
+            return self._adresser_buller(r)
         if r.amne == "samlad":
             aktiva = aktiva_amnen(r)
             ut: list[str] = []
@@ -2971,6 +3026,8 @@ class RapportTjanst:
                 ut += self._adresser_ekologi(r)
             if "luft" in aktiva:
                 ut += self._adresser_luft(r)
+            if "buller" in aktiva:
+                ut += self._adresser_buller(r)
             return list(dict.fromkeys(ut))
         return self._adresser_skyfall(r)
 
@@ -3056,16 +3113,70 @@ class RapportTjanst:
         return list(dict.fromkeys(ut))
 
     def _adresser_luft(self, r: Rapport) -> list[str]:
-        """Beläggsadresser för luft: `matvarde.<analys>.<scenario>.<mått>` ur `luft.mkn` (`rapport.luftbelagg`)."""
+        """Beläggsadresser för luft (`luft.mkn`, `luft.halt`, `luft.vindkomfort` och `luft_skiss`)."""
+        from rapport.belaggskalla import LUFT_HALT_MATT, LUFT_VIND_MATT
         from rapport.luftbelagg import LUFT_ADRESSMATT, LUFT_LOSARE
 
+        halt_mv = [n.removeprefix("matvarde:") for (_l, n) in LUFT_HALT_MATT if n.startswith("matvarde:")]
+        vind_mv = [n.removeprefix("matvarde:") for (_l, n) in LUFT_VIND_MATT if n.startswith("matvarde:")]
         ut: list[str] = []
         for k in r.korningar:
             for a in k["analyser"]:
-                if a["losare"] != LUFT_LOSARE:
+                los = str(a["losare"])
+                if los == LUFT_LOSARE:
+                    for s in a["scenarier"]:
+                        ut += [f"matvarde.{a['analys']}.{s}.{m}" for m in LUFT_ADRESSMATT]
+                elif los == "luft.halt":
+                    for s in a["scenarier"]:
+                        ut += [f"matvarde.{a['analys']}.{s}.{m}" for m in halt_mv]
+                elif los == "luft.vindkomfort":
+                    for s in a["scenarier"]:
+                        ut += [f"matvarde.{a['analys']}.{s}.{m}" for m in vind_mv]
+        if r.korningar:
+            pm = self._hitta_projektmapp_for_korning(str(r.korningar[0]["korning_id"]), r.projekt)
+            if pm is not None:
+                from webb.analys_lagring import las_sparad_luft_skiss
+
+                if las_sparad_luft_skiss(pm) is not None:
+                    ut += [
+                        f"luft_skiss.standard.{m}"
+                        for m in (
+                            "no2_arsmedel_ug_m3",
+                            "pm10_arsmedel_ug_m3",
+                            "pm10_dygn_90_4_ug_m3",
+                            "antal_segment",
+                        )
+                    ]
+        return list(dict.fromkeys(ut))
+
+    def _adresser_buller(self, r: Rapport) -> list[str]:
+        """Beläggsadresser för buller (`buller.nord2000`, orienterande skissläge)."""
+        from rapport.belaggskalla import BULLER_MATT, JAMFORELSEMATT
+
+        mv = [n.removeprefix("matvarde:") for (_l, n) in BULLER_MATT if n.startswith("matvarde:")]
+        ut: list[str] = []
+        for k in r.korningar:
+            buller_analyser = {
+                str(a["analys"]) for a in k["analyser"] if str(a.get("losare", "")).startswith("buller.")
+            }
+            for j in k["jamforelser"]:
+                if str(j.get("analys")) not in buller_analyser:
+                    continue
+                ut += [f"jamforelse.{j['namn']}.{m}" for m in JAMFORELSEMATT]
+            for a in k["analyser"]:
+                if not str(a.get("losare", "")).startswith("buller."):
                     continue
                 for s in a["scenarier"]:
-                    ut += [f"matvarde.{a['analys']}.{s}.{m}" for m in LUFT_ADRESSMATT]
+                    ut += [f"matvarde.{a['analys']}.{s}.{m}" for m in mv]
+                    ut += [
+                        f"omrade.hela_omradet.{a['analys']}.{s}.ekvivalent_ljudniva.{st}"
+                        for st in ("max", "medel", "median")
+                    ]
+                    for m in r.mottagare:
+                        ut += [
+                            f"omrade.{m.namn}.{a['analys']}.{s}.ekvivalent_ljudniva.{st}"
+                            for st in ("max", "medel", "median")
+                        ]
         return list(dict.fromkeys(ut))
 
     def _adresser_ekologi(self, r: Rapport) -> list[str]:

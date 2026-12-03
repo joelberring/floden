@@ -99,3 +99,56 @@ def test_berakningsplats_etiketter() -> None:
     assert gpu.berakningsplats("cpu", np.float64) == "cpu_f64"
     assert gpu.berakningsplats("cuda", np.float64) == "cuda_f64"
     assert gpu.berakningsplats("cuda", np.float32) == "cuda_f32"
+    assert gpu.berakningsplats("wgpu_metal", np.float32) == "wgpu_metal_f32"
+
+
+def test_wgpu_diagnostik_utan_wgpu_ar_deterministisk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gpu, "_hamta_cupy", lambda: None)
+    monkeypatch.setattr(gpu, "_hamta_wgpu", lambda: None)
+    assert gpu.wgpu_tillganglig() is False
+    with pytest.raises(gpu.GpuFel, match="wgpu"):
+        gpu.hamta_wgpu_enhet()
+    diag = gpu.gpu_diagnostik()
+    assert diag["cuda_tillganglig"] is False
+    assert diag["wgpu_tillganglig"] is False
+    assert diag["rekommenderad_berakningsplats"] == "cpu_f64"
+
+
+def test_wgpu_diagnostik_mockad_metal(monkeypatch: pytest.MonkeyPatch) -> None:
+    mock_device = SimpleNamespace(name="mock_metal_dev")
+    mock_adapter = SimpleNamespace(
+        info={
+            "vendor": "Apple",
+            "architecture": "M4",
+            "device": "Apple M4",
+            "description": "",
+            "adapter_type": "IntegratedGPU",
+            "backend_type": "Metal",
+        },
+        limits={"max-storage-buffer-binding-size": 4294967292},
+        request_device_sync=lambda: mock_device,
+    )
+    mock_wgpu = SimpleNamespace(
+        gpu=SimpleNamespace(
+            request_adapter_sync=lambda power_preference="high-performance": mock_adapter
+        )
+    )
+    monkeypatch.setattr(gpu, "_hamta_cupy", lambda: None)
+    monkeypatch.setattr(gpu, "_hamta_wgpu", lambda: mock_wgpu)
+    assert gpu.wgpu_tillganglig() is True
+    dev, meta = gpu.hamta_wgpu_enhet()
+    assert dev is mock_device
+    assert meta["device"] == "Apple M4"
+    assert meta["backend_type"] == "Metal"
+    diag = gpu.gpu_diagnostik()
+    assert diag["wgpu_tillganglig"] is True
+    assert diag["rekommenderad_berakningsplats"] == "wgpu_metal_f32"
+
+
+def test_wgpu_lokal_hardvara_om_installerad() -> None:
+    if not gpu.wgpu_tillganglig():
+        pytest.skip("Ingen hårdvaru-wgpu på denna maskin")
+    diag = gpu.gpu_diagnostik()
+    assert diag["wgpu_tillganglig"] is True
+    assert diag["wgpu_adapter"]["device"]
+    assert diag["rekommenderad_berakningsplats"].startswith("wgpu_")

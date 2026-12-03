@@ -8,7 +8,8 @@ Alla beräkningar sker deterministiskt i SWEREF 99 18 00 (EPSG:3011) och RH 2000
      projektets K1 v2-geometri (+ valfritt K9-scenario för före/efter skärm/hus) med
      uttryckliga ``vagsegment``.
    - Hårda invarianter: ``nord2000_konform`` är alltid ``False``, ``metodstatus`` är alltid
-     ``"skiss"``, ``rapport_sparrad`` är alltid ``True``.
+     ``"skiss"``, ``rapport_sparrad`` speglar ``RAPPORT_SPARRAD`` (``False`` med obligatoriska
+     skiss-brasklappar).
    - När den snabba Rust-kärnan (``buller_karna``) är aktiv för ``karna="nord2000"`` lyfts
      tät-kvartersstadsstrypningen (``5 m`` / ``2 m`` fokus upp till ``10 000`` celler,
      ``3 m`` fasadsteg, samtliga våningar, ``5 000`` fasadpunkter, ``reflexordning=1``).
@@ -521,11 +522,11 @@ def _kor_en_buller_scen(
         NORD2000_KONFORM is not False
         or sam.get("nord2000_konform") is not False
         or sam.get("metodstatus") != "skiss"
-        or sam.get("rapport_sparrad") is not True
+        or sam.get("rapport_sparrad") is not RAPPORT_SPARRAD
     ):
         raise FlodenWebbFel(
-            "Hård invariant bruten i buller.nord2000: nord2000_konform måste vara False och "
-            "rapport_sparrad True.",
+            "Hård invariant bruten i buller.nord2000: nord2000_konform måste vara False, "
+            "metodstatus 'skiss' och rapport_sparrad matcha RAPPORT_SPARRAD.",
             status_kod=500,
         )
     return sam, fasad, mosaik, tak_m
@@ -1007,7 +1008,7 @@ def kor_buller_analys(
     aktiv_sam = dict(sam_efter if sam_efter is not None else sam_fore)
     aktiv_sam["nord2000_konform"] = False
     aktiv_sam["metodstatus"] = BULLER_METODSTATUS
-    aktiv_sam["rapport_sparrad"] = True
+    aktiv_sam["rapport_sparrad"] = RAPPORT_SPARRAD
     aktiv_fasad = fasad_efter if fasad_efter is not None else fasad_fore
     aktiv_lager = (
         lager["ekvivalent_ljudniva_dba_efter"]
@@ -1034,7 +1035,7 @@ def kor_buller_analys(
         "scenario": scenario,
         "nord2000_konform": False,
         "metodstatus": BULLER_METODSTATUS,
-        "rapport_sparrad": True,
+        "rapport_sparrad": RAPPORT_SPARRAD,
         "markning": SKISSMARKNING_K21,
         "skissvarning": SKISSVARNING,
         "sammanfattning": aktiv_sam,

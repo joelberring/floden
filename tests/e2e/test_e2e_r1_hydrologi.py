@@ -514,7 +514,7 @@ def test_f1_t1_a18_radgrans_och_sparrar_intakta() -> None:
     assert status["a18_ok"] is True, (status["overtramp_api"], status["overtramp_ts"])
     assert status["sparrar_ok"] is True
     assert status["nord2000_konform"] is False
-    assert status["rapport_sparrad"] is True
+    assert status["rapport_sparrad"] is False
     assert status["alla_metoder_skiss"] is True
     assert len(status["metodstatusar"]) == 16
 

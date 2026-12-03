@@ -14,7 +14,7 @@ Kopplar Flodens befintliga bullerdelar till kärnans K20/K21-körmotor:
 Hårda invarianter (se `AGENTS.md` och `docs/buller/k21.md`):
 - `nord2000_konform` är alltid `False`.
 - `metodstatus` är alltid `"skiss"`.
-- `rapport_sparrad` är alltid `True` (formella bullerrapporter förblir spärrade).
+- `rapport_sparrad` är `False` (skissrapporter tillåts med obligatoriska brasklappar).
 """
 
 from __future__ import annotations
@@ -34,12 +34,12 @@ from karna.analyslosare import Analyslosare, LosarFel, LosarKontext, LosarUtdata
 FORMAT_BULLER_K21: Final[str] = "floden-buller-k21/v1"
 METODSTATUS: Final[str] = "skiss"
 NORD2000_KONFORM: Final[bool] = False
-RAPPORT_SPARRAD: Final[bool] = True
+RAPPORT_SPARRAD: Final[bool] = False
 SKISSMARKNING_K21: Final[str] = "Skiss – ej för beslut"
 SKISSVARNING: Final[str] = (
     "Skiss – ej för beslut: buller.nord2000 kör en ofullständigt verifierad Nord2000-kärna "
-    "(nord2000_konform=False, testsvit grupp N är inte godkänd). Formella bullerrapporter är "
-    "spärrade."
+    "(nord2000_konform=False, testsvit grupp N är inte godkänd: 33/80). Rapportexport tillåts "
+    "endast i skissläge med tydliga brasklappar och ersätter inte formell bullerutredning."
 )
 
 STANDARD_MOTTAGARHOJD_M: Final[float] = 2.0
@@ -82,6 +82,7 @@ _TILLATNA_PARAMETRAR: Final[frozenset[str]] = frozenset(
         "max_fasadpunkter",
         "reflexordning",
         "karna",
+        "enhet",
         "okand_mark_klass",
         "byggnader_med_hal",
         "bullerskarmar",
@@ -1051,8 +1052,8 @@ class BullerNord2000(Analyslosare):
     version: ClassVar[str] = "1"
     beskrivning: ClassVar[str] = (
         "Vägtrafikbuller (LAeq,24h i dB(A), skiss) med Flodens Nord2000-motor på K1 v2-geometri "
-        "och K9-scenarier. Kräver uttryckliga vagsegment; nord2000_konform=False och formella "
-        "bullerrapporter är spärrade."
+        "och K9-scenarier. Kräver uttryckliga vagsegment; NORD2000_KONFORM = False; "
+        "skissrapporter med obligatoriska brasklappar stöds."
     )
     indataroller: ClassVar[tuple[str, ...]] = ()
     valfria_indataroller: ClassVar[tuple[str, ...]] = ()
@@ -1120,6 +1121,17 @@ class BullerNord2000(Analyslosare):
             raise BullerK21Fel(
                 f"{self.namn}: 'karna' måste vara 'nord2000' eller 'baslinje', fick {karna!r}."
             )
+        enhet = parametrar.get("enhet", "cpu")
+        if not isinstance(enhet, str) or enhet not in ("cpu", "auto", "cuda", "wgpu"):
+            raise BullerK21Fel(
+                f"{self.namn}: 'enhet' måste vara 'cpu', 'auto', 'cuda' eller 'wgpu', "
+                f"fick {enhet!r}."
+            )
+        if karna == "nord2000" and enhet in ("cuda", "wgpu"):
+            raise BullerK21Fel(
+                f"{self.namn}: GPU-enhet '{enhet}' stöds bara för karna='baslinje' "
+                "(Nord2000Karna körs på CPU/Rust utan tyst fallback)."
+            )
         okand_klass = parametrar.get("okand_mark_klass")
         if okand_klass is not None and (
             not isinstance(okand_klass, str) or okand_klass not in _GILTIGA_IMPEDANSKLASSER
@@ -1154,6 +1166,7 @@ class BullerNord2000(Analyslosare):
             "max_fasadpunkter": max_fasadpunkter,
             "reflexordning": reflexordning,
             "karna": karna,
+            "enhet": enhet,
             "okand_mark_klass": okand_klass,
             "byggnader_med_hal": hal,
             "bullerskarmar": bullerskarmar,
@@ -1673,6 +1686,7 @@ class BullerNord2000(Analyslosare):
         max_klustringsfel_db: float | None = 0.0
         antal_banor = 0
         reserv_antal = 0
+        berakningsplats = "cpu_f64"
 
         if not aktiva_kallor:
             varningar.append(
@@ -1691,6 +1705,7 @@ class BullerNord2000(Analyslosare):
                 raise BullerK21Fel(f"{self.namn}: {exc}") from exc
 
             if use_rust:
+                berakningsplats = "rust_cpu_f64"
                 try:
                     rust_res = kor_scen_rust(
                         scen=scen, mottagare=alla_mottagare, kallor=aktiva_kallor, lw_db=lw_db,
@@ -1747,10 +1762,27 @@ class BullerNord2000(Analyslosare):
                             f"{n_okand_b} utbredningsbanor passerar okänt markslag (K1-kod 0) "
                             f"med impedansklass '{p['okand_mark_klass']}'."
                         )
+                    parberaknare = None
+                    if p["karna"] == "baslinje" and p["enhet"] in ("auto", "cuda", "wgpu"):
+                        from buller.gpu_karna import (
+                            bygg_baslinje_gpu_parberaknare,
+                            valj_buller_enhet,
+                        )
+
+                        valt_enhet = valj_buller_enhet(str(p["enhet"]))
+                        if valt_enhet in ("cuda", "wgpu"):
+                            parberaknare, berakningsplats, _gpu_tid = (
+                                bygg_baslinje_gpu_parberaknare(
+                                    banor, vaderklasser, enhet=valt_enhet
+                                )
+                            )
+                    if parberaknare is None:
+                        parberaknare = banor.parberaknare(karna_obj, vaderklasser)
+                        berakningsplats = "cpu_f64"
                     korning = kor_buller(
                         mottagare=alla_mottagare, kallor=aktiva_kallor, lw_db=lw_db,
                         vaderklasser=vaderklasser,
-                        parberaknare=banor.parberaknare(karna_obj, vaderklasser),
+                        parberaknare=parberaknare,
                         ovre_grans=banor.ovre_grans_par(ovre_grans_bana),
                         a_vagning_db=a_vagning_db(), karna=karna_obj, profil=skiss_profil,
                         reflexordning=skiss_profil.reflexordning, antal_banor=antal_banor,
@@ -1915,6 +1947,8 @@ class BullerNord2000(Analyslosare):
                 "namn": str(karna_obj.namn),
                 "version": str(karna_obj.version),
                 "nord2000_konform": bool(karna_obj.nord2000_konform),
+                "enhet": str(p["enhet"]),
+                "berakningsplats": berakningsplats,
             },
             "laeq_max_dba": raster_stat["max"],
             "laeq_medel_dba": raster_stat["medel"],
@@ -1967,6 +2001,8 @@ class BullerNord2000(Analyslosare):
             "rapport_sparrad": RAPPORT_SPARRAD,
             "karna_namn": str(karna_obj.namn),
             "karna_version": str(karna_obj.version),
+            "enhet": str(p["enhet"]),
+            "berakningsplats": berakningsplats,
             "mottagarhojd_m": mottagarhojd_m,
             "raster_cell_m": cell_m,
             "antal_giltiga_rasterceller": int(np.count_nonzero(np.isfinite(raster_laeq))),

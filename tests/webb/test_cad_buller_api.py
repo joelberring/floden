@@ -748,10 +748,10 @@ def test_buller_skiss_k21_skarmdampning_takmaskad_png_validering_och_rbac(
     assert NORD2000_KONFORM is False
     assert svar["nord2000_konform"] is False
     assert svar["metodstatus"] == "skiss"
-    assert svar["rapport_sparrad"] is True
+    assert svar["rapport_sparrad"] is False
     assert svar["sammanfattning"]["nord2000_konform"] is False
     assert svar["sammanfattning"]["metodstatus"] == "skiss"
-    assert svar["sammanfattning"]["rapport_sparrad"] is True
+    assert svar["sammanfattning"]["rapport_sparrad"] is False
     assert svar["fore"]["laeq_max_dba"] >= svar["fore"]["laeq_medel_dba"] > 45.0
     assert svar["efter"] is not None
     assert svar["efter"]["antal_bullerskarmar"] == 1
@@ -1204,7 +1204,7 @@ def test_buller_skiss_tat_kvartersstad_under_20s_och_600mb(
     assert NORD2000_KONFORM is False
     assert svar["nord2000_konform"] is False
     assert svar["metodstatus"] == "skiss"
-    assert svar["rapport_sparrad"] is True
+    assert svar["rapport_sparrad"] is False
     assert svar["sammanfattning"]["karna"]["namn"] == "nord2000-referens"
     assert svar["sammanfattning"]["laeq_max_dba"] > 50.0
     feats = svar["fasad_buller"]["features"]

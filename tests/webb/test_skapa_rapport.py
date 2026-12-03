@@ -131,7 +131,7 @@ def test_amnen_visar_alla_fyra_amnen_med_mall_och_ekologi_kan_skapas(v: Varld) -
     s, d = v.json(v.anna, "GET", f"/api/projekt/{DEMO}/rapporter")
     assert s == 200
     per = {a["id"]: a for a in d["amnen"]}
-    assert [a["id"] for a in d["amnen"]] == ["skyfall", "dagsljus", "ekologi", "luft"]
+    assert [a["id"] for a in d["amnen"]] == ["skyfall", "dagsljus", "ekologi", "luft", "buller"]
     assert per["skyfall"]["kan_skapas"] and per["skyfall"]["forval_korning"] == "demo-vatten"
     assert per["dagsljus"]["kan_skapas"] and per["dagsljus"]["forval_korning"] == "demo-dagsljus"
     assert per["ekologi"]["kan_skapas"] and per["ekologi"]["mall"] and per["ekologi"]["forval_korning"] == "demo-ekologi"
@@ -158,7 +158,7 @@ def test_behorighet_csrf_och_indata(v: Varld) -> None:
     assert v.json(v.bo, "POST", url, {"amne": "skyfall"})[0] == 403
     v.miljo.adapter.konfig = replace(v.miljo.adapter.konfig, demoprojekt_roll="utredare")
     # Dålig indata.
-    assert v.json(v.anna, "POST", url, {"amne": "buller"})[0] == 400
+    assert v.json(v.anna, "POST", url, {"amne": "okant_amne"})[0] == 400
     assert v.json(v.anna, "POST", url, {"amne": "skyfall", "extra": 1})[0] == 400
     assert v.json(v.anna, "POST", url, {"amne": "skyfall", "bestallning": {"okänt": 1}})[0] == 400
     assert v.json(v.anna, "POST", url, {"amne": "skyfall", "bestallning": {"syfte": "Mejla anna@example.test"}})[0] == 400  # personuppgift i syftet
@@ -344,18 +344,20 @@ def test_samlad_rapport_och_bullersparr_i_webb_api(v: Varld) -> None:
     url = f"/api/projekt/{DEMO}/rapporter"
     s, info = v.json(v.anna, "GET", url)
     assert s == 200
-    assert [a["id"] for a in info["amnen"]] == ["skyfall", "dagsljus", "ekologi", "luft"]
+    assert [a["id"] for a in info["amnen"]] == ["skyfall", "dagsljus", "ekologi", "luft", "buller"]
     assert info["samlad"]["id"] == "samlad"
     assert info["samlad"]["kan_skapas"] is True
     assert set(info["korbara_amnen"]) >= {"skyfall", "dagsljus", "ekologi", "luft"}
-    assert info["buller_sparrad"]["sparrad"] is True
+    assert info["buller_sparrad"]["sparrad"] is False
+    assert info["buller_sparrad"]["skissrapport_tillaten"] is True
     assert info["buller_sparrad"]["nord2000_konform"] is False
-    assert info["buller_sparrad"]["rapport_sparrad"] is True
+    assert info["buller_sparrad"]["rapport_sparrad"] is False
+    assert "NORD2000_KONFORM = False" in info["buller_sparrad"]["brasklapp"]
 
-    for kropp in ({"amne": "buller"}, {"amnen": ["skyfall", "buller"]}, {"amne": "buller.nord2000"}):
-        bs, bd = v.json(v.anna, "POST", url, kropp)
-        assert bs == 400
-        assert "NORD2000_KONFORM" in bd["fel"] or "Nord2000" in bd["fel"]
+    # I demokvarteret saknas bullerkörning, så POST buller ger tydligt 409 (underlag saknas).
+    bs, bd = v.json(v.anna, "POST", url, {"amne": "buller"})
+    assert bs == 409
+    assert bd["fel"]
 
     s_sam, d_sam = v.json(
         v.anna,
@@ -546,8 +548,8 @@ def test_samlad_explicit_korning_utan_korbara_domaner_ger_400(
                 "jamforelser": [],
                 "jobb": [
                     {
-                        "analys": "buller",
-                        "losare": "buller.nord2000",
+                        "analys": "okand",
+                        "losare": "okand.modell",
                         "version": "1",
                         "scenario": "bas",
                         "ruta": None,

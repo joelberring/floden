@@ -20,10 +20,10 @@ if TYPE_CHECKING:
     from rapport.skissrapport import PlanerarFigurer, Rapport, RapportTjanst
 
 _GILTIGA_AMNEN: Final[frozenset[str]] = frozenset(
-    {"skyfall", "dagsljus", "sol", "ekologi", "luft", "mikroklimat", "utci"}
+    {"skyfall", "dagsljus", "sol", "ekologi", "luft", "mikroklimat", "utci", "buller"}
 )
 _NORMALISERA_AMNE: Final[dict[str, str]] = {"sol": "dagsljus", "utci": "mikroklimat"}
-_DOMANORDNING: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "mikroklimat", "ekologi", "luft")
+_DOMANORDNING: Final[tuple[str, ...]] = ("skyfall", "dagsljus", "mikroklimat", "ekologi", "luft", "buller")
 _DOMAN_PREFIX: Final[dict[str, tuple[str, ...]]] = {
     **AMNE_TILL_PREFIX,
     "mikroklimat": ("SO", "DL"),
@@ -487,27 +487,54 @@ def _luft_rad(r: Rapport, har_jfr: bool) -> tuple[str, ...]:
     return (etikett, fore_s, efter_s, delta_s, troskel, fordj)
 
 
-def _buller_rad(har_jfr: bool) -> tuple[str, ...]:
+def _buller_rad(r: Rapport, har_jfr: bool) -> tuple[str, ...]:
     sparr = buller_sparr_info()
     sparr_kod = (
         f"NORD2000_KONFORM = {sparr['nord2000_konform']}; "
         f"RAPPORT_SPARRAD = {sparr['rapport_sparrad']}"
     )
-    if har_jfr:
+    if sparr["sparrad"]:
+        if har_jfr:
+            return (
+                "Buller (spärrat)",
+                "Spärrat",
+                "Spärrat",
+                "-",
+                f"Ej prövat ({sparr_kod})",
+                "Spärrat",
+            )
         return (
             "Buller (spärrat)",
-            "Spärrat",
-            "Spärrat",
-            "-",
-            f"Ej prövat ({sparr_kod})",
+            f"Spärrat ({sparr_kod})",
+            "Ej prövat — spärrat",
             "Spärrat",
         )
-    return (
-        "Buller (spärrat)",
-        f"Spärrat ({sparr_kod})",
-        "Ej prövat — spärrat",
-        "Spärrat",
+
+    fordj = _fordjupning_for_doman(r, "buller")
+    fore_sc, efter_sc = _scenario_par(r, "buller")
+    val_f, bel_f = (
+        _forsta_belagg(r, f".{fore_sc}.", "laeq_max_dba")
+        if fore_sc
+        else (None, None)
     )
+    if bel_f is None:
+        val_f, bel_f = _forsta_belagg(r, "laeq_max_dba")
+    fore_s = _fmt_belagg(bel_f) if bel_f is not None else "Inget underlag"
+    troskel = f"Skiss (NORD2000_KONFORM = {sparr['nord2000_konform']})"
+    if not har_jfr:
+        return ("Buller (skiss)", fore_s, troskel, fordj if fordj != "–" else "Ja")
+
+    val_e, bel_e = (
+        _forsta_belagg(r, f".{efter_sc}.", "laeq_max_dba")
+        if efter_sc
+        else (None, None)
+    )
+    efter_s = _fmt_belagg(bel_e) if bel_e is not None else fore_s
+    if val_f is not None and val_e is not None:
+        delta_s = _fmt_val(val_e - val_f, "dBA", 0.1, tecken=True)
+    else:
+        delta_s = "-"
+    return ("Buller (skiss)", fore_s, efter_s, delta_s, troskel, fordj if fordj != "–" else "Ja")
 
 
 def bygg_beslutsmatris(
@@ -542,7 +569,7 @@ def bygg_beslutsmatris(
         elif dom == "luft":
             rader.append(_luft_rad(r, har_jfr))
 
-    rader.append(_buller_rad(har_jfr))
+    rader.append(_buller_rad(r, har_jfr))
 
     if har_jfr:
         return Tabell(

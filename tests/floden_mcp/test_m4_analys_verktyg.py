@@ -332,9 +332,9 @@ def test_mcp_analys_verktyg_k38_sparr_och_lasare_token_sparr(
 def test_buller_sparr_och_rapport_skapa_ai_fallback_och_skrivet(
     demo: Demo, miljo: Miljo, tmp_path: Path
 ) -> None:
-    """Buller förblir spärrat och rapport_skapa(ai_resonemang=True) faller tillbaka säkert vid API-fel."""
+    """Buller tillåts i beställning/skissläge med skiss-brasklapp (NORD2000_KONFORM=False) och rapport_skapa(ai_resonemang=True) faller tillbaka säkert vid API-fel."""
     assert NORD2000_KONFORM is False
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
 
     mcp = Mcp(demo, tmp_path / "m_ai")
     mcp.app.rapportmapp = tmp_path / "rapporter_miss"
@@ -350,10 +350,9 @@ def test_buller_sparr_och_rapport_skapa_ai_fallback_och_skrivet(
         ai_skicka=_fail_skicka,
     )
 
-    # Buller nekas i bestallning_skapa och rapport_skapa
+    # Beställning för buller tillåts nu med skiss-status, medan rapport_skapa utan bullerkörning i demo ger tydligt underlagsfel
     r_b = mcp.anropa("bestallning_skapa", {"syfte": "Bullertest", "amnen": ["buller"]})
-    assert r_b.is_error
-    assert "buller" in str(r_b.content[0].text).lower()
+    assert not r_b.is_error, r_b.content[0].text
 
     r_rap_b = mcp.anropa("rapport_skapa", {"amne": "buller"})
     assert r_rap_b.is_error
@@ -373,5 +372,6 @@ def test_buller_sparr_och_rapport_skapa_ai_fallback_och_skrivet(
     assert rap["ai_resonemang"]["begard"] is True
     assert rap["ai_resonemang"]["status"] == "mall"
     assert "sk-ant-test" not in json.dumps(rap)
-    assert rap["buller_sparrad"]["sparrad"] is True
+    assert rap["buller_sparrad"]["sparrad"] is False
+    assert rap["buller_sparrad"]["nord2000_konform"] is False
     assert mcp.ok("rapport_kontrollera", {"rapport_id": rap["rapport_id"]})["godkand"] is True

@@ -175,7 +175,7 @@ def test_bygg_beslutsmatris_deterministisk_aktiva_domaner_och_bullersparr() -> N
     assert "+4" in m1.rader[3][3]
 
     buller_rad = " ".join(m1.rader[-1]).lower()
-    assert "buller" in buller_rad and "spärr" in buller_rad
+    assert "buller" in buller_rad and "skiss" in buller_rad and "nord2000_konform = false" in buller_rad
     assert re.search(r"\b\d+[.,]?\d*\s*db\b|\bdba?\b", buller_rad) is None
 
 
@@ -483,7 +483,7 @@ def test_beslutsmatris_ensidig_pdf_utredning_latsas_och_protokoll_neutral(
                 all(tok in (sida_norm := _norm_pdf(sida)) for tok in kol_tokens)
                 and all(tok in sida_norm for tok in rad_tokens)
                 and "buller" in sida_norm
-                and "spärr" in sida_norm
+                and "skiss" in sida_norm
                 for sida in huvud_sidor[1:3]
             ), (namn, [len(s) for s in huvud_sidor[:4]])
     finally:

@@ -234,10 +234,10 @@ def test_overlappande_och_slutna_bryt_mur_polygoner_ger_noll_overlapp_och_bevara
     assert sam["antal_bullerskarmar"] >= 3
     # Hårda invarianter får aldrig rubbas.
     assert NORD2000_KONFORM is False
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
     assert METODSTATUS == "skiss"
     assert sam["nord2000_konform"] is False
-    assert sam["rapport_sparrad"] is True
+    assert sam["rapport_sparrad"] is False
     assert sam["metodstatus"] == "skiss"
 
     # Jämför ljudnivå direkt bakom 4 m-muren (E+20, N+32) med ljudnivå framför muren (E+7, N+32).

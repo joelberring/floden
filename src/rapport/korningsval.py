@@ -73,7 +73,7 @@ def korningar_for(rt: RapportTjanst, projekt: str, amne: str) -> list[dict[str, 
         # Luft (`luft.mkn`) har före och efter som separata analyser, aldrig [[jamforelser]].
         # Läget idag (nuläge utan ritförslag) stöds för ämnen som har nulägesrapport (skyfall, dagsljus,
         # ekologi m.fl. när körningen har giltiga antaganden och scenarier).
-        if amne != "luft" and not har_jamforelser and (
+        if amne not in ("luft", "buller") and not har_jamforelser and (
             u["slag"] != "lage_idag" or not post["scenarier"]
         ):
             continue
@@ -109,7 +109,13 @@ def valj_korning(
     `korning_id` anges uttryckligen (valideras mot projektet, ämnet och eventuellt förslag), annars väljs
     användarens senaste körning för `scenario` (förslagets slug), och utan förslag förvalet ovan (inklusive
     läget idag när projektet saknar förslagskörning). Utan körning alls: `UnderlagFel` med vad som ska göras."""
-    namn = {"skyfall": "skyfall", "dagsljus": "dagsljus och sol", "ekologi": "ekologi", "luft": "luft"}.get(amne, amne)
+    namn = {
+        "skyfall": "skyfall",
+        "dagsljus": "dagsljus och sol",
+        "ekologi": "ekologi",
+        "luft": "luft",
+        "buller": "buller",
+    }.get(amne, amne)
     kand = korningar_for(rt, projekt, amne)
     if scenario is not None:
         if not rt.tjanst.app.kartverktyg.finns_scenario(projekt, scenario):
@@ -159,10 +165,11 @@ def korningar_for_samlad(
     utelämnas det (men om inga körbara ämnen alls finns kastas `UnderlagFel(409)`). Om `amnen` är
     uttryckligen angivet krävs en klar körning för varje begärt ämne.
     """
+    from buller.losare_k21 import RAPPORT_SPARRAD
     from rapport.samlad import AMNESORDNING, ar_buller_amne, buller_avvisningsmeddelande
 
     if amnen is not None:
-        if any(ar_buller_amne(a) for a in amnen):
+        if RAPPORT_SPARRAD and any(ar_buller_amne(a) for a in amnen):
             raise UnderlagFel(buller_avvisningsmeddelande(), 400)
         norm: list[str] = []
         for a in amnen:

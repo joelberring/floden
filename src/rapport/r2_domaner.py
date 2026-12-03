@@ -191,21 +191,26 @@ def bygg_mkn_tabell_fran_belagg(
     }
 
 
-def buller_spar() -> str | None:
-    """Skälet till att bullerunderlag inte får nå en rapport, eller `None` när spärren är hävd.
+def buller_brasklapp() -> str:
+    """Obligatorisk skiss-brasklapp för buller (`NORD2000_KONFORM = False`, 33/80 i testsvit N)."""
+    return (
+        "Buller (buller.nord2000) har metodstatus skiss och NORD2000_KONFORM = False "
+        "(testsvit grupp N är inte godkänd: 33/80 godkända; Rust-kärnan antar homogen atmosfär "
+        "utan VTT-R-02530-06). Resultaten är orienterande och får inte användas som formellt "
+        "utredningsunderlag utan brasklapp."
+    )
 
-    Spärren följer Nord2000-kärnans eget flagga `nord2000_konform`; den sätts bara av en kärna som
-    passerat testsvit N (80 fall) och ändras inte här. Bullerskärmstabellen (`bygg_bullerskarm_tabell`)
-    tar dessutom nivåer ur indata som Floden inte har någon körning med belägg för.
-    """
+
+def buller_spar() -> str | None:
+    """Skälet till att bullerunderlag är spärrat, eller `None` när skissrapporter tillåts."""
+    from buller.losare_k21 import RAPPORT_SPARRAD
     from buller.nord2000.karna import Nord2000Karna
 
-    if Nord2000Karna.nord2000_konform is True:  # pragma: no cover  (hävd först när sviten passerar)
+    if not RAPPORT_SPARRAD or Nord2000Karna.nord2000_konform is True:
         return None
     return (
-        "Nord2000-kärnan är inte konform (`nord2000_konform = False`, testsvit N ej godkänd; se STATUS.md och docs/buller/logg), "
-        "så bullernivåer får inte nå en rapport. Bullerskärmsvalet (CELF) har dessutom ingen körning med "
-        "belägg: nivåerna är indata, inte en beräkning i Floden."
+        "Nord2000-kärnan är inte konform (`nord2000_konform = False`, testsvit N ej godkänd; "
+        "se STATUS.md och docs/buller/logg), och rapportexport är spärrad."
     )
 
 
@@ -319,7 +324,7 @@ def skapa_r2_fleromans_sammanfattning(
     from buller.losare_k21 import NORD2000_KONFORM, RAPPORT_SPARRAD
 
     sparr = buller_spar()
-    buller_ar_sparrat = sparr is not None or RAPPORT_SPARRAD or not NORD2000_KONFORM
+    buller_ar_sparrat = sparr is not None or bool(RAPPORT_SPARRAD)
     if (bullerskarmar is not None or inkludera_buller) and buller_ar_sparrat:
         raise ValueError(
             sparr
@@ -549,11 +554,22 @@ def skapa_r2_fleromans_sammanfattning(
                     )
         domaner["luft"] = luft_del
 
-    if bullerskarmar is not None:
-        tabell = bygg_bullerskarm_tabell(bullerskarmar, riktvarde_db=buller_riktvarde_db)
-        domaner["buller"] = tabell
-        md.append(f"\n## Buller ({tabell['rubrik']})")
-        md.append(tabell["markdown"])
+    if bullerskarmar is not None or inkludera_buller:
+        brasklapp = buller_brasklapp()
+        buller_del: dict[str, Any] = {
+            "metodstatus": "skiss",
+            "nord2000_konform": bool(NORD2000_KONFORM),
+            "rapport_sparrad": bool(RAPPORT_SPARRAD),
+            "brasklapp": brasklapp,
+        }
+        md.append("\n## Buller (skiss – NORD2000_KONFORM = False)")
+        md.append(f"> **Brasklapp (skiss):** {brasklapp}")
+        if bullerskarmar is not None:
+            tabell = bygg_bullerskarm_tabell(bullerskarmar, riktvarde_db=buller_riktvarde_db)
+            buller_del.update(tabell)
+            md.append(f"\n### {tabell['rubrik']}")
+            md.append(tabell["markdown"])
+        domaner["buller"] = buller_del
 
     return {
         "format": "floden-r2-sammanfattning/v1",

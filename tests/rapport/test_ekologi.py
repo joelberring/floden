@@ -263,6 +263,6 @@ def test_tal_utan_platshallare_vagras(m: Miljo) -> None:
 
 
 def test_buller_har_ingen_skissrapport_och_luft_kraver_luft_mkn(m: Miljo) -> None:
-    for amne, text in (("buller", "Nord2000"), ("luft", "luft.mkn")):
+    for amne, text in (("buller", "bulleranalys"), ("luft", "luft.mkn")):
         with pytest.raises(RapportFel, match=text):
             m.rt.skapa(projekt="demokvarteret", amne=amne, korningar=["demo-ekologi"])

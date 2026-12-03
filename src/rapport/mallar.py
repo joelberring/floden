@@ -370,6 +370,24 @@ def _ersatt_platshallare(uttryck: str, underlag: RapportUnderlag) -> str:
     raise RapportMallFel(f"Ogiltig platshållare: '{{{{{uttryck}}}}}'")
 
 
+def _skiss_notis_for_underlag(underlag: RapportUnderlag) -> str | None:
+    modul = str(underlag.manifest.modul or "").strip().lower().removeprefix("karna:")
+    if modul == "buller" or modul.startswith("buller."):
+        return (
+            "> **Viktig anmärkning (Skiss – ej Nord2000-konformt):** "
+            "Bullerberäkningen har metodstatus `skiss` och `NORD2000_KONFORM = False` "
+            "(testsvit grupp N är inte godkänd; homogen atmosfär). Resultaten är orienterande "
+            "och får inte användas för formell riktvärdesprövning."
+        )
+    if modul == "luft" or modul.startswith("luft."):
+        return (
+            "> **Viktig anmärkning (Skiss):** "
+            "Luftunderlaget har metodstatus `skiss`, saknar CEDVAL-vindtunnelvalidering "
+            "(tredimensionell modell) och utgör inte en statistisk konfidens eller MKN-prövning."
+        )
+    return None
+
+
 def rendera_mall(
     underlag: RapportUnderlag,
     *,
@@ -395,4 +413,11 @@ def rendera_mall(
     renderad = _PLATSHALLARE_RE.sub(_ersatt, mall_text)
     if "{{" in renderad or "}}" in renderad:
         raise RapportMallFel("Oupplöst eller ogiltig platshållarsyntax kvarstår i renderad text.")
+    skiss_notis = _skiss_notis_for_underlag(underlag)
+    if skiss_notis:
+        rader = renderad.splitlines()
+        if rader and rader[0].startswith("# "):
+            renderad = "\n".join([rader[0], "", skiss_notis, *rader[1:]])
+        else:
+            renderad = f"{skiss_notis}\n\n{renderad}"
     return renderad.rstrip() + "\n"

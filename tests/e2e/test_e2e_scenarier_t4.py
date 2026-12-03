@@ -960,7 +960,7 @@ def test_t4_s5_masthuggskajen_tat_stad_buller_over_2000_punkter_lafmax_tyst_sida
         )
         assert har_lafmax, sam
         assert svar["nord2000_konform"] is False
-        assert svar["rapport_sparrad"] is True
+        assert svar["rapport_sparrad"] is False
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, prev_handler)
@@ -1126,10 +1126,12 @@ def test_t4_s6_lokalgatstrafik_amvd_gator_och_samlad_konfliktmatris_pdf_docx(
             tab
             for tab in doc.tables
             if (
-                "buller" in "\n".join(c.text for row in tab.rows for c in row.cells).lower()
-                and "skyfall" in "\n".join(c.text for row in tab.rows for c in row.cells).lower()
-                and "spärr" in "\n".join(c.text for row in tab.rows for c in row.cells).lower()
+                tab_txt := "\n".join(c.text for row in tab.rows for c in row.cells).lower()
             )
+            and "buller" in tab_txt
+            and "skyfall" in tab_txt
+            and "skiss" in tab_txt
+            and "nord2000_konform = false" in tab_txt
         ]
         assert matris_tabeller, (
             "Samlad DOCX saknar 1-sidas besluts-/målkonfliktsmatris i doc.tables"
@@ -1141,7 +1143,10 @@ def test_t4_s6_lokalgatstrafik_amvd_gator_och_samlad_konfliktmatris_pdf_docx(
         ]
         assert len(pdf_sidor) >= 2
         assert any(
-            all(tok in s.lower() for tok in ("skyfall", "buller", "spärr"))
+            all(
+                tok in s.lower()
+                for tok in ("skyfall", "buller", "skiss", "nord2000_konform = false")
+            )
             for s in pdf_sidor[1:4]
         ), "Samlad PDF saknar 1-sidas målkonfliktsmatris på tidig rapportsida"
         assert "NORD2000_KONFORM = False" in "\n".join(pdf_sidor)
@@ -1303,7 +1308,7 @@ def test_t4_s8_full_cx23_resurs_konkurrens_subgrid_och_a18_sparr_efterlevnad(
     )
     assert kontroll["sparrar_ok"] is True, kontroll
     assert NORD2000_KONFORM is False
-    assert RAPPORT_SPARRAD is True
+    assert RAPPORT_SPARRAD is False
 
     # 2. Webbklientens byggda bundle i webb/dist (om byggd) har uppdelad lazy 3D-chunk
     dist_assets = REPO_ROT / "webb" / "dist" / "assets"
