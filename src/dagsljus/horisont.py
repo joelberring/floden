@@ -448,20 +448,163 @@ void floden_horisont_alla_f32(
     ut_rad[ut_idx] = atanf(best);
 }
 """
-_CUDA_HORISONT_KARNA_CACHE: dict[int, Any] = {}
+_CUDA_HORISONT_TERRANG_ALLA_KALLKOD = r"""
+extern "C" __global__
+void floden_horisont_terrang_alla_f32(
+    const float* __restrict__ z,
+    const float* __restrict__ terr,
+    int ny,
+    int nx,
+    int r_a,
+    int c_a,
+    int fh,
+    int fw,
+    int antal_k,
+    const int* __restrict__ offsets,
+    const int* __restrict__ bilin_slut,
+    const int* __restrict__ di,
+    const int* __restrict__ dj,
+    const float* __restrict__ w,
+    int n_bilin,
+    const int* __restrict__ b_i0,
+    const int* __restrict__ b_j0,
+    const float* __restrict__ b_w00,
+    const float* __restrict__ b_w01,
+    const float* __restrict__ b_w10,
+    const float* __restrict__ b_w11,
+    const float* __restrict__ b_inv_s,
+    float hinder_troskel,
+    float* __restrict__ ut_rad
+) {
+    int c_loc = blockIdx.x * blockDim.x + threadIdx.x;
+    int r_loc = blockIdx.y * blockDim.y + threadIdx.y;
+    int k_dir = blockIdx.z;
+    if (c_loc >= fw || r_loc >= fh || k_dir >= antal_k) {
+        return;
+    }
+
+    int r = r_a + r_loc;
+    int c = c_a + c_loc;
+    float zb = z[(long long)r * (long long)nx + (long long)c];
+    long long ut_idx = (
+        ((long long)k_dir * (long long)fh + (long long)r_loc) * (long long)fw + (long long)c_loc
+    );
+    if (isnan(zb)) {
+        ut_rad[ut_idx] = zb;
+        return;
+    }
+
+    float best = 0.0f;
+    int b0 = k_dir * n_bilin;
+    int b1 = b0 + n_bilin;
+    for (int b = b0; b < b1; ++b) {
+        int ri0 = r + b_i0[b];
+        int cj0 = c + b_j0[b];
+        if (ri0 >= 0 && ri0 < ny - 1 && cj0 >= 0 && cj0 < nx - 1) {
+            long long idx00 = (long long)ri0 * (long long)nx + (long long)cj0;
+            float zt = terr[idx00] * b_w00[b];
+            float w01 = b_w01[b];
+            if (w01 != 0.0f) {
+                zt += terr[idx00 + 1] * w01;
+            }
+            float w10 = b_w10[b];
+            if (w10 != 0.0f) {
+                zt += terr[idx00 + (long long)nx] * w10;
+            }
+            float w11 = b_w11[b];
+            if (w11 != 0.0f) {
+                zt += terr[idx00 + (long long)nx + 1] * w11;
+            }
+            float v = (zt - zb) * b_inv_s[b];
+            if (v > best) {
+                best = v;
+            }
+        }
+    }
+
+    int s0 = offsets[k_dir];
+    int s_split = bilin_slut[k_dir];
+    int s1 = offsets[k_dir + 1];
+    for (int s = s0; s < s_split; ++s) {
+        int rr = r + di[s];
+        int cc = c + dj[s];
+        if ((unsigned int)rr < (unsigned int)ny && (unsigned int)cc < (unsigned int)nx) {
+            long long idx = (long long)rr * (long long)nx + (long long)cc;
+            float zs = z[idx];
+            if (isnan(zs)) {
+                best = zs;
+                break;
+            }
+            if ((zs - terr[idx]) > hinder_troskel) {
+                float v = (zs - zb) * w[s];
+                if (v > best) {
+                    best = v;
+                }
+            }
+        }
+    }
+    if (!isnan(best)) {
+        for (int s = s_split; s < s1; ++s) {
+            int rr = r + di[s];
+            int cc = c + dj[s];
+            if ((unsigned int)rr < (unsigned int)ny && (unsigned int)cc < (unsigned int)nx) {
+                float zs = z[(long long)rr * (long long)nx + (long long)cc];
+                if (isnan(zs)) {
+                    best = zs;
+                    break;
+                }
+                float v = (zs - zb) * w[s];
+                if (v > best) {
+                    best = v;
+                }
+            }
+        }
+    }
+    ut_rad[ut_idx] = atanf(best);
+}
+"""
+_CUDA_HORISONT_KARNA_CACHE: dict[tuple[int, bool], Any] = {}
 
 
-def _hamta_cuda_horisont_karna(xp: Any) -> Any | None:
+def _hamta_cuda_horisont_karna(xp: Any, *, med_terrang: bool = False) -> Any | None:
     """Returnerar kompilerad CuPy RawKernel för horisontberäkning om `xp` stöder det."""
     raw_kernel = getattr(xp, "RawKernel", None)
     if raw_kernel is None:
         return None
-    nyckel = id(xp)
+    nyckel = (id(xp), med_terrang)
     karna = _CUDA_HORISONT_KARNA_CACHE.get(nyckel)
     if karna is None:
-        karna = raw_kernel(_CUDA_HORISONT_ALLA_KALLKOD, "floden_horisont_alla_f32")
+        if med_terrang:
+            karna = raw_kernel(
+                _CUDA_HORISONT_TERRANG_ALLA_KALLKOD, "floden_horisont_terrang_alla_f32"
+            )
+        else:
+            karna = raw_kernel(_CUDA_HORISONT_ALLA_KALLKOD, "floden_horisont_alla_f32")
         _CUDA_HORISONT_KARNA_CACHE[nyckel] = karna
     return karna
+
+
+def _forbered_terrang_pa_enhet(
+    falt: Hojdfalt,
+    z_xp: Any,
+    max_avstand_m: float,
+    *,
+    dtyp: type[np.float32] | type[np.float64],
+    xp: Any,
+) -> tuple[Any | None, Any | None]:
+    """Laddar upp `terrang_z_m` till GPU en gång och beräknar `z_hinder_xp` på enheten."""
+    rmax_c = max_avstand_m / falt.cell_m
+    n_bilin = (
+        min(int(math.floor(rmax_c)), TERRANG_BILIN_RADIE_CELLER)
+        if falt.terrang_z_m is not None
+        else 0
+    )
+    if falt.terrang_z_m is None or n_bilin <= 0:
+        return None, None
+    terr_xp = till_enhet(falt.terrang_z_m, xp, dtype=dtyp)
+    z_under = dtyp(float(falt.z_m.min()) - 1e6)
+    z_hinder_xp = xp.where((z_xp - terr_xp) > dtyp(_HINDER_TROSKEL_M), z_xp, z_under)
+    return terr_xp, z_hinder_xp
 
 
 def horisont_alla_riktningar_pa_enhet(
@@ -476,11 +619,13 @@ def horisont_alla_riktningar_pa_enhet(
 ) -> NDArray[np.float32]:
     """Beräknar horisontvinklar för alla azimutriktningar `K` på GPU med minimerad Python-overhead.
 
-    På CuPy/CUDA används en fuserad `RawKernel` (`floden_horisont_alla_f32`) som kör samtliga
+    På CuPy/CUDA används en fuserad `RawKernel` (`floden_horisont_alla_f32` eller
+    `floden_horisont_terrang_alla_f32` för K1 v2 med `terrang_z_m`) som kör samtliga
     `K` riktningar och alla strålsteg i en enda GPU-start och överför hela kuben `(K, fh, fw)`
     tillbaka till CPU i en överföring (ger samma resultat som `horisont_riktning_ruta_pa_enhet`
     och `horisont_riktning_ruta`). Om `xp` inte stöder `RawKernel` (eller `dtyp != np.float32`)
-    faller funktionen deterministiskt tillbaka till `horisont_riktning_ruta_pa_enhet`.
+    faller funktionen deterministiskt tillbaka till `horisont_riktning_ruta_pa_enhet` med
+    enhetsuppladdning utanför riktningsloopen.
     """
     _validera_avstand(max_avstand_m)
     phi_arr = np.asarray(phi_rad_alla, dtype=np.float64).ravel()
@@ -495,22 +640,50 @@ def horisont_alla_riktningar_pa_enhet(
     fh = r_b - r_a
     fw = c_b - c_a
 
+    rmax_c = max_avstand_m / falt.cell_m
+    n_bilin = (
+        min(int(math.floor(rmax_c)), TERRANG_BILIN_RADIE_CELLER)
+        if falt.terrang_z_m is not None
+        else 0
+    )
     karna = (
-        _hamta_cuda_horisont_karna(xp)
-        if dtyp is np.float32 and falt.terrang_z_m is None
+        _hamta_cuda_horisont_karna(xp, med_terrang=(n_bilin > 0))
+        if dtyp is np.float32
         else None
     )
     if karna is not None:
-        rmax_c = max_avstand_m / falt.cell_m
         offsets_l: list[int] = [0]
+        bilin_slut_l: list[int] = []
         di_delar: list[NDArray[np.int32]] = []
         dj_delar: list[NDArray[np.int32]] = []
         w_delar: list[NDArray[np.float32]] = []
+        b_i0_l: list[int] = []
+        b_j0_l: list[int] = []
+        b_w00_l: list[float] = []
+        b_w01_l: list[float] = []
+        b_w10_l: list[float] = []
+        b_w11_l: list[float] = []
+        b_inv_s_l: list[float] = []
         for phi in phi_arr:
-            dj_k, di_k, t_k = stralsekvens(float(phi), rmax_c)
+            phi_f = float(phi)
+            dj_k, di_k, t_k = stralsekvens(phi_f, rmax_c)
             di_delar.append(np.asarray(di_k, dtype=np.int32))
             dj_delar.append(np.asarray(dj_k, dtype=np.int32))
             w_delar.append((1.0 / (t_k * falt.cell_m)).astype(np.float32))
+            if n_bilin > 0:
+                split_k = int(np.searchsorted(t_k, float(n_bilin), side="right"))
+                bilin_slut_l.append(offsets_l[-1] + split_k)
+                ex_f, ey_f = (float(a[0]) for a in _komponenter(np.array([phi_f])))
+                for i0, j0, w00, w01, w10, w11, inv_s in _bilin_steg(
+                    ex_f, ey_f, n_bilin, falt.cell_m
+                ):
+                    b_i0_l.append(i0)
+                    b_j0_l.append(j0)
+                    b_w00_l.append(w00)
+                    b_w01_l.append(w01)
+                    b_w10_l.append(w10)
+                    b_w11_l.append(w11)
+                    b_inv_s_l.append(inv_s)
             offsets_l.append(offsets_l[-1] + int(di_k.size))
 
         offsets_np = np.asarray(offsets_l, dtype=np.int32)
@@ -520,35 +693,74 @@ def horisont_alla_riktningar_pa_enhet(
 
         z_c = xp.ascontiguousarray(z_xp, dtype=xp.float32)
         offsets_xp = xp.asarray(offsets_np, dtype=xp.int32)
-        di_xp = xp.asarray(di_np, dtype=xp.int32)
+        di_xp = xp.asarray(di_np, dtype=np.int32)
         dj_xp = xp.asarray(dj_np, dtype=xp.int32)
         w_xp = xp.asarray(w_np, dtype=xp.float32)
         ut_xp = xp.empty((antal_k, fh, fw), dtype=xp.float32)
 
         block = (16, 16, 1)
         grid = ((fw + 15) // 16, (fh + 15) // 16, antal_k)
-        karna(
-            grid,
-            block,
-            (
-                z_c,
-                np.int32(ny),
-                np.int32(nx),
-                np.int32(r_a),
-                np.int32(c_a),
-                np.int32(fh),
-                np.int32(fw),
-                np.int32(antal_k),
-                offsets_xp,
-                di_xp,
-                dj_xp,
-                w_xp,
-                ut_xp,
-            ),
-        )
+        if n_bilin > 0:
+            assert falt.terrang_z_m is not None
+            terr_c = xp.ascontiguousarray(
+                till_enhet(falt.terrang_z_m, xp, dtype=xp.float32), dtype=xp.float32
+            )
+            karna(
+                grid,
+                block,
+                (
+                    z_c,
+                    terr_c,
+                    np.int32(ny),
+                    np.int32(nx),
+                    np.int32(r_a),
+                    np.int32(c_a),
+                    np.int32(fh),
+                    np.int32(fw),
+                    np.int32(antal_k),
+                    offsets_xp,
+                    xp.asarray(np.asarray(bilin_slut_l, dtype=np.int32), dtype=xp.int32),
+                    di_xp,
+                    dj_xp,
+                    w_xp,
+                    np.int32(n_bilin),
+                    xp.asarray(np.asarray(b_i0_l, dtype=np.int32), dtype=xp.int32),
+                    xp.asarray(np.asarray(b_j0_l, dtype=np.int32), dtype=xp.int32),
+                    xp.asarray(np.asarray(b_w00_l, dtype=np.float32), dtype=xp.float32),
+                    xp.asarray(np.asarray(b_w01_l, dtype=np.float32), dtype=xp.float32),
+                    xp.asarray(np.asarray(b_w10_l, dtype=np.float32), dtype=xp.float32),
+                    xp.asarray(np.asarray(b_w11_l, dtype=np.float32), dtype=xp.float32),
+                    xp.asarray(np.asarray(b_inv_s_l, dtype=np.float32), dtype=xp.float32),
+                    np.float32(_HINDER_TROSKEL_M),
+                    ut_xp,
+                ),
+            )
+        else:
+            karna(
+                grid,
+                block,
+                (
+                    z_c,
+                    np.int32(ny),
+                    np.int32(nx),
+                    np.int32(r_a),
+                    np.int32(c_a),
+                    np.int32(fh),
+                    np.int32(fw),
+                    np.int32(antal_k),
+                    offsets_xp,
+                    di_xp,
+                    dj_xp,
+                    w_xp,
+                    ut_xp,
+                ),
+            )
         synkronisera(xp)
         return np.ascontiguousarray(till_numpy(ut_xp), dtype=np.float32)
 
+    terr_xp, z_hinder_xp = _forbered_terrang_pa_enhet(
+        falt, z_xp, max_avstand_m, dtyp=dtyp, xp=xp
+    )
     h_rad = np.zeros((antal_k, fh, fw), dtype=np.float32)
     for idx_k, phi in enumerate(phi_arr):
         h_k, _ = horisont_riktning_ruta_pa_enhet(
@@ -559,6 +771,8 @@ def horisont_alla_riktningar_pa_enhet(
             fonster=fonster,
             dtyp=dtyp,
             xp=xp,
+            terr_xp=terr_xp,
+            z_hinder_xp=z_hinder_xp,
         )
         h_rad[idx_k] = h_k
     return h_rad
@@ -573,6 +787,8 @@ def horisont_riktning_ruta_pa_enhet(
     fonster: tuple[int, int, int, int] | None = None,
     dtyp: type[np.float32] | type[np.float64] = np.float32,
     xp: Any,
+    terr_xp: Any | None = None,
+    z_hinder_xp: Any | None = None,
 ) -> tuple[NDArray[np.float32], NDArray[np.bool_]]:
     """Beräknar horisontvinkel för en riktning med `z_xp` redan uppladdat i GPU-minne.
 
@@ -600,16 +816,12 @@ def horisont_riktning_ruta_pa_enhet(
         if falt.terrang_z_m is not None
         else 0
     )
-    z_hinder_xp: Any = None
     if falt.terrang_z_m is not None and n_bilin > 0:
-        terr_xp = till_enhet(falt.terrang_z_m, xp, dtype=dtyp)
-        z_under = dtyp(float(falt.z_m.min()) - 1e6)
-        hinder_np = np.where(
-            (falt.z_m - falt.terrang_z_m) > _HINDER_TROSKEL_M,
-            falt.z_m,
-            z_under,
-        )
-        z_hinder_xp = till_enhet(hinder_np, xp, dtype=dtyp)
+        if terr_xp is None or z_hinder_xp is None:
+            terr_xp, z_hinder_xp = _forbered_terrang_pa_enhet(
+                falt, z_xp, max_avstand_m, dtyp=dtyp, xp=xp
+            )
+        assert terr_xp is not None
         ex_f, ey_f = (float(a[0]) for a in _komponenter(np.array([phi_rad])))
         for i0, j0, w00, w01, w10, w11, inv_s in _bilin_steg(ex_f, ey_f, n_bilin, falt.cell_m):
             a0 = max(r_a, -i0)
@@ -885,9 +1097,20 @@ def horisont_ruta_iter(
             dtyp: Any = kw.get("dtyp", np.float32)
             fonster: Any = kw.get("fonster")
             z_xp = till_enhet(falt.z_m, xp, dtype=dtyp)
+            terr_xp, z_hinder_xp = _forbered_terrang_pa_enhet(
+                falt, z_xp, max_avstand_m, dtyp=dtyp, xp=xp
+            )
             for k, phi in enumerate(riktningar_rad(antal_riktningar)):
                 h, trunk = horisont_riktning_ruta_pa_enhet(
-                    falt, z_xp, float(phi), max_avstand_m, fonster=fonster, dtyp=dtyp, xp=xp
+                    falt,
+                    z_xp,
+                    float(phi),
+                    max_avstand_m,
+                    fonster=fonster,
+                    dtyp=dtyp,
+                    xp=xp,
+                    terr_xp=terr_xp,
+                    z_hinder_xp=z_hinder_xp,
                 )
                 yield k, float(phi), h, trunk
             return

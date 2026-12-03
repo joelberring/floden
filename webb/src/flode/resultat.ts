@@ -450,6 +450,13 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
       window.requestAnimationFrame(() => a?.matOm());
     }
     synkaKarta();
+    if ((osak.scenario ?? null) !== aktivtOsakScenario()) {
+      osak.vatten = null;
+      osak.svf = null;
+      osak.scenario = undefined;
+      if (amne !== LUFT_AMNE && osakPa.has(amne)) void laddaOsakerhet(amne);
+      else ritaPanel();
+    }
   };
 
   // ---------- Panel ----------
@@ -477,8 +484,12 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
     return { synlig: amne === "vatten" && osakPa.has("vatten") && Boolean(l?.synlig), opacitet: l?.opacitet ?? 1 };
   };
 
+  const aktivtOsakScenario = (): string | null =>
+    kalla === "ritat" && lage !== "fore" && t.scenario ? t.scenario.slug : null;
+
   const osakerhetVisning = (): OsakerhetVisning => {
     const a2: Amne = amne === LUFT_AMNE ? "ekologi" : amne;
+    const sc = aktivtOsakScenario();
     return {
       pa: amne !== LUFT_AMNE && osakPa.has(a2),
       laddar: osakLaddar,
@@ -486,14 +497,21 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
       rader: amne === "vatten" ? overfallRader(osak.bifurkation) : [],
       fel: osak.fel,
       overfallLager: amne === "vatten" && osak.bifurkation ? { synlig: Boolean(kartLager.hamta(OVERFALL_LAGER_ID)?.synlig), antal: overfall.length } : null,
+      arForslag: sc !== null && (osak.vatten?.lage === "efter" || osak.svf?.lage === "efter"),
     };
   };
 
   /** Hämtar intervallen och överfallen för ämnet. Allt räknas på servern; här sätts bara svaren in. */
   const laddaOsakerhet = async (ny: ResultatAmne): Promise<void> => {
     if (ny === "ekologi" || ny === LUFT_AMNE) return;
+    const sc = aktivtOsakScenario();
     osakPa.add(ny);
     osak.fel = [];
+    if ((osak.scenario ?? null) !== sc) {
+      osak.vatten = null;
+      osak.svf = null;
+      osak.scenario = sc;
+    }
     const behovs = ny === "vatten" ? !osak.vatten || !osak.bifurkation : !osak.svf;
     if (!behovs) {
       ritaPanel();
@@ -504,7 +522,10 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
     ritaPanel();
     const meddelande = (e: unknown): string => (e instanceof Error ? e.message : String(e));
     if (ny === "vatten") {
-      const [v, b] = await Promise.allSettled([hamtaVattenIntervall(projekt), hamtaBifurkationer(projekt)]);
+      const [v, b] = await Promise.allSettled([
+        hamtaVattenIntervall(projekt, [1.0, 1.25], sc),
+        hamtaBifurkationer(projekt),
+      ]);
       if (v.status === "fulfilled") osak.vatten = v.value;
       else osak.fel.push(`Skyfallsintervallet gick inte att hämta: ${meddelande(v.reason)}`);
       if (b.status === "fulfilled") {
@@ -514,7 +535,7 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
       } else osak.fel.push(`Överfallen gick inte att hämta: ${meddelande(b.reason)}`);
     } else {
       try {
-        osak.svf = await hamtaSvfIntervall(projekt);
+        osak.svf = await hamtaSvfIntervall(projekt, 1.0, 16, sc);
       } catch (e) {
         osak.fel.push(`Soluppskattningen gick inte att hämta: ${meddelande(e)}`);
       }
@@ -523,6 +544,13 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
     if (avslutad) return;
     ritaPanel();
     synkaKarta();
+    if ((osak.scenario ?? null) !== aktivtOsakScenario()) {
+      osak.vatten = null;
+      osak.svf = null;
+      osak.scenario = undefined;
+      if (amne !== LUFT_AMNE && osakPa.has(amne)) void laddaOsakerhet(amne);
+      else ritaPanel();
+    }
   };
 
   // ---------- Värden under markören ----------
@@ -767,6 +795,12 @@ export function visaResultat(rot: HTMLElement, projekt: string): Avslutbar {
     else if (m.dataset.kalla) {
       kalla = m.dataset.kalla as Kalla;
       if (kalla === "lage" && lage !== "fore") stallLage("fore");
+      if ((osak.scenario ?? null) !== aktivtOsakScenario()) {
+        osak.vatten = null;
+        osak.svf = null;
+        osak.scenario = undefined;
+        if (amne !== LUFT_AMNE && osakPa.has(amne)) void laddaOsakerhet(amne);
+      }
       void valjVy(vyerFor(kalla)[0] ?? null);
     } else if (m.dataset.vy) void valjVy(vyerFor(kalla).find((v) => v.id === m.dataset.vy) ?? null);
   });

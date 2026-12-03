@@ -4,7 +4,7 @@
  */
 import { esc } from "../sidor.ts";
 import { formatera } from "../tal.ts";
-import { OSAKERHET_NOT } from "./osakerhet.ts";
+import { OSAKERHET_FORSLAG_NOT, OSAKERHET_NOT } from "./osakerhet.ts";
 import type { Stapel, Tal } from "./nyckeltal.ts";
 
 export function talListaHtml(tal: readonly Tal[]): string {
@@ -35,6 +35,8 @@ export interface OsakerhetVisning {
   fel: readonly string[];
   /** Lagret "Känsliga överfall" på kartan: null när analysen inte körts eller ämnet saknar lager. */
   overfallLager: { synlig: boolean; antal: number } | null;
+  /** Sant när visade intervall gäller ett ritat förslag (`efter`). */
+  arForslag?: boolean;
 }
 
 /** Knappen "Visa osäkerhet" med det den visar: nyckeltal, överfallslager och rader. */
@@ -46,9 +48,10 @@ export function osakerhetHtml(o: OsakerhetVisning): string {
     : "";
   const rader = o.rader.length > 0 ? `<details class="flode-liten"><summary>Var bör vi mäta</summary><ul>${o.rader.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : "";
   const fel = o.fel.map((f) => `<p class="flode-fel flode-liten" role="alert">${esc(f)}</p>`).join("");
+  const notText = o.arForslag ? OSAKERHET_FORSLAG_NOT : OSAKERHET_NOT;
   return `<div class="flode-osakerhet">${knapp}
     ${o.tal.length > 0 ? talListaHtml(o.tal) : ""}${lager}${rader}${fel}
-    <p class="flode-liten flode-dampad">${esc(OSAKERHET_NOT)}</p></div>`;
+    <p class="flode-liten flode-dampad">${esc(notText)}</p></div>`;
 }
 
 export interface KroppIndata {

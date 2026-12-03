@@ -847,3 +847,81 @@ def test_k2_batch_s3_hamtar_sankgraf_k2_och_horisont_fail_closed(tmp_path: Path)
     )
     with pytest.raises(BatchFel, match="Dataskyddsspärr"):
         hamta_s3_forberaknade_lager(lagring, "goteborg", ruta.namn, tmp_path / "dl_intern")
+
+
+def test_k1_v2_batch_dagsljus_fallback_anvander_terrang_z_pa_sluttning(tmp_path: Path) -> None:
+    """Utan förberäknad horisont ska K1 v2 batch-SVF använda `terrang_z_m` bilinjär markfysik."""
+    from dagsljus.horisont import Hojdfalt, horisont_ruta_iter
+    from karna.batch import skapa_k1_rutkorare
+    from markmodell.byggnadsregister import ByggnadsPost, skriv_byggnader_gpkg
+
+    k1_rot = tmp_path / "k1_v2"
+    ruta = Ruta(
+        e_min_m=150000.0, n_min_m=6580000.0, storlek_m=60.0, overlapp_m=0.0, upplosning_m=2.0
+    )
+    h, b = 30, 30
+    x_idx = np.arange(b, dtype=np.float32)
+    # Tydlig 1:10-sluttning (ger skild SVF med vs utan terrang_z_m) + ett hus
+    terr = np.broadcast_to(10.0 + 0.2 * x_idx, (h, b)).copy()
+    ms = np.full((h, b), 1, dtype=np.uint8)
+    r_mapp = _skriv_k1_ruta(
+        k1_rot / ruta.namn, terr, ms, x_min=150000.0, y_max=6580060.0, dx=2.0, v2=True
+    )
+    hus = ByggnadsPost(
+        byggnad_id="hus_1",
+        polygon=(
+            (150020.0, 6580020.0),
+            (150030.0, 6580020.0),
+            (150030.0, 6580030.0),
+            (150020.0, 6580030.0),
+        ),
+        markhojd_rh2000=12.5,
+        takhojd_rh2000=20.5,
+        hojd_m=8.0,
+        kalla="test",
+    )
+    skriv_byggnader_gpkg(
+        r_mapp / "byggnader.gpkg",
+        [hus],
+        bbox_fallback=(150000.0, 6580000.0, 150060.0, 6580060.0),
+    )
+
+    ut_rot = tmp_path / "batch_ut"
+    korare = skapa_k1_rutkorare(
+        k1_rot,
+        azimutriktningar=12,
+        dagsljus_radie_m=40.0,
+    )
+    konfig = BatchKonfig(
+        moduler=("dagsljus",),
+        utdata_rot=ut_rot,
+        enhet="cpu",
+        precision="f64",
+        dataklass="oppen",
+        rutstorlek_m=60.0,
+        overlapp_m=0.0,
+        upplosning_m=2.0,
+    )
+    status = kor_batch_rutor([ruta], konfig, rutkorare=korare, avbryt_vid_fel=True)
+    assert status.klara == (ruta.namn,)
+
+    svf_batch, _ = las_geotiff(ut_rot / ruta.namn / "dagsljus" / "svf.tif")
+
+    from karna.geometri import las_terrang, las_ytmodell
+
+    dsm_z, geo = las_ytmodell(r_mapp, vegetation=False)
+    terr_z, _ = las_terrang(r_mapp)
+    falt_med_terr = Hojdfalt(
+        z_m=np.asarray(dsm_z, dtype=np.float64),
+        cell_m=float(geo.pixelstorlek_x),
+        x_min_m=float(geo.x_min),
+        y_max_m=float(geo.y_max),
+        terrang_z_m=np.asarray(terr_z, dtype=np.float32),
+    )
+    summa_med = np.zeros(dsm_z.shape, dtype=np.float64)
+    for _k, _phi, h_rad, _tr in horisont_ruta_iter(falt_med_terr, 12, 40.0, enhet="cpu"):
+        summa_med += np.sin(h_rad.astype(np.float64)) ** 2
+    svf_ref_med = np.clip(1.0 - summa_med / 12.0, 0.0, 1.0).astype(np.float32)
+
+    np.testing.assert_allclose(svf_batch, svf_ref_med, atol=1e-5, rtol=0.0)
+

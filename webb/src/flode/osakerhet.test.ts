@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BifurkationAnalysSvar, SvfIntervallSvar, VattenIntervallSvar } from "../karta/kartapi.ts";
 import { jamforelse, nyckeltal, slutsats, type Amne, type EkologiSvar, type Underlag } from "./nyckeltal.ts";
-import { OSAKERHET_NOT, intervallText, osakerhetTal, overfallRader, type OsakerhetSvar } from "./osakerhet.ts";
+import {
+  OSAKERHET_FORSLAG_NOT,
+  OSAKERHET_NOT,
+  intervallText,
+  osakerhetTal,
+  overfallRader,
+  type OsakerhetSvar,
+} from "./osakerhet.ts";
 import { kroppHtml, osakerhetHtml, type OsakerhetVisning } from "./panelhtml.ts";
 import { forslagInfoHtml } from "./forslagtext.ts";
 
@@ -161,4 +168,131 @@ test("Förslags infopanel: bruttoarea och ytor med svensk sifferform", () => {
   assert.match(synlig, /Yta 1 235 m², 12 våningar, bruttoarea ungefär 14 814 m²/);
   assert.match(synlig, /1 234 ändringar i förslaget/);
   assert.match(synlig, /Sparat som Mitt förslag/);
+});
+
+test("ritat förslag (efter): vatten och SVF visar före/efter sida vid sida + yttre Minkowski-gräns med decimalkomma", () => {
+  const vattenEfter: VattenIntervallSvar = {
+    ...vatten,
+    scenario: "nytt-kvarter",
+    lage: "efter",
+    sammanfattning: {
+      antal_noder: 15,
+      antal_monoton_garanterad: 10,
+      antal_bifurkationspaverkade: 5,
+      storsta_min_djup_m: 0.41,
+      storsta_max_djup_m: 0.65,
+    },
+    fore: {
+      antal_korningar: 12,
+      antal_bifurkationsgrenar: 5,
+      max_volymfel_rel: 0.005,
+      sammanfattning: {
+        antal_noder: 14,
+        antal_monoton_garanterad: 9,
+        antal_bifurkationspaverkade: 5,
+        storsta_min_djup_m: 0.36,
+        storsta_max_djup_m: 0.58,
+      },
+    },
+    efter: {
+      antal_korningar: 12,
+      antal_bifurkationsgrenar: 5,
+      max_volymfel_rel: 0.005,
+      sammanfattning: {
+        antal_noder: 15,
+        antal_monoton_garanterad: 10,
+        antal_bifurkationspaverkade: 5,
+        storsta_min_djup_m: 0.41,
+        storsta_max_djup_m: 0.65,
+      },
+    },
+    yttre_minkowski_skillnad: {
+      ar_yttre_minkowski_grans: true,
+      garanterad_snave_monoton: false,
+      storsta_djup_diff_min_m: -0.17,
+      storsta_djup_diff_max_m: 0.29,
+    },
+    entreer: [
+      {
+        entre_id: "hus-1",
+        e_m: 150025,
+        n_m: 6580025,
+        gransdjup_m: 0.1,
+        min_maxdjup_m: 0.12,
+        max_maxdjup_m: 0.24,
+        overstiger_grans_garanterat: true,
+        kan_overstiga_grans: true,
+        monoton_garanterad: true,
+      },
+    ],
+  };
+  const svfEfter: SvfIntervallSvar = {
+    ...svf,
+    scenario: "nytt-kvarter",
+    lage: "efter",
+    osakerhet_ny_byggnad_m: 0.5,
+    svf_min_medel: 0.701,
+    svf_max_medel: 0.742,
+    fore: { svf_min_medel: 0.794, svf_max_medel: 0.812, bredd_max: 0.043, antal_osakra_celler: 1234 },
+    efter: { svf_min_medel: 0.701, svf_max_medel: 0.742, bredd_max: 0.051, antal_osakra_celler: 1100 },
+    gemensam_oppen_mark: {
+      antal_celler: 900,
+      antal_nya_byggceller: 120,
+      antal_rivna_byggceller: 0,
+      fore_svf_min_medel: 0.79,
+      fore_svf_max_medel: 0.81,
+      efter_svf_min_medel: 0.701,
+      efter_svf_max_medel: 0.742,
+    },
+    yttre_minkowski_skillnad: {
+      ar_yttre_minkowski_grans: true,
+      garanterad_snave_monoton: false,
+      svf_medel_diff_min: -0.109,
+      svf_medel_diff_max: -0.048,
+    },
+  };
+  const forslagSvar: OsakerhetSvar = {
+    vatten: vattenEfter,
+    svf: svfEfter,
+    bifurkation,
+    fel: [],
+    scenario: "nytt-kvarter",
+  };
+
+  const vt = osakerhetTal("vatten", forslagSvar);
+  assert.equal(vt[0]?.etikett, "Största djup efter, spann");
+  assert.match(vt[0]?.under ?? "", /Före \[0,36; 0,58\] m/);
+  assert.match(vt[0]?.under ?? "", /Yttre Minkowski-gräns \[−0,17; 0,29\] m/);
+  assert.equal(vt[2]?.etikett, "Entréer i förslaget");
+
+  const st = osakerhetTal("dagsljus", forslagSvar);
+  assert.equal(st[0]?.etikett, "Himmelsandel (SVF), medel efter");
+  assert.match(st[0]?.under ?? "", /Före \[0,794; 0,812\]/);
+  assert.match(st[0]?.under ?? "", /Yttre Minkowski-gräns \(öppen mark\) \[−0,109; −0,048\]/);
+  assert.match(st[0]?.under ?? "", /120 nya \/ 0 rivna byggceller/);
+  assert.match(st[0]?.under ?? "", /±0,5 m ny byggnad/);
+
+  const htmlV = osakerhetHtml({
+    pa: true,
+    laddar: false,
+    tal: vt,
+    rader: [],
+    fel: [],
+    overfallLager: null,
+    arForslag: true,
+  });
+  const synligV = text(htmlV);
+  assert.doesNotMatch(synligV, /\d\.\d/);
+  assert.ok(synligV.includes(OSAKERHET_FORSLAG_NOT));
+
+  const htmlS = osakerhetHtml({
+    pa: true,
+    laddar: false,
+    tal: st,
+    rader: [],
+    fel: [],
+    overfallLager: null,
+    arForslag: true,
+  });
+  assert.doesNotMatch(text(htmlS), /\d\.\d/);
 });

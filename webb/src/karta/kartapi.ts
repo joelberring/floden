@@ -398,47 +398,136 @@ export const hamtaBifurkationer = (
 ): Promise<BifurkationAnalysSvar> =>
   post("/api/analys/bifurkationer", { omrade_id, k_sigma, referensregn_mm });
 
+export interface VattenIntervallSammanfattning {
+  antal_noder: number;
+  antal_monoton_garanterad: number;
+  antal_bifurkationspaverkade: number;
+  storsta_min_djup_m: number;
+  storsta_max_djup_m: number;
+}
+
+export interface VattenIntervallDel {
+  antal_korningar: number;
+  antal_bifurkationsgrenar: number;
+  max_volymfel_rel: number;
+  sammanfattning: VattenIntervallSammanfattning;
+}
+
+export interface VattenIntervallEntre {
+  entre_id: string;
+  e_m: number;
+  n_m: number;
+  gransdjup_m: number;
+  min_maxdjup_m: number;
+  max_maxdjup_m: number;
+  overstiger_grans_garanterat: boolean;
+  kan_overstiga_grans: boolean;
+  monoton_garanterad: boolean;
+  fore?: {
+    min_maxdjup_m: number;
+    max_maxdjup_m: number;
+    overstiger_grans_garanterat: boolean;
+    kan_overstiga_grans: boolean;
+    monoton_garanterad: boolean;
+  };
+  yttre_minkowski_skillnad?: {
+    ar_yttre_minkowski_grans: boolean;
+    garanterad_snave_monoton: boolean;
+    diff_min_m: number;
+    diff_max_m: number;
+  };
+}
+
 export interface VattenIntervallSvar {
   format: string;
   omrade_id: string;
+  scenario?: string | null;
+  lage?: "fore" | "efter";
   klimatfaktor_intervall?: [number, number];
   antal_korningar: number;
   antal_bifurkationsgrenar: number;
   max_volymfel_rel: number;
-  sammanfattning: {
-    antal_noder: number;
-    antal_monoton_garanterad: number;
-    antal_bifurkationspaverkade: number;
-    storsta_min_djup_m: number;
-    storsta_max_djup_m: number;
+  sammanfattning: VattenIntervallSammanfattning;
+  fore?: VattenIntervallDel;
+  efter?: VattenIntervallDel;
+  yttre_minkowski_skillnad?: {
+    ar_yttre_minkowski_grans: boolean;
+    garanterad_snave_monoton: boolean;
+    forklaring?: string;
+    storsta_djup_diff_min_m: number;
+    storsta_djup_diff_max_m: number;
   };
+  entreer?: VattenIntervallEntre[];
 }
 
-export interface SvfIntervallSvar {
-  format: string;
-  omrade_id: string;
-  osakerhet_byggnad_m: number;
-  antal_riktningar: number;
+export interface SvfIntervallDel {
   svf_min_medel: number;
   svf_max_medel: number;
   bredd_max: number;
   antal_osakra_celler: number;
 }
 
-/** Hämtar monotont garanterade vattenståndsintervall (K40). */
+export interface SvfIntervallSvar {
+  format: string;
+  omrade_id: string;
+  scenario?: string | null;
+  lage?: "fore" | "efter";
+  osakerhet_byggnad_m: number;
+  osakerhet_ny_byggnad_m?: number;
+  antal_riktningar: number;
+  svf_min_medel: number;
+  svf_max_medel: number;
+  bredd_max: number;
+  antal_osakra_celler: number;
+  fore?: SvfIntervallDel;
+  efter?: SvfIntervallDel;
+  gemensam_oppen_mark?: {
+    antal_celler: number;
+    antal_nya_byggceller: number;
+    antal_rivna_byggceller: number;
+    fore_svf_min_medel: number;
+    fore_svf_max_medel: number;
+    efter_svf_min_medel: number;
+    efter_svf_max_medel: number;
+  };
+  yttre_minkowski_skillnad?: {
+    ar_yttre_minkowski_grans: boolean;
+    garanterad_snave_monoton: boolean;
+    mask?: string;
+    forklaring?: string;
+    svf_medel_diff_min: number;
+    svf_medel_diff_max: number;
+    cell_diff_min_min?: number;
+    cell_diff_max_max?: number;
+  };
+}
+
+/** Hämtar monotont garanterade vattenståndsintervall (K40), valfritt på ett scenario (`efter`). */
 export const hamtaVattenIntervall = (
   omrade_id: string,
   klimatfaktor_intervall: [number, number] = [1.0, 1.25],
-): Promise<VattenIntervallSvar> =>
-  post("/api/analys/intervall", { omrade_id, klimatfaktor_intervall });
+  scenario?: string | null,
+): Promise<VattenIntervallSvar> => {
+  const kropp: Record<string, unknown> = { omrade_id, klimatfaktor_intervall };
+  if (scenario) kropp.scenario = scenario;
+  return post("/api/analys/intervall", kropp);
+};
 
-/** Hämtar monotont garanterade SVF-intervall vid byggnadshöjdsosäkerhet (K41). */
+/** Hämtar monotont garanterade SVF-intervall vid byggnadshöjdsosäkerhet (K41), valfritt på ett scenario (`efter`). */
 export const hamtaSvfIntervall = (
   omrade_id: string,
   osakerhet_byggnad_m = 1.0,
   antal_riktningar = 16,
-): Promise<SvfIntervallSvar> =>
-  post("/api/analys/svf-intervall", { omrade_id, osakerhet_byggnad_m, antal_riktningar });
+  scenario?: string | null,
+  osakerhet_ny_byggnad_m?: number | null,
+): Promise<SvfIntervallSvar> => {
+  const kropp: Record<string, unknown> = { omrade_id, osakerhet_byggnad_m, antal_riktningar };
+  if (scenario) kropp.scenario = scenario;
+  if (osakerhet_ny_byggnad_m !== undefined && osakerhet_ny_byggnad_m !== null) {
+    kropp.osakerhet_ny_byggnad_m = osakerhet_ny_byggnad_m;
+  }
+  return post("/api/analys/svf-intervall", kropp);
+};
 
 /** Läser Svensk Grönytefaktor (GYF, skiss) utan sidskrivning via `GET /api/analys/gyf`. */
 export const hamtaGyfAnalys = (

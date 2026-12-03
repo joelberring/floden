@@ -105,8 +105,9 @@ export function byggOsakerhetVisning(indata: {
   osakLaddar: boolean;
   kartLager: LagerLista;
   overfall: readonly BifurkationsPunktPost[];
+  arForslag?: boolean;
 }): OsakerhetVisning {
-  const { amne, osak, osakPa, osakLaddar, kartLager, overfall } = indata;
+  const { amne, osak, osakPa, osakLaddar, kartLager, overfall, arForslag } = indata;
   const a2: Amne = amne === "vatten" || amne === "dagsljus" ? amne : "ekologi";
   const arOsakAmne = amne === "vatten" || amne === "dagsljus";
   return {
@@ -119,6 +120,7 @@ export function byggOsakerhetVisning(indata: {
       amne === "vatten" && osak.bifurkation
         ? { synlig: Boolean(kartLager.hamta(OVERFALL_LAGER_ID)?.synlig), antal: overfall.length }
         : null,
+    arForslag: Boolean(arForslag ?? (osak.vatten?.lage === "efter" || osak.svf?.lage === "efter")),
   };
 }
 
@@ -246,6 +248,7 @@ export function renderaSkiktPanelDOM(indata: {
 export async function korLaddaOsakerhet(indata: {
   ny: ResultatAmne;
   projekt: string;
+  scenario?: string | null;
   osak: OsakerhetSvar;
   osakPa: Set<Amne>;
   kartLager: LagerLista;
@@ -255,14 +258,29 @@ export async function korLaddaOsakerhet(indata: {
   ritaAnalysPanel: () => void;
   ritaRegnOchKor: () => void;
   synkaKarta: () => void;
-  hamtaVattenIntervall: (projekt: string) => Promise<NonNullable<OsakerhetSvar["vatten"]>>;
+  hamtaVattenIntervall: (
+    projekt: string,
+    klimatfaktor_intervall?: [number, number],
+    scenario?: string | null,
+  ) => Promise<NonNullable<OsakerhetSvar["vatten"]>>;
   hamtaBifurkationer: (projekt: string) => Promise<NonNullable<OsakerhetSvar["bifurkation"]>>;
-  hamtaSvfIntervall: (projekt: string) => Promise<NonNullable<OsakerhetSvar["svf"]>>;
+  hamtaSvfIntervall: (
+    projekt: string,
+    osakerhet_byggnad_m?: number,
+    antal_riktningar?: number,
+    scenario?: string | null,
+  ) => Promise<NonNullable<OsakerhetSvar["svf"]>>;
 }): Promise<void> {
   const { ny, projekt, osak, osakPa, kartLager } = indata;
+  const sc = indata.scenario ?? null;
   if (ny !== "vatten" && ny !== "dagsljus") return;
   osakPa.add(ny);
   osak.fel = [];
+  if ((osak.scenario ?? null) !== sc) {
+    osak.vatten = null;
+    osak.svf = null;
+    osak.scenario = sc;
+  }
   const behovs = ny === "vatten" ? !osak.vatten || !osak.bifurkation : !osak.svf;
   if (!behovs) {
     indata.ritaAnalysPanel();
@@ -274,7 +292,7 @@ export async function korLaddaOsakerhet(indata: {
   const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
   if (ny === "vatten") {
     const [v, bRes] = await Promise.allSettled([
-      indata.hamtaVattenIntervall(projekt),
+      indata.hamtaVattenIntervall(projekt, [1.0, 1.25], sc),
       indata.hamtaBifurkationer(projekt),
     ]);
     if (v.status === "fulfilled") osak.vatten = v.value;
@@ -287,7 +305,7 @@ export async function korLaddaOsakerhet(indata: {
     } else osak.fel.push(`Överfallen gick inte att hämta: ${msg(bRes.reason)}`);
   } else {
     try {
-      osak.svf = await indata.hamtaSvfIntervall(projekt);
+      osak.svf = await indata.hamtaSvfIntervall(projekt, 1.0, 16, sc);
     } catch (e) {
       osak.fel.push(`Soluppskattningen gick inte att hämta: ${msg(e)}`);
     }

@@ -54,6 +54,12 @@ from webb.api_gemensamt import (
 )
 from webb.fel import FlodenWebbFel
 from webb.fragor import skriv_atomiskt_text
+from webb.intervall_forslag import (
+    kor_svf_intervall_med_forslag,
+    kor_vatten_intervall_med_forslag,
+    tolka_svf_intervall_forslag,
+    tolka_vatten_intervall_forslag,
+)
 from webb.projekt import PROJEKT_ID as PROJEKT_ID_DEMO
 from webb.resultatlager import (
     VATTEN_MASK_LAGEN,
@@ -173,6 +179,7 @@ def kor_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any
     referensregn_mm = _tolka_tal(payload, "referensregn_mm", STANDARD_REFERENSREGN_MM)
     if referensregn_mm <= 0.0:
         raise FlodenWebbFel("Fältet 'referensregn_mm' måste vara > 0.")
+    forslag = tolka_vatten_intervall_forslag(payload)
 
     omrade = app._ladda_analys_omrade(omrade_id)
     if isinstance(omrade, LaddatOmrade):
@@ -182,6 +189,26 @@ def kor_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any
         regn_tid_s = (0.0, 3600.0)
         regn_intens = (referensregn_mm, referensregn_mm)
 
+    api_mod = sys.modules.get("webb.api")
+    kor_fn: Callable[..., Any] = getattr(
+        api_mod, "kor_monoton_intervallanalys", kor_monoton_intervallanalys
+    )
+    if forslag is not None:
+        return kor_vatten_intervall_med_forslag(
+            app,
+            omrade,
+            omrade_id,
+            regn_tid_s,
+            regn_intens,
+            klimat_iv=klimat_iv,
+            forlust_iv=forlust_iv,
+            avtapp_iv=avtapp_iv,
+            k_sigma=k_sigma,
+            referensregn_mm=referensregn_mm,
+            forslag=forslag,
+            kor_fn=kor_fn,
+        )
+
     punkter = detektera_bifurkationer(
         omrade.bas_graf,
         osakerhet_m=omrade.osakerhet_z,
@@ -189,10 +216,6 @@ def kor_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any
         referensregn_mm=referensregn_mm,
     )
     try:
-        api_mod = sys.modules.get("webb.api")
-        kor_fn: Callable[..., Any] = getattr(
-            api_mod, "kor_monoton_intervallanalys", kor_monoton_intervallanalys
-        )
         iv = kor_fn(
             omrade.bas_graf,
             regn_tid_s,
@@ -267,8 +290,19 @@ def kor_svf_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str,
         svf_troskel = _tolka_tal(payload, "svf_troskel", 0.5)
         if svf_troskel > 1.0:
             raise FlodenWebbFel("Fältet 'svf_troskel' måste ligga i [0, 1].")
+    forslag = tolka_svf_intervall_forslag(payload, osakerhet_m)
 
     omrade = app._ladda_analys_omrade(omrade_id)
+    if forslag is not None:
+        return kor_svf_intervall_med_forslag(
+            app,
+            omrade,
+            omrade_id,
+            osakerhet_m=osakerhet_m,
+            antal_riktningar=antal_riktningar_raw,
+            svf_troskel=svf_troskel,
+            forslag=forslag,
+        )
     mark_ren_m, bygg_hojd_m, bygg_mask = _extrakt_svf_terrang_och_byggnader(omrade)
     nan_mask = ~np.isfinite(mark_ren_m)
     saknar_hojd_celler = int(np.count_nonzero(nan_mask))

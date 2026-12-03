@@ -811,19 +811,47 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     gyfUtciKontroller.synkaVarmelager();
     bullerKontroller?.synkaBullerlager();
     karta.synkaKarta();
+    if ((osak.scenario ?? null) !== aktivtOsakScenario()) {
+      osak.vatten = null;
+      osak.svf = null;
+      osak.scenario = undefined;
+      if ((amne === "vatten" || amne === "dagsljus") && osakPa.has(amne)) void laddaOsakerhet(amne);
+    }
     if (lage === "redigera") redigera.planeraRitning();
     else ritaAnalysPanel();
   };
 
   // ---------- Analyspanel & skiktpanel ----------
+  const aktivtOsakScenario = (): string | null =>
+    kalla === "ritat" && lage !== "nulage" && t.scenario ? t.scenario.slug : null;
   const underlag = () => byggUnderlag({ r, vy, amne, mark, ekologi });
-  const osakerhetVisning = () => byggOsakerhetVisning({ amne, osak, osakPa, osakLaddar, kartLager, overfall });
+  const osakerhetVisning = () =>
+    byggOsakerhetVisning({
+      amne,
+      osak,
+      osakPa,
+      osakLaddar,
+      kartLager,
+      overfall,
+      arForslag: aktivtOsakScenario() !== null && (osak.vatten?.lage === "efter" || osak.svf?.lage === "efter"),
+    });
   const laddaOsakerhet = async (ny: ResultatAmne): Promise<void> =>
     korLaddaOsakerhet({
-      ny, projekt, osak, osakPa, kartLager, arAvslutad: () => avslutad,
-      sattOsakLaddar: (v) => { osakLaddar = v; }, sattOverfall: (v) => { overfall = v; },
-      ritaAnalysPanel, ritaRegnOchKor, synkaKarta: karta.synkaKarta,
-      hamtaVattenIntervall, hamtaBifurkationer, hamtaSvfIntervall,
+      ny,
+      projekt,
+      scenario: aktivtOsakScenario(),
+      osak,
+      osakPa,
+      kartLager,
+      arAvslutad: () => avslutad,
+      sattOsakLaddar: (v) => { osakLaddar = v; },
+      sattOverfall: (v) => { overfall = v; },
+      ritaAnalysPanel,
+      ritaRegnOchKor,
+      synkaKarta: karta.synkaKarta,
+      hamtaVattenIntervall,
+      hamtaBifurkationer,
+      hamtaSvfIntervall,
     });
 
   ritaSkiktPanel = (): void => {
@@ -1170,7 +1198,17 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     if (
       hanteraArbetsytaKlick(m, {
         projekt, rot, uiLage, kartLager, mat, sektion, vektorPa,
-        hamtaInfo: () => info, hamtaAmne: () => amne, hamtaKalla: () => kalla, sattKalla: (k) => { kalla = k; },
+        hamtaInfo: () => info, hamtaAmne: () => amne, hamtaKalla: () => kalla,
+        sattKalla: (k) => {
+          kalla = k;
+          const sc = aktivtOsakScenario();
+          if ((osak.scenario ?? null) !== sc) {
+            osak.vatten = null;
+            osak.svf = null;
+            osak.scenario = undefined;
+            if ((amne === "vatten" || amne === "dagsljus") && osakPa.has(amne)) void laddaOsakerhet(amne);
+          }
+        },
         hamtaLage: () => lage, sattLageDirekt: (l) => { lage = l; },
         hamtaSkiktHopfalld: () => skiktHopfalld, sattSkiktHopfalld: (v) => { skiktHopfalld = v; },
         hamtaRedigera3dPa: () => redigera3dPa, hamtaEkologiSkrivbordData: () => ekologiSkrivbordData,

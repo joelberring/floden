@@ -435,7 +435,7 @@ def test_f8_metodstatus_toml_fortfarande_alla_skiss() -> None:
 
 @pytest.mark.feature("f8")
 def test_f8_aktiv_git_gren_ar_feat_surrogat_grundmodul() -> None:
-    """Arbetet sker på feature-grenen `feat/surrogat-grundmodul` (inte direkt på `main`)."""
+    """Repo är på `main` (sammanslagen), `feat/surrogat-grundmodul` eller giltig detached HEAD."""
     proc = subprocess.run(
         ["git", "branch", "--show-current"],
         cwd=str(REPO_ROT),
@@ -443,7 +443,17 @@ def test_f8_aktiv_git_gren_ar_feat_surrogat_grundmodul() -> None:
         text=True,
         check=True,
     )
-    assert proc.stdout.strip() == "feat/surrogat-grundmodul"
+    gren = proc.stdout.strip()
+    if gren:
+        assert gren in {"main", "feat/surrogat-grundmodul"}
+    else:
+        subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=str(REPO_ROT),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
 
 
 @pytest.mark.feature("f8")

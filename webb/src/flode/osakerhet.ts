@@ -18,9 +18,13 @@ export interface OsakerhetSvar {
   bifurkation: BifurkationAnalysSvar | null;
   /** Felmeddelanden per del, så att en del som saknas inte döljer de andra. */
   fel: string[];
+  /** Aktivt scenario-slug när intervallen gäller ett ritat förslag (`efter`), annars null. */
+  scenario?: string | null;
 }
 
 export const OSAKERHET_NOT = "Osäkerheten gäller projektets markmodell (läget före), inte det du ritat.";
+export const OSAKERHET_FORSLAG_NOT =
+  "Osäkerheten gäller valt ritat förslag (efter) på projektets markmodell. Skillnadsintervall visas som yttre Minkowski-gräns.";
 
 const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
@@ -35,16 +39,46 @@ function vattenTal(v: VattenIntervallSvar | null, b: BifurkationAnalysSvar | nul
   if (v) {
     const s = v.sammanfattning;
     const kf = v.klimatfaktor_intervall;
+    const arEfter = v.lage === "efter";
+    const delar: string[] = [];
+    if (arEfter && v.fore?.sammanfattning) {
+      const fs = v.fore.sammanfattning;
+      if (ok(fs.storsta_min_djup_m) && ok(fs.storsta_max_djup_m)) {
+        delar.push(`Före ${intervallText(fs.storsta_min_djup_m, fs.storsta_max_djup_m, 2, "m")}`);
+      }
+      const ym = v.yttre_minkowski_skillnad;
+      if (ym && ok(ym.storsta_djup_diff_min_m) && ok(ym.storsta_djup_diff_max_m)) {
+        delar.push(
+          `Yttre Minkowski-gräns ${intervallText(ym.storsta_djup_diff_min_m, ym.storsta_djup_diff_max_m, 2, "m")}`,
+        );
+      }
+    }
+    if (kf) delar.push(`Klimatfaktor ${formatera(kf[0], 2)} till ${formatera(kf[1], 2)}`);
+    delar.push(`${formatera(v.antal_korningar, 0)} körningar`);
     ut.push({
-      etikett: "Största djup före, spann",
+      etikett: arEfter ? "Största djup efter, spann" : "Största djup före, spann",
       varde: ok(s.storsta_min_djup_m) && ok(s.storsta_max_djup_m) ? intervallText(s.storsta_min_djup_m, s.storsta_max_djup_m, 2, "m") : "–",
-      under: `${kf ? `Klimatfaktor ${formatera(kf[0], 2)} till ${formatera(kf[1], 2)}, ` : ""}${formatera(v.antal_korningar, 0)} körningar`,
+      under: delar.join(", "),
     });
     ut.push({
       etikett: "Sänkor med garanterat spann",
       varde: `${formatera(s.antal_monoton_garanterad, 0)} av ${formatera(s.antal_noder, 0)}`,
       under: `${formatera(s.antal_bifurkationspaverkade, 0)} påverkas av känsliga överfall`,
     });
+    if (arEfter && v.entreer && v.entreer.length > 0) {
+      const kanNa = v.entreer.filter((e) => e.kan_overstiga_grans).length;
+      const gar = v.entreer.filter((e) => e.overstiger_grans_garanterat).length;
+      const e0 = v.entreer[0];
+      const eUnder: string[] = [`${formatera(gar, 0)} överstiger gräns garanterat`];
+      if (e0 && ok(e0.min_maxdjup_m) && ok(e0.max_maxdjup_m)) {
+        eUnder.push(`${e0.entre_id}: ${intervallText(e0.min_maxdjup_m, e0.max_maxdjup_m, 2, "m")}`);
+      }
+      ut.push({
+        etikett: "Entréer i förslaget",
+        varde: `${formatera(kanNa, 0)} av ${formatera(v.entreer.length, 0)} kan nås`,
+        under: eUnder.join(" · "),
+      });
+    }
   }
   if (b) {
     const f = b.felindikator;
@@ -59,11 +93,37 @@ function vattenTal(v: VattenIntervallSvar | null, b: BifurkationAnalysSvar | nul
 
 function solTal(s: SvfIntervallSvar | null): Tal[] {
   if (!s) return [];
+  const arEfter = s.lage === "efter";
+  const underDelar: string[] = [];
+  if (arEfter && s.fore) {
+    underDelar.push(`Före ${intervallText(s.fore.svf_min_medel, s.fore.svf_max_medel, 3)}`);
+    const ym = s.yttre_minkowski_skillnad;
+    if (ym && ok(ym.svf_medel_diff_min) && ok(ym.svf_medel_diff_max)) {
+      underDelar.push(
+        `Yttre Minkowski-gräns (öppen mark) ${intervallText(ym.svf_medel_diff_min, ym.svf_medel_diff_max, 3)}`,
+      );
+    }
+    if (s.gemensam_oppen_mark) {
+      underDelar.push(
+        `${formatera(s.gemensam_oppen_mark.antal_nya_byggceller, 0)} nya / ${formatera(s.gemensam_oppen_mark.antal_rivna_byggceller, 0)} rivna byggceller`,
+      );
+    }
+  }
+  underDelar.push(`±${formatera(s.osakerhet_byggnad_m, 1)} m byggnadshöjd`);
+  if (
+    arEfter &&
+    ok(s.osakerhet_ny_byggnad_m) &&
+    Math.abs(s.osakerhet_ny_byggnad_m - s.osakerhet_byggnad_m) > 1e-6
+  ) {
+    underDelar.push(`±${formatera(s.osakerhet_ny_byggnad_m, 1)} m ny byggnad`);
+  }
+  underDelar.push(`största bredd ${formatera(s.bredd_max, 3)}`);
+  underDelar.push(`${formatera(s.antal_osakra_celler, 0)} osäkra celler`);
   return [
     {
-      etikett: "Himmelsandel (SVF), medel före",
+      etikett: arEfter ? "Himmelsandel (SVF), medel efter" : "Himmelsandel (SVF), medel före",
       varde: ok(s.svf_min_medel) && ok(s.svf_max_medel) ? intervallText(s.svf_min_medel, s.svf_max_medel, 3) : "–",
-      under: `±${formatera(s.osakerhet_byggnad_m, 1)} m byggnadshöjd, största bredd ${formatera(s.bredd_max, 3)}, ${formatera(s.antal_osakra_celler, 0)} osäkra celler`,
+      under: underDelar.join(", "),
     },
   ];
 }
