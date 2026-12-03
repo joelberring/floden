@@ -2,6 +2,30 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-02 – Surrogat – Grundmodul Steg 1–3 (`src/surrogat/`, `tools/kor_surrogat_pilot.py`), Tier 5-härdning och skarp Göteborgspilot
+Gjort: Implementerat och adversariellt härdat Steg 1–3 av det fristående delpaketet `src/surrogat/` på grenen `feat/surrogat-grundmodul` (utan importer från `src/webb/` eller `src/floden_mcp/` och med `docs/DATAKONTRAKT.md`, `docs/BESLUT.md`, `data/mcp/metodstatus.toml`, `pyproject.toml` och `PLAN.md` orörda):
+- **Kontrakt och motoradaptrar (`src/surrogat/kontrakt.py`, `motor_floden.py`, `motor_lisflood.py`):** Oföränderliga datatyper (`Mottagare`, `ParameterSpec`, `ByggbarhetsVillkor`, `MotorResultat`, `MottagarBesked`) i EPSG:3011 / RH 2000 med strikt `NaN`-avvisning och `MARKSLAG_BYGGNAD == 9`-exkludering, protokoll (`SkyfallsMotor`, `UrvalsStrategi`, `SurrogatModell`, `DesignRum`), `klassificera_besked` (`"under"` / `"over"` / `"osakert"`), `FlodenMotor` för `"statisk"` och `"2d"` samt `LisfloodMotor` med ESRI ASCII-export (`.dem`/`.rain`/`.par`), `.max`-inläsning och tydligt `LisfloodSaknasFel`.
+- **Parametriserad planändringsgenerator (`src/surrogat/param_lapp.py`):** `ParametriseradMall`, `GeometriSpec`, `validera_byggbarhet` och `bygg_lapp_och_regn` som översätter parametervektorer med byggbarhetsvillkor till deterministiska `ProjektLapp` (`K3/v1`), uppskalade regnparametrar och `punkt_sha256`.
+- **Baslinjeurval och GIS-fri export (`src/surrogat/urval_bas.py`, `tools/kor_surrogat_pilot.py`):** `SlumpatUrval` och `LatinHypercubeUrval` (`scipy.stats.qmc.LatinHypercube`) över byggbara delrum, `skriv_forskningsdataset` (`dataset.parquet` via dynamisk `pyarrow`-import utan GIS-kolumner, `designrum.json` med `gis_fri=true` samt `run.json` enligt `K0/v1`), samt pilot-CLI `tools/kor_surrogat_pilot.py`.
+- **Tier 5 adversariell härdning:** Åtgärdat samtliga felhanterings- och valideringsluckor från M4-granskningen (avvisning av tom/blank/`.`/`sub/..`/NUL-byte `--ut-mapp` och ogiltig `--subgrid-faktor` i `kor_surrogat_pilot.py`, CWD-skydd, NUL-byte-avvisning och typvalidering för `ut_mapp` i `exportera_lisflood_indata` och `skriv_forskningsdataset`, strikt `extra_parametrar`- och `skriv_manifest`-felinpackning i `skriv_forskningsdataset`, undantagsinpackning i `ByggbarhetsVillkor.utvardera`, `FlodenMotor` inkl. `forbered_bas`/`_kor_statisk`/`_kor_2d`/`_extrahera_rasterindata` med strikt dtype-kontroll inkl. `recipient_mask`, `LisfloodMotor` inkl. `exportera_lisflood_indata` (`geo`, `manning_tabell` inkl. `±inf`, `oppningar`)/`las_lisflood_maxdjup`/`las_lisflood_max_raster`/`las_esri_ascii_raster`/`_tolka_indata_lisflood` (samtliga 3 indatagrenar med strikt numerisk/heltals-dtype-validering)/`_normalisera_geo` och `ProjektLapp.bas_recept`, borttagna produktions-`assert` och `x_min`/`y_max=None`-validering i `_validera_geo_grund`/`_validera_geo`, strikt dtype-/form-/geo-validering i `MotorIndata`, samt typ-/dtype-/elementvalidering av `mottagare`, `djup_m`, `markslag` och `geo` i `extrahera_mottagardjup`).
+- **Tester (`tests/surrogat/` och `tests/surrogat_e2e/`):** Enhets- och integrationstester i `tests/surrogat/` (5 moduler) samt oberoende E2E-svit i `tests/surrogat_e2e/` över Nivå 1–5 (`test_tier1_*`..`test_tier5_adversarial.py`).
+
+Mätt:
+- `.venv/bin/ruff check src tests tools`: `0` fel.
+- `.venv/bin/mypy --platform linux src/surrogat`: `0` fel (`6` källfiler).
+- `.venv/bin/pytest -q tests/surrogat/`: `40 passed, 0 failed`.
+- `.venv/bin/pytest -q tests/surrogat_e2e/`: `133 passed, 0 failed, 0 skipped` (`37` Tier 1 + `49` Tier 2 + `10` Tier 3 + `6` Tier 4 + `31` Tier 5).
+- `.venv/bin/floden testsvit`: `18/18` testfall passerade (`0.0000%` volymfel).
+- Skarp pilotkörning (`.venv/bin/python tools/kor_surrogat_pilot.py` mot `goteborg-guldheden@v2` `mm_-209500_6412000`, `12` LHS-punkter, `slumpfro=42`, `subgrid_faktor=4`, utdata `data/lokal/surrogat_pilot_guldheden/` med `24` rader i `dataset.parquet`, `0` GIS-kolumner och verifierad `K0/v1`):
+  - `floden_statisk` (`N=12`): körtid median `0.425 s`, max `0.450 s`, max volymfel `4.121e-15`.
+  - `floden_2d` (`N=12`): körtid median `10.020 s`, max `11.283 s`, max volymfel `2.269e-15`.
+  - Mottagardjup (min / median / max m): `dr_allards_gata` (gräns `0.20 m`) statisk `0.0000 / 0.0000 / 0.0000` (`under`), 2D `0.0000 / 0.0000 / 0.0000` (`under`); `lagpunkt_gard` (gräns `0.20 m`) statisk `0.4660 / 0.8669 / 1.0130` (`over`), 2D `0.6398 / 1.0159 / 1.1742` (`over`); `troskel_slag` (gräns `0.15 m`) statisk `0.0179 / 0.1057 / 0.3991` (`osakert`), 2D `0.0093 / 0.2572 / 0.5728` (`osakert`); `magasin_utlopp` (gräns `0.30 m`) statisk `0.4663 / 0.6294 / 0.7851` (`over`), 2D `0.5621 / 0.6873 / 0.8340` (`over`).
+
+Öppet:
+- Steg 4 (webb-API och webbgränssnitt) samt livekörning mot kompilerad C++ `lisflood`-binär (ej installerad lokalt; verifierad via exportkontrakt, `.max`-fixtures och mockad binär) ligger utanför Steg 1–3.
+
+Nästa: Slutlig helhetsgranskning inför sammanslagning av `feat/surrogat-grundmodul`.
+
 ## 2026-12-02 – Dynamik RAM-fix – Planerad tidsserieloggning för stora stadsgrafer (`_MAX_HANDELSELOGG_NODER = 250`)
 Gjort: Åtgärdat O(N²)-minnesexplosionen i `vatten.dynamik` (`src/dynamik/handelsestyrd.py`) som upptäcktes vid skarp verifiering av Masthuggskajen på CX23 (`SubprocMinneFel: 2200 MB > 2200 MB` trots fokusbeskärning till `600 × 600` = `360 000` celler):
 - **Orsak:** På en verklig stadskarta (`6 115+` sänknoder i Masthuggskajen) loggade `_kor_handelsestyrd_karna` vid `utdata_tider_s=None` tillståndet för samtliga noder vid *varje enskild* överfalls-/sammanslagningshändelse (`O(N_noder × N_händelser)` → `> 2 200 MB` RAM).
