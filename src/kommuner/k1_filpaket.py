@@ -30,6 +30,7 @@ from kommuner.vattenytor import (
     STANDARD_RECIPIENT_MIN_YTA_M2,
     BroSpan,
     Linje,
+    komplettera_nmd_recipienter,
     skapa_bro_oppningar,
     vattenytor_for_rutor,
 )
@@ -224,6 +225,13 @@ def bygg_omrade_filpaket(
                     lo, hi = float(np.nanmin(inre_niva[inre])), float(np.nanmax(inre_niva[inre]))
                     a, b = res.vatten_niva_m or (lo, hi)
                     res.vatten_niva_m = (min(a, lo), max(b, hi))
+        recipient_mask = komplettera_nmd_recipienter(
+            slag_grund,
+            recipient_mask,
+            ruta=ruta,
+            recipient_min_yta_m2=recipient_min_yta_m2,
+            ytter_bbox_3011=omrade.bbox,
+        )
         veg_px = max(1.0, float(ruta.upplosning_m))
         veg_hojd = (
             rasterisera_trad_vegetation(

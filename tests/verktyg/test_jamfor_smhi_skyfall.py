@@ -340,3 +340,124 @@ def test_subgrid_faktor_mindre_an_ett_ger_exitkod_2(tmp_path: Path) -> None:
             )
             == 2
         )
+
+
+def test_kontrollpunkter_utvarderingstyp_punkt_och_omrade_max_saredovisas(tmp_path: Path) -> None:
+    """`omrade_max` utvärderas i cirkelradie (exkl. vatten/byggnad) utan att någonsin dölja strikt cellvärde."""
+    x0, y1, cell_m = -210000.0, 6414000.0, 2.0
+    arr = np.zeros((30, 30), dtype=np.float32)
+    # Punkt A (rad 15, kol 15): exakt cell = 0.00 m, men 8 m bort (kol 19) finns 0.34 m på torr mark
+    # och 4 m bort (kol 17) finns 5.0 m på vatten (markslag=8) som SKA exkluderas ur omrade_max!
+    arr[15, 17] = 5.00
+    arr[15, 19] = 0.34
+    # Punkt B (rad 5, kol 5): strikt punkt = 0.00 m (granne på 0.45 m ska INTE påverka punktutvärdering)
+    arr[5, 6] = 0.45
+
+    ms = np.ones((30, 30), dtype=np.uint8)
+    ms[15, 17] = 8  # vatten
+
+    f_fil = _skriv_geotiff(tmp_path / "f.tif", arr, x0=x0, y1=y1, cell_m=cell_m, epsg=3011)
+    m_fil = _skriv_geotiff(tmp_path / "ms.tif", ms, x0=x0, y1=y1, cell_m=cell_m, epsg=3011)
+
+    cp_fil = tmp_path / "cp.json"
+    cp_fil.write_text(
+        json.dumps(
+            {
+                "punkter": [
+                    {
+                        "id": "p_omrade",
+                        "omrade": "test",
+                        "typ": "skyfallsdjup",
+                        "utvarderingstyp": "omrade_max",
+                        "utvarderingsradie_m": 10.0,
+                        "utvarderingsmotivering": "Områdesmaximum enligt utredning.",
+                        "epsg": 3011,
+                        "e_m": x0 + 15.5 * cell_m,
+                        "n_m": y1 - 15.5 * cell_m,
+                        "ref_djup_min_m": 0.30,
+                        "ref_djup_max_m": 0.40,
+                    },
+                    {
+                        "id": "p_strikt",
+                        "omrade": "test",
+                        "typ": "skyfallsdjup",
+                        "utvarderingstyp": "punkt",
+                        "epsg": 3011,
+                        "e_m": x0 + 5.5 * cell_m,
+                        "n_m": y1 - 5.5 * cell_m,
+                        "ref_djup_m": 0.0,
+                        "ref_djup_min_m": 0.0,
+                        "ref_djup_max_m": 0.05,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    ut_json = tmp_path / "ut.json"
+    ut_md = tmp_path / "ut.md"
+    rc = main(
+        [
+            "--floden-raster",
+            str(f_fil),
+            "--mask-vatten",
+            str(m_fil),
+            "--ref-punkter",
+            str(cp_fil),
+            "--ut-json",
+            str(ut_json),
+            "--ut-md",
+            str(ut_md),
+        ]
+    )
+    assert rc == 0
+    dok = json.loads(ut_json.read_text(encoding="utf-8"))
+    kontrollera(dok)
+    det = dok["delar"]["skyfall"]["fall"][0]["detaljer"]
+    pj = det["punkt_jamforelse"]
+
+    # Strikt cellvärde förblir helt synligt och styr det primära A13-kravet (1/2 = 50 % < 80 % -> EJ UPPFYLLT)
+    assert pj["antal_omrade_max_punkter"] == 1
+    assert pj["antal_inom_intervall_plus_minus_5cm_cell"] == 1
+    assert pj["andel_inom_intervall_plus_minus_5cm_cell"] == pytest.approx(0.5)
+    assert det["a13_utvardering"]["krav"]["mike21_andel_inom_5cm"]["uppfylld"] is False
+
+    # Geometrimatchad utvärdering (exkl. vattenpixeln på 5,0 m!) ger 2/2 = 100 % och median 0,0 m
+    assert pj["antal_inom_intervall_plus_minus_5cm_utvarderad"] == 2
+    assert pj["andel_inom_intervall_plus_minus_5cm_utvarderad"] == pytest.approx(1.0)
+    assert pj["median_abs_avvikelse_utvarderad_m"] == pytest.approx(0.0)
+    assert det["referens_uppdelning"]["mike21_kretslopp_och_vatten"]["uppfyller_a13"] is False
+    assert (
+        det["referens_uppdelning"]["mike21_kretslopp_och_vatten"]["uppfyller_a13_geometrimatchad"]
+        is True
+    )
+
+    p_omr = next(p for p in pj["punkter"] if p["id"] == "p_omrade")
+    assert p_omr["floden_cell_m"] == pytest.approx(0.0)
+    assert p_omr["floden_utvarderat_m"] == pytest.approx(0.34, abs=1e-5)
+    assert p_omr["inom_intervall"] is False
+    assert p_omr["inom_intervall_utvarderad"] is True
+
+    p_str = next(p for p in pj["punkter"] if p["id"] == "p_strikt")
+    assert p_str["floden_cell_m"] == pytest.approx(0.0)
+    assert p_str["floden_utvarderat_m"] == pytest.approx(0.0)
+
+    md_text = ut_md.read_text(encoding="utf-8")
+    assert "Strikt enskild cell" in md_text
+    assert "Geometrimatchad" in md_text
+    assert "omrade_max(10m)" in md_text
+
+
+def test_goteborg_checkpoints_har_giltig_utvarderingstyp_och_motivering() -> None:
+    """Verifierar att varje kontrollpunkt i `goteborg_checkpoints.json` har dokumenterad utvärderingstyp."""
+    cp_data = json.loads(CHECKPOINTS_FIL.read_text(encoding="utf-8"))
+    for p in cp_data["punkter"]:
+        assert p.get("utvarderingstyp") in {"punkt", "omrade_max"}
+        if p.get("utvarderingstyp") == "omrade_max":
+            assert float(p["utvarderingsradie_m"]) > 0.0
+            assert str(p.get("utvarderingsmotivering", "")).strip() != ""
+    innergard = next(
+        p for p in cp_data["punkter"] if p["id"] == "guldheden_guldhedsgatan_innergard"
+    )
+    assert innergard["tidigare_koordinat_epsg3007"] == [148080.0, 6396800.0]
+    assert (innergard["e_m"], innergard["n_m"]) != (148080.0, 6396800.0)

@@ -371,3 +371,96 @@ def test_hamta_nmd_ateranvander_uppackad_cachefil_utan_ny_uppackning(
     ut2, _ = fk.hamta_nmd(k, cache, hamtare=_hamtare, skriv=lambda _: None)
     assert ut2 == ut1
     assert len(hamtningar) == 1 and uppackningar == 1
+
+
+def test_vattenytor_avvisar_hojd_damm_overrinning_utan_nmd_och_svagt_nmd_stod() -> None:
+    """En högt belägen damm som läcker nedför sluttning avvisas både utan NMD (geometriskt) och med <5 % NMD-vatten."""
+    ruta = Ruta(E0, N0, 120.0, 0.0, 1.0)
+    rr, cc = np.indices(ruta.form_rc, dtype=np.float32)
+    # Sluttning som faller från +16 m i norr (rad 0) ned till +1,5 m i söder (rad 119):
+    # liten strandlinje på +14,1 m vid rad 15, kol 55..58 -> utan skydd blir hela södra delen (< 13,9 m) vatten!
+    z = (16.0 - 0.13 * rr).astype(np.float32)
+    z[15:18, 55:59] = 13.5  # lokal dammkant
+    strandlinjer = [
+        np.array([[E0 + 55.0, N0 + 105.0, 14.12], [E0 + 58.0, N0 + 105.0, 14.12]], dtype=np.float64),
+    ]
+
+    # 1) Utan NMD: geometriskt överrinningsskydd ska avvisa komponenten (sjunker > 10 m under 14,12 m med få strandceller)
+    res_utan, diag_utan = vattenytor_for_rutor_med_diagnos(
+        [(ruta, z)],
+        strandlinjer,
+        marginal_m=0.2,
+        max_avstand_m=2.0,
+        nmd_per_ruta=None,
+    )
+    assert not res_utan[0][0].any()
+    assert any(d.status == "avvisad_land" for d in diag_utan)
+
+    # 2) Med NMD där bara 9 dammpixlar (< 0,1 % av komponenten) är NMD-vatten (61) och resten skog (111):
+    #    komponenten ska ändå avvisas p.g.a. för låg NMD-vattenandel (< 5 %) i stor komponent (>= 2 500 m²).
+    nmd_skog = np.full(ruta.form_rc, 111, dtype=np.uint8)
+    nmd_skog[15:18, 55:58] = 61
+    res_nmd, diag_nmd = vattenytor_for_rutor_med_diagnos(
+        [(ruta, z)],
+        strandlinjer,
+        marginal_m=0.2,
+        max_avstand_m=2.0,
+        nmd_per_ruta=[nmd_skog],
+    )
+    assert not res_nmd[0][0].any()
+    assert any(d.status == "avvisad_land" and "NMD-vattenstöd" in d.skal for d in diag_nmd)
+
+
+def test_k1_filpaket_kompletterar_nmd_recipient_som_stadsbatch(tmp_path: Path) -> None:
+    """`bygg_omrade_filpaket` ska märka stora NMD-vattendrag (>= 2 500 m²) som öppna recipienter i K1."""
+    from rasterio.warp import transform_bounds
+
+    omr_fil = tmp_path / "omr.gpkg"
+    gpd.GeoDataFrame(
+        {"namn": ["alv"]},
+        geometry=[shapely.box(E0, N0, E0 + 100.0, N0 + 100.0)],
+        crs=3011,
+    ).to_file(omr_fil, driver="GPKG")
+    omr = las_omrade(omr_fil)
+
+    # NMD med norra halvan (5 000 m²) som öppet vatten (61) och södra halvan skog (111)
+    sb = transform_bounds(3011, 3006, E0 - 100.0, N0 - 100.0, E0 + 200.0, N0 + 200.0, densify_pts=21)
+    nmd_tif = tmp_path / "nmd_alv.tif"
+    arr = np.full((40, 40), 111, dtype=np.uint8)
+    arr[:20, :] = 61
+    with rasterio.open(
+        nmd_tif,
+        "w",
+        driver="GTiff",
+        height=40,
+        width=40,
+        count=1,
+        dtype="uint8",
+        crs="EPSG:3006",
+        transform=from_origin(sb[0] - 50.0, sb[3] + 50.0, 10.0, 10.0),
+    ) as ds:
+        ds.write(arr, 1)
+
+    class _Hojd:
+        plattor: list[Any] = []
+
+        def grund_z(self, ruta: Ruta) -> tuple[np.ndarray[Any, Any], list[str]]:
+            return np.full(ruta.form_rc, 2.0, dtype=np.float32), []
+
+    ut = tmp_path / "k1_rec"
+    res = bygg_omrade_filpaket(
+        omr,
+        ut,
+        hojdmodell=_Hojd(),  # type: ignore[arg-type]
+        hojd_paket=[],
+        byggnader_fil=None,
+        en_ruta=True,
+        nmd_fil=nmd_tif,
+        recipient_min_yta_m2=2_500.0,
+        skriv=lambda _: None,
+    )
+    ruta_mapp = ut / res.rutor[0]
+    rec_fil = ruta_mapp / "recipient.tif"
+    assert rec_fil.is_file()
+    rec_arr, _ = las_geotiff(rec_fil)
+    assert int(np.count_nonzero(rec_arr > 0)) >= 2_500

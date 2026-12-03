@@ -82,6 +82,7 @@ GENOMSLAPPLIGA_MARKSLAG: frozenset[int] = frozenset({GRONT_TAK, GRAS, SKOG, GRUS
 GILTIGA_PROFILER: tuple[str, ...] = ("konservativ", "smhi_lik", "mike21_matchad")
 GILTIGA_REF_KALLOR: tuple[str, ...] = ("auto", "smhi_2026", "lsto_lagpunkter", "annan")
 GILTIGA_SMHI_AVDRAG_LAGEN: tuple[str, ...] = ("initial", "avtappning")
+GILTIGA_UTVARDERINGSTYPER: tuple[str, ...] = ("punkt", "omrade_max")
 
 # Joels förhandsbestämda godkännandegränser (A13, godkända 2026-11-29, docs/VALIDERING.md).
 # Får inte ändras av agenter för att få ett test eller en körning att gå igenom.
@@ -1326,6 +1327,33 @@ def _fonster_max(arr: NDArray[np.float64], rad: int, kol: int, halvbredd: int) -
     return float(np.max(giltiga))
 
 
+def _cirkel_max(
+    arr: NDArray[np.float64],
+    rad: int,
+    kol: int,
+    radie_celler: float,
+    *,
+    exkl_mask: NDArray[np.bool_] | None = None,
+) -> float | None:
+    """Maxvärde inom euklidisk cirkelradie (i celler), valfritt exkluderande vatten/byggnad."""
+    h, w = arr.shape
+    hb = max(0, int(math.ceil(radie_celler)))
+    r0 = max(0, rad - hb)
+    r1 = min(h, rad + hb + 1)
+    c0 = max(0, kol - hb)
+    c1 = min(w, kol + hb + 1)
+    sub = arr[r0:r1, c0:c1]
+    yy, xx = np.ogrid[r0:r1, c0:c1]
+    inom = ((yy - rad) ** 2 + (xx - kol) ** 2) <= (radie_celler * radie_celler + 1e-9)
+    mask = inom & np.isfinite(sub)
+    if exkl_mask is not None:
+        mask &= ~exkl_mask[r0:r1, c0:c1]
+    giltiga = sub[mask]
+    if giltiga.size == 0:
+        return None
+    return float(np.max(giltiga))
+
+
 def jamfor_kontrollpunkter(
     floden_fil: Path,
     punkter_fil: Path,
@@ -1333,7 +1361,7 @@ def jamfor_kontrollpunkter(
     omrade: str | None = None,
     mask_vatten_fil: Path | None = None,
 ) -> dict[str, Any]:
-    """Utvärderar kontrollpunkter (cell, 3×3, 5×5, ±15 m, ±30 m) mot Flodens raster och A13-marginal ±0,05 m."""
+    """Utvärderar kontrollpunkter både i exakt cell och geometrimatchat (`punkt` / `omrade_max`)."""
     f_arr, f_tr, f_crs, cell_m = _las_raster_float(floden_fil)
     ms_arr: NDArray[np.int32] | None = None
     vmask: NDArray[np.bool_] | None = None
@@ -1352,6 +1380,7 @@ def jamfor_kontrollpunkter(
 
     ut_punkter: list[dict[str, Any]] = []
     n_djup_utvarderade = 0
+    n_omrade_max = 0
     n_inom_cell = 0
     n_inom_3x3 = 0
     n_inom_5x5 = 0
@@ -1359,7 +1388,10 @@ def jamfor_kontrollpunkter(
     n_inom_5cm_3x3 = 0
     n_inom_5cm_5x5 = 0
     n_inom_5cm_15m = 0
+    n_inom_utv = 0
+    n_inom_5cm_utv = 0
     abs_avvikelser: list[float] = []
+    abs_avv_utv: list[float] = []
     abs_avv_exkl_mask: list[float] = []
     n_exkl_mask = 0
     n_inom_5cm_exkl_mask = 0
@@ -1376,11 +1408,29 @@ def jamfor_kontrollpunkter(
         row, col = int(row_i), int(col_i)
         utanfor = not (0 <= row < h and 0 <= col < w)
 
+        utv_typ = str(p.get("utvarderingstyp", "punkt")).strip() or "punkt"
+        if utv_typ not in GILTIGA_UTVARDERINGSTYPER:
+            raise ValueError(
+                f"Ogiltig utvarderingstyp {utv_typ!r} för punkt {p['id']!r}. "
+                f"Giltiga: {', '.join(GILTIGA_UTVARDERINGSTYPER)}."
+            )
+        ra_radie = _valfritt_tal(p.get("utvarderingsradie_m"))
+        if utv_typ == "omrade_max":
+            utv_radie_m = float(ra_radie) if ra_radie is not None else 15.0
+            if utv_radie_m <= 0.0:
+                raise ValueError(
+                    f"utvarderingsradie_m måste vara > 0 för omrade_max ({p['id']!r}), fick {utv_radie_m!r}."
+                )
+        else:
+            utv_radie_m = 0.0
+        utv_motiv = str(p.get("utvarderingsmotivering", "")).strip() or None
+
         cell_v: float | None = None
         max_3x3: float | None = None
         max_5x5: float | None = None
         max_15m: float | None = None
         max_30m: float | None = None
+        utv_v: float | None = None
         i_vatten: bool | None = None
         markslag_kod: int | None = None
         if not utanfor:
@@ -1392,6 +1442,16 @@ def jamfor_kontrollpunkter(
             if vmask is not None and ms_arr is not None:
                 i_vatten = bool(vmask[row, col])
                 markslag_kod = int(ms_arr[row, col])
+            if utv_typ == "omrade_max":
+                utv_v = _cirkel_max(
+                    f_arr,
+                    row,
+                    col,
+                    utv_radie_m / max(cell_m, 1e-6),
+                    exkl_mask=vmask,
+                )
+            else:
+                utv_v = cell_v
 
         typ = str(p.get("typ", "skyfallsdjup"))
         ref_m = _valfritt_tal(p.get("ref_djup_m"))
@@ -1405,8 +1465,11 @@ def jamfor_kontrollpunkter(
         inom_5cm_3x3: bool | None = None
         inom_5cm_5x5: bool | None = None
         inom_5cm_15m: bool | None = None
+        inom_utv: bool | None = None
+        inom_5cm_utv: bool | None = None
         avv_cell: float | None = None
         avv_3x3: float | None = None
+        avv_utv: float | None = None
 
         if typ == "skyfallsdjup" and not utanfor:
             inom_cell, avv_cell = _bedom_mot_intervall(
@@ -1430,8 +1493,16 @@ def jamfor_kontrollpunkter(
             inom_5cm_15m, _ = _bedom_mot_intervall(
                 max_15m, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_a13
             )
+            inom_utv, avv_utv = _bedom_mot_intervall(
+                utv_v, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m
+            )
+            inom_5cm_utv, _ = _bedom_mot_intervall(
+                utv_v, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_a13
+            )
             if inom_cell is not None:
                 n_djup_utvarderade += 1
+                if utv_typ == "omrade_max":
+                    n_omrade_max += 1
                 if inom_cell:
                     n_inom_cell += 1
                 if inom_3x3:
@@ -1446,8 +1517,14 @@ def jamfor_kontrollpunkter(
                     n_inom_5cm_5x5 += 1
                 if inom_5cm_15m:
                     n_inom_5cm_15m += 1
+                if inom_utv:
+                    n_inom_utv += 1
+                if inom_5cm_utv:
+                    n_inom_5cm_utv += 1
                 if avv_cell is not None:
                     abs_avvikelser.append(abs(avv_cell))
+                if avv_utv is not None:
+                    abs_avv_utv.append(abs(avv_utv))
                 if not i_vatten:
                     n_exkl_mask += 1
                     if inom_5cm_cell:
@@ -1461,6 +1538,9 @@ def jamfor_kontrollpunkter(
                 "omrade": str(p.get("omrade", "")),
                 "namn": str(p.get("namn", p["id"])),
                 "typ": typ,
+                "utvarderingstyp": utv_typ,
+                "utvarderingsradie_m": utv_radie_m,
+                "utvarderingsmotivering": utv_motiv,
                 "kalla_epsg": src_epsg,
                 "kalla_e_m": e_in,
                 "kalla_n_m": n_in,
@@ -1475,16 +1555,20 @@ def jamfor_kontrollpunkter(
                 "ref_djup_min_m": ref_min_m,
                 "ref_djup_max_m": ref_max_m,
                 "floden_cell_m": cell_v,
+                "floden_utvarderat_m": utv_v,
                 "floden_max_3x3_m": max_3x3,
                 "floden_max_5x5_m": max_5x5,
                 "floden_max_15m_m": max_15m,
                 "floden_max_30m_m": max_30m,
                 "avvikelse_cell_m": _rent_tal(avv_cell),
+                "avvikelse_utvarderad_m": _rent_tal(avv_utv),
                 "avvikelse_3x3_m": _rent_tal(avv_3x3),
                 "inom_intervall": inom_cell,
+                "inom_intervall_utvarderad": inom_utv,
                 "inom_intervall_3x3": inom_3x3,
                 "inom_intervall_5x5": inom_5x5,
                 "inom_intervall_plus_minus_5cm": inom_5cm_cell,
+                "inom_intervall_plus_minus_5cm_utvarderad": inom_5cm_utv,
                 "inom_intervall_plus_minus_5cm_3x3": inom_5cm_3x3,
                 "inom_intervall_plus_minus_5cm_5x5": inom_5cm_5x5,
                 "inom_intervall_plus_minus_5cm_15m": inom_5cm_15m,
@@ -1492,6 +1576,7 @@ def jamfor_kontrollpunkter(
         )
 
     andel_5cm = (n_inom_5cm_cell / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
+    andel_5cm_utv = (n_inom_5cm_utv / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
     andel_5cm_3x3 = (n_inom_5cm_3x3 / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
     andel_5cm_5x5 = (n_inom_5cm_5x5 / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
     andel_5cm_15m = (n_inom_5cm_15m / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
@@ -1500,11 +1585,15 @@ def jamfor_kontrollpunkter(
     return {
         "antal_punkter_totalt": len(ut_punkter),
         "antal_djup_utvarderade": n_djup_utvarderade,
+        "antal_omrade_max_punkter": n_omrade_max,
         "antal_inom_intervall_cell": n_inom_cell,
+        "antal_inom_intervall_utvarderad": n_inom_utv,
         "antal_inom_intervall_3x3": n_inom_3x3,
         "antal_inom_intervall_5x5": n_inom_5x5,
         "antal_inom_intervall_plus_minus_5cm_cell": n_inom_5cm_cell,
         "andel_inom_intervall_plus_minus_5cm_cell": _rent_tal(andel_5cm),
+        "antal_inom_intervall_plus_minus_5cm_utvarderad": n_inom_5cm_utv,
+        "andel_inom_intervall_plus_minus_5cm_utvarderad": _rent_tal(andel_5cm_utv),
         "antal_inom_intervall_plus_minus_5cm_3x3": n_inom_5cm_3x3,
         "andel_inom_intervall_plus_minus_5cm_3x3": _rent_tal(andel_5cm_3x3),
         "antal_inom_intervall_plus_minus_5cm_5x5": n_inom_5cm_5x5,
@@ -1516,6 +1605,12 @@ def jamfor_kontrollpunkter(
         ),
         "median_abs_avvikelse_cell_m": (
             float(np.median(abs_avvikelser)) if abs_avvikelser else None
+        ),
+        "medel_abs_avvikelse_utvarderad_m": (
+            float(np.mean(abs_avv_utv)) if abs_avv_utv else None
+        ),
+        "median_abs_avvikelse_utvarderad_m": (
+            float(np.median(abs_avv_utv)) if abs_avv_utv else None
         ),
         "antal_djup_exkl_vatten_byggnad": n_exkl_mask,
         "median_abs_avvikelse_exkl_vatten_byggnad_m": (
@@ -1582,13 +1677,24 @@ def utvardera_skyfall_a13(
             "uppmatt": andel,
             "uppfylld": (andel is not None and andel >= float(A13_SKYFALL_GRANSER["mike21_min_andel_inom_intervall"])),
         }
+        med_utv = _rent_tal(punkt_res.get("median_abs_avvikelse_utvarderad_m"))
+        andel_utv = _rent_tal(punkt_res.get("andel_inom_intervall_plus_minus_5cm_utvarderad"))
+        uppfyller_geometri: bool | None = None
+        if med_utv is not None and andel_utv is not None:
+            uppfyller_geometri = bool(
+                med_utv <= float(A13_SKYFALL_GRANSER["mike21_max_median_avvikelse_m"])
+                and andel_utv >= float(A13_SKYFALL_GRANSER["mike21_min_andel_inom_intervall"])
+            )
         mike21_del: dict[str, Any] = {
             "tillganglig": True,
             "ar_fullvardigt_facit": True,
             "kalla": "Göteborgs Stad, Kretslopp och vatten (offentliga MIKE 21 / P110-utredningar)",
             "antal_djup_utvarderade": int(punkt_res["antal_djup_utvarderade"]),
+            "antal_omrade_max_punkter": punkt_res.get("antal_omrade_max_punkter", 0),
             "median_abs_avvikelse_cell_m": med,
             "andel_inom_intervall_plus_minus_5cm_cell": andel,
+            "median_abs_avvikelse_utvarderad_m": med_utv,
+            "andel_inom_intervall_plus_minus_5cm_utvarderad": andel_utv,
             "andel_inom_intervall_plus_minus_5cm_15m": punkt_res.get("andel_inom_intervall_plus_minus_5cm_15m"),
             "antal_djup_exkl_vatten_byggnad": punkt_res.get("antal_djup_exkl_vatten_byggnad"),
             "median_abs_avvikelse_exkl_vatten_byggnad_m": punkt_res.get(
@@ -1598,6 +1704,7 @@ def utvardera_skyfall_a13(
                 krav["mike21_median_avvikelse_m"]["uppfylld"]
                 and krav["mike21_andel_inom_5cm"]["uppfylld"]
             ),
+            "uppfyller_a13_geometrimatchad": uppfyller_geometri,
         }
     else:
         krav["mike21_median_avvikelse_m"] = {
@@ -1870,12 +1977,16 @@ def formatera_rapport_md(dok: Mapping[str, Any]) -> str:
                 "## Kontrollpunkter (Kretslopp & vatten MIKE 21 / kommunala utredningar)",
                 "",
                 f"- **Utvärderade djuppunkter:** `{pj['antal_djup_utvarderade']}` / `{pj['antal_punkter_totalt']}` "
-                f"(exakt intervall: cell `{pj['antal_inom_intervall_cell']}`, 3×3 `{pj['antal_inom_intervall_3x3']}`, 5×5 `{pj['antal_inom_intervall_5x5']}`; "
-                f"inom ±0,05 m: cell `{pj['antal_inom_intervall_plus_minus_5cm_cell']}`, 15 m `{pj['antal_inom_intervall_plus_minus_5cm_15m']}`)",
-                f"- **Median |avvikelse| (exakt cell):** `{_fmt_tal(pj.get('median_abs_avvikelse_cell_m'), 4, ' m')}`",
+                f"(varav `omrade_max`: `{pj.get('antal_omrade_max_punkter', 0)}`)",
+                f"- **Strikt enskild cell:** inom exakt intervall `{pj['antal_inom_intervall_cell']}`, "
+                f"inom ±0,05 m `{pj['antal_inom_intervall_plus_minus_5cm_cell']}`, "
+                f"median |avvikelse| `{_fmt_tal(pj.get('median_abs_avvikelse_cell_m'), 4, ' m')}`",
+                f"- **Geometrimatchad (`punkt` / `omrade_max`):** inom exakt intervall `{pj.get('antal_inom_intervall_utvarderad', '–')}`, "
+                f"inom ±0,05 m `{pj.get('antal_inom_intervall_plus_minus_5cm_utvarderad', '–')}`, "
+                f"median |avvikelse| `{_fmt_tal(pj.get('median_abs_avvikelse_utvarderad_m'), 4, ' m')}`",
                 "",
-                "| ID | Område | Markslag | Ref (m) | Cell (m) | 3×3 max (m) | 5×5 max (m) | ±15 m max (m) | Inom intervall (±5 cm) |",
-                "|---|---|---:|---|---:|---:|---:|---:|---|",
+                "| ID | Område | Typ | Markslag | Ref (m) | Cell (m) | Utvärderat (m) | ±15 m max (m) | Cell (±5 cm) | Geometri (±5 cm) |",
+                "|---|---|---|---:|---|---:|---:|---:|---|---|",
             ]
         )
         for p in pj["punkter"]:
@@ -1887,21 +1998,36 @@ def formatera_rapport_md(dok: Mapping[str, Any]) -> str:
                 ref_s = f"{p['ref_djup_m']:.2f}"
             else:
                 ref_s = f"({p['typ']})"
-            if p["utanfor_raster"]:
-                status_s = "utanför raster"
-            elif p["inom_intervall"] is True:
-                status_s = "ja (exakt)"
-            elif p.get("inom_intervall_plus_minus_5cm") is True:
-                status_s = "ja (±5 cm)"
-            elif p["inom_intervall"] is False:
-                status_s = "nej"
-            else:
-                status_s = "info"
+
+            def _status_etikett(utanfor_b: bool, exakt_b: bool | None, fem_b: bool | None) -> str:
+                if utanfor_b:
+                    return "utanför raster"
+                if exakt_b is True:
+                    return "ja (exakt)"
+                if fem_b is True:
+                    return "ja (±5 cm)"
+                if exakt_b is False:
+                    return "nej"
+                return "info"
+
+            status_cell = _status_etikett(
+                bool(p["utanfor_raster"]),
+                p.get("inom_intervall"),
+                p.get("inom_intervall_plus_minus_5cm"),
+            )
+            status_utv = _status_etikett(
+                bool(p["utanfor_raster"]),
+                p.get("inom_intervall_utvarderad"),
+                p.get("inom_intervall_plus_minus_5cm_utvarderad"),
+            )
             ms_s = str(p["markslag_kod"]) if p.get("markslag_kod") is not None else "–"
+            utv_typ_s = str(p.get("utvarderingstyp", "punkt"))
+            if utv_typ_s == "omrade_max":
+                utv_typ_s = f"omrade_max({float(p.get('utvarderingsradie_m', 0.0)):g}m)"
             rader.append(
-                f"| `{p['id']}` | `{p['omrade']}` | {ms_s} | {ref_s} | "
-                f"{_fmt_tal(p['floden_cell_m'], 3)} | {_fmt_tal(p['floden_max_3x3_m'], 3)} | "
-                f"{_fmt_tal(p['floden_max_5x5_m'], 3)} | {_fmt_tal(p.get('floden_max_15m_m'), 3)} | {status_s} |"
+                f"| `{p['id']}` | `{p['omrade']}` | `{utv_typ_s}` | {ms_s} | {ref_s} | "
+                f"{_fmt_tal(p['floden_cell_m'], 3)} | {_fmt_tal(p.get('floden_utvarderat_m'), 3)} | "
+                f"{_fmt_tal(p.get('floden_max_15m_m'), 3)} | {status_cell} | {status_utv} |"
             )
         rader.append("")
 

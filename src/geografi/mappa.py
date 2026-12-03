@@ -940,6 +940,11 @@ def mappa_geografi(
                     bygg_fil = _lm_byggnader()
                 strandlinjer: list[Any] = []
                 barriarlinjer: list[Any] = []
+                bro_span: list[Any] = []
+                huvudvattendrag_linjer: list[Any] = []
+                kaj_koppling_linjer: list[Any] = []
+                recipient_min_yta_m2 = 2_500.0
+                huvudvattendrag_avstand_m: float | None = None
                 vk = fk.baskarta.vatten if fk.baskarta is not None else None
                 if vk is not None:
                     from kommuner.vattenytor import (
@@ -966,6 +971,33 @@ def mappa_geografi(
                     skriv(f"Strandlinjer: {len(strandlinjer)} ur baskartan.")
                     if strandlinjer:
                         skriv_strandlinjer(strandlinjer, ra / "kommun" / "strandlinjer.gpkg")
+
+                bk_broar = fk.baskarta.broar if fk.baskarta is not None else None
+                if bk_broar is not None and fk.baskarta is not None:
+                    from kommuner.vattenytor import las_broar_och_kaj
+
+                    if not bpaket:
+                        bpaket = hamta_baskarta(kommun, cache, hamtare=filhamtare, hamta_bytes=hamta_bytes, skriv=skriv)
+                    recipient_min_yta_m2 = float(bk_broar.recipient_min_yta_m2)
+                    huvudvattendrag_avstand_m = float(bk_broar.huvudvattendrag_avstand_m)
+                    bro_bbox = (
+                        wfs_bbox[0] - 50.0,
+                        wfs_bbox[1] - 50.0,
+                        wfs_bbox[2] + 50.0,
+                        wfs_bbox[3] + 50.0,
+                    )
+                    try:
+                        bro_span, huvudvattendrag_linjer, kaj_koppling_linjer, v_bro = las_broar_och_kaj(
+                            [q.fil for q in bpaket],
+                            bk_broar,
+                            bbox_publicering=bro_bbox,
+                            epsg_publicering=fk.baskarta.epsg,
+                        )
+                        varningar.extend(x for x in v_bro if x not in varningar)
+                    except Exception as exc:  # noqa: BLE001
+                        varningar.append(
+                            f"Broar/huvudvattendrag ur baskartan kunde inte läsas ({exc}); fortsätter utan."
+                        )
 
                 brytlinjer: list[Any] = []
                 gator_fil: Path | None = None
@@ -1059,6 +1091,11 @@ def mappa_geografi(
                     trad_punkter=trad_punkter,
                     trad_kronradie_m=trad_kronradie_m,
                     trad_hojd_m=trad_hojd_m,
+                    bro_span=bro_span,
+                    huvudvattendrag_linjer=huvudvattendrag_linjer,
+                    recipient_min_yta_m2=recipient_min_yta_m2,
+                    huvudvattendrag_avstand_m=huvudvattendrag_avstand_m,
+                    kaj_koppling_linjer=kaj_koppling_linjer,
                 )
                 if gator_fil is not None and gator_fil.is_file():
                     shutil.copy2(gator_fil, k1 / "gator.gpkg")
