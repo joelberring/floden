@@ -286,3 +286,41 @@ def test_k9_markhojd_oversatts_med_lutning_delta_och_slant() -> None:
 def test_k9_markhojd_ogiltigt_ger_scenariofel(e: dict) -> None:  # type: ignore[type-arg]
     with pytest.raises(ScenarioFel):
         markhojd_till_hojdyta(_k9(e))
+
+
+def test_kantavstand_och_tillampa_markniva_extrema_varden() -> None:
+    import warnings
+
+    from lapp.markniva import kantavstand
+
+    sx, sy = _xy()
+    kors_ring = ((-1e308, 30.0), (1e308, 30.0), (1e308, 50.0), (-1e308, 50.0))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        for reach in (1e308, math.inf):
+            dist, fx, fy = kantavstand(kors_ring, sx, sy, GEO, 0, 0, reach)
+            assert np.all(np.isfinite(dist))
+            assert np.all(np.isfinite(fx)) and np.all(np.isfinite(fy))
+            assert float(np.min(dist)) == pytest.approx(0.25)
+
+        fjarran_ring = ((-1e308, -1e308), (-1e308 + 10.0, -1e308), (-1e308, -1e308 + 10.0))
+        dist_f, fx_f, fy_f = kantavstand(fjarran_ring, sx, sy, GEO, 0, 0, 10.0)
+        assert np.all(np.isinf(dist_f))
+        assert np.all(np.isnan(fx_f)) and np.all(np.isnan(fy_f))
+
+        for kw in ({"slant_forhallande": 1e308}, {"slant_bredd_m": 1e308}):
+            res = _kor(HojdYta(yta_id="ext_ok", polygon=FYRKANT, hojd_rh2000=12.5, **kw))
+            assert np.all(np.isfinite(res.mark_z))
+
+        for bad_yta in (
+            HojdYta(yta_id="bad_z", polygon=FYRKANT, hojd_rh2000=1e308, slant_forhallande=3.0),
+            HojdYta(yta_id="bad_dz", polygon=FYRKANT, delta_m=1e308, slant_forhallande=3.0),
+            HojdYta(
+                yta_id="bad_lut",
+                polygon=FYRKANT,
+                lutning={"punkt": [35.0, 35.0, 10.0], "fall": 1e308},
+            ),
+        ):
+            with pytest.raises(LappFel):
+                _kor(bad_yta)

@@ -25,13 +25,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
 import shapely
 from numpy.typing import NDArray
 
-from gemensamt.geometri_klipp import klipp_ring_till_box
+from gemensamt.geometri_klipp import klipp_ring_till_box, klipp_segment_till_box
 from lapp.kontrakt import HojdYta, LappFel
 from sankgraf.typer import MARKSLAG_BYGGNAD
 from testsvit.k1_io import GeoTransformInfo
@@ -39,6 +40,7 @@ from testsvit.k1_io import GeoTransformInfo
 GRAS = 4
 """Markslag på slänten om inget annat anges (K1-kod 4)."""
 _EPS = 1e-9
+_F32_MAX = float(np.finfo(np.float32).max)
 
 
 # ---------------------------------------------------------------------------- yta i z
@@ -52,20 +54,53 @@ def _plankoefficienter(
         x0, y0, z0 = (float(v) for v in lutning["punkt"])
         az = math.radians(float(lutning["riktning_grader"]))
         fall = float(lutning["fall"])
-        return x0, y0, z0, -fall * math.sin(az), -fall * math.cos(az)
+        gx, gy = -fall * math.sin(az), -fall * math.cos(az)
+        if not (
+            math.isfinite(x0)
+            and math.isfinite(y0)
+            and math.isfinite(z0)
+            and abs(z0) <= _F32_MAX
+            and math.isfinite(gx)
+            and math.isfinite(gy)
+        ):
+            raise LappFel("Lutande yta (punkt+fall) har ogiltiga eller för stora koefficienter.")
+        return x0, y0, z0, gx, gy
     if "a" in lutning:
         ax, ay, az_ = (float(v) for v in lutning["a"])
         bx, by, bz = (float(v) for v in lutning["b"])
         dx, dy = bx - ax, by - ay
         l2 = dx * dx + dy * dy
+        if not (math.isfinite(l2) and l2 > 0.0):
+            raise LappFel("Lutande yta (a+b) har ogiltigt eller för stort avstånd mellan a och b.")
         k = (bz - az_) / l2
-        return ax, ay, az_, k * dx, k * dy
+        gx, gy = k * dx, k * dy
+        if not (
+            math.isfinite(az_)
+            and abs(az_) <= _F32_MAX
+            and math.isfinite(gx)
+            and math.isfinite(gy)
+        ):
+            raise LappFel("Lutande yta (a+b) ger ogiltiga eller för stora höjdkoefficienter.")
+        return ax, ay, az_, gx, gy
     if "punkter" in lutning:
         p = np.array(lutning["punkter"], dtype=np.float64)
         x0, y0 = float(p[:, 0].mean()), float(p[:, 1].mean())
         a = np.column_stack([p[:, 0] - x0, p[:, 1] - y0, np.ones(len(p))])
-        (gx, gy, z0), *_ = np.linalg.lstsq(a, p[:, 2], rcond=None)
-        return x0, y0, float(z0), float(gx), float(gy)
+        if not (math.isfinite(x0) and math.isfinite(y0) and np.all(np.isfinite(a))):
+            raise LappFel("Lutande yta (punkter) har ogiltiga koordinater.")
+        try:
+            (gx, gy, z0), *_ = np.linalg.lstsq(a, p[:, 2], rcond=None)
+        except np.linalg.LinAlgError as exc:
+            raise LappFel(f"Lutande yta (punkter) kunde inte lösas: {exc}") from exc
+        z0_f, gx_f, gy_f = float(z0), float(gx), float(gy)
+        if not (
+            math.isfinite(z0_f)
+            and abs(z0_f) <= _F32_MAX
+            and math.isfinite(gx_f)
+            and math.isfinite(gy_f)
+        ):
+            raise LappFel("Lutande yta (punkter) ger ogiltiga eller för stora höjdkoefficienter.")
+        return x0, y0, z0_f, gx_f, gy_f
     return None
 
 
@@ -75,18 +110,19 @@ def _narmaste_pa_linje(
     """Avstånd och interpolerad z till närmaste punkt på polylinjen (E, N, z)."""
     best = np.full(x.shape, np.inf, dtype=np.float64)
     zb = np.full(x.shape, np.nan, dtype=np.float64)
-    for i in range(len(linje) - 1):
-        e0, n0, z0 = (float(v) for v in linje[i])
-        e1, n1, z1 = (float(v) for v in linje[i + 1])
-        de, dn = e1 - e0, n1 - n0
-        l2 = de * de + dn * dn
-        if l2 <= _EPS:
-            continue
-        t = np.clip(((x - e0) * de + (y - n0) * dn) / l2, 0.0, 1.0)
-        d = np.hypot(x - (e0 + t * de), y - (n0 + t * dn))
-        battre = d < best
-        best = np.where(battre, d, best)
-        zb = np.where(battre, z0 + t * (z1 - z0), zb)
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        for i in range(len(linje) - 1):
+            e0, n0, z0 = (float(v) for v in linje[i])
+            e1, n1, z1 = (float(v) for v in linje[i + 1])
+            de, dn = e1 - e0, n1 - n0
+            l2 = de * de + dn * dn
+            if not math.isfinite(l2) or l2 <= _EPS:
+                continue
+            t = np.clip(((x - e0) * de + (y - n0) * dn) / l2, 0.0, 1.0)
+            d = np.hypot(x - (e0 + t * de), y - (n0 + t * dn))
+            battre = d < best
+            best = np.where(battre, d, best)
+            zb = np.where(battre, z0 + t * (z1 - z0), zb)
     return best, zb
 
 
@@ -97,13 +133,21 @@ def lutning_z(
     koeff = _plankoefficienter(lutning)
     if koeff is not None:
         x0, y0, z0, gx, gy = koeff
-        return np.asarray(z0 + gx * (x - x0) + gy * (y - y0), dtype=np.float64)
-    da, za = _narmaste_pa_linje(lutning["hojdlinje_a"], x, y)
-    db, zb = _narmaste_pa_linje(lutning["hojdlinje_b"], x, y)
-    summa = da + db
-    with np.errstate(invalid="ignore", divide="ignore"):
-        z = np.where(summa > _EPS, (za * db + zb * da) / summa, za)
-    return np.asarray(z, dtype=np.float64)
+        with np.errstate(over="ignore", invalid="ignore"):
+            z = np.asarray(z0 + gx * (x - x0) + gy * (y - y0), dtype=np.float64)
+    else:
+        da, za = _narmaste_pa_linje(lutning["hojdlinje_a"], x, y)
+        db, zb = _narmaste_pa_linje(lutning["hojdlinje_b"], x, y)
+        summa = da + db
+        with np.errstate(invalid="ignore", divide="ignore"):
+            z = np.asarray(
+                np.where(summa > _EPS, (za * db + zb * da) / summa, za),
+                dtype=np.float64,
+            )
+    giltig_xy = np.isfinite(x) & np.isfinite(y)
+    if np.any(giltig_xy & (~np.isfinite(z) | (np.abs(z) > _F32_MAX))):
+        raise LappFel("Lutande yta ger höjdvärden utanför giltigt float32-intervall.")
+    return z
 
 
 def _z_ny(
@@ -171,6 +215,54 @@ def _oppna_ring(polygon: Sequence[tuple[float, float]]) -> list[tuple[float, flo
     return ring
 
 
+def _narmaste_pa_stort_segment(
+    e0: float,
+    n0: float,
+    e1: float,
+    n1: float,
+    sx: NDArray[np.float64],
+    sy: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Närmaste punkt på segment `(e0, n0) -> (e1, n1)` utan `float64`-spill."""
+    fe0, fn0 = Fraction(e0), Fraction(n0)
+    fe1, fn1 = Fraction(e1), Fraction(n1)
+    fde, fdn = fe1 - fe0, fn1 - fn0
+    fl2 = fde * fde + fdn * fdn
+    if fl2 == 0:
+        return np.full(sx.shape, e0, dtype=np.float64), np.full(sx.shape, n0, dtype=np.float64)
+
+    rx_f, ry_f = float(sx.flat[0]), float(sy.flat[0])
+    frx, fry = Fraction(rx_f), Fraction(ry_f)
+    ft_ref = ((frx - fe0) * fde + (fry - fn0) * fdn) / fl2
+    m_abs = max(abs(fde), abs(fdn))
+    ux = float(fde / m_abs)
+    uy = float(fdn / m_abs)
+    u2 = ux * ux + uy * uy
+
+    fpx = fe0 + ft_ref * fde
+    fpy = fn0 + ft_ref * fdn
+    d_ref_x = fpx - frx
+    d_ref_y = fpy - fry
+    if abs(d_ref_x) > Fraction(10**15) or abs(d_ref_y) > Fraction(10**15):
+        ft_c = min(max(ft_ref, Fraction(0)), Fraction(1))
+        return (
+            np.full(sx.shape, float(fe0 + ft_c * fde), dtype=np.float64),
+            np.full(sx.shape, float(fn0 + ft_c * fdn), dtype=np.float64),
+        )
+
+    p0x = float(d_ref_x)
+    p0y = float(d_ref_y)
+    base_x = rx_f + p0x
+    base_y = ry_f + p0y
+    k_val = ((sx - base_x) * ux + (sy - base_y) * uy) / u2
+    f_kmin = -ft_ref * m_abs
+    f_kmax = (Fraction(1) - ft_ref) * m_abs
+    k_min = -1e15 if f_kmin < -Fraction(10**15) else float(f_kmin)
+    k_max = 1e15 if f_kmax > Fraction(10**15) else float(f_kmax)
+    k_clipped = np.clip(k_val, k_min, k_max)
+    return base_x + k_clipped * ux, base_y + k_clipped * uy
+
+
 def kantavstand(
     ring: Sequence[tuple[float, float]],
     x: NDArray[np.float64],
@@ -192,35 +284,78 @@ def kantavstand(
     fx = np.full((h, b), np.nan, dtype=np.float64)
     fy = np.full((h, b), np.nan, dtype=np.float64)
     n = len(ring)
+    if n == 0 or math.isnan(reach_m) or reach_m < 0.0:
+        return best, fx, fy
+
+    grid_xmin = float(geo.x_min) - dx
+    grid_xmax = float(geo.x_max) + dx
+    grid_ymin = float(geo.y_min) - dy
+    grid_ymax = float(geo.y_max) + dy
+
     for i in range(n):
-        e0, n0 = ring[i]
-        e1, n1 = ring[(i + 1) % n]
-        de, dn = e1 - e0, n1 - n0
-        l2 = de * de + dn * dn
-        e_lo, e_hi = min(e0, e1) - reach_m, max(e0, e1) + reach_m
-        n_lo, n_hi = min(n0, n1) - reach_m, max(n0, n1) + reach_m
-        k_a = max(0, math.floor((e_lo - geo.x_min) / dx - 0.5) - kol0)
-        k_b = min(b, math.ceil((e_hi - geo.x_min) / dx - 0.5) + 1 - kol0)
-        r_a = max(0, math.floor((geo.y_max - n_hi) / dy - 0.5) - rad0)
-        r_b = min(h, math.ceil((geo.y_max - n_lo) / dy - 0.5) + 1 - rad0)
+        e0, n0 = float(ring[i][0]), float(ring[i][1])
+        e1, n1 = float(ring[(i + 1) % n][0]), float(ring[(i + 1) % n][1])
+        if not (
+            math.isfinite(e0) and math.isfinite(n0) and math.isfinite(e1) and math.isfinite(n1)
+        ):
+            continue
+        stor_koord = max(abs(e0), abs(n0), abs(e1), abs(n1)) > 1e9
+        if stor_koord and math.isfinite(reach_m) and reach_m <= 1e6:
+            kl = klipp_segment_till_box(
+                e0,
+                n0,
+                e1,
+                n1,
+                grid_xmin - reach_m - dx,
+                grid_ymin - reach_m - dy,
+                grid_xmax + reach_m + dx,
+                grid_ymax + reach_m + dy,
+            )
+            if kl is None:
+                continue
+            (e0, n0), (e1, n1) = kl
+            stor_koord = False
+
+        if not math.isfinite(reach_m):
+            k_a, k_b, r_a, r_b = 0, b, 0, h
+        else:
+            e_lo, e_hi = min(e0, e1) - reach_m, max(e0, e1) + reach_m
+            n_lo, n_hi = min(n0, n1) - reach_m, max(n0, n1) + reach_m
+            if e_hi < grid_xmin or e_lo > grid_xmax or n_hi < grid_ymin or n_lo > grid_ymax:
+                continue
+            e_lo = min(max(e_lo, grid_xmin), grid_xmax)
+            e_hi = min(max(e_hi, grid_xmin), grid_xmax)
+            n_lo = min(max(n_lo, grid_ymin), grid_ymax)
+            n_hi = min(max(n_hi, grid_ymin), grid_ymax)
+            k_a = max(0, math.floor((e_lo - geo.x_min) / dx - 0.5) - kol0)
+            k_b = min(b, math.ceil((e_hi - geo.x_min) / dx - 0.5) + 1 - kol0)
+            r_a = max(0, math.floor((geo.y_max - n_hi) / dy - 0.5) - rad0)
+            r_b = min(h, math.ceil((geo.y_max - n_lo) / dy - 0.5) + 1 - rad0)
         if k_b <= k_a or r_b <= r_a:
             continue
+
         sx = x[r_a:r_b, k_a:k_b]
         sy = y[r_a:r_b, k_a:k_b]
-        if l2 <= _EPS:
-            px = np.full(sx.shape, e0)
-            py = np.full(sx.shape, n0)
+        if stor_koord:
+            px, py = _narmaste_pa_stort_segment(e0, n0, e1, n1, sx, sy)
         else:
-            t = np.clip(((sx - e0) * de + (sy - n0) * dn) / l2, 0.0, 1.0)
-            px = e0 + t * de
-            py = n0 + t * dn
-        d = np.hypot(sx - px, sy - py)
+            de, dn = e1 - e0, n1 - n0
+            l2 = de * de + dn * dn
+            if l2 <= _EPS:
+                px = np.full(sx.shape, e0)
+                py = np.full(sx.shape, n0)
+            else:
+                t = np.clip(((sx - e0) * de + (sy - n0) * dn) / l2, 0.0, 1.0)
+                px = e0 + t * de
+                py = n0 + t * dn
+        with np.errstate(over="ignore"):
+            d = np.hypot(sx - px, sy - py)
         sb = best[r_a:r_b, k_a:k_b]
         battre = d < sb
         sb[battre] = d[battre]
         fx[r_a:r_b, k_a:k_b][battre] = px[battre]
         fy[r_a:r_b, k_a:k_b][battre] = py[battre]
-    langt = best > reach_m
+    langt = ~np.isfinite(best) | (best > reach_m)
     best[langt] = np.inf
     fx[langt] = np.nan
     fy[langt] = np.nan
@@ -262,6 +397,20 @@ def tillampa_markniva(
     """
     if yta.landxml is not None or len(yta.polygon) < 3:
         raise LappFel(f"HojdYta '{yta.yta_id}': markniva kräver en polygon och ingen landxml.")
+    if yta.hojd_rh2000 is not None and (
+        not math.isfinite(yta.hojd_rh2000) or abs(float(yta.hojd_rh2000)) > _F32_MAX
+    ):
+        raise LappFel(
+            f"HojdYta '{yta.yta_id}': hojd_rh2000 ({yta.hojd_rh2000}) "
+            "överskrider giltigt float32-intervall."
+        )
+    if yta.delta_m is not None and (
+        not math.isfinite(yta.delta_m) or abs(float(yta.delta_m)) > _F32_MAX
+    ):
+        raise LappFel(
+            f"HojdYta '{yta.yta_id}': delta_m ({yta.delta_m}) "
+            "överskrider giltigt float32-intervall."
+        )
     ring = _oppna_ring(yta.polygon)
     dx, dy = float(geo.pixelstorlek_x), float(geo.pixelstorlek_y)
     rord = np.zeros(mark_z.shape, dtype=np.bool_)
@@ -290,25 +439,43 @@ def tillampa_markniva(
     z_bas = np.asarray(mark_z, dtype=np.float64).copy()
     har_slant = yta.slant_forhallande is not None or yta.slant_bredd_m is not None
 
+    max_reach = (
+        math.hypot(
+            float(geo.x_max - geo.x_min) + poly_marg,
+            float(geo.y_max - geo.y_min) + poly_marg,
+        )
+        + 2.0 * max(dx, dy)
+    )
     reach = 0.5 * math.hypot(dx, dy) + 1e-6
     bredd_max = 0.0
     if har_slant:
         kx, ky = _tata_kant(ring, 0.5 * min(dx, dy))
         zb_k = _bilinjar(z_bas, geo, kx, ky)
-        delta_k = _z_ny(yta, kx, ky, zb_k) - zb_k
+        z_k = _z_ny(yta, kx, ky, zb_k)
+        if np.any(np.isfinite(zb_k) & (~np.isfinite(z_k) | (np.abs(z_k) > _F32_MAX))):
+            raise LappFel(
+                f"HojdYta '{yta.yta_id}': höjd längs polygonkant överskrider giltigt "
+                "float32-intervall."
+            )
+        delta_k = z_k - zb_k
         delta_k = delta_k[np.isfinite(delta_k)]
         if delta_k.size == 0:
             return rord
         stor = float(np.max(np.abs(delta_k)))
-        bredd_max = (
-            float(yta.slant_bredd_m)
-            if yta.slant_bredd_m is not None
-            else stor * float(yta.slant_forhallande or 0.0) * 1.1
-        ) + 2.0 * max(dx, dy)
         if stor <= _EPS:
             har_slant = False
         else:
-            reach = max(reach, bredd_max)
+            if yta.slant_bredd_m is not None:
+                bredd_max = min(float(yta.slant_bredd_m), max_reach) + 2.0 * max(dx, dy)
+            else:
+                fh = float(yta.slant_forhallande or 0.0)
+                if not math.isfinite(fh) or fh <= 0.0:
+                    bredd_max = 2.0 * max(dx, dy)
+                elif fh > max_reach / stor / 1.1:
+                    bredd_max = max_reach
+                else:
+                    bredd_max = min(stor * fh * 1.1 + 2.0 * max(dx, dy), max_reach)
+            reach = min(max(reach, bredd_max), max_reach)
 
     c_emin = max(min(xs) - reach, float(geo.x_min) - dx)
     c_emax = min(max(xs) + reach, float(geo.x_max) + dx)
@@ -355,12 +522,12 @@ def tillampa_markniva(
         ytmask = inne
         beror = inne.copy()
         zb_f = _bilinjar(z_bas, geo, np.nan_to_num(fx), np.nan_to_num(fy))
-        delta_f = _z_ny(yta, fx, fy, zb_f) - zb_f
-        if yta.slant_bredd_m is not None:
-            w = np.full(delta_f.shape, float(yta.slant_bredd_m))
-        else:
-            w = np.abs(delta_f) * float(yta.slant_forhallande or 0.0)
-        with np.errstate(invalid="ignore"):
+        with np.errstate(over="ignore", invalid="ignore"):
+            delta_f = _z_ny(yta, fx, fy, zb_f) - zb_f
+            if yta.slant_bredd_m is not None:
+                w = np.full(delta_f.shape, float(yta.slant_bredd_m))
+            else:
+                w = np.abs(delta_f) * float(yta.slant_forhallande or 0.0)
             ute = (
                 ~inne
                 & np.isfinite(dist)
@@ -371,9 +538,18 @@ def tillampa_markniva(
                 & (slag_f != MARKSLAG_BYGGNAD)
             )
         if np.any(ute):
-            ny_z[ute] = zb[ute] + delta_f[ute] * (1.0 - dist[ute] / w[ute])
+            with np.errstate(over="ignore", invalid="ignore"):
+                kvot = np.where(np.isfinite(w[ute]), dist[ute] / w[ute], 0.0)
+                ny_z[ute] = zb[ute] + delta_f[ute] * (1.0 - kvot)
             slantmask = ute
             beror |= ute
+
+    forbjuden = np.isinf(ny_z) | (np.isfinite(ny_z) & (np.abs(ny_z) > _F32_MAX))
+    nan_fel = beror & np.isfinite(zb) & ~np.isfinite(ny_z)
+    if np.any(forbjuden | nan_fel):
+        raise LappFel(
+            f"HojdYta '{yta.yta_id}': beräknad markhöjd överskrider giltigt float32-intervall."
+        )
 
     mark_z[fonster] = np.asarray(ny_z, dtype=np.float32)
     if yta.markslag is not None:

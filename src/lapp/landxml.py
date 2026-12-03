@@ -15,6 +15,7 @@ from testsvit.k1_io import GeoTransformInfo
 
 _BARY_EPS = 1e-9
 _DET_EPS = 1e-12
+_F32_MAX = float(np.finfo(np.float32).max)
 
 
 @dataclass(frozen=True)
@@ -199,7 +200,7 @@ def rastrera_landxml_tin(
         e2, n2, z2 = yta.punkter[id2]
 
         det = (n1 - n2) * (e0 - e2) + (e2 - e1) * (n0 - n2)
-        if abs(det) <= _DET_EPS:
+        if not math.isfinite(det) or abs(det) <= _DET_EPS:
             continue
 
         e_min = min(e0, e1, e2)
@@ -210,10 +211,14 @@ def rastrera_landxml_tin(
         if e_max < geo.x_min or e_min > geo.x_max or n_max < geo.y_min or n_min > geo.y_max:
             continue
 
-        kol0 = max(0, math.floor((e_min - geo.x_min) / dx))
-        kol1 = min(bredd, math.ceil((e_max - geo.x_min) / dx) + 1)
-        rad0 = max(0, math.floor((geo.y_max - n_max) / dy))
-        rad1 = min(hojd, math.ceil((geo.y_max - n_min) / dy) + 1)
+        c_emin = max(e_min, float(geo.x_min) - dx)
+        c_emax = min(e_max, float(geo.x_max) + dx)
+        c_nmin = max(n_min, float(geo.y_min) - dy)
+        c_nmax = min(n_max, float(geo.y_max) + dy)
+        kol0 = max(0, math.floor((c_emin - geo.x_min) / dx))
+        kol1 = min(bredd, math.ceil((c_emax - geo.x_min) / dx) + 1)
+        rad0 = max(0, math.floor((geo.y_max - c_nmax) / dy))
+        rad1 = min(hojd, math.ceil((geo.y_max - c_nmin) / dy) + 1)
         if kol1 <= kol0 or rad1 <= rad0:
             continue
 
@@ -228,6 +233,10 @@ def rastrera_landxml_tin(
             continue
 
         z_tri = l0 * z0 + l1 * z1 + l2 * z2
+        if np.any(inuti & (~np.isfinite(z_tri) | (np.abs(z_tri) > _F32_MAX))):
+            raise LappFel(
+                f"LandXML-ytan '{yta.namn}' ger höjdvärden utanför giltigt float32-intervall."
+            )
         z_sub = z_out[rad0:rad1, kol0:kol1]
         t_sub = tackt[rad0:rad1, kol0:kol1]
         z_sub[inuti] = z_tri[inuti]

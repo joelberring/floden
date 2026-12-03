@@ -321,6 +321,107 @@ class TestLandXmlOchK3(unittest.TestCase):
         self.assertEqual(len(graf.lovnoder()), 1)
         self.assertAlmostEqual(graf.lovnoder()[0].max_volym_m3, 8.0, places=4)
 
+    def test_gata_1e308_mittlinje_och_profil_matchar_normal_gata(self) -> None:
+        """rastrera_parametrisk_gata med 1e308-mittlinje ska klippa och matcha normal gata."""
+        import warnings
+
+        sektioner = las_gatusektioner_fran_konfig(_REPO_ROT / "config.toml")
+        sek = sektioner["standard-12m"]
+        geo = _skapa_geo(40, 40, x_min=151200.0, y_max=6580240.0, pixel=0.5)
+        bas_z = np.full((40, 40), 10.0, dtype=np.float32)
+        bas_slag = np.full((40, 40), 4, dtype=np.uint8)
+
+        gata_huge = LappGata(
+            gata_id="g_huge",
+            mittlinje=((-1e308, 6580230.0), (1e308, 6580230.0)),
+            sektion="standard-12m",
+        )
+        gata_norm = LappGata(
+            gata_id="g_norm",
+            mittlinje=((150000.0, 6580230.0), (153000.0, 6580230.0)),
+            sektion="standard-12m",
+        )
+        gata_prof = LappGata(
+            gata_id="g_prof",
+            mittlinje=((-1e308, 6580230.0), (1e308, 6580230.0)),
+            sektion="standard-12m",
+            profil_rh2000=(12.0, 14.0),
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            res_huge = rastrera_parametrisk_gata(gata_huge, sek, bas_z, bas_slag, geo)
+            res_norm = rastrera_parametrisk_gata(gata_norm, sek, bas_z, bas_slag, geo)
+            res_prof = rastrera_parametrisk_gata(gata_prof, sek, bas_z, bas_slag, geo)
+
+        self.assertGreater(int(np.sum(res_huge.tackt_mask)), 0)
+        self.assertEqual(len(res_huge.brytlinjer), 2)
+        np.testing.assert_array_equal(res_huge.tackt_mask, res_norm.tackt_mask)
+        np.testing.assert_array_equal(res_huge.mark_z, res_norm.mark_z)
+        self.assertEqual(len(res_prof.brytlinjer), 2)
+        self.assertTrue(bool(np.all(np.isfinite(res_prof.mark_z))))
+
+    def test_magasin_1e308_sliver_utan_celler_klipps_rent(self) -> None:
+        """Överdimensionerat 1e308-magasin ska klippas före Shapely utan krasch."""
+        geo = _skapa_geo(40, 40, x_min=151200.0, y_max=6580240.0, pixel=0.5)
+        bas_z = np.full((40, 40), 10.0, dtype=np.float32)
+        bas_osak = np.full((40, 40), 0.05, dtype=np.float32)
+        bas_slag = np.full((40, 40), 4, dtype=np.uint8)
+
+        lapp_sliver = ProjektLapp(
+            lapp_id="mag-sliver",
+            bas_recept=("1" * 64,),
+            magasin=(
+                LappMagasin(
+                    magasin_id="m_sliver",
+                    polygon=((-1e308, 6580220.1), (1e308, 6580220.1), (151210.0, 6580220.2)),
+                    volym_m3=10.0,
+                    botten_rh2000=8.0,
+                ),
+            ),
+        )
+        with self.assertRaises(LappFel):
+            tillampa_lapp(
+                bas_z, bas_osak, bas_slag, geo, lapp_sliver, bas_recept_sha256="1" * 64
+            )
+
+        lapp_utanfor = ProjektLapp(
+            lapp_id="mag-utanfor",
+            bas_recept=("1" * 64,),
+            magasin=(
+                LappMagasin(
+                    magasin_id="m_out",
+                    polygon=((-1e308, 6580100.0), (1e308, 6580100.0), (151210.0, 6580110.0)),
+                    volym_m3=10.0,
+                    botten_rh2000=8.0,
+                ),
+            ),
+        )
+        res_out = tillampa_lapp(
+            bas_z, bas_osak, bas_slag, geo, lapp_utanfor, bas_recept_sha256="1" * 64
+        )
+        self.assertEqual(int(np.sum(res_out.andrad_mask)), 0)
+
+    def test_landxml_stor_triangel_pa_halvmeter_raster_utan_overflow(self) -> None:
+        """LandXML-triangel med stora koordinater på 0,5 m-raster ska klampas före floor/ceil."""
+        geo = _skapa_geo(40, 40, x_min=151200.0, y_max=6580240.0, pixel=0.5)
+        xml_stor = """<LandXML><Surfaces><Surface name="big"><Definition><Pnts>
+        <P id="1">6580200.0 -1e100 11.0</P>
+        <P id="2">6580200.0 1e100 11.0</P>
+        <P id="3">6580300.0 151210.0 12.0</P>
+        </Pnts><Faces><F>1 2 3</F></Faces></Definition></Surface></Surfaces></LandXML>"""
+        z_r, tackt = rastrera_landxml_tin(las_landxml_tin(xml_stor), geo)
+        self.assertEqual(z_r.shape, (40, 40))
+        self.assertGreater(int(np.sum(tackt)), 0)
+        self.assertTrue(bool(np.all(np.isfinite(z_r[tackt]))))
+
+        xml_z_overflow = """<LandXML><Surfaces><Surface name="z_big"><Definition><Pnts>
+        <P id="1">6580200.0 151200.0 1e308</P>
+        <P id="2">6580200.0 151250.0 1e308</P>
+        <P id="3">6580250.0 151225.0 1e308</P>
+        </Pnts><Faces><F>1 2 3</F></Faces></Definition></Surface></Surfaces></LandXML>"""
+        with self.assertRaises(LappFel):
+            rastrera_landxml_tin(las_landxml_tin(xml_z_overflow), geo)
+
 
 if __name__ == "__main__":
     unittest.main()

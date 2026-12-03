@@ -923,3 +923,138 @@ def test_reviewer5_finding3_halvmeter_raster_1e308_och_api_intervall(tmp_path: P
             {"omrade_id": "demokvarteret", "andringar": [andring]},
         )
         assert st in (200, 400), (andring["andring_id"], st, sv)
+
+
+# --- Reviewer 6 Findings 1–2: markniva slant/overflow & gata 1e308 ---
+
+
+@pytest.mark.parametrize("halvmeter", [False, True])
+def test_reviewer6_finding1_markhojd_slant_och_overflow_2m_och_05m(
+    tmp_path: Path, halvmeter: bool
+) -> None:
+    import warnings
+
+    app = _skapa_halvmeter_demo_app(tmp_path) if halvmeter else _skapa_demo_app(tmp_path)
+    poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [151210.0, 6580210.0],
+                [151225.0, 6580210.0],
+                [151225.0, 6580225.0],
+                [151210.0, 6580210.0],
+            ]
+        ],
+    }
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+
+        for aid, eg in (
+            ("r6_f1_slant_forh", {"niva_rh2000": 15.0, "slant": {"forhallande": 1e308}}),
+            ("r6_f1_slant_bredd", {"niva_rh2000": 15.0, "slant": {"bredd_m": 1e308}}),
+        ):
+            st, sv = _post(
+                app,
+                "/api/analys/intervall",
+                {
+                    "omrade_id": "demokvarteret",
+                    "andringar": [
+                        {
+                            "typ": "markhojd",
+                            "andring_id": aid,
+                            "geometri": poly,
+                            "egenskaper": eg,
+                        }
+                    ],
+                },
+            )
+            assert st == 200, (halvmeter, aid, st, sv)
+
+        for aid, eg in (
+            ("r6_f1_niva_1e308_slant", {"niva_rh2000": 1e308, "slant": {"forhallande": 3.0}}),
+            ("r6_f1_niva_1e308", {"niva_rh2000": 1e308}),
+            ("r6_f1_delta_1e308_slant", {"delta_m": 1e308, "slant": {"forhallande": 3.0}}),
+            (
+                "r6_f1_lutning_overflow",
+                {"lutning": {"punkt": [151215.0, 6580215.0, 15.0], "fall": 1e308}},
+            ),
+        ):
+            st, sv = _post(
+                app,
+                "/api/analys/intervall",
+                {
+                    "omrade_id": "demokvarteret",
+                    "andringar": [
+                        {
+                            "typ": "markhojd",
+                            "andring_id": aid,
+                            "geometri": poly,
+                            "egenskaper": eg,
+                        }
+                    ],
+                },
+            )
+            assert st == 400, (halvmeter, aid, st, sv)
+            assert isinstance(sv.get("fel"), str) and sv["fel"]
+
+
+@pytest.mark.parametrize("halvmeter", [False, True])
+def test_reviewer6_finding2_gata_1e308_pa_intervall_2m_och_05m(
+    tmp_path: Path, halvmeter: bool
+) -> None:
+    import warnings
+
+    app = _skapa_halvmeter_demo_app(tmp_path) if halvmeter else _skapa_demo_app(tmp_path)
+    gata_1e308 = {
+        "typ": "gata",
+        "andring_id": "r6_f2_gata_1e308",
+        "geometri": {
+            "type": "LineString",
+            "coordinates": [[-1e308, 6580230.0], [1e308, 6580230.0]],
+        },
+        "egenskaper": {"sektion": "standard-12m"},
+    }
+    gata_1e308_prof = {
+        "typ": "gata",
+        "andring_id": "r6_f2_gata_1e308_prof",
+        "geometri": {
+            "type": "LineString",
+            "coordinates": [[-1e308, 6580230.0], [1e308, 6580230.0]],
+        },
+        "egenskaper": {"sektion": "standard-12m", "profil_rh2000": [12.0, 12.0]},
+    }
+    gata_norm_prof = {
+        "typ": "gata",
+        "andring_id": "r6_f2_gata_norm_prof",
+        "geometri": {
+            "type": "LineString",
+            "coordinates": [[150000.0, 6580230.0], [153000.0, 6580230.0]],
+        },
+        "egenskaper": {"sektion": "standard-12m", "profil_rh2000": [12.0, 12.0]},
+    }
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        st_auto, sv_auto = _post(
+            app,
+            "/api/analys/intervall",
+            {"omrade_id": "demokvarteret", "andringar": [gata_1e308]},
+        )
+        st_huge, sv_huge = _post(
+            app,
+            "/api/analys/intervall",
+            {"omrade_id": "demokvarteret", "andringar": [gata_1e308_prof]},
+        )
+        st_norm, sv_norm = _post(
+            app,
+            "/api/analys/intervall",
+            {"omrade_id": "demokvarteret", "andringar": [gata_norm_prof]},
+        )
+
+    assert st_auto == 200, (halvmeter, st_auto, sv_auto)
+    assert sv_auto["efter"]["sammanfattning"] != sv_auto["fore"]["sammanfattning"]
+    assert st_huge == 200, (halvmeter, st_huge, sv_huge)
+    assert st_norm == 200, (halvmeter, st_norm, sv_norm)
+    assert sv_huge["efter"]["sammanfattning"] == sv_norm["efter"]["sammanfattning"]
+    assert sv_huge["efter"]["sammanfattning"] != sv_huge["fore"]["sammanfattning"]

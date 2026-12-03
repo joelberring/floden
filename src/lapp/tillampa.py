@@ -14,6 +14,7 @@ from numpy.typing import NDArray
 from gemensamt.geometri_klipp import (
     klipp_polylinje_till_box,
     klipp_ring_till_box,
+    klipp_segment_med_t,
     klipp_segment_till_box,
 )
 from gemensamt.hash import sha256_bytes
@@ -30,6 +31,7 @@ from sankgraf.typer import MARKSLAG_BYGGNAD
 from testsvit.k1_io import BrytlinjePost, GeoTransformInfo, OppningPost
 
 _KANT_TOL_M = 1e-9
+_F32_MAX = float(np.finfo(np.float32).max)
 
 
 @dataclass(frozen=True)
@@ -221,6 +223,55 @@ def _skapa_offset_linje(
     return tuple(resultat)
 
 
+def _klipp_gata_till_rutomrade(
+    mittlinje: Sequence[tuple[float, float]],
+    profil: tuple[float, ...] | None,
+    geo: GeoTransformInfo,
+    marg_m: float,
+) -> list[tuple[tuple[tuple[float, float], ...], tuple[float, ...] | None]]:
+    """Klipper bara gatans mittlinje (och ev. profil) om någon punkt ligger utanför `marg_m`."""
+    xmin = float(geo.x_min) - marg_m
+    ymin = float(geo.y_min) - marg_m
+    xmax = float(geo.x_max) + marg_m
+    ymax = float(geo.y_max) + marg_m
+    if all(xmin <= p[0] <= xmax and ymin <= p[1] <= ymax for p in mittlinje):
+        return [(tuple((float(p[0]), float(p[1])) for p in mittlinje), profil)]
+    if profil is None:
+        return [(d, None) for d in _klipp_polylinje_till_rutomrade(mittlinje, geo, marg_m)]
+
+    delar: list[tuple[tuple[tuple[float, float], ...], tuple[float, ...] | None]] = []
+    aktiv_pts: list[tuple[float, float]] = []
+    aktiv_zs: list[float] = []
+    for (ax, ay), (bx, by), za, zb in zip(
+        mittlinje[:-1], mittlinje[1:], profil[:-1], profil[1:], strict=True
+    ):
+        kl = klipp_segment_med_t(float(ax), float(ay), float(bx), float(by), xmin, ymin, xmax, ymax)
+        if kl is None:
+            if len(aktiv_pts) >= 2:
+                delar.append((tuple(aktiv_pts), tuple(aktiv_zs)))
+            aktiv_pts = []
+            aktiv_zs = []
+            continue
+        p0, p1, t0, t1 = kl
+        zp0 = float(za) + t0 * (float(zb) - float(za))
+        zp1 = float(za) + t1 * (float(zb) - float(za))
+        if not aktiv_pts:
+            aktiv_pts = [p0, p1]
+            aktiv_zs = [zp0, zp1]
+        elif aktiv_pts[-1] == p0:
+            if p1 != aktiv_pts[-1]:
+                aktiv_pts.append(p1)
+                aktiv_zs.append(zp1)
+        else:
+            if len(aktiv_pts) >= 2:
+                delar.append((tuple(aktiv_pts), tuple(aktiv_zs)))
+            aktiv_pts = [p0, p1]
+            aktiv_zs = [zp0, zp1]
+    if len(aktiv_pts) >= 2:
+        delar.append((tuple(aktiv_pts), tuple(aktiv_zs)))
+    return delar
+
+
 def rastrera_parametrisk_gata(
     gata: LappGata,
     sektion: Gatusektion,
@@ -263,10 +314,21 @@ def rastrera_parametrisk_gata(
             brytlinjer=(),
         )
 
-    c_emin = max(e_min, float(geo.x_min) - dx)
-    c_emax = min(e_max, float(geo.x_max) + dx)
-    c_nmin = max(n_min, float(geo.y_min) - dy)
-    c_nmax = min(n_max, float(geo.y_max) + dy)
+    grid_span = max(float(geo.x_max - geo.x_min), float(geo.y_max - geo.y_min))
+    marg = max(1000.0, min(total_halv, 4.0 * grid_span + 1000.0) + 4.0 * grid_span)
+    linje_delar = _klipp_gata_till_rutomrade(gata.mittlinje, gata.profil_rh2000, geo, marg)
+    if not linje_delar:
+        return GatuRastreringResultat(
+            mark_z=ny_z,
+            markslag=ny_slag,
+            tackt_mask=np.asarray(tackt, dtype=np.bool_),
+            brytlinjer=(),
+        )
+
+    c_emin = min(max(e_min, float(geo.x_min) - dx), float(geo.x_max) + dx)
+    c_emax = max(min(e_max, float(geo.x_max) + dx), float(geo.x_min) - dx)
+    c_nmin = min(max(n_min, float(geo.y_min) - dy), float(geo.y_max) + dy)
+    c_nmax = max(min(n_max, float(geo.y_max) + dy), float(geo.y_min) - dy)
     kol0 = max(0, math.floor((c_emin - geo.x_min) / dx))
     kol1 = min(bredd, math.ceil((c_emax - geo.x_min) / dx) + 1)
     rad0 = max(0, math.floor((geo.y_max - c_nmax) / dy))
@@ -284,33 +346,36 @@ def rastrera_parametrisk_gata(
     sub_e, sub_n = np.meshgrid(e_vek, n_vek)
 
     basta_dist = np.full(sub_e.shape, math.inf, dtype=np.float64)
+    basta_del = np.full(sub_e.shape, -1, dtype=np.int64)
     basta_seg = np.full(sub_e.shape, -1, dtype=np.int64)
     basta_t = np.zeros(sub_e.shape, dtype=np.float64)
-    n_seg = len(gata.mittlinje) - 1
 
-    for idx in range(n_seg):
-        e0, n0 = gata.mittlinje[idx]
-        e1, n1 = gata.mittlinje[idx + 1]
-        de = e1 - e0
-        dn = n1 - n0
-        l2 = de * de + dn * dn
-        if l2 <= 1e-12:
-            continue
+    for del_idx, (del_linje, _) in enumerate(linje_delar):
+        n_seg = len(del_linje) - 1
+        for idx in range(n_seg):
+            e0, n0 = del_linje[idx]
+            e1, n1 = del_linje[idx + 1]
+            de = e1 - e0
+            dn = n1 - n0
+            l2 = de * de + dn * dn
+            if l2 <= 1e-12:
+                continue
 
-        t_raw = ((sub_e - e0) * de + (sub_n - n0) * dn) / l2
-        giltig = np.ones(sub_e.shape, dtype=bool)
-        if idx == 0:
-            giltig &= t_raw >= -1e-9
-        if idx == n_seg - 1:
-            giltig &= t_raw <= 1.0 + 1e-9
+            t_raw = ((sub_e - e0) * de + (sub_n - n0) * dn) / l2
+            giltig = np.ones(sub_e.shape, dtype=bool)
+            if idx == 0:
+                giltig &= t_raw >= -1e-9
+            if idx == n_seg - 1:
+                giltig &= t_raw <= 1.0 + 1e-9
 
-        t = np.clip(t_raw, 0.0, 1.0)
-        dist = np.hypot(sub_e - (e0 + t * de), sub_n - (n0 + t * dn))
+            t = np.clip(t_raw, 0.0, 1.0)
+            dist = np.hypot(sub_e - (e0 + t * de), sub_n - (n0 + t * dn))
 
-        battre = giltig & (dist < basta_dist)
-        basta_dist = np.where(battre, dist, basta_dist)
-        basta_seg = np.where(battre, idx, basta_seg)
-        basta_t = np.where(battre, t, basta_t)
+            battre = giltig & (dist < basta_dist)
+            basta_dist = np.where(battre, dist, basta_dist)
+            basta_del = np.where(battre, del_idx, basta_del)
+            basta_seg = np.where(battre, idx, basta_seg)
+            basta_t = np.where(battre, t, basta_t)
 
     sub_tackt = np.asarray(basta_dist <= total_halv + _KANT_TOL_M, dtype=np.bool_)
     if not np.any(sub_tackt):
@@ -321,38 +386,49 @@ def rastrera_parametrisk_gata(
             brytlinjer=(),
         )
 
-    z_punkter: tuple[float, ...] = (
-        gata.profil_rh2000
-        if gata.profil_rh2000 is not None
-        else tuple(_sampla_markhojd(mark_z, geo, e, n) for e, n in gata.mittlinje)
-    )
-    z_arr = np.asarray(z_punkter, dtype=np.float64)
     basta_z_mitt = np.full(sub_e.shape, np.nan, dtype=np.float64)
-    s_idx = basta_seg[sub_tackt]
-    basta_z_mitt[sub_tackt] = z_arr[s_idx] + basta_t[sub_tackt] * (z_arr[s_idx + 1] - z_arr[s_idx])
+    for del_idx, (del_linje, del_prof) in enumerate(linje_delar):
+        del_mask = sub_tackt & (basta_del == del_idx)
+        if not np.any(del_mask):
+            continue
+        z_punkter: tuple[float, ...] = (
+            del_prof
+            if del_prof is not None
+            else tuple(_sampla_markhojd(mark_z, geo, e, n) for e, n in del_linje)
+        )
+        z_arr = np.asarray(z_punkter, dtype=np.float64)
+        s_idx = basta_seg[del_mask]
+        basta_z_mitt[del_mask] = z_arr[s_idx] + basta_t[del_mask] * (
+            z_arr[s_idx + 1] - z_arr[s_idx]
+        )
 
     brytlinjer: list[BrytlinjePost] = []
     if sektion.kantsten_hojd_m > 0.0:
         from shapely.geometry import LineString, box
 
         ruta_box = box(geo.x_min, geo.y_min, geo.x_max, geo.y_max)
-        for tecken in (1.0, -1.0):
-            kant_linje = _skapa_offset_linje(gata.mittlinje, tecken * korbana_halv)
-            ls = LineString(kant_linje)
-            if not ls.intersects(ruta_box):
-                continue
-            if ls.covered_by(ruta_box):
-                brytlinjer.append(
-                    BrytlinjePost(
-                        typ="kantsten",
-                        hojd_m=float(sektion.kantsten_hojd_m),
-                        koordinater=kant_linje,
+        for del_linje, _ in linje_delar:
+            for tecken in (1.0, -1.0):
+                kant_linje = _skapa_offset_linje(del_linje, tecken * korbana_halv)
+                ls = LineString(kant_linje)
+                if not ls.intersects(ruta_box):
+                    continue
+                if ls.covered_by(ruta_box):
+                    brytlinjer.append(
+                        BrytlinjePost(
+                            typ="kantsten",
+                            hojd_m=float(sektion.kantsten_hojd_m),
+                            koordinater=kant_linje,
+                        )
                     )
-                )
-            else:
-                brytlinjer.extend(
-                    _delar(ls.intersection(ruta_box), "kantsten", float(sektion.kantsten_hojd_m))
-                )
+                else:
+                    brytlinjer.extend(
+                        _delar(
+                            ls.intersection(ruta_box),
+                            "kantsten",
+                            float(sektion.kantsten_hojd_m),
+                        )
+                    )
 
     pa_korbana = sub_tackt & (basta_dist <= korbana_halv + _KANT_TOL_M)
     pa_gangbana = sub_tackt & ~pa_korbana
@@ -375,6 +451,10 @@ def rastrera_parametrisk_gata(
         z_sub[pa_gangbana] = z_gang
         slag_sub[pa_gangbana] = np.uint8(gata.markslag_gangbana)
 
+    if np.any(sub_tackt & (~np.isfinite(z_sub) | (np.abs(z_sub) > _F32_MAX))):
+        raise LappFel(
+            f"Gata '{gata.gata_id}': beräknad markhöjd överskrider giltigt float32-intervall."
+        )
     ny_z[rad0:rad1, kol0:kol1] = np.asarray(z_sub, dtype=np.float32)
     tackt[rad0:rad1, kol0:kol1] = sub_tackt
 
@@ -706,6 +786,13 @@ def tillampa_lapp(
             )
             projekt_mask |= ny_mask
         else:
+            if yta.hojd_rh2000 is not None and (
+                not math.isfinite(yta.hojd_rh2000) or abs(float(yta.hojd_rh2000)) > _F32_MAX
+            ):
+                raise LappFel(
+                    f"HojdYta '{yta.yta_id}': hojd_rh2000 ({yta.hojd_rh2000}) "
+                    "överskrider giltigt float32-intervall."
+                )
             poly_mask = _polygon_mask(yta.polygon, bas_geo)
             if np.any(poly_mask) and yta.hojd_rh2000 is not None:
                 ny_mark_z[poly_mask] = np.float32(yta.hojd_rh2000)
@@ -734,6 +821,10 @@ def tillampa_lapp(
     # 3. Fördröjningsmagasin
     cell_area_m2 = float(bas_geo.pixelstorlek_x) * float(bas_geo.pixelstorlek_y)
     magasin_botten: dict[str, float] = {}
+    poly_marg_mag = max(
+        1000.0,
+        4.0 * max(float(bas_geo.x_max - bas_geo.x_min), float(bas_geo.y_max - bas_geo.y_min)),
+    )
     for mag in lapp.magasin:
         xs = [float(p[0]) for p in mag.polygon]
         ys = [float(p[1]) for p in mag.polygon]
@@ -749,10 +840,32 @@ def tillampa_lapp(
         mag_mask = _polygon_mask(mag.polygon, bas_geo)
         antal_celler = int(np.sum(mag_mask))
         if antal_celler == 0:
+            import shapely
             from shapely.geometry import Polygon, box
 
+            mag_ring = list(mag.polygon)
+            if (
+                e_min < float(bas_geo.x_min) - poly_marg_mag
+                or e_max > float(bas_geo.x_max) + poly_marg_mag
+                or n_min < float(bas_geo.y_min) - poly_marg_mag
+                or n_max > float(bas_geo.y_max) + poly_marg_mag
+            ):
+                mag_ring = list(
+                    klipp_ring_till_box(
+                        mag_ring,
+                        float(bas_geo.x_min) - poly_marg_mag,
+                        float(bas_geo.y_min) - poly_marg_mag,
+                        float(bas_geo.x_max) + poly_marg_mag,
+                        float(bas_geo.y_max) + poly_marg_mag,
+                    )
+                )
+            if len(mag_ring) < 3:
+                continue
+            mag_poly = Polygon(mag_ring)
+            if not mag_poly.is_valid:
+                mag_poly = shapely.make_valid(mag_poly)
             ruta_box = box(bas_geo.x_min, bas_geo.y_min, bas_geo.x_max, bas_geo.y_max)
-            if not Polygon(mag.polygon).intersects(ruta_box):
+            if not mag_poly.intersects(ruta_box):
                 continue
             raise LappFel(
                 f"Magasin '{mag.magasin_id}' täcker inga celler inom rutnätet."
@@ -765,6 +878,11 @@ def tillampa_lapp(
         )
         if mag.botten_rh2000 is not None:
             z_botten = float(mag.botten_rh2000)
+            if not math.isfinite(z_botten) or abs(z_botten) > _F32_MAX:
+                raise LappFel(
+                    f"Magasin '{mag.magasin_id}': botten_rh2000 ({z_botten}) "
+                    "överskrider giltigt float32-intervall."
+                )
             ny_mark_z[mag_mask] = np.float32(z_botten)
             ny_markslag[mag_mask] = np.uint8(mag.markslag)
             ny_osakerhet_z[mag_mask] = np.float32(mag.osakerhet_m)
@@ -784,6 +902,11 @@ def tillampa_lapp(
             )
             area_m2 = float(antal_celler) * cell_area_m2
             z_botten = z_rim - float(mag.volym_m3) / area_m2
+            if not math.isfinite(z_botten) or abs(z_botten) > _F32_MAX:
+                raise LappFel(
+                    f"Magasin '{mag.magasin_id}': beräknad botten ({z_botten}) "
+                    "överskrider giltigt float32-intervall."
+                )
             ny_mark_z[mag_mask] = np.float32(z_botten)
             ny_markslag[mag_mask] = np.uint8(mag.markslag)
             ny_osakerhet_z[mag_mask] = np.float32(mag.osakerhet_m)
@@ -798,12 +921,22 @@ def tillampa_lapp(
         bygg_mask = _polygon_mask(bygg.polygon, bas_geo)
         if np.any(bygg_mask):
             if bygg.tak_rh2000 is not None:
+                if not math.isfinite(bygg.tak_rh2000) or abs(float(bygg.tak_rh2000)) > _F32_MAX:
+                    raise LappFel(
+                        f"Byggnad '{bygg.byggnad_id}': tak_rh2000 ({bygg.tak_rh2000}) "
+                        "överskrider giltigt float32-intervall."
+                    )
                 ny_mark_z[bygg_mask] = np.float32(bygg.tak_rh2000)
             else:
-                ny_mark_z[bygg_mask] = np.asarray(
-                    ny_mark_z[bygg_mask] + np.float32(bygg.hinderhojd_m),
-                    dtype=np.float32,
+                tak_z = np.asarray(ny_mark_z[bygg_mask], dtype=np.float64) + float(
+                    bygg.hinderhojd_m
                 )
+                if np.any(np.isinf(tak_z) | (np.isfinite(tak_z) & (np.abs(tak_z) > _F32_MAX))):
+                    raise LappFel(
+                        f"Byggnad '{bygg.byggnad_id}': hinderhojd_m ({bygg.hinderhojd_m}) "
+                        "överskrider giltigt float32-intervall."
+                    )
+                ny_mark_z[bygg_mask] = np.asarray(tak_z, dtype=np.float32)
             ny_markslag[bygg_mask] = np.uint8(MARKSLAG_BYGGNAD)
             projekt_mask |= bygg_mask
         registrerade_entreer.append(
