@@ -93,7 +93,13 @@ def _nu() -> str:
 def _krav_tal(varde: Any, namn: str, *, minst: float | None = None, over: float | None = None, under: float | None = None) -> float:
     if isinstance(varde, bool) or not isinstance(varde, int | float):
         raise FlodenWebbFel(f"{namn} måste vara ett ändligt tal.", status_kod=400)
-    tal = float(varde)
+    try:
+        tal = float(varde)
+    except OverflowError as exc:
+        raise FlodenWebbFel(
+            f"{namn} måste vara ett ändligt tal (inte NaN eller oändligt).",
+            status_kod=400,
+        ) from exc
     if not math.isfinite(tal):
         raise FlodenWebbFel(f"{namn} måste vara ett ändligt tal (inte NaN eller oändligt).", status_kod=400)
     if minst is not None and tal < minst:

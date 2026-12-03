@@ -227,22 +227,32 @@ def kor_monoton_mkn_intervall(
         raise LuftFel(f"Ogiltigt depositionsfaktor_intervall: {depositionsfaktor_intervall}.")
 
     lokal = np.asarray(timvis_lokal_ug_m3, dtype=np.float64)
-    if np.any(lokal < 0.0):
-        raise LuftFel("timvis_lokal_ug_m3 får inte innehålla negativa halter.")
+    if not np.all(np.isfinite(lokal)) or np.any(lokal < 0.0):
+        raise LuftFel("timvis_lokal_ug_m3 måste innehålla ändliga icke-negativa halter.")
     bg = np.asarray(bakgrund_ug_m3, dtype=np.float64)
+    if not np.all(np.isfinite(bg)) or np.any(bg < 0.0):
+        raise LuftFel("bakgrund_ug_m3 måste innehålla ändliga icke-negativa halter.")
+    if not math.isfinite(float(grans_dygn_ug_m3)) or float(grans_dygn_ug_m3) <= 0.0:
+        raise LuftFel(f"Ogiltigt grans_dygn_ug_m3: {grans_dygn_ug_m3}.")
 
     # Undre extrem: min emission, max deposition; Övre extrem: max emission, min deposition
-    serie_lo = np.maximum(0.0, bg + lokal * (e_lo / d_hi))
-    serie_hi = np.maximum(0.0, bg + lokal * (e_hi / d_lo))
+    with np.errstate(over="ignore", invalid="ignore"):
+        serie_lo = np.maximum(0.0, bg + lokal * (e_lo / d_hi))
+        serie_hi = np.maximum(0.0, bg + lokal * (e_hi / d_lo))
+    if not (np.all(np.isfinite(serie_lo)) and np.all(np.isfinite(serie_hi))):
+        raise LuftFel("Skalad haltserie ger numeriskt spill (icke-ändliga värden).")
 
     def _mkn_stats(s_tim: NDArray[np.float64]) -> tuple[int, float, float]:
         n_dygn = s_tim.size // 24
         if n_dygn == 0:
             raise LuftFel("timvis_lokal_ug_m3 måste innehålla minst 24 timmar.")
-        dygn = s_tim[: n_dygn * 24].reshape(n_dygn, 24).mean(axis=1)
-        dygn_over = int(np.count_nonzero(dygn > grans_dygn_ug_m3))
-        arsmedel = float(np.mean(s_tim))
-        p90_4 = float(np.percentile(dygn, 90.4))
+        with np.errstate(over="ignore", invalid="ignore"):
+            dygn = s_tim[: n_dygn * 24].reshape(n_dygn, 24).mean(axis=1)
+            dygn_over = int(np.count_nonzero(dygn > grans_dygn_ug_m3))
+            arsmedel = float(np.mean(s_tim))
+            p90_4 = float(np.percentile(dygn, 90.4))
+        if not (np.all(np.isfinite(dygn)) and math.isfinite(arsmedel) and math.isfinite(p90_4)):
+            raise LuftFel("MKN-statistiken gav numeriskt spill (icke-ändliga värden).")
         return dygn_over, arsmedel, p90_4
 
     dygn_lo, ars_lo, p90_lo = _mkn_stats(serie_lo)

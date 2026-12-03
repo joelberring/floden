@@ -553,6 +553,48 @@ def _extrakt_svf_terrang_och_byggnader(
     return mark_ren_m, bygg_hojd_m, bygg_mask
 
 
+def _till_andligt_tal(varde: Any, namn: str, *, tillat_str: bool = False) -> float:
+    """Konverterar ett JSON-värde till ett ändligt flyttal utan `bool` eller `OverflowError`."""
+    if isinstance(varde, bool):
+        raise FlodenWebbFel(f"Fältet '{namn}' ska vara ett tal, inte sant/falskt.")
+    if tillat_str and isinstance(varde, str):
+        try:
+            tal = float(varde.strip().replace(",", "."))
+        except (ValueError, OverflowError) as exc:
+            raise FlodenWebbFel(f"Fältet '{namn}' ska vara ett ändligt tal.") from exc
+    elif isinstance(varde, int | float):
+        try:
+            tal = float(varde)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise FlodenWebbFel(
+                f"Fältet '{namn}' är för stort eller ogiltigt för att vara ett tal."
+            ) from exc
+    else:
+        raise FlodenWebbFel(f"Fältet '{namn}' ska vara ett tal.")
+    if not math.isfinite(tal):
+        raise FlodenWebbFel(f"Fältet '{namn}' ska vara ett ändligt tal.")
+    return tal
+
+
+def _till_andlig_vektor(
+    varden: Sequence[Any],
+    namn: str,
+    *,
+    minst: float | None = None,
+    over: float | None = None,
+) -> NDArray[np.float64]:
+    """Konverterar en sekvens till `float64`-vektor med kontroll av `bool`/`OverflowError`."""
+    rensade: list[float] = []
+    for idx, v in enumerate(varden):
+        tal = _till_andligt_tal(v, f"{namn}[{idx}]")
+        if minst is not None and tal < minst:
+            raise FlodenWebbFel(f"Fältet '{namn}' får inte innehålla värden < {minst:g}.")
+        if over is not None and tal <= over:
+            raise FlodenWebbFel(f"Fältet '{namn}' får bara innehålla värden > {over:g}.")
+        rensade.append(tal)
+    return np.asarray(rensade, dtype=np.float64)
+
+
 def _tolka_tal(payload: Mapping[str, Any], namn: str, standard: float) -> float:
     """Ett valfritt tal ur JSON-kroppen: ändligt och minst 0, annars 400 med ett svenskt fel.
 
@@ -560,15 +602,7 @@ def _tolka_tal(payload: Mapping[str, Any], namn: str, standard: float) -> float:
     `NaN`/`Infinity`, som Pythons JSON-läsare släpper igenom, avvisas."""
     if namn not in payload or payload[namn] is None:
         return standard
-    varde = payload[namn]
-    if isinstance(varde, bool) or not isinstance(varde, int | float):
-        raise FlodenWebbFel(f"Fältet '{namn}' ska vara ett tal.")
-    try:
-        tal = float(varde)
-    except OverflowError as exc:
-        raise FlodenWebbFel(f"Fältet '{namn}' är för stort för att vara ett tal.") from exc
-    if not math.isfinite(tal):
-        raise FlodenWebbFel(f"Fältet '{namn}' ska vara ett ändligt tal, inte NaN eller oändligt.")
+    tal = _till_andligt_tal(payload[namn], namn)
     if tal < 0.0:
         raise FlodenWebbFel(f"Fältet '{namn}' får inte vara negativt (fick {tal:g}).")
     return tal
@@ -583,7 +617,18 @@ def _tolka_heltal(payload: Mapping[str, Any], namn: str, standard: int, lo: int,
 
 
 def _json_svar(status_kod: int, payload: Mapping[str, Any]) -> tuple[int, dict[str, str], bytes]:
-    kropp = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    try:
+        kropp = (
+            json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            )
+            + "\n"
+        ).encode("utf-8")
+    except ValueError as exc:
+        raise FlodenWebbFel(
+            "Svaret innehåller icke-ändliga numeriska värden.",
+            status_kod=422,
+        ) from exc
     headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Length": str(len(kropp)),
@@ -640,13 +685,23 @@ def _tolka_regnserie(
         regn_id_val = (
             raw_regn_id.strip() if isinstance(raw_regn_id, str) and raw_regn_id.strip() else None
         )
-        aterkomst_val = float(raw_aterkomst) if raw_aterkomst is not None else None
+        aterkomst_val = (
+            _till_andligt_tal(raw_aterkomst, "aterkomsttid_ar")
+            if raw_aterkomst is not None
+            else None
+        )
         raw_kf = kropp.get("klimatfaktor")
-        kf_val = float(raw_kf) if raw_kf is not None else 1.0
+        kf_val = _till_andligt_tal(raw_kf, "klimatfaktor") if raw_kf is not None else 1.0
         raw_var_min = kropp.get("varaktighet_min")
-        var_min_val = float(raw_var_min) if raw_var_min is not None else STANDARD_VARAKTIGHET_MIN
-        raw_typ = kropp.get("regntyp") or kropp.get("typ")
-        typ_val = str(raw_typ).strip().lower() if raw_typ is not None else "cds"
+        var_min_val = (
+            _till_andligt_tal(raw_var_min, "varaktighet_min")
+            if raw_var_min is not None
+            else STANDARD_VARAKTIGHET_MIN
+        )
+        raw_typ = kropp.get("regntyp") if kropp.get("regntyp") is not None else kropp.get("typ")
+        if raw_typ is not None and not isinstance(raw_typ, str):
+            raise FlodenWebbFel("Fältet 'regntyp' måste vara en textsträng.")
+        typ_val = raw_typ.strip().lower() if isinstance(raw_typ, str) and raw_typ.strip() else "cds"
         try:
             serie = skapa_regn_fran_spec(
                 regn_id=regn_id_val,
@@ -677,8 +732,15 @@ def _tolka_regnserie(
             raise FlodenWebbFel("'regn_tid_s' och 'regn_intensitet_mm_h' måste vara listor.")
         if len(raw_t) != len(raw_i) or len(raw_t) < 2:
             raise FlodenWebbFel("Regntidsserien måste ha minst 2 tidpunkter och lika längd.")
-        tider = tuple(float(x) for x in raw_t)
-        intensiteter = tuple(float(x) for x in raw_i)
+        tider = tuple(_till_andligt_tal(x, "regn_tid_s") for x in raw_t)
+        intensiteter = tuple(_till_andligt_tal(x, "regn_intensitet_mm_h") for x in raw_i)
+        if any(i_val < 0.0 for i_val in intensiteter):
+            raise FlodenWebbFel("Intensiteter i 'regn_intensitet_mm_h' får inte vara negativa.")
+        if (
+            any(tider[idx] < tider[idx - 1] for idx in range(1, len(tider)))
+            or tider[-1] <= tider[0]
+        ):
+            raise FlodenWebbFel("'regn_tid_s' måste vara stigande och ha positiv varaktighet.")
         return tider, intensiteter, {}
 
     has_i = "intensitet_mm_h" in kropp and kropp["intensitet_mm_h"] is not None
@@ -686,9 +748,15 @@ def _tolka_regnserie(
     if not has_i and not has_d:
         return standard_tid, standard_intensitet, {}
 
-    intensitet = float(kropp["intensitet_mm_h"]) if has_i else float(standard_intensitet[0])
+    intensitet = (
+        _till_andligt_tal(kropp["intensitet_mm_h"], "intensitet_mm_h")
+        if has_i
+        else float(standard_intensitet[0])
+    )
     varaktighet = (
-        float(kropp["varaktighet_s"]) if has_d else float(standard_tid[-1] - standard_tid[0])
+        _till_andligt_tal(kropp["varaktighet_s"], "varaktighet_s")
+        if has_d
+        else float(standard_tid[-1] - standard_tid[0])
     )
     if not math.isfinite(intensitet) or intensitet < 0.0:
         raise FlodenWebbFel(f"Ogiltig intensitet_mm_h: {intensitet!r} (måste vara >= 0).")
@@ -706,12 +774,21 @@ def _tolka_forluster(
         raw_jord = kropp.get("jordart")
         if not isinstance(raw_jord, str) or not raw_jord.strip():
             return None, "normal", False, 2.0
-        return (
-            raw_jord.strip(),
-            str(kropp.get("grundvatten", "normal")).strip().lower(),
-            bool(kropp.get("tjale", False)),
-            float(kropp.get("initial_mm", 2.0)),
+        raw_gw = kropp.get("grundvatten", "normal")
+        if raw_gw is None:
+            gw_val = "normal"
+        elif isinstance(raw_gw, str):
+            gw_val = raw_gw.strip().lower()
+        else:
+            raise FlodenWebbFel("Fältet 'grundvatten' måste vara en textsträng.")
+        raw_tjale = kropp.get("tjale", False)
+        if not isinstance(raw_tjale, bool):
+            raise FlodenWebbFel("Fältet 'tjale' måste vara true eller false.")
+        raw_init = kropp.get("initial_mm")
+        init_val = (
+            _till_andligt_tal(raw_init, "initial_mm") if raw_init is not None else 2.0
         )
+        return raw_jord.strip(), gw_val, raw_tjale, init_val
 
     if not isinstance(raw_forl, Mapping):
         raise FlodenWebbFel("'forluster' måste vara ett JSON-objekt.")
@@ -720,12 +797,21 @@ def _tolka_forluster(
     raw_jord = raw_forl.get("jordart")
     if not isinstance(raw_jord, str) or not raw_jord.strip():
         return None, "normal", False, 2.0
-    return (
-        raw_jord.strip(),
-        str(raw_forl.get("grundvatten", "normal")).strip().lower(),
-        bool(raw_forl.get("tjale", False)),
-        float(raw_forl.get("initial_mm", 2.0)),
+    raw_gw = raw_forl.get("grundvatten", "normal")
+    if raw_gw is None:
+        gw_val = "normal"
+    elif isinstance(raw_gw, str):
+        gw_val = raw_gw.strip().lower()
+    else:
+        raise FlodenWebbFel("Fältet 'forluster.grundvatten' måste vara en textsträng.")
+    raw_tjale = raw_forl.get("tjale", False)
+    if not isinstance(raw_tjale, bool):
+        raise FlodenWebbFel("Fältet 'forluster.tjale' måste vara true eller false.")
+    raw_init = raw_forl.get("initial_mm")
+    init_val = (
+        _till_andligt_tal(raw_init, "forluster.initial_mm") if raw_init is not None else 2.0
     )
+    return raw_jord.strip(), gw_val, raw_tjale, init_val
 
 
 def _las_lapp_lista(lapp_data: Mapping[str, Any], falt: str) -> list[Any]:
@@ -752,8 +838,11 @@ def _validera_lapp_punktlista(raw_pts: Any, sammanhang: str) -> list[tuple[float
             or not isinstance(raw_n, int | float)
         ):
             raise LappFel(f"{sammanhang}[{p_idx}] måste ha numeriska koordinater [E, N].")
-        e_val = float(raw_e)
-        n_val = float(raw_n)
+        try:
+            e_val = float(raw_e)
+            n_val = float(raw_n)
+        except OverflowError as exc:
+            raise LappFel(f"{sammanhang}[{p_idx}] måste ha ändliga koordinater.") from exc
         if not (math.isfinite(e_val) and math.isfinite(n_val)):
             raise LappFel(f"{sammanhang}[{p_idx}] måste ha ändliga koordinater.")
         ut.append((e_val, n_val))
@@ -767,11 +856,13 @@ def _validera_lapp_tal_falt(
         if namn not in kopia or kopia[namn] is None:
             continue
         val = kopia[namn]
-        if (
-            isinstance(val, bool)
-            or not isinstance(val, int | float)
-            or not math.isfinite(float(val))
-        ):
+        if isinstance(val, bool) or not isinstance(val, int | float):
+            raise LappFel(f"{sammanhang}.{namn} måste vara ett ändligt tal, fick {val!r}.")
+        try:
+            fval = float(val)
+        except OverflowError as exc:
+            raise LappFel(f"{sammanhang}.{namn} måste vara ett ändligt tal, fick {val!r}.") from exc
+        if not math.isfinite(fval):
             raise LappFel(f"{sammanhang}.{namn} måste vara ett ändligt tal, fick {val!r}.")
 
 
@@ -782,12 +873,13 @@ def _validera_lapp_heltal_falt(
         if namn not in kopia or kopia[namn] is None:
             continue
         val = kopia[namn]
-        if (
-            isinstance(val, bool)
-            or not isinstance(val, int | float)
-            or not math.isfinite(float(val))
-            or not float(val).is_integer()
-        ):
+        if isinstance(val, bool) or not isinstance(val, int | float):
+            raise LappFel(f"{sammanhang}.{namn} måste vara ett heltal, fick {val!r}.")
+        try:
+            fval = float(val)
+        except OverflowError as exc:
+            raise LappFel(f"{sammanhang}.{namn} måste vara ett heltal, fick {val!r}.") from exc
+        if not math.isfinite(fval) or not fval.is_integer():
             raise LappFel(f"{sammanhang}.{namn} måste vara ett heltal, fick {val!r}.")
 
 
@@ -847,11 +939,17 @@ def _bygg_projektlapp_fran_payload(
             if isinstance(raw_prof, str | bytes) or not isinstance(raw_prof, Sequence):
                 raise LappFel(f"{sammanhang}.profil_rh2000 måste vara en lista av tal.")
             for z_idx, z_val in enumerate(raw_prof):
-                if (
-                    isinstance(z_val, bool)
-                    or not isinstance(z_val, int | float)
-                    or not math.isfinite(float(z_val))
-                ):
+                if isinstance(z_val, bool) or not isinstance(z_val, int | float):
+                    raise LappFel(
+                        f"{sammanhang}.profil_rh2000[{z_idx}] måste vara ett ändligt tal."
+                    )
+                try:
+                    zf = float(z_val)
+                except OverflowError as exc:
+                    raise LappFel(
+                        f"{sammanhang}.profil_rh2000[{z_idx}] måste vara ett ändligt tal."
+                    ) from exc
+                if not math.isfinite(zf):
                     raise LappFel(
                         f"{sammanhang}.profil_rh2000[{z_idx}] måste vara ett ändligt tal."
                     )
@@ -950,22 +1048,11 @@ def _kopiera_entreer_fran_payload(kropp: Mapping[str, Any]) -> list[EntrePunkt]:
         for falt in ("e_m", "n_m"):
             if falt not in item:
                 raise FlodenWebbFel(f"grann_entreer[{idx}] saknar '{falt}'.")
-            val = item[falt]
-            if (
-                isinstance(val, bool)
-                or not isinstance(val, int | float)
-                or not math.isfinite(float(val))
-            ):
-                raise FlodenWebbFel(
-                    f"grann_entreer[{idx}].{falt} måste vara ett ändligt tal."
-                )
+        e_val = _till_andligt_tal(item["e_m"], f"grann_entreer[{idx}].e_m")
+        n_val = _till_andligt_tal(item["n_m"], f"grann_entreer[{idx}].n_m")
         grans_raw = item.get("gransdjup_m", 0.10)
-        if (
-            isinstance(grans_raw, bool)
-            or not isinstance(grans_raw, int | float)
-            or not math.isfinite(float(grans_raw))
-            or float(grans_raw) < 0.0
-        ):
+        grans_val = _till_andligt_tal(grans_raw, f"grann_entreer[{idx}].gransdjup_m")
+        if grans_val < 0.0:
             raise FlodenWebbFel(
                 f"grann_entreer[{idx}].gransdjup_m måste vara ett ändligt tal >= 0."
             )
@@ -981,9 +1068,9 @@ def _kopiera_entreer_fran_payload(kropp: Mapping[str, Any]) -> list[EntrePunkt]:
         ut.append(
             EntrePunkt(
                 entre_id=eid,
-                e_m=float(item["e_m"]),
-                n_m=float(item["n_m"]),
-                gransdjup_m=float(grans_raw),
+                e_m=e_val,
+                n_m=n_val,
+                gransdjup_m=grans_val,
             )
         )
     return ut

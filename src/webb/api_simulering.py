@@ -89,6 +89,7 @@ from webb.api_gemensamt import (
     _kopiera_entreer_fran_payload,
     _raster_statistik,
     _skapa_ensemble_scenarier,
+    _till_andligt_tal,
     _tolka_forluster,
     _tolka_regnserie,
 )
@@ -469,22 +470,39 @@ def kor_kumulativ_risk(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
         raise FlodenWebbFel("Obligatoriskt fält 'gransdjup_m' saknas.")
 
     omrade = app.ladda_omrade(omrade_id)
-    try:
-        gransdjup_m = float(payload["gransdjup_m"])
-        max_aterkomsttid_ar = float(payload.get("max_aterkomsttid_ar", 100.0))
-        klimatfaktor = float(payload.get("klimatfaktor", 1.24))
-        tidshorisont_ar = float(payload.get("tidshorisont_ar", 50.0))
-        varaktighet_min = float(payload.get("varaktighet_min", STANDARD_VARAKTIGHET_MIN))
-        regntyp = str(payload.get("regntyp", "cds")).strip().lower()
-        jordart_val, gw_val, tjale_val, init_mm_val = _tolka_forluster(payload)
-        raw_tider = payload.get("aterkomsttider_ar")
-        aterkomsttider: list[float] | None = None
-        if raw_tider is not None:
-            if not isinstance(raw_tider, list):
-                raise FlodenWebbFel("'aterkomsttider_ar' måste vara en lista av tal.")
-            aterkomsttider = [float(x) for x in raw_tider]
-    except (TypeError, ValueError) as exc:
-        raise FlodenWebbFel(f"Ogiltig riskparameter: {exc}") from exc
+    gransdjup_m = _till_andligt_tal(payload["gransdjup_m"], "gransdjup_m")
+    raw_max_t = payload.get("max_aterkomsttid_ar")
+    max_aterkomsttid_ar = (
+        _till_andligt_tal(raw_max_t, "max_aterkomsttid_ar")
+        if raw_max_t is not None
+        else 100.0
+    )
+    raw_kf = payload.get("klimatfaktor")
+    klimatfaktor = _till_andligt_tal(raw_kf, "klimatfaktor") if raw_kf is not None else 1.24
+    raw_th = payload.get("tidshorisont_ar")
+    tidshorisont_ar = (
+        _till_andligt_tal(raw_th, "tidshorisont_ar") if raw_th is not None else 50.0
+    )
+    raw_vm = payload.get("varaktighet_min")
+    varaktighet_min = (
+        _till_andligt_tal(raw_vm, "varaktighet_min")
+        if raw_vm is not None
+        else STANDARD_VARAKTIGHET_MIN
+    )
+    raw_regntyp = payload.get("regntyp", "cds")
+    if raw_regntyp is None:
+        regntyp = "cds"
+    elif isinstance(raw_regntyp, str):
+        regntyp = raw_regntyp.strip().lower()
+    else:
+        raise FlodenWebbFel("Fältet 'regntyp' måste vara en textsträng.")
+    jordart_val, gw_val, tjale_val, init_mm_val = _tolka_forluster(payload)
+    raw_tider = payload.get("aterkomsttider_ar")
+    aterkomsttider: list[float] | None = None
+    if raw_tider is not None:
+        if not isinstance(raw_tider, list):
+            raise FlodenWebbFel("'aterkomsttider_ar' måste vara en lista av tal.")
+        aterkomsttider = [_till_andligt_tal(x, "aterkomsttider_ar") for x in raw_tider]
 
     try:
         risk = berakna_kumulativ_oversvamningsrisk(
@@ -627,7 +645,10 @@ def generera_webb_rapport(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, An
         regn_tid = koppl.effektiv_regn_tid_s
         regn_int = koppl.effektiv_regn_intensitet_mm_h
 
-    dyn = kor_dynamik_handelsestyrd(omrade.bas_graf, regn_tid, regn_int)
+    try:
+        dyn = kor_dynamik_handelsestyrd(omrade.bas_graf, regn_tid, regn_int)
+    except DynamikFel as exc:
+        raise FlodenWebbFel(f"Simuleringsfel: {exc}", status_kod=400) from exc
     stats = _raster_statistik(dyn.max_djup_m, omrade.geo)
     titel = str(payload.get("titel") or f"Skyfallsrapport – {omrade.fall.namn}")
 
@@ -636,13 +657,7 @@ def generera_webb_rapport(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, An
         raw_troskel = payload["installningar"].get("skyfall_troskel_m")
     skyfall_troskel_m: float | None = None
     if raw_troskel is not None:
-        if (
-            isinstance(raw_troskel, bool)
-            or not isinstance(raw_troskel, int | float)
-            or not math.isfinite(float(raw_troskel))
-        ):
-            raise FlodenWebbFel("Fältet 'skyfall_troskel_m' ska vara ett ändligt tal.")
-        t_val = float(raw_troskel)
+        t_val = _till_andligt_tal(raw_troskel, "skyfall_troskel_m")
         if t_val < VATTEN_TROSKEL_MIN_M or t_val > VATTEN_TROSKEL_MAX_M:
             raise FlodenWebbFel(
                 f"Fältet 'skyfall_troskel_m' ska ligga mellan {VATTEN_TROSKEL_MIN_M:g} "
@@ -858,13 +873,19 @@ def kor_rutt_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
             f"Ogiltig fordon_typ '{fordon_typ}'. Giltiga: slacksbil, ambulans, storskalig."
         )
 
-    try:
-        gransdjup_m = float(payload["gransdjup_m"])
-        max_aterkomsttid_ar = float(payload.get("max_aterkomsttid_ar", 100.0))
-        klimatfaktor = float(payload.get("klimatfaktor", 1.24))
-        tidshorisont_ar = float(payload.get("tidshorisont_ar", 50.0))
-    except (TypeError, ValueError) as exc:
-        raise FlodenWebbFel(f"Ogiltig ruttparameter: {exc}") from exc
+    gransdjup_m = _till_andligt_tal(payload["gransdjup_m"], "gransdjup_m")
+    raw_max_t = payload.get("max_aterkomsttid_ar")
+    max_aterkomsttid_ar = (
+        _till_andligt_tal(raw_max_t, "max_aterkomsttid_ar")
+        if raw_max_t is not None
+        else 100.0
+    )
+    raw_kf = payload.get("klimatfaktor")
+    klimatfaktor = _till_andligt_tal(raw_kf, "klimatfaktor") if raw_kf is not None else 1.24
+    raw_th = payload.get("tidshorisont_ar")
+    tidshorisont_ar = (
+        _till_andligt_tal(raw_th, "tidshorisont_ar") if raw_th is not None else 50.0
+    )
     if not math.isfinite(gransdjup_m) or gransdjup_m <= 0.0:
         raise FlodenWebbFel(f"Ogiltigt gransdjup_m: {gransdjup_m} (måste vara > 0).")
     antal_insatser_raw = payload.get("antal_insatser", 0)

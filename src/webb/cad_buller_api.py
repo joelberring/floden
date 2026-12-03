@@ -218,11 +218,16 @@ def _tolka_valfritt_tal(raw: Any, namn: str, standard: float = 0.0) -> float:
             f"Fältet '{namn}' måste vara ett tal, inte sant/falskt.", status_kod=400
         )
     if isinstance(raw, int | float):
-        tal = float(raw)
+        try:
+            tal = float(raw)
+        except OverflowError as exc:
+            raise FlodenWebbFel(
+                f"Fältet '{namn}' måste vara ett ändligt tal.", status_kod=400
+            ) from exc
     elif isinstance(raw, str):
         try:
             tal = float(raw.strip().replace(",", "."))
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise FlodenWebbFel(
                 f"Fältet '{namn}' måste vara ett tal, fick {raw!r}.", status_kod=400
             ) from exc
@@ -809,14 +814,14 @@ def _las_projekt_brytlinjer(
                 continue
             sedda.add(nyckel)
             hojd_ra = rad.get("hojd_m")
-            hojd_m = (
-                float(hojd_ra)
-                if isinstance(hojd_ra, int | float)
-                and not isinstance(hojd_ra, bool)
-                and math.isfinite(float(hojd_ra))
-                and float(hojd_ra) >= 0.0
-                else None
-            )
+            hojd_m: float | None = None
+            if isinstance(hojd_ra, int | float) and not isinstance(hojd_ra, bool):
+                try:
+                    hf = float(hojd_ra)
+                except OverflowError:
+                    hf = float("nan")
+                if math.isfinite(hf) and hf >= 0.0:
+                    hojd_m = hf
             geom = (
                 LineString([(e, n, z) for (e, n), z in zip(xy, z_vals, strict=True)])
                 if z_vals is not None
@@ -841,24 +846,27 @@ def _las_projekt_brytlinjer(
         koord_ra = g.get("coordinates")
         if not isinstance(koord_ra, Sequence) or len(koord_ra) < 2:
             continue
-        pts = [
-            (float(p[0]), float(p[1]), float(p[2]))
-            if len(p) >= 3
-            else (float(p[0]), float(p[1]))
-            for p in koord_ra
-        ]
+        try:
+            pts = [
+                (float(p[0]), float(p[1]), float(p[2]))
+                if len(p) >= 3
+                else (float(p[0]), float(p[1]))
+                for p in koord_ra
+            ]
+        except (TypeError, ValueError, IndexError, OverflowError):
+            continue
         eg_ra = a.get("egenskaper")
         eg: Mapping[str, Any] = eg_ra if isinstance(eg_ra, Mapping) else {}
         typ = str(eg.get("typ", "kantsten")).strip() or "kantsten"
         hojd_ra = eg.get("hojd_m")
-        hojd_m = (
-            float(hojd_ra)
-            if isinstance(hojd_ra, int | float)
-            and not isinstance(hojd_ra, bool)
-            and math.isfinite(float(hojd_ra))
-            and float(hojd_ra) >= 0.0
-            else None
-        )
+        hojd_m = None
+        if isinstance(hojd_ra, int | float) and not isinstance(hojd_ra, bool):
+            try:
+                hf = float(hojd_ra)
+            except OverflowError:
+                hf = float("nan")
+            if math.isfinite(hf) and hf >= 0.0:
+                hojd_m = hf
         aid = str(a.get("andring_id") or f"scenario_brytlinje_{idx}")
         ut.append(
             K50Brytlinje(
@@ -885,11 +893,14 @@ def _markytor_fran_andringar(andringar: Sequence[Mapping[str, Any]]) -> list[K50
         koord = g.get("coordinates")
         if not isinstance(koord, Sequence) or not koord:
             continue
-        ringar = [
-            [(float(p[0]), float(p[1])) for p in r]
-            for r in koord
-            if isinstance(r, Sequence) and len(r) >= 3
-        ]
+        try:
+            ringar = [
+                [(float(p[0]), float(p[1])) for p in r]
+                for r in koord
+                if isinstance(r, Sequence) and len(r) >= 3
+            ]
+        except (TypeError, ValueError, IndexError, OverflowError):
+            continue
         if not ringar:
             continue
         try:
@@ -901,13 +912,14 @@ def _markytor_fran_andringar(andringar: Sequence[Mapping[str, Any]]) -> list[K50
         eg_ra = a.get("egenskaper")
         eg: Mapping[str, Any] = eg_ra if isinstance(eg_ra, Mapping) else {}
         niva_ra = eg.get("niva_rh2000")
-        niva = (
-            float(niva_ra)
-            if isinstance(niva_ra, int | float)
-            and not isinstance(niva_ra, bool)
-            and math.isfinite(float(niva_ra))
-            else None
-        )
+        niva: float | None = None
+        if isinstance(niva_ra, int | float) and not isinstance(niva_ra, bool):
+            try:
+                nf = float(niva_ra)
+            except OverflowError:
+                nf = float("nan")
+            if math.isfinite(nf):
+                niva = nf
         kod_ra = eg.get("kod", eg.get("markslag"))
         kod = (
             int(kod_ra)

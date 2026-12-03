@@ -61,7 +61,9 @@ def las_max_samtidiga_berakningar(varde: int | None = None) -> int:
 
 
 def _json_bytes(payload: Mapping[str, Any]) -> bytes:
-    return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    return (
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n"
+    ).encode("utf-8")
 
 
 KLIENT_IP_RUBRIK = "x-floden-klient-ip"

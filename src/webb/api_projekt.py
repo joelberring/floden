@@ -610,11 +610,16 @@ def _hantera_korningar(
             if raa == "":
                 return None
             try:
-                return float(raa)
-            except ValueError as exc:
+                val = float(raa)
+            except (ValueError, OverflowError) as exc:
                 raise FlodenWebbFel(
                     f"Parametern {namn} måste vara ett tal.", status_kod=400
                 ) from exc
+            if not math.isfinite(val):
+                raise FlodenWebbFel(
+                    f"Parametern {namn} måste vara ett ändligt tal.", status_kod=400
+                )
+            return val
 
         return _json_svar(
             200,

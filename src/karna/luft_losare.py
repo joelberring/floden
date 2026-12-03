@@ -61,13 +61,19 @@ def _tal(
     minst: float | None = None,
 ) -> float:
     v = p.get(namn, standard)
-    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(float(v)):
+    if isinstance(v, bool) or not isinstance(v, int | float):
         raise LosarFel(f"Parametern '{namn}' måste vara ett ändligt tal, fick {v!r}.")
-    if over is not None and float(v) <= over:
+    try:
+        fv = float(v)
+    except OverflowError as exc:
+        raise LosarFel(f"Parametern '{namn}' måste vara ett ändligt tal, fick {v!r}.") from exc
+    if not math.isfinite(fv):
+        raise LosarFel(f"Parametern '{namn}' måste vara ett ändligt tal, fick {v!r}.")
+    if over is not None and fv <= over:
         raise LosarFel(f"Parametern '{namn}' måste vara > {over}, fick {v}.")
-    if minst is not None and float(v) < minst:
+    if minst is not None and fv < minst:
         raise LosarFel(f"Parametern '{namn}' måste vara >= {minst}, fick {v}.")
-    return float(v)
+    return fv
 
 
 def _valfritt_tal(p: Mapping[str, Any], namn: str) -> float | None:
@@ -78,9 +84,15 @@ def _valfritt_tal(p: Mapping[str, Any], namn: str) -> float | None:
 
 def _gemensamma(p: Mapping[str, Any]) -> dict[str, Any]:
     ri = p.get("riktningar", 4)
-    if isinstance(ri, bool) or not isinstance(ri, int | float) or float(ri) != int(ri):
+    if isinstance(ri, bool) or not isinstance(ri, int | float):
         raise LosarFel(f"Parametern 'riktningar' måste vara ett heltal, fick {ri!r}.")
-    if not 1 <= int(ri) <= 72:
+    try:
+        ri_f = float(ri)
+    except OverflowError as exc:
+        raise LosarFel(f"Parametern 'riktningar' måste vara ett heltal, fick {ri!r}.") from exc
+    if not math.isfinite(ri_f) or not ri_f.is_integer():
+        raise LosarFel(f"Parametern 'riktningar' måste vara ett heltal, fick {ri!r}.")
+    if not 1 <= int(ri_f) <= 72:
         raise LosarFel(f"Parametern 'riktningar' måste vara 1-72, fick {ri}.")
     oms = p.get("omsampling", "medel")
     if oms not in ("medel", "max"):
@@ -479,7 +491,7 @@ def _las_vagar(sokvag: Path) -> tuple[list[Any], list[float]]:
             raise LuftFel(f"{sokvag} rad {rad_nr}: emission_g_m_s saknas eller är ogiltigt ({e!r}).")
         try:
             ef = float(e)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise LuftFel(
                 f"{sokvag} rad {rad_nr}: emission_g_m_s måste vara ett tal, fick {e!r}."
             ) from exc
@@ -563,20 +575,24 @@ class LuftMkn(Analyslosare):
                 "källa i frågans beskrivning); ett förval vore ett gissat tal."
             )
         raw_max_dygn = parametrar.get("max_dygn_ar", 35)
-        if (
-            isinstance(raw_max_dygn, bool)
-            or not isinstance(raw_max_dygn, int | float)
-            or not math.isfinite(float(raw_max_dygn))
-            or not float(raw_max_dygn).is_integer()
-            or int(raw_max_dygn) < 0
-        ):
+        if isinstance(raw_max_dygn, bool) or not isinstance(raw_max_dygn, int | float):
+            raise LosarFel(
+                f"Parametern 'max_dygn_ar' måste vara ett heltal >= 0, fick {raw_max_dygn!r}."
+            )
+        try:
+            max_dygn_f = float(raw_max_dygn)
+        except OverflowError as exc:
+            raise LosarFel(
+                f"Parametern 'max_dygn_ar' måste vara ett heltal >= 0, fick {raw_max_dygn!r}."
+            ) from exc
+        if not math.isfinite(max_dygn_f) or not max_dygn_f.is_integer() or int(max_dygn_f) < 0:
             raise LosarFel(
                 f"Parametern 'max_dygn_ar' måste vara ett heltal >= 0, fick {raw_max_dygn!r}."
             )
         ut: dict[str, Any] = {
             "bakgrund_ug_m3": _tal(parametrar, "bakgrund_ug_m3", 0.0, minst=0.0),
             "grans_dygn_ug_m3": _tal(parametrar, "grans_dygn_ug_m3", 50.0, over=0.0),
-            "max_dygn_ar": int(raw_max_dygn),
+            "max_dygn_ar": int(max_dygn_f),
         }
         rec = parametrar.get("receptor")
         if rec is not None:
@@ -594,7 +610,13 @@ class LuftMkn(Analyslosare):
                 or any(isinstance(x, bool) or not isinstance(x, int | float) for x in v)
             ):
                 raise LosarFel(f"{namn} måste vara två tal [lägst, högst], fick {v!r}.")
-            lo, hi = float(v[0]), float(v[1])
+            try:
+                lo, hi = float(v[0]), float(v[1])
+            except OverflowError as exc:
+                grans_txt = "> 0" if over_noll else ">= 0"
+                raise LosarFel(
+                    f"{namn} måste ha ändliga tal med {grans_txt} och lägst <= högst, fick {v!r}."
+                ) from exc
             if (
                 not math.isfinite(lo)
                 or not math.isfinite(hi)

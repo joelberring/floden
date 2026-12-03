@@ -1,0 +1,404 @@
+"""Permanenta regressionstester för Tier 5 iteration 4 (Gaps 1–3: indata- och JSON-härdning)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from demovarld.varld import DemoVarld, bygg_ruta_vatten
+from luft.kanslighet import kor_monoton_mkn_intervall
+from luft.typer import LuftFel
+from webb.api import FlodenApiApp
+from webb.api_gemensamt import _json_svar
+from webb.fel import FlodenWebbFel
+
+REPO = Path(__file__).resolve().parents[2]
+E0 = 150000.0
+N0 = 6580000.0
+
+
+def _strict_json_loads(raw_bytes: bytes) -> dict[str, Any]:
+    """Tolkar JSON strikt enligt RFC 8259 (avvisar `NaN`, `Infinity`, `-Infinity`)."""
+
+    def _forbjud_konstant(konstant: str) -> Any:
+        raise AssertionError(f"Ogiltig RFC 8259 JSON-konstant i svar: {konstant!r}")
+
+    parsed = json.loads(raw_bytes.decode("utf-8"), parse_constant=_forbjud_konstant)
+    assert isinstance(parsed, dict)
+    return parsed
+
+
+def _skapa_app(tmp_path: Path) -> FlodenApiApp:
+    return FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=tmp_path / "saknas.toml",
+        cachemapp=tmp_path / "cache",
+        korningsmapp=tmp_path / "korningar",
+    )
+
+
+def _skapa_demo_app(rot: Path) -> FlodenApiApp:
+    varld = DemoVarld()
+    bygg_ruta_vatten(varld, rot / "varld" / "vatten" / "bas")
+    tom_testsvit = rot / "tom-testsvit"
+    tom_testsvit.mkdir(exist_ok=True)
+    app = FlodenApiApp(
+        testsvit_rot=tom_testsvit,
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[rot / "fragor"],
+        cachemapp=rot / "cache",
+        korningsmapp=rot / "korningar",
+        kartverktygsmapp=rot / "kartverktyg",
+        rapportmapp=rot / "rapporter",
+    )
+    app.fragor.demomapp = rot / "varld"
+    return app
+
+
+def _post(
+    app: FlodenApiApp, sokvag: str, payload: dict[str, Any]
+) -> tuple[int, dict[str, Any]]:
+    status, _, raw = app.hantera_forfragan(
+        "POST", sokvag, json.dumps(payload).encode("utf-8")
+    )
+    return status, _strict_json_loads(raw)
+
+
+# --- Gap 1: _tolka_regnserie & _tolka_forluster ---
+
+
+@pytest.mark.parametrize("endpoint", ["/api/kor", "/api/rapport"])
+@pytest.mark.parametrize(
+    "ogiltig_regn_eller_forlust",
+    [
+        {"aterkomsttid_ar": "abc"},
+        {"aterkomsttid_ar": []},
+        {"aterkomsttid_ar": True},
+        {"aterkomsttid_ar": 10**400},
+        {"aterkomsttid_ar": 100, "klimatfaktor": "abc"},
+        {"aterkomsttid_ar": 100, "varaktighet_min": []},
+        {"aterkomsttid_ar": 100, "regntyp": 123},
+        {"intensitet_mm_h": "abc"},
+        {"intensitet_mm_h": True},
+        {"intensitet_mm_h": 10**400},
+        {"varaktighet_s": "abc"},
+        {"varaktighet_s": 10**400},
+        {"regn_tid_s": ["a", "b"], "regn_intensitet_mm_h": [1, 2]},
+        {"regn_tid_s": [0, 60], "regn_intensitet_mm_h": ["x", 2]},
+        {"regn_tid_s": [0, 60], "regn_intensitet_mm_h": [True, 2]},
+        {"regn_tid_s": [0, 10**400], "regn_intensitet_mm_h": [10, 10]},
+        {"regn_tid_s": [60, 0], "regn_intensitet_mm_h": [10, 10]},
+        {"regn_tid_s": [0, 60], "regn_intensitet_mm_h": [-5, 10]},
+        {"jordart": "lera", "initial_mm": "abc"},
+        {"jordart": "lera", "initial_mm": []},
+        {"jordart": "lera", "initial_mm": True},
+        {"jordart": "lera", "initial_mm": 10**400},
+        {"jordart": "lera", "grundvatten": 123},
+        {"jordart": "lera", "tjale": "ja"},
+        {"forluster": {"jordart": "lera", "initial_mm": "abc"}},
+        {"forluster": {"jordart": "lera", "initial_mm": []}},
+        {"forluster": {"jordart": "lera", "initial_mm": 10**400}},
+        {"forluster": {"jordart": "lera", "grundvatten": []}},
+        {"forluster": {"jordart": "lera", "tjale": "sant"}},
+    ],
+)
+def test_gap1_kor_och_rapport_avvisar_ogiltig_regn_och_forluster_med_400(
+    tmp_path: Path,
+    endpoint: str,
+    ogiltig_regn_eller_forlust: dict[str, Any],
+) -> None:
+    app = _skapa_app(tmp_path)
+    status, svar = _post(
+        app,
+        endpoint,
+        {"omrade_id": "A1_enkel_sanka", **ogiltig_regn_eller_forlust},
+    )
+    assert status == 400, (endpoint, ogiltig_regn_eller_forlust, status, svar)
+    assert isinstance(svar.get("fel"), str) and svar["fel"]
+
+
+def test_gap1_rapport_avvisar_overflow_skyfall_troskel(tmp_path: Path) -> None:
+    app = _skapa_app(tmp_path)
+    status, svar = _post(
+        app,
+        "/api/rapport",
+        {"omrade_id": "A1_enkel_sanka", "skyfall_troskel_m": 10**400},
+    )
+    assert status == 400, (status, svar)
+
+
+# --- Gap 2: Strikta RFC 8259 JSON-svar & overflow-vakter ---
+
+
+def test_gap2_json_svar_avvisar_nan_och_infinity() -> None:
+    with pytest.raises(FlodenWebbFel) as exc_inf:
+        _json_svar(200, {"x": float("inf")})
+    assert exc_inf.value.status_kod == 422
+
+    with pytest.raises(FlodenWebbFel) as exc_nan:
+        _json_svar(200, {"x": float("nan")})
+    assert exc_nan.value.status_kod == 422
+
+
+def test_gap2_kor_monoton_mkn_intervall_avvisar_overflow() -> None:
+    with pytest.raises(LuftFel):
+        kor_monoton_mkn_intervall(np.full(24, 1e308, dtype=np.float64), 10.0)
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "payload"),
+    [
+        ("/api/analys/ekologi-atgarder", {"k": 1, "kandidater": {"a": [1e308, 1e308]}}),
+        ("/api/analys/luft-atgarder", {"k": 1, "kandidater": {"a": [1e308, 1e308]}}),
+        (
+            "/api/analys/buller-skarmar",
+            {"bas_niva_db": [1e308, 1e308], "skarm_reduktion_db": {"s1": [1e308, 1e308]}},
+        ),
+        (
+            "/api/analys/luft-mkn",
+            {"timvis_lokal_ug_m3": [1e308] * 24, "bakgrund_ug_m3": 10.0},
+        ),
+    ],
+)
+def test_gap2_analys_overflow_avvisas_utan_ogiltig_json(
+    tmp_path: Path,
+    endpoint: str,
+    payload: dict[str, Any],
+) -> None:
+    app = _skapa_app(tmp_path)
+    status, svar = _post(app, endpoint, payload)
+    assert status == 400, (endpoint, status, svar)
+    assert isinstance(svar.get("fel"), str) and svar["fel"]
+
+
+# --- Gap 3: 10**400 OverflowError & bool på /api/risk ---
+
+
+def test_gap3_risk_och_rutt_avvisar_bool_och_stora_heltal(tmp_path: Path) -> None:
+    app = _skapa_app(tmp_path)
+    for bad_risk in (
+        {"omrade_id": "A1_enkel_sanka", "gransdjup_m": True},
+        {"omrade_id": "A1_enkel_sanka", "gransdjup_m": 10**400},
+        {"omrade_id": "A1_enkel_sanka", "gransdjup_m": 0.2, "max_aterkomsttid_ar": 10**400},
+        {"omrade_id": "A1_enkel_sanka", "gransdjup_m": 0.2, "klimatfaktor": True},
+        {"omrade_id": "A1_enkel_sanka", "gransdjup_m": 0.2, "aterkomsttider_ar": [10**400]},
+    ):
+        st, sv = _post(app, "/api/risk", bad_risk)
+        assert st == 400, (bad_risk, st, sv)
+
+    for bad_rutt in (
+        {"omrade_id": "A1_enkel_sanka", "tillat_testvarden": True, "gransdjup_m": True},
+        {"omrade_id": "A1_enkel_sanka", "tillat_testvarden": True, "gransdjup_m": 10**400},
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "tillat_testvarden": True,
+            "gransdjup_m": 0.2,
+            "tidshorisont_ar": 10**400,
+        },
+    ):
+        st, sv = _post(app, "/api/rutt", bad_rutt)
+        assert st == 400, (bad_rutt, st, sv)
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "payload"),
+    [
+        (
+            "/api/analys/buller-skarmar",
+            {"bas_niva_db": [10**400], "skarm_reduktion_db": {"s1": [5.0]}},
+        ),
+        (
+            "/api/analys/buller-skarmar",
+            {
+                "bas_niva_db": [60.0],
+                "skarm_reduktion_db": {"s1": [5.0]},
+                "avstand_m": [10**400],
+            },
+        ),
+        (
+            "/api/analys/buller-skarmar",
+            {
+                "bas_niva_db": [60.0],
+                "skarm_reduktion_db": {"s1": [5.0]},
+                "avstand_m": [100.0],
+                "dc_dz_intervall": [10**400, 0.05],
+            },
+        ),
+        (
+            "/api/analys/luft-mkn",
+            {"timvis_lokal_ug_m3": [10**400] * 24, "bakgrund_ug_m3": 10.0},
+        ),
+        (
+            "/api/analys/ekologi-atgarder",
+            {"k": 1, "kandidater": {"a": [10**400]}},
+        ),
+        (
+            "/api/analys/luft-atgarder",
+            {"k": 1, "kandidater": {"a": [10**400]}},
+        ),
+        (
+            "/api/analys/intervall",
+            {
+                "omrade_id": "A1_enkel_sanka",
+                "klimatfaktor_intervall": [10**400, 10**400],
+            },
+        ),
+        (
+            "/api/analys/intervall",
+            {
+                "omrade_id": "A1_enkel_sanka",
+                "entreer": [{"e_m": 10**400, "n_m": 1.0}],
+            },
+        ),
+        (
+            "/api/analys/intervall",
+            {
+                "omrade_id": "A1_enkel_sanka",
+                "lapp": {
+                    "hojdytor": [
+                        {
+                            "polygon": [[0, 0], [10, 0], [0, 10]],
+                            "hojd_rh2000": 10**400,
+                        }
+                    ]
+                },
+            },
+        ),
+    ],
+)
+def test_gap3_analys_endpoints_avvisar_stora_json_heltal_med_400(
+    tmp_path: Path,
+    endpoint: str,
+    payload: dict[str, Any],
+) -> None:
+    app = _skapa_app(tmp_path)
+    status, svar = _post(app, endpoint, payload)
+    assert status == 400, (endpoint, payload, status, svar)
+
+
+def test_gap3_demo_projekt_endpoints_avvisar_stora_json_heltal_med_400(tmp_path: Path) -> None:
+    app = _skapa_demo_app(tmp_path)
+
+    # 1. /api/analys/intervall med byggnad_ny entre_punkt = [10**400, ...]
+    st_iv, sv_iv = _post(
+        app,
+        "/api/analys/intervall",
+        {
+            "omrade_id": "demokvarteret",
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "ny_b1",
+                    "geometri": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [
+                                [E0 + 20.0, N0 + 20.0],
+                                [E0 + 35.0, N0 + 20.0],
+                                [E0 + 35.0, N0 + 35.0],
+                                [E0 + 20.0, N0 + 20.0],
+                            ]
+                        ],
+                    },
+                    "egenskaper": {
+                        "hojd_m": 10.0,
+                        "entre_punkt": [10**400, N0 + 25.0],
+                    },
+                }
+            ],
+        },
+    )
+    assert st_iv == 400, (st_iv, sv_iv)
+
+    # 2. /api/analys/gyf med vaningar = 10**400, markslag = 10**400 och kod = 10**400
+    poly_gyf = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [E0 + 20.0, N0 + 20.0],
+                [E0 + 35.0, N0 + 20.0],
+                [E0 + 35.0, N0 + 35.0],
+                [E0 + 20.0, N0 + 20.0],
+            ]
+        ],
+    }
+    for eg_fel in (
+        {
+            "typ": "byggnad_ny",
+            "andring_id": "g1",
+            "geometri": poly_gyf,
+            "egenskaper": {"hojd_m": 8.0, "vaningar": 10**400},
+        },
+        {
+            "typ": "markhojd",
+            "andring_id": "g2",
+            "geometri": poly_gyf,
+            "egenskaper": {"markslag": 10**400},
+        },
+        {
+            "typ": "markslag",
+            "andring_id": "g3",
+            "geometri": poly_gyf,
+            "egenskaper": {"kod": 10**400},
+        },
+    ):
+        st_gyf, sv_gyf = _post(
+            app,
+            "/api/analys/gyf",
+            {"omrade_id": "demokvarteret", "andringar": [eg_fel]},
+        )
+        assert st_gyf == 400, (eg_fel, st_gyf, sv_gyf)
+
+    # 3. /api/analys/varmestress med t_luft_c = 10**400
+    st_vs, sv_vs = _post(
+        app,
+        "/api/analys/varmestress",
+        {"omrade_id": "demokvarteret", "t_luft_c": 10**400},
+    )
+    assert st_vs == 400, (st_vs, sv_vs)
+
+    # 4. /api/analys/luft_skiss med adt_fordon_dygn = 10**400
+    st_ls, sv_ls = _post(
+        app,
+        "/api/analys/luft_skiss",
+        {"omrade_id": "demokvarteret", "adt_fordon_dygn": 10**400},
+    )
+    assert st_ls == 400, (st_ls, sv_ls)
+
+    # 5. /api/analys/buller med adt_fordon_dygn = 10**400
+    st_bu, sv_bu = _post(
+        app,
+        "/api/analys/buller",
+        {
+            "omrade_id": "demokvarteret",
+            "vagsegment": [
+                {
+                    "koordinater": [[E0 + 10.0, N0 + 10.0], [E0 + 40.0, N0 + 10.0]],
+                    "adt_fordon_dygn": 10**400,
+                    "hastighet_km_h": 50,
+                    "andel_tung_pct": 5,
+                }
+            ],
+        },
+    )
+    assert st_bu == 400, (st_bu, sv_bu)
+
+    # 6. /api/projekt/demokvarteret/cad/importera med ursprung_e_m = 10**400
+    st_cad, sv_cad = _post(
+        app,
+        "/api/projekt/demokvarteret/cad/importera",
+        {"filnamn": "test.dxf", "innehall_text": "0\nEOF\n", "ursprung_e_m": 10**400},
+    )
+    assert st_cad == 400, (st_cad, sv_cad)
+
+    # 7. /api/projekt/demokvarteret/rapporter med skyfall_troskel_m = 10**400
+    st_rap, sv_rap = _post(
+        app,
+        "/api/projekt/demokvarteret/rapporter",
+        {"amne": "skyfall", "skyfall_troskel_m": 10**400},
+    )
+    assert st_rap == 400, (st_rap, sv_rap)

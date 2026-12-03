@@ -537,11 +537,17 @@ def _tolka_andligt_tal(
             f"Fältet '{namn}' måste vara ett tal, inte sant/falskt.", status_kod=400
         )
     elif isinstance(raw, int | float):
-        varde = float(raw)
+        try:
+            varde = float(raw)
+        except OverflowError as exc:
+            raise FlodenWebbFel(
+                f"Fältet '{namn}' är för stort för att vara ett ändligt tal.",
+                status_kod=400,
+            ) from exc
     elif isinstance(raw, str):
         try:
             varde = float(raw.strip().replace(",", "."))
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise FlodenWebbFel(
                 f"Fältet '{namn}' måste vara ett tal, fick {raw!r}.", status_kod=400
             ) from exc
@@ -1289,7 +1295,13 @@ def _k9_heltal(
             f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara ett heltal.",
             status_kod=400,
         )
-    fv = float(v)
+    try:
+        fv = float(v)
+    except OverflowError as exc:
+        raise FlodenWebbFel(
+            f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara ett heltal.",
+            status_kod=400,
+        ) from exc
     if not math.isfinite(fv) or not fv.is_integer():
         raise FlodenWebbFel(
             f"Ogiltig K9-ändring ({a.typ} '{a.andring_id}'): '{falt}' måste vara ett heltal.",

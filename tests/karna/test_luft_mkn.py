@@ -114,6 +114,10 @@ class TestLuftMkn(unittest.TestCase):
             {"bakgrund_ug_m3": 5.0, "depositionsfaktor_intervall": [1.5, 0.5]},
             {"bakgrund_ug_m3": 5.0, "depositionsfaktor_intervall": [0.0, 1.0]},
             {"bakgrund_ug_m3": 5.0, "depositionsfaktor_intervall": [float("nan"), 1.0]},
+            {"bakgrund_ug_m3": 10**400},
+            {"bakgrund_ug_m3": 5.0, "max_dygn_ar": 10**400},
+            {"bakgrund_ug_m3": 5.0, "emissionsfaktor_intervall": [10**400, 10**400 + 1]},
+            {"bakgrund_ug_m3": 5.0, "depositionsfaktor_intervall": [10**400, 10**400 + 1]},
         ):
             with self.subTest(fel=fel), self.assertRaises(LosarFel):
                 losare.validera_parametrar(fel)

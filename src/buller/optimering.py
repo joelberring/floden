@@ -79,11 +79,13 @@ def valj_bullerskarmar_k(
         )
 
     bas = np.asarray(bas_niva_db, dtype=np.float64)
-    if bas.ndim != 1:
-        raise BullerOptimeringFel(f"bas_niva_db måste vara 1D, fick form {bas.shape}.")
+    if bas.ndim != 1 or not np.all(np.isfinite(bas)):
+        raise BullerOptimeringFel("bas_niva_db måste vara 1D med ändliga tal.")
     m = int(bas.size)
     if m == 0:
         return []
+    if not math.isfinite(float(riktvarde_db)):
+        raise BullerOptimeringFel("riktvarde_db måste vara ett ändligt tal.")
 
     w = np.ones(m, dtype=np.float64) if vikter is None else np.asarray(vikter, dtype=np.float64)
     if w.shape != (m,) or np.any(w < 0.0) or not np.all(np.isfinite(w)):
@@ -95,8 +97,10 @@ def valj_bullerskarmar_k(
     skarmar: dict[str, NDArray[np.float64]] = {}
     for sid in sorted(skarm_reduktion_db):
         arr = np.asarray(skarm_reduktion_db[sid], dtype=np.float64)
-        if arr.shape != (m,):
-            raise BullerOptimeringFel(f"Skärm '{sid}' har form {arr.shape}, förväntade {(m,)}.")
+        if arr.shape != (m,) or not np.all(np.isfinite(arr)):
+            raise BullerOptimeringFel(
+                f"Skärm '{sid}' har ogiltiga värden eller form {arr.shape}, förväntade {(m,)}."
+            )
         skarmar[sid] = np.maximum(0.0, arr)
 
     def utvardera_marginal(
@@ -104,14 +108,17 @@ def valj_bullerskarmar_k(
         kand_damp: NDArray[np.float64],
     ) -> tuple[float, int]:
         ny_damp = np.maximum(damp_nu, kand_damp)
-        if mal == "overskridande_db":
-            fore = np.minimum(overskridande, damp_nu)
-            efter = np.minimum(overskridande, ny_damp)
-            vinst = float(np.sum(w * (efter - fore)))
-        else:
-            godk_fore = behov & (damp_nu >= overskridande)
-            godk_efter = behov & (ny_damp >= overskridande)
-            vinst = float(np.sum(w[godk_efter & ~godk_fore]))
+        with np.errstate(over="ignore", invalid="ignore"):
+            if mal == "overskridande_db":
+                fore = np.minimum(overskridande, damp_nu)
+                efter = np.minimum(overskridande, ny_damp)
+                vinst = float(np.sum(w * (efter - fore)))
+            else:
+                godk_fore = behov & (damp_nu >= overskridande)
+                godk_efter = behov & (ny_damp >= overskridande)
+                vinst = float(np.sum(w[godk_efter & ~godk_fore]))
+        if not math.isfinite(vinst):
+            raise BullerOptimeringFel("Numeriskt spill vid beräkning av marginalvinst.")
         nya_ok = int(
             np.count_nonzero(behov & (damp_nu < overskridande) & (ny_damp >= overskridande))
         )
@@ -151,9 +158,12 @@ def valj_bullerskarmar_k(
             break
 
         _, nya_ok = utvardera_marginal(damp_nu, skarmar[vald_id])
+        ny_kum = kumulativ + vald_marg
+        if not math.isfinite(ny_kum):
+            raise BullerOptimeringFel("Numeriskt spill vid beräkning av kumulativ vinst.")
         valda_ids.add(vald_id)
         damp_nu = np.maximum(damp_nu, skarmar[vald_id])
-        kumulativ += vald_marg
+        kumulativ = ny_kum
         resultat.append(
             BullerSkarmVal(
                 skarm_id=vald_id,
@@ -199,7 +209,19 @@ def detektera_akustiska_bifurkationer(
 
     ut: list[AkustiskBifurkation] = []
     for idx, d in enumerate(d_arr.tolist()):
-        g_krit = taljare / (d * d)
+        if taljare == 0.0:
+            g_krit = 0.0
+        else:
+            d2 = d * d
+            if d2 == 0.0:
+                raise BullerOptimeringFel(
+                    "Numeriskt spill vid beräkning av kritisk ljudhastighetsgradient."
+                )
+            g_krit = taljare / d2
+            if not math.isfinite(g_krit):
+                raise BullerOptimeringFel(
+                    "Numeriskt spill vid beräkning av kritisk ljudhastighetsgradient."
+                )
         bif = g_lo <= g_krit <= g_hi
         ut.append(
             AkustiskBifurkation(

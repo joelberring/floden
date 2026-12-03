@@ -65,6 +65,7 @@ from webb.api_gemensamt import (
     _bygg_projektlapp_fran_payload,
     _extrakt_svf_terrang_och_byggnader,
     _K1Markmodell,
+    _till_andligt_tal,
     _tolka_tal,
 )
 from webb.fel import FlodenWebbFel
@@ -147,22 +148,11 @@ def _tolka_entreer(payload: Mapping[str, Any]) -> tuple[EntrePunkt, ...]:
             for k in ("e_m", "n_m"):
                 if k not in item:
                     raise FlodenWebbFel(f"{falt}[{idx}] saknar '{k}'.", status_kod=400)
-                val = item[k]
-                if (
-                    isinstance(val, bool)
-                    or not isinstance(val, int | float)
-                    or not math.isfinite(float(val))
-                ):
-                    raise FlodenWebbFel(
-                        f"{falt}[{idx}].{k} måste vara ett ändligt tal.", status_kod=400
-                    )
+            e_val = _till_andligt_tal(item["e_m"], f"{falt}[{idx}].e_m")
+            n_val = _till_andligt_tal(item["n_m"], f"{falt}[{idx}].n_m")
             grans_raw = item.get("gransdjup_m", 0.10)
-            if (
-                isinstance(grans_raw, bool)
-                or not isinstance(grans_raw, int | float)
-                or not math.isfinite(float(grans_raw))
-                or float(grans_raw) < 0.0
-            ):
+            grans_val = _till_andligt_tal(grans_raw, f"{falt}[{idx}].gransdjup_m")
+            if grans_val < 0.0:
                 raise FlodenWebbFel(
                     f"{falt}[{idx}].gransdjup_m måste vara ett tal >= 0.", status_kod=400
                 )
@@ -172,9 +162,9 @@ def _tolka_entreer(payload: Mapping[str, Any]) -> tuple[EntrePunkt, ...]:
             ut.append(
                 EntrePunkt(
                     entre_id=eid,
-                    e_m=float(item["e_m"]),
-                    n_m=float(item["n_m"]),
-                    gransdjup_m=float(grans_raw),
+                    e_m=e_val,
+                    n_m=n_val,
+                    gransdjup_m=grans_val,
                 )
             )
     return tuple(ut)
@@ -519,7 +509,7 @@ def _ny_byggnad_med_valfri_entre(
                 gd = max(0.0, _geom_tal(e, "entre_rh2000", a) - post.markhojd_rh2000)
             else:
                 gd = 0.10
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ScenarioFel(f"byggnad_ny '{a.andring_id}': ogiltig entre_punkt: {exc}") from exc
         entre = EntrePunkt(entre_id=a.andring_id, e_m=ee, n_m=nn, gransdjup_m=max(0.0, gd))
     return post, entre

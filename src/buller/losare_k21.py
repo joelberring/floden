@@ -145,7 +145,10 @@ def _krav_tal(
     v = obj[nyckel]
     if isinstance(v, bool) or not isinstance(v, int | float):
         raise BullerK21Fel(f"{sammanhang}: '{nyckel}' måste vara ett tal, fick {v!r}.")
-    fv = float(v)
+    try:
+        fv = float(v)
+    except OverflowError as exc:
+        raise BullerK21Fel(f"{sammanhang}: '{nyckel}' måste vara ändligt, fick {v!r}.") from exc
     if not math.isfinite(fv):
         raise BullerK21Fel(f"{sammanhang}: '{nyckel}' måste vara ändligt, fick {v!r}.")
     if minst is not None and fv < minst:
@@ -184,11 +187,15 @@ def _valfritt_heltal(
     if nyckel not in obj:
         return standard
     v = obj[nyckel]
-    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(float(v)):
+    if isinstance(v, bool) or not isinstance(v, int | float):
         raise BullerK21Fel(f"{sammanhang}: '{nyckel}' måste vara ett heltal, fick {v!r}.")
-    if float(v) != int(v):
+    try:
+        fv = float(v)
+    except OverflowError as exc:
+        raise BullerK21Fel(f"{sammanhang}: '{nyckel}' måste vara ett heltal, fick {v!r}.") from exc
+    if not math.isfinite(fv) or not fv.is_integer():
         raise BullerK21Fel(f"{sammanhang}: '{nyckel}' måste vara ett heltal, fick {v!r}.")
-    iv = int(v)
+    iv = int(fv)
     if minst is not None and iv < minst:
         raise BullerK21Fel(f"{sammanhang}: '{nyckel}' måste vara >= {minst}, fick {iv}.")
     if hogst is not None and iv > hogst:
@@ -218,7 +225,12 @@ def _validera_koordinatlista(ra: Any, sammanhang: str) -> list[list[float]]:
             raise BullerK21Fel(
                 f"{sammanhang}.koordinater[{i}]: koordinater måste vara tal, fick {pt!r}."
             )
-        e, n = float(e_ra), float(n_ra)
+        try:
+            e, n = float(e_ra), float(n_ra)
+        except OverflowError as exc:
+            raise BullerK21Fel(
+                f"{sammanhang}.koordinater[{i}]: koordinater måste vara ändliga, fick {pt!r}."
+            ) from exc
         if not (math.isfinite(e) and math.isfinite(n)):
             raise BullerK21Fel(
                 f"{sammanhang}.koordinater[{i}]: koordinater måste vara ändliga, fick {pt!r}."

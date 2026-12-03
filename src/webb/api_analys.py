@@ -49,6 +49,8 @@ from webb.api_gemensamt import (
     _binart_svar,
     _extrakt_svf_terrang_och_byggnader,
     _K1Markmodell,
+    _till_andlig_vektor,
+    _till_andligt_tal,
     _tolka_heltal,
     _tolka_tal,
 )
@@ -139,14 +141,8 @@ def _tolka_intervall(
     ra = payload[namn]
     if not isinstance(ra, list | tuple) or len(ra) != 2:
         raise FlodenWebbFel(f"Fältet '{namn}' ska vara en lista med två tal [min, max].")
-    lo_raw, hi_raw = ra[0], ra[1]
-    if isinstance(lo_raw, bool) or isinstance(hi_raw, bool):
-        raise FlodenWebbFel(f"Fältet '{namn}' ska innehålla tal, inte sant/falskt.")
-    if not isinstance(lo_raw, int | float) or not isinstance(hi_raw, int | float):
-        raise FlodenWebbFel(f"Fältet '{namn}' ska innehålla två tal [min, max].")
-    lo, hi = float(lo_raw), float(hi_raw)
-    if not (math.isfinite(lo) and math.isfinite(hi)):
-        raise FlodenWebbFel(f"Fältet '{namn}' ska bara innehålla ändliga tal.")
+    lo = _till_andligt_tal(ra[0], f"{namn}[0]")
+    hi = _till_andligt_tal(ra[1], f"{namn}[1]")
     if lo < 0.0 or hi < lo:
         raise FlodenWebbFel(f"Fältet '{namn}' måste uppfylla 0 <= min <= max.")
     return (lo, hi)
@@ -373,10 +369,7 @@ def hamta_ekologi_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> d
     for namn in ("max_flackar", "antal_flaskhalsar", "cellstorlek_m", "flaskhals_avstand_m"):
         raw = (query.get(namn) or [""])[0]
         if raw != "":
-            try:
-                payload[namn] = float(raw)
-            except ValueError as exc:
-                raise FlodenWebbFel(f"Fältet '{namn}' måste vara ett tal.") from exc
+            payload[namn] = _till_andligt_tal(raw, namn, tillat_str=True)
     return app.kor_ekologi_analys(
         json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         skrivskyddad=True,
@@ -803,11 +796,7 @@ def kor_buller_optimering_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[
     bas_raw = payload.get("bas_niva_db")
     if not isinstance(bas_raw, list) or not (1 <= len(bas_raw) <= 5000):
         raise FlodenWebbFel("Fältet 'bas_niva_db' ska vara en lista med 1–5000 tal.")
-    if any(isinstance(v, bool) or not isinstance(v, int | float) for v in bas_raw):
-        raise FlodenWebbFel("Fältet 'bas_niva_db' får bara innehålla tal.")
-    bas_arr = np.asarray(bas_raw, dtype=np.float64)
-    if not np.all(np.isfinite(bas_arr)):
-        raise FlodenWebbFel("Fältet 'bas_niva_db' får inte innehålla NaN eller oändligt.")
+    bas_arr = _till_andlig_vektor(bas_raw, "bas_niva_db")
 
     skarmar_raw = payload.get("skarm_reduktion_db")
     if not isinstance(skarmar_raw, Mapping) or len(skarmar_raw) > 200:
@@ -818,12 +807,7 @@ def kor_buller_optimering_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[
     for sid, lista in skarmar_raw.items():
         if not isinstance(sid, str) or not isinstance(lista, list):
             raise FlodenWebbFel("Varje post i 'skarm_reduktion_db' ska vara namn -> tal-lista.")
-        if any(isinstance(v, bool) or not isinstance(v, int | float) for v in lista):
-            raise FlodenWebbFel(f"Skärm '{sid}' innehåller ogiltiga värden.")
-        arr = np.asarray(lista, dtype=np.float64)
-        if not np.all(np.isfinite(arr)):
-            raise FlodenWebbFel(f"Skärm '{sid}' innehåller NaN eller oändligt.")
-        skarm_map[sid] = arr
+        skarm_map[sid] = _till_andlig_vektor(lista, f"Skärm '{sid}'")
 
     k_raw = payload.get("k", 5)
     if isinstance(k_raw, bool) or not isinstance(k_raw, int) or not (1 <= k_raw <= 50):
@@ -844,33 +828,19 @@ def kor_buller_optimering_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[
         if avstand_raw is not None:
             if not isinstance(avstand_raw, list) or not (1 <= len(avstand_raw) <= 5000):
                 raise FlodenWebbFel("Fältet 'avstand_m' ska vara en lista med 1–5000 tal.")
-            if any(
-                isinstance(v, bool)
-                or not isinstance(v, int | float)
-                or not math.isfinite(float(v))
-                or float(v) <= 0.0
-                for v in avstand_raw
-            ):
-                raise FlodenWebbFel(
-                    "Fältet 'avstand_m' får bara innehålla ändliga positiva tal."
-                )
+            avstand_arr = _till_andlig_vektor(avstand_raw, "avstand_m", over=0.0)
             h_kalla = _tolka_tal(payload, "h_kalla_m", 0.5)
             h_mott = _tolka_tal(payload, "h_mottagare_m", 4.0)
             dc_raw = payload.get("dc_dz_intervall", [-0.05, 0.05])
             if not isinstance(dc_raw, list | tuple) or len(dc_raw) != 2:
                 raise FlodenWebbFel("Fältet 'dc_dz_intervall' ska vara [min, max].")
-            if any(
-                isinstance(v, bool)
-                or not isinstance(v, int | float)
-                or not math.isfinite(float(v))
-                for v in dc_raw
-            ):
-                raise FlodenWebbFel("Fältet 'dc_dz_intervall' ska innehålla två ändliga tal.")
+            dc_lo = _till_andligt_tal(dc_raw[0], "dc_dz_intervall[0]")
+            dc_hi = _till_andligt_tal(dc_raw[1], "dc_dz_intervall[1]")
             bifs = detektera_akustiska_bifurkationer(
-                np.asarray(avstand_raw, dtype=np.float64),
+                avstand_arr,
                 h_kalla,
                 h_mott,
-                dc_dz_intervall=(float(dc_raw[0]), float(dc_raw[1])),
+                dc_dz_intervall=(dc_lo, dc_hi),
             )
             bif_ut = [
                 {
@@ -921,11 +891,7 @@ def kor_luft_mkn_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]
         raise FlodenWebbFel(
             "Fältet 'timvis_lokal_ug_m3' ska vara en lista med 24–8784 timvärden."
         )
-    if any(isinstance(v, bool) or not isinstance(v, int | float) for v in serie_raw):
-        raise FlodenWebbFel("Fältet 'timvis_lokal_ug_m3' får bara innehålla tal.")
-    serie_arr = np.asarray(serie_raw, dtype=np.float64)
-    if not np.all(np.isfinite(serie_arr)):
-        raise FlodenWebbFel("Fältet 'timvis_lokal_ug_m3' får inte innehålla NaN/oändligt.")
+    serie_arr = _till_andlig_vektor(serie_raw, "timvis_lokal_ug_m3", minst=0.0)
 
     bakgrund = _tolka_tal(payload, "bakgrund_ug_m3", 0.0)
     em_iv = app._tolka_intervall(payload, "emissionsfaktor_intervall", (0.8, 1.25))
@@ -1007,22 +973,7 @@ def _tolka_och_kor_celf(
                 f"Kandidat '{aid}' ska vara en lista med 1–10000 icke-negativa tal.",
                 status_kod=400,
             )
-        if any(isinstance(v, bool) or not isinstance(v, int | float) for v in lista):
-            raise FlodenWebbFel(
-                f"Kandidat '{aid}' får bara innehålla tal.",
-                status_kod=400,
-            )
-        arr = np.asarray(lista, dtype=np.float64)
-        if not np.all(np.isfinite(arr)):
-            raise FlodenWebbFel(
-                f"Kandidat '{aid}' får inte innehålla NaN eller oändligt.",
-                status_kod=400,
-            )
-        if bool(np.any(arr < 0.0)):
-            raise FlodenWebbFel(
-                f"Kandidat '{aid}' får inte innehålla negativa tal.",
-                status_kod=400,
-            )
+        arr = _till_andlig_vektor(lista, f"Kandidat '{aid}'", minst=0.0)
         if langd is None:
             langd = int(arr.size)
         elif int(arr.size) != langd:
@@ -1038,7 +989,13 @@ def _tolka_och_kor_celf(
     vinst_ensam: dict[str, float] = {}
     heap: list[tuple[float, str, int]] = []
     for aid, arr in vektorer.items():
-        v0 = float(np.sum(arr))
+        with np.errstate(over="ignore", invalid="ignore"):
+            v0 = float(np.sum(arr))
+        if not math.isfinite(v0):
+            raise FlodenWebbFel(
+                f"Kandidat '{aid}' ger numeriskt spill (icke-ändlig summa).",
+                status_kod=400,
+            )
         vinst_ensam[aid] = v0
         if v0 > 0.0:
             heapq.heappush(heap, (-v0, aid, 0))
@@ -1060,16 +1017,28 @@ def _tolka_och_kor_celf(
                 vald_id = aid
                 vald_marg = -neg_v
                 break
-            ny_marg = float(np.sum(np.maximum(0.0, vektorer[aid] - tackt)))
+            with np.errstate(over="ignore", invalid="ignore"):
+                ny_marg = float(np.sum(np.maximum(0.0, vektorer[aid] - tackt)))
+            if not math.isfinite(ny_marg):
+                raise FlodenWebbFel(
+                    f"Kandidat '{aid}' ger numeriskt spill (icke-ändlig marginalvinst).",
+                    status_kod=400,
+                )
             if ny_marg > 0.0:
                 heapq.heappush(heap, (-ny_marg, aid, steg))
 
         if vald_id is None or vald_marg <= 0.0:
             break
 
+        ny_kum = kumulativ + vald_marg
+        if not math.isfinite(ny_kum):
+            raise FlodenWebbFel(
+                "Kumulativ vinst gav numeriskt spill (icke-ändligt värde).",
+                status_kod=400,
+            )
         valda_ids.add(vald_id)
         tackt = np.maximum(tackt, vektorer[vald_id])
-        kumulativ += vald_marg
+        kumulativ = ny_kum
         valda_atgarder.append(
             {
                 "atgard_id": vald_id,
@@ -1151,18 +1120,8 @@ def _validera_troskel_query(
     if raw_min == "":
         min_djup_m = VATTEN_MIN_DJUP_STANDARD_M
     else:
-        try:
-            min_djup_m = float(raw_min)
-        except ValueError as exc:
-            raise FlodenWebbFel(
-                f"Parametern 'min_djup_m' måste vara ett tal, fick {raw_min!r}.",
-                status_kod=400,
-            ) from exc
-        if (
-            not math.isfinite(min_djup_m)
-            or min_djup_m < VATTEN_TROSKEL_MIN_M
-            or min_djup_m > VATTEN_TROSKEL_MAX_M
-        ):
+        min_djup_m = _till_andligt_tal(raw_min, "min_djup_m", tillat_str=True)
+        if min_djup_m < VATTEN_TROSKEL_MIN_M or min_djup_m > VATTEN_TROSKEL_MAX_M:
             raise FlodenWebbFel(
                 f"Parametern 'min_djup_m' måste ligga mellan {VATTEN_TROSKEL_MIN_M:g} "
                 f"och {VATTEN_TROSKEL_MAX_M:g} m, fick {raw_min!r}.",
@@ -1476,7 +1435,7 @@ def hamta_projekt_ekologi_skrivbord_endpoint(app: FlodenApiApp, projekt_id: str)
                         and vals[1] < vals[3]
                     ):
                         avgr = (vals[0], vals[1], vals[2], vals[3])
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError, OverflowError):
                 avgr = None
 
     manifest_fil = (
