@@ -30,11 +30,13 @@ from tools.validera_radiance import (
     A13_DAGSLJUS_GRANSER,
     VSC_OSKYMD_PCT,
     _sammanfoga_ring_med_hal,
+    _sanitera_radiance_info,
     berakna_felmatt,
     exportera_k1_till_radiance,
     formatera_radiance_rapport_md,
     kor_radiance_validering,
     tolka_rtrace_sol_utdata,
+    tolka_rtrace_svf_utdata,
     tolka_rtrace_vsc_utdata,
     utvardera_dagsljus_a13,
     validera_rad_fil,
@@ -193,6 +195,7 @@ def test_rad_export_giltig_geometri_lokal_forskjutning_och_gardshal(tmp_path: Pa
     assert Path(exp["sky_filer"]["sky_vsc_rad"]).is_file()
     assert Path(exp["sky_filer"]["cie_overcast_cal"]).is_file()
     assert Path(exp["sky_filer"]["sky_vsc_gensky_rad"]).is_file()
+    assert Path(exp["sky_filer"]["sky_svf_rad"]).is_file()
 
     val = validera_rad_fil(Path(exp["scen_rad"]))
     assert val["giltig"] is True
@@ -246,6 +249,27 @@ def test_tolka_rtrace_vsc_och_soltimmar_analytiskt() -> None:
     )
     sol_h = tolka_rtrace_sol_utdata(sol_text, n_punkter=2, n_steg_upp=4, steg_h=0.25)
     assert sol_h.tolist() == pytest.approx([0.75, 0.25], abs=1e-9)
+
+    # Homogen himmel (L=1 => E_h0 = pi): oskymd = 1.0, helt skymd = 0.0
+    svf_text = f"{math.pi:.10f} {math.pi:.10f} {math.pi:.10f}\n0.0 0.0 0.0\n"
+    svf = tolka_rtrace_svf_utdata(svf_text)
+    assert svf.tolist() == pytest.approx([1.0, 0.0], abs=1e-9)
+
+    # A12-sanering: inga lokala arbetsmappssökvägar läcker ut i K37 JSON
+    san = _sanitera_radiance_info(
+        {
+            "tillganglig": True,
+            "lage": "lokal",
+            "oconv": "/Users/exempel/.local/opt/radiance/bin/oconv",
+            "rtrace": "/Users/exempel/.local/opt/radiance/bin/rtrace",
+            "gensky": "/Users/exempel/.local/opt/radiance/bin/gensky",
+            "raypath": "/Users/exempel/.local/opt/radiance/lib",
+        }
+    )
+    assert san["oconv"] == "oconv"
+    assert san["rtrace"] == "rtrace"
+    assert san["gensky"] == "gensky"
+    assert "raypath" not in san
 
 
 def test_dagsljus_a13_pass_och_fail_granser() -> None:
@@ -355,7 +379,12 @@ def test_kor_radiance_validering_utan_och_med_extern_rtrace(
     assert sokvag_rad is None or "/" not in sokvag_rad
     assert (ut_kat / "scen.rad").is_file()
     assert (ut_kat / "sensorer_vsc.pts").is_file()
+    assert (ut_kat / "sensorer_svf.pts").is_file()
     assert (ut_kat / "vsc_jamforelse.csv").is_file()
+    assert (ut_kat / "svf_jamforelse.csv").is_file()
+    assert (ut_kat / "sol_jamforelse_2026-03-20.csv").is_file()
+    assert det["svf_floden"]["antal_markpunkter"] == det["soltimmar_floden"]["antal_markpunkter"]
+    assert det["svf_floden"]["radiance_jamforelse"] is None
 
     md = formatera_radiance_rapport_md(dok)
     assert "GODKÄND (100 %)" not in md
@@ -721,7 +750,20 @@ def test_granskningspaket_k37_och_a12_integritet() -> None:
             assert det["vsc_floden"]["antal_giltiga_valda"] >= 200
             assert det["rad_export"]["rad_validering"]["giltig"] is True
             assert det["rad_export"]["rad_validering"]["float32_saker_forskjutning"] is True
-            assert det["jamford_mot_radiance"] is False
+            assert det["jamford_mot_radiance"] is True
+            rad_det = det["radiance_detektering"]
+            assert rad_det["tillganglig"] is True
+            for nyckel in ("oconv", "rtrace", "gensky"):
+                assert rad_det[nyckel] is None or "/" not in str(rad_det[nyckel])
+            a13 = det["a13_utvardering"]
+            assert a13["komplett_a13_uppfylld"] is True
+            assert a13["vsc_matt"]["n_punkter"] >= A13_DAGSLJUS_GRANSER["vsc_min_punkter"]
+            assert a13["vsc_matt"]["mae"] <= A13_DAGSLJUS_GRANSER["vsc_max_mae_procentenheter"]
+            assert a13["vsc_matt"]["p95_abs_fel"] <= A13_DAGSLJUS_GRANSER["vsc_max_p95_procentenheter"]
+            assert abs(a13["vsc_matt"]["bias"]) <= A13_DAGSLJUS_GRANSER["vsc_max_abs_bias_procentenheter"]
+            assert a13["sol_samlat_matt"]["mae"] <= A13_DAGSLJUS_GRANSER["sol_max_mae_h"]
+            assert a13["sol_samlat_matt"]["p95_abs_fel"] <= A13_DAGSLJUS_GRANSER["sol_max_p95_h"]
+            assert det["svf_floden"]["radiance_jamforelse"]["n_punkter"] >= 200
             assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["rtrace_vsc"]
             assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["docker_exempel"]
 

@@ -1,8 +1,8 @@
 {
   "format": "floden-benchmark/v1",
   "kalla": "server",
-  "skapad_utc": "2026-11-29T11:55:24Z",
-  "kodversion": "b9ac1650e35f-smutsig",
+  "skapad_utc": "2026-12-03T07:09:45Z",
+  "kodversion": "bac8970ef9fb",
   "maskin": {
     "cpu": "arm",
     "karnor": 10,
@@ -12,8 +12,8 @@
     "python": "3.12.16",
     "numpy": "2.1.3",
     "rust_karna": {
-      "tillganglig": true,
-      "sokvag": "tvad_karna",
+      "tillganglig": false,
+      "sokvag": null,
       "anvands_i_svit": false
     },
     "gpu": null,
@@ -26,12 +26,12 @@
       "2026-03-20",
       "2026-06-21"
     ],
-    "mark_steg_m": 4.0,
+    "mark_steg_m": 1.0,
     "cellstorlek_m": 1.0,
     "fasad_steg_m": 6.0,
     "steg_min": 10.0,
     "azimutriktningar": 180,
-    "jamford_mot_radiance": false
+    "jamford_mot_radiance": true
   },
   "anmarkning": "Etapp 4 (A5) dagsljusvalidering mot öppen Radiance (oconv/rtrace) enligt Joels låsta A13-gränser (2026-11-29). Metodstatus förblir skiss tills extern granskning.",
   "delar": {
@@ -42,62 +42,72 @@
           "id": "e4-radiance-haga",
           "status": "ok",
           "tid_s": {
-            "median": 258.8073
+            "median": 645.7882
           },
           "minne": {
             "rss_topp_mb": null,
-            "tracemalloc_topp_mb": 199.957
+            "tracemalloc_topp_mb": 222.604
           },
-          "avvikelse": null,
+          "avvikelse": {
+            "varde": 0.3855773966091187,
+            "enhet": "procentenheter",
+            "godkand": true
+          },
           "detaljer": {
             "omrade": "haga",
             "metodstatus": "skiss",
-            "jamford_mot_radiance": false,
-            "radiance_kalla": "ej_kord",
+            "jamford_mot_radiance": true,
+            "radiance_kalla": "lokal",
             "radiance_detektering": {
-              "tillganglig": false,
-              "lage": "saknas",
-              "oconv": null,
-              "rtrace": null,
-              "gensky": null,
-              "docker_image": "ladybugtools/radiance:latest",
-              "skal": "varken lokal oconv/rtrace på PATH eller körande Docker-daemon."
+              "tillganglig": true,
+              "lage": "lokal",
+              "oconv": "oconv",
+              "rtrace": "rtrace",
+              "gensky": "gensky",
+              "radiance_version": null,
+              "docker_image": null,
+              "skal": "Lokal Radiance (oconv + rtrace) hittad på PATH."
             },
             "rutor": {
               "egen_ruta": "mm_-210000_6413500",
               "grannar": [
-                "mm_-210000_6414000",
+                "mm_-210500_6413000",
+                "mm_-210000_6413000",
+                "mm_-209500_6413000",
                 "mm_-210500_6413500",
-                "mm_-210500_6414000"
+                "mm_-209500_6413500",
+                "mm_-210500_6414000",
+                "mm_-210000_6414000",
+                "mm_-209500_6414000"
               ]
             },
             "rad_export": {
               "scen_rad": "scen.rad",
-              "scen_rad_sha256": "9a09ee980c45a996fd1f6bba1ac013ba9bbd05ee95de13b829929b6d7132221c",
+              "scen_rad_sha256": "014dd3a89b7e8cd214834a4ca62f264f6fe3c79dcffccc426ce9396dbbe42104",
               "origin_3011_m": {
                 "e_m": -210500.0,
-                "n_m": 6413500.0,
+                "n_m": 6413000.0,
                 "z_m": 0.0
               },
-              "mark_steg_m": 4.0,
+              "mark_steg_m": 1.0,
               "reflektans": 0.0,
-              "antal_byggnader": 564,
+              "antal_byggnader": 1320,
               "antal_byggnader_med_hal": 0,
-              "antal_markpolygoner": 125000,
-              "antal_vaggpolygoner": 7037,
-              "antal_takpolygoner": 564,
+              "antal_markpolygoner": 1232450,
+              "antal_vaggpolygoner": 14762,
+              "antal_takpolygoner": 1320,
               "rad_validering": {
                 "giltig": true,
                 "antal_material": 2,
-                "antal_polygoner": 132601,
+                "antal_polygoner": 1248532,
                 "antal_ovriga": 0,
                 "float32_saker_forskjutning": true,
                 "lokal_bbox_m": {
                   "x_min": -165.6614,
-                  "x_max": 1084.3935,
-                  "y_min": -22.1611,
-                  "y_max": 1026.4583,
-                  "z_min": -6.9098,
+                  "x_max": 1608.38,
+                  "y_min": -104.1663,
+                  "y_max": 1549.891,
+                  "z_min": -7.0631,
                   "z_max": 107.3962
                 }
               }
@@ -108,11 +118,29 @@
               "antal_utanfor_data": 0,
               "antal_giltiga_valda": 300,
               "floden_vsc_min_procent": 0.2564,
-              "floden_vsc_median_procent": 29.962249999999997,
-              "floden_vsc_medel_procent": 27.127930333333335,
-              "floden_vsc_max_procent": 39.6309,
+              "floden_vsc_median_procent": 29.6428,
+              "floden_vsc_medel_procent": 26.920309333333332,
+              "floden_vsc_max_procent": 39.5929,
               "pts_fil": "sensorer_vsc.pts",
               "vsc_csv": "vsc_jamforelse.csv"
+            },
+            "svf_floden": {
+              "azimutriktningar": 64,
+              "antal_markpunkter": 250,
+              "floden_svf_min": 0.08616515832534533,
+              "floden_svf_median": 0.8782659341126817,
+              "floden_svf_medel": 0.7998998289922049,
+              "floden_svf_max": 0.9886196599861587,
+              "pts_fil": "sensorer_svf.pts",
+              "svf_csv": "svf_jamforelse.csv",
+              "radiance_jamforelse": {
+                "n_punkter": 250,
+                "mae": 0.005355832392693644,
+                "rmse": 0.010034981943618987,
+                "p95_abs_fel": 0.013834781783470541,
+                "max_abs_fel": 0.07083687961391039,
+                "bias": -0.004024377131106053
+              }
             },
             "soltimmar_floden": {
               "lat_grader": 57.698512,
@@ -127,9 +155,9 @@
                   "n_steg_upp": 72,
                   "steg_h": 0.16666666666666666,
                   "floden_min_h": 0.0,
-                  "floden_median_h": 6.416666666666666,
-                  "floden_medel_h": 6.351333333333332,
-                  "floden_max_h": 11.666666666666666,
+                  "floden_median_h": 6.5,
+                  "floden_medel_h": 6.354666666666666,
+                  "floden_max_h": 11.333333333333332,
                   "pts_fil": "sensorer_sol_2026-03-20.pts"
                 },
                 "2026-06-21": {
@@ -138,8 +166,8 @@
                   "n_steg_upp": 107,
                   "steg_h": 0.16666666666666666,
                   "floden_min_h": 0.3333333333333333,
-                  "floden_median_h": 13.0,
-                  "floden_medel_h": 11.934,
+                  "floden_median_h": 13.25,
+                  "floden_medel_h": 12.054,
                   "floden_max_h": 17.166666666666664,
                   "pts_fil": "sensorer_sol_2026-06-21.pts"
                 }
@@ -159,52 +187,100 @@
                 "sol_max_mae_h": 0.25,
                 "sol_max_p95_h": 0.5
               },
-              "vsc_matt": null,
-              "sol_matt_per_datum": {},
-              "sol_samlat_matt": null,
+              "vsc_matt": {
+                "n_punkter": 300,
+                "mae": 0.3855773966091187,
+                "rmse": 0.832643767968303,
+                "p95_abs_fel": 1.3376870408540837,
+                "max_abs_fel": 6.4474451599439675,
+                "bias": -0.18813122566621948
+              },
+              "sol_matt_per_datum": {
+                "2026-03-20": {
+                  "n_punkter": 250,
+                  "mae": 0.096,
+                  "rmse": 0.16865480854231357,
+                  "p95_abs_fel": 0.3333333333333339,
+                  "max_abs_fel": 0.833333333333333,
+                  "bias": -0.046666666666666655
+                },
+                "2026-06-21": {
+                  "n_punkter": 250,
+                  "mae": 0.1133333333333333,
+                  "rmse": 0.1909042808436847,
+                  "p95_abs_fel": 0.3333333333333339,
+                  "max_abs_fel": 1.1666666666666667,
+                  "bias": -0.04266666666666663
+                }
+              },
+              "sol_samlat_matt": {
+                "n_punkter": 500,
+                "mae": 0.10466666666666664,
+                "rmse": 0.18012341448141728,
+                "p95_abs_fel": 0.3333333333333339,
+                "max_abs_fel": 1.1666666666666667,
+                "bias": -0.044666666666666646
+              },
               "krav": {
                 "vsc_antal_punkter": {
                   "grans": ">= 200 fasadpunkter",
-                  "uppmatt": null,
-                  "uppfylld": null,
-                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                  "uppmatt": 300,
+                  "uppfylld": true
                 },
                 "vsc_mae_procentenheter": {
                   "grans": "<= 1.5 procentenheter",
-                  "uppmatt": null,
-                  "uppfylld": null,
-                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                  "uppmatt": 0.3855773966091187,
+                  "uppfylld": true
                 },
                 "vsc_p95_procentenheter": {
                   "grans": "<= 3.5 procentenheter",
-                  "uppmatt": null,
-                  "uppfylld": null,
-                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                  "uppmatt": 1.3376870408540837,
+                  "uppfylld": true
                 },
                 "vsc_abs_bias_procentenheter": {
                   "grans": "<= 1.0 procentenhet",
-                  "uppmatt": null,
-                  "uppfylld": null,
-                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                  "uppmatt": 0.18813122566621948,
+                  "signerad_bias": -0.18813122566621948,
+                  "uppfylld": true
+                },
+                "sol_2026-03-20_mae_h": {
+                  "grans": "<= 0.25 h",
+                  "uppmatt": 0.096,
+                  "uppfylld": true
+                },
+                "sol_2026-03-20_p95_h": {
+                  "grans": "<= 0.50 h",
+                  "uppmatt": 0.3333333333333339,
+                  "uppfylld": true
+                },
+                "sol_2026-06-21_mae_h": {
+                  "grans": "<= 0.25 h",
+                  "uppmatt": 0.1133333333333333,
+                  "uppfylld": true
+                },
+                "sol_2026-06-21_p95_h": {
+                  "grans": "<= 0.50 h",
+                  "uppmatt": 0.3333333333333339,
+                  "uppfylld": true
                 },
                 "sol_samlat_mae_h": {
                   "grans": "<= 0.25 h",
-                  "uppmatt": null,
-                  "uppfylld": null,
-                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                  "uppmatt": 0.10466666666666664,
+                  "uppfylld": true
                 },
                 "sol_samlat_p95_h": {
                   "grans": "<= 0.50 h",
-                  "uppmatt": null,
-                  "uppfylld": null,
-                  "kommentar": "Ej jämfört mot Radiance rtrace ännu."
+                  "uppmatt": 0.3333333333333339,
+                  "uppfylld": true
                 }
               },
-              "komplett_a13_uppfylld": null
+              "komplett_a13_uppfylld": true
             },
             "reproducerbara_radiance_kommandon": {
               "oconv_vsc": "oconv sky_vsc.rad scen.rad > scen_vsc.oct",
               "rtrace_vsc": "rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 -lw 0.0001 scen_vsc.oct < sensorer_vsc.pts > rtrace_vsc.txt",
+              "oconv_svf": "oconv sky_svf.rad scen.rad > scen_svf.oct",
+              "rtrace_svf": "rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 -lw 0.0001 scen_svf.oct < sensorer_svf.pts > rtrace_svf.txt",
               "oconv_geom": "oconv scen.rad > scen_geom.oct",
               "rtrace_sol": {
                 "2026-03-20": "rtrace -h -w -oL scen_geom.oct < sensorer_sol_2026-03-20.pts > rtrace_sol_2026-03-20.txt",

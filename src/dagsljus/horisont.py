@@ -49,6 +49,10 @@ _T_MIN = (
     1e-9  # minsta ingångsavstånd (cellenheter): punkt exakt på cellkant, hinder på noll avstånd
 )
 _AXEL_NOLL = 1e-12  # |riktningskomponent| under detta räknas som 0 (strålen parallell med axeln)
+# Närområde (celler) där bar mark interpoleras bilinjärt längs strålen.
+TERRANG_BILIN_RADIE_CELLER = 24
+# Höjd över terrang_z_m som klassas som lodrätt hinder (byggnad/vegetation).
+_HINDER_TROSKEL_M = 1e-3
 
 
 class HorisontFel(Exception):
@@ -57,12 +61,20 @@ class HorisontFel(Exception):
 
 @dataclass(frozen=True)
 class Hojdfalt:
-    """Höjdfält (m, RH 2000) på ett regelbundet rutnät, rad 0 = norr."""
+    """Höjdfält (m, RH 2000) på ett regelbundet rutnät, rad 0 = norr.
+
+    Om `terrang_z_m` (bar mark ur K1 v2 `terrang.tif`) anges behandlas bar mark som en
+    kontinuerlig bilinjär yta i närområdet (`TERRANG_BILIN_RADIE_CELLER` celler) medan
+    byggnader och övriga hinder över mark (`z_m - terrang_z_m > 1 mm`) behåller exakt
+    prismageometri (ingångskant `t_entry`). Det eliminerar trappstegsöverskuggning på
+    lutande terräng utan att mjuka upp lodräta fasader.
+    """
 
     z_m: Falt
     cell_m: float
     x_min_m: float
     y_max_m: float
+    terrang_z_m: NDArray[np.floating[Any]] | None = None
 
     def __post_init__(self) -> None:
         if self.z_m.ndim != 2 or self.z_m.size == 0:
@@ -75,6 +87,18 @@ class Hojdfalt:
                 f"Höjdfältet har {icke_andlig} celler som inte är ändliga tal (NaN/inf). "
                 "Fyll eller maska dem före horisontberäkningen; de ska inte gissas."
             )
+        if self.terrang_z_m is not None:
+            if self.terrang_z_m.shape != self.z_m.shape:
+                raise HorisontFel(
+                    f"terrang_z_m har form {self.terrang_z_m.shape}, förväntade {self.z_m.shape}."
+                )
+            t_icke = int(
+                np.size(self.terrang_z_m) - np.count_nonzero(np.isfinite(self.terrang_z_m))
+            )
+            if t_icke:
+                raise HorisontFel(
+                    f"terrang_z_m har {t_icke} celler som inte är ändliga tal (NaN/inf)."
+                )
 
     @property
     def hojd(self) -> int:
@@ -217,6 +241,35 @@ def _tdelta(e: Falt) -> Falt:
         )
 
 
+def _bilin_steg(
+    ex: float,
+    ey: float,
+    n_bilin: int,
+    cell_m: float,
+) -> list[tuple[int, int, float, float, float, float, float]]:
+    """Förberäknar bilinjära terrängsteg `(i0, j0, w00..w11, 1/(s*cell_m))` för s=1..n_bilin."""
+    steg: list[tuple[int, int, float, float, float, float, float]] = []
+    for s in range(1, n_bilin + 1):
+        dx = s * ex
+        dy = s * ey
+        j0 = int(math.floor(dx))
+        i0 = int(math.floor(dy))
+        fx = dx - j0
+        fy = dy - i0
+        steg.append(
+            (
+                i0,
+                j0,
+                (1.0 - fx) * (1.0 - fy),
+                fx * (1.0 - fy),
+                (1.0 - fx) * fy,
+                fx * fy,
+                1.0 / (s * cell_m),
+            )
+        )
+    return steg
+
+
 def horisont_referens(
     falt: Hojdfalt,
     x_m: Falt,
@@ -243,6 +296,39 @@ def horisont_referens(
     sy = np.where(ey > 0, 1, -1).astype(np.int64)
     inuti = falt.z_m[ci, cj] > z0_m + 1e-9
     best = np.zeros(n)
+
+    terr = falt.terrang_z_m
+    n_bilin = (
+        min(int(math.floor(rmax_c)), TERRANG_BILIN_RADIE_CELLER) if terr is not None else 0
+    )
+    if terr is not None and n_bilin > 0:
+        ny, nx = terr.shape
+        ox_c = ox - 0.5
+        oy_c = oy - 0.5
+        for s in range(1, n_bilin + 1):
+            px = ox_c + s * ex
+            py = oy_c + s * ey
+            j0 = np.floor(px).astype(np.int64)
+            i0 = np.floor(py).astype(np.int64)
+            ok_b = (i0 >= 0) & (i0 + 1 < ny) & (j0 >= 0) & (j0 + 1 < nx)
+            if not ok_b.any():
+                continue
+            ii_b = i0[ok_b]
+            jj_b = j0[ok_b]
+            fx = px[ok_b] - jj_b
+            fy = py[ok_b] - ii_b
+            zt = (
+                (1.0 - fx) * (1.0 - fy) * terr[ii_b, jj_b]
+                + fx * (1.0 - fy) * terr[ii_b, jj_b + 1]
+                + (1.0 - fx) * fy * terr[ii_b + 1, jj_b]
+                + fx * fy * terr[ii_b + 1, jj_b + 1]
+            )
+            slope_b = (zt - z0_m[ok_b]) / (s * falt.cell_m)
+            best[ok_b] = np.maximum(best[ok_b], slope_b)
+
+    hinder_mask = (
+        (falt.z_m - terr) > _HINDER_TROSKEL_M if terr is not None and n_bilin > 0 else None
+    )
     idx = np.arange(n)
     max_steg = int(2 * rmax_c) + 8
     for _ in range(max_steg):
@@ -263,7 +349,11 @@ def horisont_referens(
             if idx.size == 0:
                 break
         slope = (falt.z_m[ci, cj] - z0_m[idx]) / (np.maximum(t, _T_MIN) * falt.cell_m)
-        best[idx] = np.maximum(best[idx], slope)
+        if hinder_mask is not None:
+            ta_med = (t > n_bilin) | hinder_mask[ci, cj]
+            best[idx] = np.where(ta_med, np.maximum(best[idx], slope), best[idx])
+        else:
+            best[idx] = np.maximum(best[idx], slope)
     else:
         if idx.size:
             raise HorisontFel("Referensgenomgången konvergerade inte (internt fel).")
@@ -405,7 +495,11 @@ def horisont_alla_riktningar_pa_enhet(
     fh = r_b - r_a
     fw = c_b - c_a
 
-    karna = _hamta_cuda_horisont_karna(xp) if dtyp is np.float32 else None
+    karna = (
+        _hamta_cuda_horisont_karna(xp)
+        if dtyp is np.float32 and falt.terrang_z_m is None
+        else None
+    )
     if karna is not None:
         rmax_c = max_avstand_m / falt.cell_m
         offsets_l: list[int] = [0]
@@ -496,9 +590,45 @@ def horisont_riktning_ruta_pa_enhet(
     dj_l = dj.tolist()
     di_l = di.tolist()
     w_l = w.tolist()
+    t_l = t.tolist()
 
     zb = z_xp[r_a:r_b, c_a:c_b]
     best = xp.zeros((r_b - r_a, c_b - c_a), dtype=dtyp)
+
+    n_bilin = (
+        min(int(math.floor(rmax_c)), TERRANG_BILIN_RADIE_CELLER)
+        if falt.terrang_z_m is not None
+        else 0
+    )
+    z_hinder_xp: Any = None
+    if falt.terrang_z_m is not None and n_bilin > 0:
+        terr_xp = till_enhet(falt.terrang_z_m, xp, dtype=dtyp)
+        z_under = dtyp(float(falt.z_m.min()) - 1e6)
+        hinder_np = np.where(
+            (falt.z_m - falt.terrang_z_m) > _HINDER_TROSKEL_M,
+            falt.z_m,
+            z_under,
+        )
+        z_hinder_xp = till_enhet(hinder_np, xp, dtype=dtyp)
+        ex_f, ey_f = (float(a[0]) for a in _komponenter(np.array([phi_rad])))
+        for i0, j0, w00, w01, w10, w11, inv_s in _bilin_steg(ex_f, ey_f, n_bilin, falt.cell_m):
+            a0 = max(r_a, -i0)
+            a1 = min(r_b, ny - 1 - i0)
+            q0 = max(c_a, -j0)
+            q1 = min(c_b, nx - 1 - j0)
+            if a0 >= a1 or q0 >= q1:
+                continue
+            tgt = (slice(a0 - r_a, a1 - r_a), slice(q0 - c_a, q1 - c_a))
+            zt = terr_xp[a0 + i0 : a1 + i0, q0 + j0 : q1 + j0] * dtyp(w00)
+            if w01:
+                zt = zt + terr_xp[a0 + i0 : a1 + i0, q0 + j0 + 1 : q1 + j0 + 1] * dtyp(w01)
+            if w10:
+                zt = zt + terr_xp[a0 + i0 + 1 : a1 + i0 + 1, q0 + j0 : q1 + j0] * dtyp(w10)
+            if w11:
+                zt = zt + terr_xp[a0 + i0 + 1 : a1 + i0 + 1, q0 + j0 + 1 : q1 + j0 + 1] * dtyp(w11)
+            v = (zt - zb[tgt]) * dtyp(inv_s)
+            best[tgt] = xp.maximum(best[tgt], v)
+
     for k in range(len(dj_l)):
         wk = dtyp(w_l[k])
         djk, dik = dj_l[k], di_l[k]
@@ -509,7 +639,8 @@ def horisont_riktning_ruta_pa_enhet(
         if a0 >= a1 or q0 >= q1:
             continue
         tgt = (slice(a0 - r_a, a1 - r_a), slice(q0 - c_a, q1 - c_a))
-        v = (z_xp[a0 + dik : a1 + dik, q0 + djk : q1 + djk] - zb[tgt]) * wk
+        src_xp = z_hinder_xp if (z_hinder_xp is not None and t_l[k] <= n_bilin) else z_xp
+        v = (src_xp[a0 + dik : a1 + dik, q0 + djk : q1 + djk] - zb[tgt]) * wk
         best[tgt] = xp.maximum(best[tgt], v)
 
     h_xp = xp.arctan(best).astype(np.float32)
@@ -563,8 +694,30 @@ def horisont_riktning_ruta(
     dj_l = dj.tolist()
     di_l = di.tolist()
     w_l = w.tolist()
+    t_l = t.tolist()
     z_max_glob = float(z.max())
     best = np.zeros((r_b - r_a, c_b - c_a), dtype=dtyp)
+
+    n_bilin = (
+        min(int(math.floor(rmax_c)), TERRANG_BILIN_RADIE_CELLER)
+        if falt.terrang_z_m is not None
+        else 0
+    )
+    terr_arr: NDArray[Any] | None = None
+    z_hinder: NDArray[Any] | None = None
+    bilin_steg: list[tuple[int, int, Any, Any, Any, Any, Any]] = []
+    if falt.terrang_z_m is not None and n_bilin > 0:
+        terr_arr = falt.terrang_z_m.astype(dtyp, copy=False)
+        z_under = dtyp(float(z.min()) - 1e6)
+        z_hinder = np.where((falt.z_m - falt.terrang_z_m) > _HINDER_TROSKEL_M, z, z_under)
+        ex_f, ey_f = (float(a[0]) for a in _komponenter(np.array([phi_rad])))
+        bilin_steg = [
+            (i0, j0, dtyp(w00), dtyp(w01), dtyp(w10), dtyp(w11), dtyp(inv_s))
+            for i0, j0, w00, w01, w10, w11, inv_s in _bilin_steg(
+                ex_f, ey_f, n_bilin, falt.cell_m
+            )
+        ]
+
     for r0 in range(r_a, r_b, radblock):
         r1 = min(r_b, r0 + radblock)
         zb = z[r0:r1, c_a:c_b]
@@ -573,6 +726,39 @@ def horisont_riktning_ruta(
             continue
         bb = best[r0 - r_a : r1 - r_a]
         buf = np.empty((r1 - r0, c_b - c_a), dtype=dtyp)
+        if terr_arr is not None and bilin_steg:
+            buf2 = np.empty_like(buf)
+            for i0, j0, w00, w01, w10, w11, inv_s in bilin_steg:
+                a0 = max(r0, -i0)
+                a1 = min(r1, ny - 1 - i0)
+                q0 = max(c_a, -j0)
+                q1 = min(c_b, nx - 1 - j0)
+                if a0 >= a1 or q0 >= q1:
+                    continue
+                tgt = (slice(a0 - r0, a1 - r0), slice(q0 - c_a, q1 - c_a))
+                v = buf[tgt]
+                t_tmp = buf2[tgt]
+                np.multiply(terr_arr[a0 + i0 : a1 + i0, q0 + j0 : q1 + j0], w00, out=v)
+                if w01:
+                    np.multiply(
+                        terr_arr[a0 + i0 : a1 + i0, q0 + j0 + 1 : q1 + j0 + 1], w01, out=t_tmp
+                    )
+                    np.add(v, t_tmp, out=v)
+                if w10:
+                    np.multiply(
+                        terr_arr[a0 + i0 + 1 : a1 + i0 + 1, q0 + j0 : q1 + j0], w10, out=t_tmp
+                    )
+                    np.add(v, t_tmp, out=v)
+                if w11:
+                    np.multiply(
+                        terr_arr[a0 + i0 + 1 : a1 + i0 + 1, q0 + j0 + 1 : q1 + j0 + 1],
+                        w11,
+                        out=t_tmp,
+                    )
+                    np.add(v, t_tmp, out=v)
+                np.subtract(v, zb[tgt], out=v)
+                np.multiply(v, inv_s, out=v)
+                np.maximum(bb[tgt], v, out=bb[tgt])
         for k in range(len(dj_l)):
             wk = w_l[k]
             # Exakt övre gräns: om inte ens högsta punkten i hela fältet kan höja
@@ -588,7 +774,8 @@ def horisont_riktning_ruta(
                 continue
             tgt = (slice(a0 - r0, a1 - r0), slice(q0 - c_a, q1 - c_a))
             v = buf[tgt]
-            np.subtract(z[a0 + dik : a1 + dik, q0 + djk : q1 + djk], zb[tgt], out=v)
+            src_arr = z_hinder if (z_hinder is not None and t_l[k] <= n_bilin) else z
+            np.subtract(src_arr[a0 + dik : a1 + dik, q0 + djk : q1 + djk], zb[tgt], out=v)
             np.multiply(v, wk, out=v)
             np.maximum(bb[tgt], v, out=bb[tgt])
     h = np.arctan(best).astype(np.float32)
@@ -628,6 +815,15 @@ def uppdatera_horisont_inkrementellt(
 
     h_efter = h_fore.copy()
     andrad = falt_efter.z_m != falt_fore.z_m
+    terr_andrad = False
+    if (falt_fore.terrang_z_m is None) != (falt_efter.terrang_z_m is None):
+        andrad = np.ones_like(andrad, dtype=np.bool_)
+        terr_andrad = True
+    elif falt_fore.terrang_z_m is not None and falt_efter.terrang_z_m is not None:
+        t_diff = falt_efter.terrang_z_m != falt_fore.terrang_z_m
+        if bool(np.any(t_diff)):
+            andrad = andrad | t_diff
+            terr_andrad = True
     if not bool(np.any(andrad)):
         return h_efter
 
@@ -635,6 +831,11 @@ def uppdatera_horisont_inkrementellt(
     ar0, ar1 = int(ri.min()), int(ri.max()) + 1
     ac0, ac1 = int(ci.min()), int(ci.max()) + 1
     rmax_c = max_avstand_m / falt_efter.cell_m
+    bilin_marg = (
+        min(int(math.floor(rmax_c)), TERRANG_BILIN_RADIE_CELLER) + 1
+        if terr_andrad
+        else 0
+    )
 
     for k, phi in enumerate(riktningar_rad(antal_k)):
         if aktiva_riktningar is not None and k not in aktiva_riktningar:
@@ -643,12 +844,15 @@ def uppdatera_horisont_inkrementellt(
         if dj.size > 0:
             # Celler (r, c) som når en ändrad cell (r + di, c + dj) i [ar0..ar1, ac0..ac1]
             # samt ändrade celler själva (di=0, dj=0).
-            min_di = min(0, int(di.min()))
-            max_di = max(0, int(di.max()))
-            min_dj = min(0, int(dj.min()))
-            max_dj = max(0, int(dj.max()))
+            min_di = min(0, int(di.min())) - bilin_marg
+            max_di = max(0, int(di.max())) + bilin_marg
+            min_dj = min(0, int(dj.min())) - bilin_marg
+            max_dj = max(0, int(dj.max())) + bilin_marg
         else:
-            min_di = max_di = min_dj = max_dj = 0
+            min_di = -bilin_marg
+            max_di = bilin_marg
+            min_dj = -bilin_marg
+            max_dj = bilin_marg
         sr0 = max(r_a, ar0 - max_di)
         sr1 = min(r_b, ar1 - min_di)
         sc0 = max(c_a, ac0 - max_dj)

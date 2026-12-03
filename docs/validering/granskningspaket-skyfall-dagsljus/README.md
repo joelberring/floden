@@ -1,6 +1,6 @@
 # Externt tekniskt granskningspaket: Skyfall och dagsljus i Floden (Etapp 4)
 
-- **Författare:** AI-agent (`e4-validering`, kodversion `3e668e2`, 2026-11-29); skyfallskörningarna i avsnitt 4 och fynd 6.1 uppdaterade av `fix-k1-k2-k4-fysik` (Våg 4 PR A, 2026-11-29: åtgärdad K4 subgrid-sänktermer i `src/tvad/kalltermer.py` + 1-rings `uppstroms_inflode` i `tools/jamfor_smhi_skyfall.py`)
+- **Författare:** AI-agent (`e4-validering`, kodversion `3e668e2`, 2026-11-29); skyfallskörningarna i avsnitt 4 och fynd 6.1 uppdaterade av `fix-k1-k2-k4-fysik` (Våg 4 PR A, 2026-11-29); skarp Radiance-validering i avsnitt 5 och fynd 6.6 uppdaterade av `dagsljus-a13` (kodversion `bac8970`, 2026-12-03: kontinuerlig närområdesterräng i `src/dagsljus/horisont.py` + `ruta.py` samt skarp `oconv`/`rtrace`-körning på `3×3` Haga)
 - **Granskare:** Ej granskat ännu — ska granskas av oberoende modell av annan leverantör (utan tillgång till författarens körlogg/arbetsmapp) samt extern hydrolog / dagsljusexpert ("person X")
 - **Stickprov (människa):** Ej utfört ännu (Joel)
 
@@ -126,31 +126,57 @@ PYTHONPATH=src:. python tools/jamfor_smhi_skyfall.py \
 
 ## 5. Dagsljus mot öppen Radiance `rtrace` (`A5`)
 
-K37-fil: `e4_dagsljus_haga_radiance.json` (körd med `tools/validera_radiance.py` på Haga `goteborg-test@v1`, egen ruta `mm_-210000_6413500` + 3 grannrutor).
+K37-fil: `e4_dagsljus_haga_radiance.json` (skarp körning 2026-12-03 på ren kodversion `bac8970ef9fb` med `tools/validera_radiance.py` och öppen LBNL Radiance `6.1a` / `oconv` + `rtrace` på `3×3` Haga i `goteborg-test@v1`: egen ruta `mm_-210000_6413500` + samtliga `8` omgivande grannrutor).
 
-- **Status mot Radiance (`rtrace`):** **`"jamford_mot_radiance": false`** — varken lokal `oconv`/`rtrace` i `PATH` eller körande Docker-daemon finns i arbetsmiljön. **A13-kraven för dagsljus mot Radiance är därför ännu ej prövade (`komplett_a13_uppfylld = null`).**
-- **Verifierad `.rad`-export (100 % deterministisk, `validera_rad_fil = True`):**
-  - `564` riktiga Haga-byggnader och terräng exporterade till `scen.rad` (`132 601` giltiga Radiance-polygoner: `125 000` mark, `7 037` vägg, `564` tak; `SHA-256 = 9a09ee980c45...`).
-  - Ren lokal koordinatförskjutning (`origin_e = -210 500,0 m`, `origin_n = 6 413 500,0 m`, `origin_z = 0,0 m`) ger `float32`-säker geometri (`[-165,7, 1084,4] × [-22,2, 1026,5] m`).
-  - CIE standard mulen himmel genererad som `sky_vsc.rad` + `cie_overcast.cal` ($E_{h,0} = 7\pi/9$) samt alternativ `sky_vsc_gensky.rad` (`!gensky 3 21 12 -c -B 1`).
-- **Flodens verkliga mätvärden på exporterade sensorpunkter i Haga:**
-  - **VSC (`300` giltiga K11-fasadpunkter `≥ 200`, av `600` kandidater; `39` inuti hinder bortfiltrerade):** min `0,26 %`, median `29,96 %`, medel `27,13 %`, max `39,63 %`.
-  - **Direktsol (`250` markpunkter, lat `57,6985°`, lon `11,9621°`, `K = 180`, steg `10 min`):**
-    - `2026-03-20`: min `0,00 h`, median `6,42 h`, medel `6,35 h`, max `11,67 h` (`72` solsteg över horisont).
-    - `2026-06-21`: min `0,33 h`, median `13,00 h`, medel `11,93 h`, max `17,17 h` (`107` solsteg över horisont).
+- **Status mot Radiance (`rtrace`):** **`"jamford_mot_radiance": true`** (`"radiance_kalla": "lokal"`, **`"komplett_a13_uppfylld": true`**). Metodstatus i `data/mcp/metodstatus.toml` förblir **`skiss`** tills extern fackgranskning ("person X") och Joels uttryckliga beslut.
+- **Exporterad och verifierad `.rad`-geometri (`validera_rad_fil = True`):**
+  - `1 320` riktiga Haga-byggnader och terräng exporterade till `scen.rad` (`1 248 532` giltiga Radiance-polygoner: `1 232 450` mark med `1,0 m` i egen ruta ±24 m och vattentätt `4,0 m`-tensornät i yttre grannrutor, `14 762` vägg, `1 320` tak; `SHA-256 = 014dd3a89b7e...`).
+  - Ren lokal koordinatförskjutning (`origin_e = -210 500,0 m`, `origin_n = 6 413 000,0 m`, `origin_z = 0,0 m`) ger `float32`-säker geometri (`[-165,7, 1608,4] × [-104,2, 1549,9] m`).
+  - CIE standard mulen himmel (`sky_vsc.rad` + `cie_overcast.cal`, $E_{h,0} = 7\pi/9$) för VSC, homogen himmel (`sky_svf.rad`, $L = 1$, $E_{h,0} = \pi$) för SVF och direkt strållängdskontroll (`rtrace -oL` mot `scen_geom.oct`) för direktsol.
 
-### Reproducerbar skarp Radiance-körning (på maskin med Radiance eller Docker)
+### 5.1 Uppmätta värden mot Joels låsta A13-gränser (`bac8970ef9fb`, `3×3` Haga)
+
+| Delkrav | Omfattning | Förhandsbestämd gräns (`A13`) | Uppmätt mot Radiance `rtrace` | Utfall |
+|---|---|---|---:|---|
+| `vsc_antal_punkter` | K11-fasadpunkter (`dagsljus.vsc_fasad`) | `≥ 200` punkter | **`300`** | uppfyllt |
+| `vsc_mae_procentenheter` | CIE mulen himmel (`-ab 1 -ad 2048 -as 512 -aa 0 -lw 0.0001`) | `≤ 1,5` procentenheter | **`0,3856`** (`RMSE 0,8326`, max `6,4474`) | uppfyllt |
+| `vsc_p95_procentenheter` | Samma `300` fasadpunkter | `≤ 3,5` procentenheter | **`1,3377`** | uppfyllt |
+| `vsc_abs_bias_procentenheter` | Samma `300` fasadpunkter | `≤ 1,0` procentenhet | **`0,1881`** (signerad bias `-0,1881`) | uppfyllt |
+| `sol_2026-03-20_mae_h` | `250` markpunkter (`K = 180`, steg `10 min`, `72` steg upp) | `≤ 0,25 h` | **`0,0960 h`** (`RMSE 0,1687`, max `0,8333 h`, bias `-0,0467 h`) | uppfyllt |
+| `sol_2026-03-20_p95_h` | Samma `250` markpunkter, vårdagjämning | `≤ 0,50 h` | **`0,3333 h`** | uppfyllt |
+| `sol_2026-06-21_mae_h` | `250` markpunkter (`K = 180`, steg `10 min`, `107` steg upp) | `≤ 0,25 h` | **`0,1133 h`** (`RMSE 0,1909`, max `1,1667 h`, bias `-0,0427 h`) | uppfyllt |
+| `sol_2026-06-21_p95_h` | Samma `250` markpunkter, sommarsolstånd | `≤ 0,50 h` | **`0,3333 h`** | uppfyllt |
+| `sol_samlat_mae_h` | Samlat `500` punkt-dygn (20 mars + 21 juni) | `≤ 0,25 h` | **`0,1047 h`** (`RMSE 0,1801`, bias `-0,0447 h`) | uppfyllt |
+| `sol_samlat_p95_h` | Samlat `500` punkt-dygn | `≤ 0,50 h` | **`0,3333 h`** | uppfyllt |
+
+- **Kompletterande SVF-kontroll (`dagsljus.svf_mark`, `K = 64`, ej del av låst A13-tabell):** På exakt samma `250` markpunkter mot Radiance homogen himmel (`sky_svf.rad`, $L = 1$, $SVF = E_h / \pi$): `MAE = 0,0054`, `RMSE = 0,0100`, `p95 = 0,0138`, `max = 0,0708`, `bias = -0,0040` (Floden min `0,0862`, median `0,8783`, medel `0,7999`, max `0,9886`).
+- **Flodens fördelning på samplade Haga-punkter (`3×3`):**
+  - VSC (`300` giltiga av `600` kandidater; `39` inuti hinder bortfiltrerade): min `0,26 %`, median `29,64 %`, medel `26,92 %`, max `39,59 %`.
+  - Direktsol (`250` markpunkter, lat `57,6985°`, lon `11,9621°`): `2026-03-20` min `0,00 h` / median `6,50 h` / medel `6,35 h` / max `11,33 h`; `2026-06-21` min `0,33 h` / median `13,25 h` / medel `12,05 h` / max `17,17 h`.
+
+### 5.2 Dokumenterad orsaksanalys av avvikelser (före → efter)
+
+Den första skarpa Radiance-körningen på Haga avslöjade två konkreta geometriska felkällor som mättes separat och åtgärdades:
+
+1. **Terrängdecimering i valideringsexporten (`mark_steg_m = 4,0 m` på `2×2` Haga):** En 4 m-triangulering av 1 m `terrang.tif` placerade `19` av `250` markpunkter (`oz = z_p + 0,05 m`) under de interpolerade marktrianglarna på branta slänter/kanter, vilket gav falska `0,00 h` i Radiance (`sol_samlat MAE = 0,8427 h`, `p95 = 6,8500 h`, `2026-06-21 p95 = 10,3083 h`). Åtgärd: `mark_steg_m = 1,0 m` som standard i `tools/validera_radiance.py` (varje 1 m markcellcentrum blir exakt hörnvertex) + O(1)-strömmande `validera_rad_fil` + vattentätt tensornät (`--grann-mark-steg-m 4.0`) för yttre grannrutor.
+2. **Terrängtrappsteg i `src/dagsljus/horisont.py` (verkligt modellfel på lutande mark):** Även vid exakt `1,0 m` terrängnät i Radiance gav ren 2,5D-prismageometri på bar mark (`s = t_entry = 0,5 m` till granncellens kant) fördubblad lutningstangens på sluttningar (t.ex. `28,4°` backe blev `47,2°` klippvägg; `sol_samlat MAE = 0,2440 h`, `p95 = 0,8333 h` — ej uppfyllt; `SVF p95 = 0,0418`). Åtgärd: `Hojdfalt` bär nu valfri bar mark `terrang_z_m` från K1 v2 `terrang.tif` (`src/dagsljus/ruta.py`); bar mark interpoleras bilinjärt i närområdet (`TERRANG_BILIN_RADIE_CELLER = 24` celler) medan byggnader/hinder (`z_m - terrang_z_m > 1 mm`) behåller exakt lodrät prismageometri (`t_entry`). På ett analytiskt lutande plan minskade horisontfelet från `9,45° MAE` / `26,90° max` till `< 1e-4 rad`, och på `3×3` Haga föll direktsolsfelet till **`MAE = 0,1047 h` / `p95 = 0,3333 h`** och `SVF p95` till **`0,0138`**.
+3. **Kvarstående mindre avvikelser:** Kvarvarande VSC-avvikelse (`MAE = 0,39`, max `6,45` procentenheter vid trånga snedställda fasadhörn) och direktsolsavvikelse (`MAE = 0,10 h`, max `1,17 h`) kommer från `±0,5 m` rastrering av snedställda byggnadspolygoner på `1 m` DSM-rutnät samt `2°` azimutdiskretisering (`K = 180`) och `10 min` tidssteg — i linje med konvergensanalysen i `docs/DAGSLJUS.md` avsnitt 6 och 9.
+
+### Reproducerbar skarp Radiance-körning (lokal Radiance eller Docker)
 
 ```bash
 PYTHONPATH=src:. python tools/validera_radiance.py \
   --geografi-rot data/lokal/geo --geografi goteborg-test --geografi-version v1 \
   --egen-ruta mm_-210000_6413500 \
-  --grannrutor mm_-210000_6414000 mm_-210500_6413500 mm_-210500_6414000 \
-  --omrade haga --mark-steg-m 4.0 --ut-katalog /tmp/radiance_haga \
+  --grannrutor mm_-210500_6413000 mm_-210000_6413000 mm_-209500_6413000 \
+               mm_-210500_6413500 mm_-209500_6413500 \
+               mm_-210500_6414000 mm_-210000_6414000 mm_-209500_6414000 \
+  --omrade haga --mark-steg-m 1.0 --grann-mark-steg-m 4.0 \
+  --ut-katalog /tmp/radiance_haga \
   --ut-json utdata/e4_dagsljus_haga_radiance_skarp.json
 ```
 
-Verktyget kör automatiskt `oconv` + `rtrace` (lokalt eller via `ladybugtools/radiance:latest`) och utvärderar mot Joels låsta A13-gränser (`VSC MAE ≤ 1,5`, `p95 ≤ 3,5`, `|bias| ≤ 1,0` procentenheter; `soltimmar MAE ≤ 0,25 h`, `p95 ≤ 0,50 h`). Alternativt kan externt körd `rtrace`-utdata matas tillbaka via `--extern-rtrace-json`.
+Verktyget kör automatiskt `oconv` + `rtrace` (lokalt via t.ex. officiell LBNL Radiance-release eller via `ladybugtools/radiance:latest`) och utvärderar mot Joels låsta A13-gränser (`VSC MAE ≤ 1,5`, `p95 ≤ 3,5`, `|bias| ≤ 1,0` procentenheter; `soltimmar MAE ≤ 0,25 h`, `p95 ≤ 0,50 h`) samt kompletterande SVF-kontroll mot homogen himmel. Alternativt kan externt körd `rtrace`-utdata matas tillbaka via `--extern-rtrace-json`.
 
 ---
 
@@ -171,8 +197,9 @@ Verktyget kör automatiskt `oconv` + `rtrace` (lokalt eller via `ladybugtools/ra
 5. **Modellbegränsningar:**
    - **Skyfall:** Inget kopplat 1D-ledningsnät (endast schablonavtappning `mm/h`); 2×2-körningarna i avsnitt 4.1 inkluderar nu 1-rings uppströms randinflöde `Q(t)` (`tid_area_manning`, 12 yttre K1-rutor), men tillrinningsområdet sträcker sig i alla tre områden förbi `4×4`-mosaikens ytterkant (`nar_yttre_kant = true`).
    - **Dagsljus:** 2,5D-prismor (platta tak, inga taksprång/balkonger/lutande tak), enbart direkt himmelsljus och direkt sol (inga mark-/fasadreflektioner, ingen invändig DF).
-6. **Ej slutförda externa jämförelser:**
-   Skarp `rtrace`-körning på Haga och skarp rasterjämförelse mot nedladdat SMHI 2026 10 m LISFLOOD-FP-raster återstår innan `A13` kan bedömas fullständigt.
+6. **Återstående externa jämförelser:**
+   - **Dagsljus (slutförd i `bac8970ef9fb`):** Skarp `rtrace`-körning på `3×3` Haga är genomförd (`"jamford_mot_radiance": true`, `"komplett_a13_uppfylld": true`); externt utlåtande från dagsljusexpert ("person X") och Joels stickprov kvarstår före ev. statusbyte `skiss → rapport`.
+   - **Skyfall:** Skarp rasterjämförelse mot nedladdat SMHI 2026 10 m LISFLOOD-FP-raster återstår innan `A13` för skyfall kan bedömas fullständigt.
 
 ---
 
@@ -190,4 +217,4 @@ Verktyget kör automatiskt `oconv` + `rtrace` (lokalt eller via `ladybugtools/ra
 - `e4_skyfall_haga_{konservativ,mike21_matchad,smhi_lik}.json` (3 K37-dokument)
 - `e4_skyfall_lindholmen_{konservativ,mike21_matchad,smhi_lik}.json` (3 K37-dokument)
 - `e4_skyfall_guldheden_{konservativ,mike21_matchad,smhi_lik}.json` (3 K37-dokument)
-- `e4_dagsljus_haga_radiance.json` (K37-dokument för `.rad`-export + Floden VSC/direktsol, `"jamford_mot_radiance": false`)
+- `e4_dagsljus_haga_radiance.json` (K37-dokument för skarp `rtrace`-validering på `3×3` Haga: VSC, direktsol och SVF, `"jamford_mot_radiance": true`, `"komplett_a13_uppfylld": true`)

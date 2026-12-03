@@ -31,6 +31,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -47,7 +48,12 @@ from numpy.typing import NDArray
 from benchmark.format import maskininfo, skapa_dokument
 from dagsljus.floden_losare import STANDARD_K_SOLTIMMAR, _vsc_pa_falt
 from dagsljus.horisont import horisont_riktning_ruta, riktningar_rad
-from dagsljus.matt import N_HORISONTELL_OSKYMD, VSC_OSKYMD, SoltimmarAckumulator
+from dagsljus.matt import (
+    N_HORISONTELL_OSKYMD,
+    VSC_OSKYMD,
+    SoltimmarAckumulator,
+    svf_fran_horisont,
+)
 from dagsljus.ruta import bygg_mosaik, fonster_koordinater, mitt_3011
 from dagsljus.solposition import dygnsfonster_utc, lat_lon_fran_3011, solposition
 from gemensamt.hash import sha256_fil
@@ -75,6 +81,7 @@ RADIANCE_SKY_AVSTAND_TROSKEL_M = 1e6
 """I Radiance `rtrace -oL` returnerar strålar mot oändlig himmel/miss ~1e10 m (FHUGE)."""
 
 VSC_OSKYMD_PCT = 100.0 * VSC_OSKYMD
+STANDARD_K_SVF = 64
 
 
 def _sanitera_maskininfo(maskin: Mapping[str, Any]) -> dict[str, Any]:
@@ -87,6 +94,17 @@ def _sanitera_maskininfo(maskin: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(sokvag, str) and sokvag:
             rust_ren["sokvag"] = Path(sokvag).name
         ut["rust_karna"] = rust_ren
+    return ut
+
+
+def _sanitera_radiance_info(rad_info: Mapping[str, Any]) -> dict[str, Any]:
+    """Tar bort absoluta lokala binärsökvägar ur K37 `radiance_detektering` (A12-hygien)."""
+    ut = dict(rad_info)
+    for nyckel in ("oconv", "rtrace", "gensky"):
+        val = ut.get(nyckel)
+        if isinstance(val, str) and val and not val.startswith("docker:"):
+            ut[nyckel] = Path(val).name
+    ut.pop("raypath", None)
     return ut
 
 
@@ -228,11 +246,52 @@ def skapa_cie_overcast_sky_filer(ut_mapp: Path) -> dict[str, Path]:
         "4 0 0 1 180\n",
         encoding="utf-8",
     )
+
+    svf_sky_fil = ut_mapp / "sky_svf.rad"
+    svf_sky_fil.write_text(
+        "# Homogen himmel för SVF (L = 1 över hela hemisfären => oskymd E_h0 = pi)\n"
+        "void glow sky_uni\n"
+        "0\n"
+        "0\n"
+        "4 1.0 1.0 1.0 0\n\n"
+        "sky_uni source sky\n"
+        "0\n"
+        "0\n"
+        "4 0 0 1 180\n",
+        encoding="utf-8",
+    )
     return {
         "cie_overcast_cal": cal_fil,
         "sky_vsc_rad": sky_fil,
         "sky_vsc_gensky_rad": gensky_fil,
+        "sky_svf_rad": svf_sky_fil,
     }
+
+
+def _bygg_axel_index(
+    langd: int,
+    steg: int,
+    *,
+    fin_a: int | None = None,
+    fin_b: int | None = None,
+    grann_steg: int | None = None,
+) -> list[int]:
+    """Bygger strikt växande 1D-index (vattentätt tensornät) med fint steg i `[fin_a, fin_b]`."""
+    if grann_steg is None or grann_steg <= steg or fin_a is None or fin_b is None:
+        idx = list(range(0, langd, steg))
+        if idx[-1] != langd - 1:
+            idx.append(langd - 1)
+        return idx
+    fa = max(0, min(langd - 1, fin_a))
+    fb = max(fa, min(langd - 1, fin_b))
+    punkter: set[int] = {0, langd - 1}
+    for i in range(0, fa, grann_steg):
+        punkter.add(i)
+    for i in range(fa, fb + 1, steg):
+        punkter.add(i)
+    for i in range(fb, langd, grann_steg):
+        punkter.add(i)
+    return sorted(punkter)
 
 
 def exportera_k1_till_radiance(
@@ -240,7 +299,8 @@ def exportera_k1_till_radiance(
     *,
     grannar: Sequence[Path] = (),
     ut_mapp: Path,
-    mark_steg_m: float = 2.0,
+    mark_steg_m: float = 1.0,
+    grann_mark_steg_m: float | None = None,
     reflektans: float = 0.0,
     radie_m: float | None = None,
 ) -> dict[str, Any]:
@@ -251,6 +311,10 @@ def exportera_k1_till_radiance(
     """
     if not (math.isfinite(mark_steg_m) and mark_steg_m > 0.0):
         raise ValueError(f"mark_steg_m måste vara > 0, fick {mark_steg_m!r}.")
+    if grann_mark_steg_m is not None and not (
+        math.isfinite(grann_mark_steg_m) and grann_mark_steg_m > 0.0
+    ):
+        raise ValueError(f"grann_mark_steg_m måste vara > 0, fick {grann_mark_steg_m!r}.")
     if not (math.isfinite(reflektans) and 0.0 <= reflektans <= 1.0):
         raise ValueError(f"reflektans måste ligga i [0, 1], fick {reflektans!r}.")
 
@@ -304,101 +368,128 @@ def exportera_k1_till_radiance(
     n_bygg_exporterade = 0
     n_bygg_med_hal = 0
 
-    rad_block: list[str] = [
-        "# Floden K1 v2 -> Radiance (.rad) geometriexport (Etapp 4 A5)",
-        f"# EPSG:3011 (SWEREF 99 18 00), höjd RH 2000. Lokal förskjutning: "
-        f"origin_e={origin_e:.3f}, origin_n={origin_n:.3f}, origin_z={origin_z:.3f}",
-        f"# K1-rutor: {', '.join(r.name for r in alla_rutor)}",
-        f"# Direktljusreflektans={reflektans:.4f} (0.0 = rent direkt himmelsljus/sol utan interreflektion)",
-        "",
-        "void plastic mark_mat",
-        "0",
-        "0",
-        f"5 {reflektans:.4f} {reflektans:.4f} {reflektans:.4f} 0.0000 0.0000",
-        "",
-        "void plastic byggnad_mat",
-        "0",
-        "0",
-        f"5 {reflektans:.4f} {reflektans:.4f} {reflektans:.4f} 0.0000 0.0000",
-        "",
-    ]
+    # Skriv strömmande direkt till disk för låg RAM-förbrukning även vid 1 m terrängnät.
+    grann_steg = (
+        max(steg, int(round(grann_mark_steg_m / px))) if grann_mark_steg_m is not None else None
+    )
+    marg_px = int(round(24.0 / px))
+    egen_r0 = int(round((y_max - float(egen_geo.y_max)) / px))
+    egen_r1 = int(round((y_max - float(egen_geo.y_min)) / px)) - 1
+    egen_c0 = int(round((float(egen_geo.x_min) - x_min) / px))
+    egen_c1 = int(round((float(egen_geo.x_max) - x_min) / px)) - 1
+    r_idx = _bygg_axel_index(
+        hojd,
+        steg,
+        fin_a=egen_r0 - marg_px,
+        fin_b=egen_r1 + marg_px,
+        grann_steg=grann_steg,
+    )
+    c_idx = _bygg_axel_index(
+        bredd,
+        steg,
+        fin_a=egen_c0 - marg_px,
+        fin_b=egen_c1 + marg_px,
+        grann_steg=grann_steg,
+    )
 
-    # 1. Terrängtrianglar (CCW i XY -> uppåtriktad +Z-normal).
-    r_idx = list(range(0, hojd, steg))
-    if r_idx[-1] != hojd - 1:
-        r_idx.append(hojd - 1)
-    c_idx = list(range(0, bredd, steg))
-    if c_idx[-1] != bredd - 1:
-        c_idx.append(bredd - 1)
+    with scen_fil.open("w", encoding="utf-8") as fh:
+        fh.write(
+            "\n".join(
+                [
+                    "# Floden K1 v2 -> Radiance (.rad) geometriexport (Etapp 4 A5)",
+                    f"# EPSG:3011 (SWEREF 99 18 00), höjd RH 2000. Lokal förskjutning: "
+                    f"origin_e={origin_e:.3f}, origin_n={origin_n:.3f}, origin_z={origin_z:.3f}",
+                    f"# K1-rutor: {', '.join(r.name for r in alla_rutor)}",
+                    f"# Direktljusreflektans={reflektans:.4f} (0.0 = rent direkt himmelsljus/sol utan interreflektion)",
+                    "",
+                    "void plastic mark_mat",
+                    "0",
+                    "0",
+                    f"5 {reflektans:.4f} {reflektans:.4f} {reflektans:.4f} 0.0000 0.0000",
+                    "",
+                    "void plastic byggnad_mat",
+                    "0",
+                    "0",
+                    f"5 {reflektans:.4f} {reflektans:.4f} {reflektans:.4f} 0.0000 0.0000",
+                    "",
+                ]
+            )
+            + "\n"
+        )
 
-    for ir in range(len(r_idx) - 1):
-        r0, r1 = r_idx[ir], r_idx[ir + 1]
-        y_n = (y_max - (r0 + 0.5) * px) - origin_n
-        y_s = (y_max - (r1 + 0.5) * px) - origin_n
-        for ic in range(len(c_idx) - 1):
-            c0, c1 = c_idx[ic], c_idx[ic + 1]
-            z_nw = float(t_mosaik[r0, c0])
-            z_ne = float(t_mosaik[r0, c1])
-            z_sw = float(t_mosaik[r1, c0])
-            z_se = float(t_mosaik[r1, c1])
-            if not (
-                math.isfinite(z_nw)
-                and math.isfinite(z_ne)
-                and math.isfinite(z_sw)
-                and math.isfinite(z_se)
-            ):
-                continue
-            x_w = (x_min + (c0 + 0.5) * px) - origin_e
-            x_e = (x_min + (c1 + 0.5) * px) - origin_e
-            p_sw = (x_w, y_s, z_sw - origin_z)
-            p_se = (x_e, y_s, z_se - origin_z)
-            p_ne = (x_e, y_n, z_ne - origin_z)
-            p_nw = (x_w, y_n, z_nw - origin_z)
-            rad_block.append(_skriv_polygon_rad("mark_mat", f"mark_{ir}_{ic}_a", (p_sw, p_se, p_ne)))
-            rad_block.append(_skriv_polygon_rad("mark_mat", f"mark_{ir}_{ic}_b", (p_sw, p_ne, p_nw)))
-            n_mark_poly += 2
-
-    # 2. Byggnader: väggquads (yttre ring + hål) + platt takpolygon vid takhojd_rh2000.
-    for b_idx, b in enumerate(byggnader):
-        z_tak = float(b.takhojd_rh2000) - origin_z
-        z_bot = float(b.markhojd_rh2000) - 2.0 - origin_z
-        if not (math.isfinite(z_tak) and math.isfinite(z_bot)) or z_tak <= z_bot + 1e-4:
-            continue
-        bid_ren = b.byggnad_id.replace(" ", "_")
-        ringar: list[Ring] = [b.polygon, *b.hal]
-        for r_nr, ring in enumerate(ringar):
-            m_len = len(ring)
-            for k in range(m_len):
-                x0, y0 = ring[k]
-                x1, y1 = ring[(k + 1) % m_len]
-                if math.hypot(x1 - x0, y1 - y0) < 1e-5:
+        # 1. Terrängtrianglar (CCW i XY -> uppåtriktad +Z-normal).
+        for ir in range(len(r_idx) - 1):
+            r0, r1 = r_idx[ir], r_idx[ir + 1]
+            y_n = (y_max - (r0 + 0.5) * px) - origin_n
+            y_s = (y_max - (r1 + 0.5) * px) - origin_n
+            rad_buf: list[str] = []
+            for ic in range(len(c_idx) - 1):
+                c0, c1 = c_idx[ic], c_idx[ic + 1]
+                z_nw = float(t_mosaik[r0, c0])
+                z_ne = float(t_mosaik[r0, c1])
+                z_sw = float(t_mosaik[r1, c0])
+                z_se = float(t_mosaik[r1, c1])
+                if not (
+                    math.isfinite(z_nw)
+                    and math.isfinite(z_ne)
+                    and math.isfinite(z_sw)
+                    and math.isfinite(z_se)
+                ):
                     continue
-                lx0, ly0 = x0 - origin_e, y0 - origin_n
-                lx1, ly1 = x1 - origin_e, y1 - origin_n
-                # Utåtriktad normal för CCW ytterring / CW hålring.
-                rad_block.append(
-                    _skriv_polygon_rad(
-                        "byggnad_mat",
-                        f"vagg_{bid_ren}_{b_idx}_r{r_nr}_e{k}",
-                        (
-                            (lx0, ly0, z_bot),
-                            (lx1, ly1, z_bot),
-                            (lx1, ly1, z_tak),
-                            (lx0, ly0, z_tak),
-                        ),
+                x_w = (x_min + (c0 + 0.5) * px) - origin_e
+                x_e = (x_min + (c1 + 0.5) * px) - origin_e
+                p_sw = (x_w, y_s, z_sw - origin_z)
+                p_se = (x_e, y_s, z_se - origin_z)
+                p_ne = (x_e, y_n, z_ne - origin_z)
+                p_nw = (x_w, y_n, z_nw - origin_z)
+                rad_buf.append(_skriv_polygon_rad("mark_mat", f"mark_{ir}_{ic}_a", (p_sw, p_se, p_ne)))
+                rad_buf.append(_skriv_polygon_rad("mark_mat", f"mark_{ir}_{ic}_b", (p_sw, p_ne, p_nw)))
+                n_mark_poly += 2
+            if rad_buf:
+                fh.write("\n".join(rad_buf) + "\n")
+
+        # 2. Byggnader: väggquads (yttre ring + hål) + platt takpolygon vid takhojd_rh2000.
+        for b_idx, b in enumerate(byggnader):
+            z_tak = float(b.takhojd_rh2000) - origin_z
+            z_bot = float(b.markhojd_rh2000) - 2.0 - origin_z
+            if not (math.isfinite(z_tak) and math.isfinite(z_bot)) or z_tak <= z_bot + 1e-4:
+                continue
+            bid_ren = b.byggnad_id.replace(" ", "_")
+            ringar: list[Ring] = [b.polygon, *b.hal]
+            bygg_buf: list[str] = []
+            for r_nr, ring in enumerate(ringar):
+                m_len = len(ring)
+                for k in range(m_len):
+                    x0, y0 = ring[k]
+                    x1, y1 = ring[(k + 1) % m_len]
+                    if math.hypot(x1 - x0, y1 - y0) < 1e-5:
+                        continue
+                    lx0, ly0 = x0 - origin_e, y0 - origin_n
+                    lx1, ly1 = x1 - origin_e, y1 - origin_n
+                    # Utåtriktad normal för CCW ytterring / CW hålring.
+                    bygg_buf.append(
+                        _skriv_polygon_rad(
+                            "byggnad_mat",
+                            f"vagg_{bid_ren}_{b_idx}_r{r_nr}_e{k}",
+                            (
+                                (lx0, ly0, z_bot),
+                                (lx1, ly1, z_bot),
+                                (lx1, ly1, z_tak),
+                                (lx0, ly0, z_tak),
+                            ),
+                        )
                     )
-                )
-                n_vagg_poly += 1
+                    n_vagg_poly += 1
 
-        tak_ring = _sammanfoga_ring_med_hal(b.polygon, b.hal)
-        if b.hal:
-            n_bygg_med_hal += 1
-        tak_pts = [(x - origin_e, y - origin_n, z_tak) for x, y in tak_ring]
-        rad_block.append(_skriv_polygon_rad("byggnad_mat", f"tak_{bid_ren}_{b_idx}", tak_pts))
-        n_tak_poly += 1
-        n_bygg_exporterade += 1
+            tak_ring = _sammanfoga_ring_med_hal(b.polygon, b.hal)
+            if b.hal:
+                n_bygg_med_hal += 1
+            tak_pts = [(x - origin_e, y - origin_n, z_tak) for x, y in tak_ring]
+            bygg_buf.append(_skriv_polygon_rad("byggnad_mat", f"tak_{bid_ren}_{b_idx}", tak_pts))
+            fh.write("\n".join(bygg_buf) + "\n")
+            n_tak_poly += 1
+            n_bygg_exporterade += 1
 
-    scen_fil.write_text("\n".join(rad_block), encoding="utf-8")
     sky_filer = skapa_cie_overcast_sky_filer(ut_mapp)
     validering = validera_rad_fil(scen_fil)
 
@@ -422,39 +513,54 @@ def exportera_k1_till_radiance(
     }
 
 
-def validera_rad_fil(rad_fil: Path) -> dict[str, Any]:
-    """Deterministisk syntax- och koordinatkontroll av en Radiance `.rad`-fil."""
-    text = rad_fil.read_text(encoding="utf-8")
-    tokens: list[str] = []
-    for rad in text.splitlines():
-        rensad = rad.strip()
-        if not rensad or rensad.startswith("#") or rensad.startswith("!"):
-            continue
-        tokens.extend(rensad.split())
+def _rad_token_strom(rad_fil: Path) -> Any:
+    """Strömmande token-generator över en `.rad`-fil i O(1) RAM."""
+    with rad_fil.open("r", encoding="utf-8") as fh:
+        for rad in fh:
+            rensad = rad.strip()
+            if not rensad or rensad.startswith("#") or rensad.startswith("!"):
+                continue
+            yield from rensad.split()
 
-    i = 0
-    n_tok = len(tokens)
+
+def validera_rad_fil(rad_fil: Path) -> dict[str, Any]:
+    """Deterministisk strömmande syntax- och koordinatkontroll av en Radiance `.rad`-fil."""
+    it = _rad_token_strom(rad_fil)
     antal_material = 0
     antal_polygoner = 0
     antal_ovriga = 0
     min_x = min_y = min_z = math.inf
     max_x = max_y = max_z = -math.inf
+    tok_nr = 0
 
-    while i < n_tok:
-        if i + 3 > n_tok:
-            raise ValueError(f"Trunkerad Radiance-primitiv nära token {i} i {rad_fil}.")
-        _mod, typ, _id = tokens[i], tokens[i + 1], tokens[i + 2]
-        i += 3
+    while True:
+        _mod = next(it, None)
+        if _mod is None:
+            break
+        typ = next(it, None)
+        _id = next(it, None)
+        if typ is None or _id is None:
+            raise ValueError(f"Trunkerad Radiance-primitiv nära token {tok_nr} i {rad_fil}.")
+        tok_nr += 3
         for arg_nr in range(3):
-            if i >= n_tok:
+            antal_tok = next(it, None)
+            if antal_tok is None:
                 raise ValueError(f"Saknar argumentantal #{arg_nr} för {typ} {_id} i {rad_fil}.")
-            antal = int(tokens[i])
-            if antal < 0 or i + 1 + antal > n_tok:
+            antal = int(antal_tok)
+            tok_nr += 1
+            if antal < 0:
                 raise ValueError(
                     f"Ogiltigt argumentantal {antal} för {typ} {_id} i {rad_fil}."
                 )
-            arg_vals = tokens[i + 1 : i + 1 + antal]
-            i += 1 + antal
+            arg_vals: list[str] = []
+            for _ in range(antal):
+                v_tok = next(it, None)
+                if v_tok is None:
+                    raise ValueError(
+                        f"Ogiltigt argumentantal {antal} för {typ} {_id} i {rad_fil}."
+                    )
+                arg_vals.append(v_tok)
+            tok_nr += antal
             if arg_nr == 2:
                 floats = [float(v) for v in arg_vals]
                 if not all(math.isfinite(v) for v in floats):
@@ -467,9 +573,18 @@ def validera_rad_fil(rad_fil: Path) -> dict[str, Any]:
                     antal_polygoner += 1
                     for j in range(0, antal, 3):
                         x, y, z = floats[j], floats[j + 1], floats[j + 2]
-                        min_x, max_x = min(min_x, x), max(max_x, x)
-                        min_y, max_y = min(min_y, y), max(max_y, y)
-                        min_z, max_z = min(min_z, z), max(max_z, z)
+                        if x < min_x:
+                            min_x = x
+                        if x > max_x:
+                            max_x = x
+                        if y < min_y:
+                            min_y = y
+                        if y > max_y:
+                            max_y = y
+                        if z < min_z:
+                            min_z = z
+                        if z > max_z:
+                            max_z = z
                 elif typ in ("plastic", "metal", "glass", "glow", "light", "brightfunc"):
                     antal_material += 1
                 else:
@@ -504,6 +619,17 @@ def validera_rad_fil(rad_fil: Path) -> dict[str, Any]:
 # --------------------------------------------------------------------------- Radiance-detektering & körning
 
 
+def _radiance_subprocess_env(radiance_info: Mapping[str, Any]) -> dict[str, str]:
+    """Bygger miljövariabler (inkl. `RAYPATH`) för lokal Radiance-körning."""
+    env = dict(os.environ)
+    rp = radiance_info.get("raypath")
+    if isinstance(rp, str) and rp:
+        bef = env.get("RAYPATH", "")
+        delar = [p for p in (".", rp, bef) if p]
+        env["RAYPATH"] = os.pathsep.join(dict.fromkeys(delar))
+    return env
+
+
 def detektera_radiance(
     *,
     docker_image: str = STANDARD_RADIANCE_DOCKER_IMAGE,
@@ -514,12 +640,31 @@ def detektera_radiance(
     gensky_path = shutil.which("gensky")
 
     if oconv_path and rtrace_path:
+        raypath: str | None = None
+        lib_kand = Path(rtrace_path).resolve().parent.parent / "lib"
+        if (lib_kand / "rayinit.cal").is_file():
+            raypath = str(lib_kand)
+        rad_ver: str | None = None
+        try:
+            vp = subprocess.run(
+                [rtrace_path, "-version"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if vp.returncode == 0 and vp.stdout.strip():
+                rad_ver = vp.stdout.strip().splitlines()[0]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
         return {
             "tillganglig": True,
             "lage": "lokal",
             "oconv": oconv_path,
             "rtrace": rtrace_path,
             "gensky": gensky_path,
+            "radiance_version": rad_ver,
+            "raypath": raypath,
             "docker_image": None,
             "skal": "Lokal Radiance (oconv + rtrace) hittad på PATH.",
         }
@@ -611,6 +756,24 @@ def tolka_rtrace_vsc_utdata(
     return np.asarray(varden, dtype=np.float64)
 
 
+def tolka_rtrace_svf_utdata(utdata_text: str) -> NDArray[np.float64]:
+    """Tolkar `rtrace -I -h -w` RGB-irradians under homogen himmel (`L=1`) till SVF (`E_h / pi`)."""
+    varden: list[float] = []
+    for rad_nr, rad in enumerate(utdata_text.splitlines(), start=1):
+        rensad = rad.strip()
+        if not rensad:
+            continue
+        delar = rensad.split()
+        if len(delar) < 3:
+            raise ValueError(f"Ogiltig rtrace SVF-rad {rad_nr}: förväntade 3 RGB-tal, fick {rad!r}.")
+        r, g, b = float(delar[0]), float(delar[1]), float(delar[2])
+        if not (math.isfinite(r) and math.isfinite(g) and math.isfinite(b)):
+            raise ValueError(f"Icke-ändligt rtrace SVF-värde på rad {rad_nr}: {rad!r}.")
+        irradians = 0.265 * r + 0.670 * g + 0.065 * b
+        varden.append(irradians / math.pi)
+    return np.asarray(varden, dtype=np.float64)
+
+
 def tolka_rtrace_sol_utdata(
     utdata_text: str,
     *,
@@ -660,6 +823,7 @@ def _kor_radiance_kommando(
         proc = subprocess.run(
             list(kommando),
             cwd=str(arbetskatalog),
+            env=_radiance_subprocess_env(radiance_info),
             input=stdin_text,
             capture_output=True,
             text=True,
@@ -702,10 +866,13 @@ def kor_rtrace_skarpt(
     radiance_info: Mapping[str, Any],
     vsc_pts_fil: Path,
     sol_specar: Mapping[str, dict[str, Any]],
+    svf_pts_fil: Path | None = None,
     ad: int = 2048,
     as_param: int = 512,
 ) -> dict[str, Any]:
-    """Kör skarpt `oconv` + `rtrace` för VSC och direktsol i `ut_mapp`."""
+    """Kör skarpt `oconv` + `rtrace` för VSC, direktsol och (valfritt) SVF i `ut_mapp`."""
+    rad_env = _radiance_subprocess_env(radiance_info) if radiance_info["lage"] == "lokal" else None
+
     # 1. Octree för VSC (scen + CIE mulen himmel)
     vsc_oct = ut_mapp / "scen_vsc.oct"
     oct_data = subprocess.run(
@@ -725,6 +892,7 @@ def kor_rtrace_skarpt(
             "scen.rad",
         ],
         cwd=str(ut_mapp) if radiance_info["lage"] == "lokal" else None,
+        env=rad_env,
         capture_output=True,
         check=False,
     )
@@ -776,6 +944,7 @@ def kor_rtrace_skarpt(
             "scen.rad",
         ],
         cwd=str(ut_mapp) if radiance_info["lage"] == "lokal" else None,
+        env=rad_env,
         capture_output=True,
         check=False,
     )
@@ -801,9 +970,64 @@ def kor_rtrace_skarpt(
             steg_h=float(spec["steg_h"]),
         )
 
+    # 4. Valfri SVF-kontroll under homogen himmel (`sky_svf.rad`, L=1 => SVF = E_h / pi)
+    svf_andel: NDArray[np.float64] | None = None
+    if svf_pts_fil is not None and svf_pts_fil.is_file() and (ut_mapp / "sky_svf.rad").is_file():
+        svf_oct = ut_mapp / "scen_svf.oct"
+        svf_oct_proc = subprocess.run(
+            ["oconv", "sky_svf.rad", "scen.rad"]
+            if radiance_info["lage"] == "lokal"
+            else [
+                "docker",
+                "run",
+                "--rm",
+                "-v",
+                f"{ut_mapp.resolve()}:/work",
+                "-w",
+                "/work",
+                str(radiance_info["docker_image"]),
+                "oconv",
+                "sky_svf.rad",
+                "scen.rad",
+            ],
+            cwd=str(ut_mapp) if radiance_info["lage"] == "lokal" else None,
+            env=rad_env,
+            capture_output=True,
+            check=False,
+        )
+        if svf_oct_proc.returncode != 0:
+            raise RuntimeError(
+                f"oconv (SVF) misslyckades: {svf_oct_proc.stderr.decode('utf-8', errors='replace')}"
+            )
+        svf_oct.write_bytes(svf_oct_proc.stdout)
+        svf_ut = _kor_radiance_kommando(
+            [
+                "rtrace",
+                "-I",
+                "-h",
+                "-w",
+                "-ab",
+                "1",
+                "-ad",
+                str(ad),
+                "-as",
+                str(as_param),
+                "-aa",
+                "0",
+                "-lw",
+                "0.0001",
+                svf_oct.name,
+            ],
+            arbetskatalog=ut_mapp,
+            radiance_info=radiance_info,
+            stdin_text=svf_pts_fil.read_text(encoding="utf-8"),
+        )
+        svf_andel = tolka_rtrace_svf_utdata(svf_ut)
+
     return {
         "vsc_procent": vsc_pct,
         "soltimmar_h": sol_resultat,
+        "svf_andel": svf_andel,
     }
 
 
@@ -1028,7 +1252,20 @@ def berakna_floden_soltimmar_och_sensorer(
             for ack in ack_per_datum.values():
                 ack.mata(i, None)
 
+    # Beräkna även SVF (`dagsljus.svf_mark`, standard K=64) på exakt samma markpunkter.
+    k_svf = STANDARD_K_SVF
+    h_svf_punkter = np.zeros((k_svf, len(valda_rc)), dtype=np.float64)
+    rr_idx = np.array([r for r, _ in valda_rc], dtype=np.int64)
+    cc_idx = np.array([c for _, c in valda_rc], dtype=np.int64)
+    for k_i, phi_svf in enumerate(riktningar_rad(k_svf)):
+        h_svf_k, _ = horisont_riktning_ruta(
+            mosaik.falt, float(phi_svf), radie_m, fonster=mosaik.fonster
+        )
+        h_svf_punkter[k_i] = h_svf_k[rr_idx, cc_idx]
+    floden_svf = svf_fran_horisont(h_svf_punkter, axel=0)
+
     markpunkter_meta: list[dict[str, Any]] = []
+    svf_pts_rader: list[str] = []
     for p_idx, (r, c) in enumerate(valda_rc):
         e_p = x_min_f + (c + 0.5) * mosaik.falt.cell_m
         n_p = y_max_f - (r + 0.5) * mosaik.falt.cell_m
@@ -1041,8 +1278,16 @@ def berakna_floden_soltimmar_och_sensorer(
                 "e_m": round(e_p, 4),
                 "n_m": round(n_p, 4),
                 "z_rh2000": round(z_p, 4),
+                "floden_svf_andel": round(float(floden_svf[p_idx]), 6),
             }
         )
+        svf_pts_rader.append(
+            f"{e_p - origin_e:.4f} {n_p - origin_n:.4f} {z_p + 0.05 - origin_z:.4f} 0.000000 0.000000 1.000000"
+        )
+    svf_pts_fil = ut_mapp / "sensorer_svf.pts"
+    svf_pts_fil.write_text(
+        "\n".join(svf_pts_rader) + ("\n" if svf_pts_rader else ""), encoding="utf-8"
+    )
 
     datum_ut: dict[str, dict[str, Any]] = {}
     for d in datum_lista:
@@ -1095,6 +1340,18 @@ def berakna_floden_soltimmar_och_sensorer(
         "antal_markpunkter": len(valda_rc),
         "markpunkter": markpunkter_meta,
         "per_datum": datum_ut,
+        "svf": {
+            "azimutriktningar": k_svf,
+            "antal_markpunkter": len(valda_rc),
+            "pts_fil": svf_pts_fil,
+            "floden_svf_andel": floden_svf,
+            "floden_svf_min": _rent_tal(float(floden_svf.min()) if floden_svf.size else None),
+            "floden_svf_median": _rent_tal(
+                float(np.median(floden_svf)) if floden_svf.size else None
+            ),
+            "floden_svf_medel": _rent_tal(float(floden_svf.mean()) if floden_svf.size else None),
+            "floden_svf_max": _rent_tal(float(floden_svf.max()) if floden_svf.size else None),
+        },
     }
 
 
@@ -1276,7 +1533,8 @@ def kor_radiance_validering(
     ut_katalog: Path,
     omrade: str = "kvarter",
     datum_lista: Sequence[str] = ("2026-03-20", "2026-06-21"),
-    mark_steg_m: float = 2.0,
+    mark_steg_m: float = 1.0,
+    grann_mark_steg_m: float | None = None,
     cellstorlek_m: float = 1.0,
     fasad_steg_m: float = 6.0,
     max_vsc_punkter: int = 300,
@@ -1298,6 +1556,7 @@ def kor_radiance_validering(
             grannar=grannar,
             ut_mapp=ut_katalog,
             mark_steg_m=mark_steg_m,
+            grann_mark_steg_m=grann_mark_steg_m,
             reflektans=0.0,
         )
         orig = export["origin_3011_m"]
@@ -1331,8 +1590,10 @@ def kor_radiance_validering(
         rad_info = detektera_radiance(docker_image=docker_image)
         vsc_rad_arr: NDArray[np.float64] | None = None
         sol_rad_map: dict[str, NDArray[np.float64]] | None = None
+        svf_rad_arr: NDArray[np.float64] | None = None
         jamford_mot_radiance = False
         radiance_kalla = "ej_kord"
+        svf_info = sol_info["svf"]
 
         if extern_rtrace_json is not None:
             ext = json.loads(extern_rtrace_json.read_text(encoding="utf-8"))
@@ -1343,6 +1604,8 @@ def kor_radiance_validering(
                     str(d): np.asarray(v, dtype=np.float64)
                     for d, v in ext["soltimmar_h"].items()
                 }
+            if "svf_andel" in ext and ext["svf_andel"] is not None:
+                svf_rad_arr = np.asarray(ext["svf_andel"], dtype=np.float64)
             jamford_mot_radiance = vsc_rad_arr is not None or bool(sol_rad_map)
             radiance_kalla = f"extern_json:{extern_rtrace_json.name}"
         elif rad_info["tillganglig"]:
@@ -1351,9 +1614,11 @@ def kor_radiance_validering(
                 radiance_info=rad_info,
                 vsc_pts_fil=Path(vsc_info["pts_fil"]),
                 sol_specar=sol_info["per_datum"],
+                svf_pts_fil=Path(svf_info["pts_fil"]),
             )
             vsc_rad_arr = skarp["vsc_procent"]
             sol_rad_map = skarp["soltimmar_h"]
+            svf_rad_arr = skarp.get("svf_andel")
             jamford_mot_radiance = True
             radiance_kalla = str(rad_info["lage"])
 
@@ -1367,8 +1632,13 @@ def kor_radiance_validering(
             sol_floden_per_datum=sol_floden_map,
             sol_radiance_per_datum=sol_rad_map,
         )
+        svf_matt: dict[str, Any] | None = (
+            berakna_felmatt(svf_info["floden_svf_andel"], svf_rad_arr)
+            if svf_rad_arr is not None
+            else None
+        )
 
-        # Skriv punktvis CSV-tabell (Floden + ev. Radiance) för granskning.
+        # Skriv punktvisa CSV-tabeller (Floden + ev. Radiance) för granskning.
         vsc_csv = ut_katalog / "vsc_jamforelse.csv"
         with vsc_csv.open("w", encoding="utf-8", newline="") as fh:
             w = csv.writer(fh, lineterminator="\n")
@@ -1401,6 +1671,68 @@ def kor_radiance_validering(
                         "" if dv is None else f"{dv:.4f}",
                     ]
                 )
+
+        svf_csv = ut_katalog / "svf_jamforelse.csv"
+        with svf_csv.open("w", encoding="utf-8", newline="") as fh:
+            w = csv.writer(fh, lineterminator="\n")
+            w.writerow(
+                [
+                    "punkt_id",
+                    "e_m",
+                    "n_m",
+                    "z_rh2000",
+                    "floden_svf_andel",
+                    "radiance_svf_andel",
+                    "diff_andel",
+                ]
+            )
+            for i, pm in enumerate(sol_info["markpunkter"]):
+                fv = float(svf_info["floden_svf_andel"][i])
+                rv = float(svf_rad_arr[i]) if svf_rad_arr is not None and i < svf_rad_arr.size else None
+                dv = (fv - rv) if rv is not None else None
+                w.writerow(
+                    [
+                        pm["punkt_id"],
+                        pm["e_m"],
+                        pm["n_m"],
+                        pm["z_rh2000"],
+                        f"{fv:.6f}",
+                        "" if rv is None else f"{rv:.6f}",
+                        "" if dv is None else f"{dv:.6f}",
+                    ]
+                )
+
+        for d, post in sol_info["per_datum"].items():
+            sol_csv = ut_katalog / f"sol_jamforelse_{d}.csv"
+            rad_d = sol_rad_map.get(d) if sol_rad_map is not None else None
+            with sol_csv.open("w", encoding="utf-8", newline="") as fh:
+                w = csv.writer(fh, lineterminator="\n")
+                w.writerow(
+                    [
+                        "punkt_id",
+                        "e_m",
+                        "n_m",
+                        "z_rh2000",
+                        "floden_soltimmar_h",
+                        "radiance_soltimmar_h",
+                        "diff_h",
+                    ]
+                )
+                for i, pm in enumerate(sol_info["markpunkter"]):
+                    fv = float(post["floden_soltimmar_h"][i])
+                    rv = float(rad_d[i]) if rad_d is not None and i < rad_d.size else None
+                    dv = (fv - rv) if rv is not None else None
+                    w.writerow(
+                        [
+                            pm["punkt_id"],
+                            pm["e_m"],
+                            pm["n_m"],
+                            pm["z_rh2000"],
+                            f"{fv:.4f}",
+                            "" if rv is None else f"{rv:.4f}",
+                            "" if dv is None else f"{dv:.4f}",
+                        ]
+                    )
     finally:
         _, topp_b = tracemalloc.get_traced_memory()
         tracemalloc.stop()
@@ -1431,6 +1763,8 @@ def kor_radiance_validering(
     repro_kommandon = {
         "oconv_vsc": "oconv sky_vsc.rad scen.rad > scen_vsc.oct",
         "rtrace_vsc": "rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 -lw 0.0001 scen_vsc.oct < sensorer_vsc.pts > rtrace_vsc.txt",
+        "oconv_svf": "oconv sky_svf.rad scen.rad > scen_svf.oct",
+        "rtrace_svf": "rtrace -I -h -w -ab 1 -ad 2048 -as 512 -aa 0 -lw 0.0001 scen_svf.oct < sensorer_svf.pts > rtrace_svf.txt",
         "oconv_geom": "oconv scen.rad > scen_geom.oct",
         "rtrace_sol": {
             d: f"rtrace -h -w -oL scen_geom.oct < sensorer_sol_{d}.pts > rtrace_sol_{d}.txt"
@@ -1457,7 +1791,7 @@ def kor_radiance_validering(
             "metodstatus": "skiss",
             "jamford_mot_radiance": jamford_mot_radiance,
             "radiance_kalla": radiance_kalla,
-            "radiance_detektering": rad_info,
+            "radiance_detektering": _sanitera_radiance_info(rad_info),
             "rutor": {
                 "egen_ruta": egen_ruta.name,
                 "grannar": [g.name for g in grannar],
@@ -1486,6 +1820,17 @@ def kor_radiance_validering(
                 "floden_vsc_max_procent": vsc_info["floden_vsc_max_procent"],
                 "pts_fil": Path(vsc_info["pts_fil"]).name,
                 "vsc_csv": vsc_csv.name,
+            },
+            "svf_floden": {
+                "azimutriktningar": svf_info["azimutriktningar"],
+                "antal_markpunkter": svf_info["antal_markpunkter"],
+                "floden_svf_min": svf_info["floden_svf_min"],
+                "floden_svf_median": svf_info["floden_svf_median"],
+                "floden_svf_medel": svf_info["floden_svf_medel"],
+                "floden_svf_max": svf_info["floden_svf_max"],
+                "pts_fil": Path(svf_info["pts_fil"]).name,
+                "svf_csv": svf_csv.name,
+                "radiance_jamforelse": svf_matt,
             },
             "soltimmar_floden": {
                 "lat_grader": sol_info["lat_grader"],
@@ -1582,6 +1927,23 @@ def formatera_radiance_rapport_md(dok: Mapping[str, Any]) -> str:
             f"medel `{_fmt(sp['floden_medel_h'], 2, ' h')}`, "
             f"max `{_fmt(sp['floden_max_h'], 2, ' h')}` (`{sp['n_steg_upp']}` solsteg över horisont)"
         )
+    svf = det.get("svf_floden")
+    if isinstance(svf, Mapping):
+        svf_rad = (
+            f"- **SVF (`svf_mark`, K={svf['azimutriktningar']}):** "
+            f"`{svf['antal_markpunkter']}` markpunkter — "
+            f"min `{_fmt(svf['floden_svf_min'], 4)}`, "
+            f"median `{_fmt(svf['floden_svf_median'], 4)}`, "
+            f"medel `{_fmt(svf['floden_svf_medel'], 4)}`, "
+            f"max `{_fmt(svf['floden_svf_max'], 4)}`"
+        )
+        svf_m = svf.get("radiance_jamforelse")
+        if isinstance(svf_m, Mapping) and svf_m.get("mae") is not None:
+            svf_rad += (
+                f" (mot Radiance homogen himmel: MAE `{_fmt(svf_m['mae'], 4)}`, "
+                f"p95 `{_fmt(svf_m['p95_abs_fel'], 4)}`, bias `{_fmt(svf_m['bias'], 4)}`)"
+            )
+        rader.append(svf_rad)
 
     rader.extend(
         [
@@ -1649,7 +2011,13 @@ def bygg_parser() -> argparse.ArgumentParser:
         default=list(A13_DAGSLJUS_GRANSER["sol_datum"]),
         help="Datum (ÅÅÅÅ-MM-DD) för direktsol (förval: 2026-03-20 2026-06-21).",
     )
-    ap.add_argument("--mark-steg-m", type=float, default=2.0, help="Terrängtrianguleringens steg i meter (förval: 2.0).")
+    ap.add_argument("--mark-steg-m", type=float, default=1.0, help="Terrängtrianguleringens steg i meter (förval: 1.0).")
+    ap.add_argument(
+        "--grann-mark-steg-m",
+        type=float,
+        default=None,
+        help="Valfritt grövre terrängsteg (m) i yttre grannrutor (vattentätt tensornät; egen ruta ±24 m behåller --mark-steg-m).",
+    )
     ap.add_argument("--cellstorlek-m", type=float, default=1.0, help="Flodens dagsljuscellstorlek i meter (förval: 1.0).")
     ap.add_argument("--fasad-steg-m", type=float, default=6.0, help="Steglängd mellan K11-fasadpunkter (förval: 6.0 m).")
     ap.add_argument("--max-vsc-punkter", type=int, default=300, help="Max antal VSC-fasadpunkter (förval: 300, krav >= 200).")
@@ -1706,6 +2074,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             omrade=str(args.omrade),
             datum_lista=list(args.datum),
             mark_steg_m=float(args.mark_steg_m),
+            grann_mark_steg_m=(
+                float(args.grann_mark_steg_m) if args.grann_mark_steg_m is not None else None
+            ),
             cellstorlek_m=float(args.cellstorlek_m),
             fasad_steg_m=float(args.fasad_steg_m),
             max_vsc_punkter=int(args.max_vsc_punkter),

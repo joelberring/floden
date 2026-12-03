@@ -82,6 +82,7 @@ _STANDARD = frozenset({"standard"})
 @dataclass(frozen=True)
 class _Tile:
     z: NDArray[np.float64]
+    terrang: NDArray[np.float64]
     geo: Any
     z_utan_standard: NDArray[np.float64] | None
     standard_ids: frozenset[str]
@@ -134,7 +135,7 @@ def _lasa_tile(
     hinderhöjd är alla dagsljusmått fel i proportion mot verkligheten utan att det syns i
     resultatet. Dagsljus kräver verkliga takhöjder ur byggnadsregistret.
     """
-    from karna.geometri import GeometriFel, k1_version, las_byggnader, las_ytmodell
+    from karna.geometri import GeometriFel, k1_version, las_byggnader, las_terrang, las_ytmodell
 
     try:
         version = k1_version(mapp)
@@ -149,6 +150,7 @@ def _lasa_tile(
         )
     try:
         z, geo = las_ytmodell(mapp, vegetation=vegetation)
+        terrang_raw, _ = las_terrang(mapp)
         poster = las_byggnader(mapp)
         standard = frozenset(
             b.byggnad_id
@@ -168,6 +170,7 @@ def _lasa_tile(
         raise RutaFel(f"{sokvag}: icke-kvadratiska celler stöds inte.")
     return _Tile(
         _finit(z, sokvag, nan_policy=nan_policy),
+        _finit(terrang_raw, sokvag, nan_policy=nan_policy),
         geo,
         None if z_utan is None else _finit(z_utan, sokvag, nan_policy=nan_policy),
         standard,
@@ -402,6 +405,7 @@ def bygg_mosaik(
         egen, grannar, cell_m, radie_m=radie_m
     )
     z = np.full((hojd, bredd), np.nan)
+    terrang = np.full((hojd, bredd), np.nan, dtype=np.float32)
     tackt = np.zeros((hojd, bredd), dtype=np.bool_)
     z_utan: NDArray[np.float64] | None = None
     alla_standard: set[str] = set()
@@ -429,7 +433,16 @@ def bygg_mosaik(
             if pl.klippt
             else t.z
         )
+        t_del = (
+            t.terrang[
+                pl.src_r0 * faktor : pl.src_r1 * faktor,
+                pl.src_c0 * faktor : pl.src_c1 * faktor,
+            ]
+            if pl.klippt
+            else t.terrang
+        )
         zc = omsampla(z_del, faktor, metod)
+        tc = omsampla(t_del, faktor, metod).astype(np.float32, copy=False)
         if t.z_utan_standard is not None:
             if z_utan is None:
                 # Föregående rutor saknade standardhöjd, så z_utan var identisk med z hittills.
@@ -448,6 +461,7 @@ def bygg_mosaik(
         elif z_utan is not None:
             z_utan[pl.dst_r0 : pl.dst_r1, pl.dst_c0 : pl.dst_c1] = zc
         z[pl.dst_r0 : pl.dst_r1, pl.dst_c0 : pl.dst_c1] = zc
+        terrang[pl.dst_r0 : pl.dst_r1, pl.dst_c0 : pl.dst_c1] = tc
         tackt[pl.dst_r0 : pl.dst_r1, pl.dst_c0 : pl.dst_c1] = True
         if t.standard_ids:
             alla_standard.update(t.standard_ids)
@@ -481,7 +495,7 @@ def bygg_mosaik(
                     )
                 egen_vatten_mask = np.ascontiguousarray(vm, dtype=np.bool_)
         # Frigör tile-arrayerna direkt så max en tile + mosaiken lever i RAM samtidigt.
-        del z_del, zc, t
+        del z_del, t_del, zc, tc, t
 
     r0_e, r1_e, c0_e, c1_e = fonster
     egen_nan_mask = np.ascontiguousarray(~np.isfinite(z[r0_e:r1_e, c0_e:c1_e]), dtype=np.bool_)
@@ -530,18 +544,21 @@ def bygg_mosaik(
         del avst_m, avst_egen_m, paverkad
 
     spann = float(np.nanmax(z) - np.nanmin(z))
+    under = float(np.nanmin(z)) - 1000.0  # under allt: ger inga hinder, redovisas
     if bool(alla_saknas.any()):
-        under = float(np.nanmin(z)) - 1000.0  # under allt: ger inga hinder, redovisas
         z[alla_saknas] = under
         if z_utan is not None:
             z_utan[~np.isfinite(z_utan)] = under
-    del alla_saknas, saknas_utanfor_rutor, tile_nan, egen_box, buffert_nan_mask, tackt
+    terr_saknas = ~np.isfinite(terrang)
+    if bool(terr_saknas.any()):
+        terrang[terr_saknas] = np.float32(under)
+    del alla_saknas, terr_saknas, saknas_utanfor_rutor, tile_nan, egen_box, buffert_nan_mask, tackt
     return Mosaik(
-        Hojdfalt(z, cell_m, x0, y1),
+        Hojdfalt(z, cell_m, x0, y1, terrang_z_m=terrang),
         fonster,
         antal_saknas,
         spann,
-        None if z_utan is None else Hojdfalt(z_utan, cell_m, x0, y1),
+        None if z_utan is None else Hojdfalt(z_utan, cell_m, x0, y1, terrang_z_m=terrang),
         frozenset(alla_standard),
         egen_standard_antal,
         vegetation,
