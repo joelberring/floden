@@ -190,6 +190,64 @@ class TestFelhantering(unittest.TestCase):
         )
         self.assertEqual(list(r.inuti_hinder), [True, False])
 
+    def test_terrang_z_m_fel_form_eller_nan_ger_fel(self) -> None:
+        z = np.zeros((10, 10))
+        with self.assertRaises(HorisontFel):
+            Hojdfalt(z, 1.0, 0.0, 10.0, terrang_z_m=np.zeros((8, 10)))
+        t_nan = np.zeros((10, 10))
+        t_nan[2, 2] = np.nan
+        with self.assertRaises(HorisontFel):
+            Hojdfalt(z, 1.0, 0.0, 10.0, terrang_z_m=t_nan)
+
+
+class TestKontinuerligTerrang(unittest.TestCase):
+    def test_lutande_plan_exakt_horisont_over_alla_azimuter(self) -> None:
+        """Jämnt lutande markplan: `terrang_z_m` eliminerar trappsteget (exakt atan(grad·e))."""
+        ny, nx = 80, 80
+        yy, xx = np.mgrid[0:ny, 0:nx].astype(np.float64)
+        # x ökar åt öster (+xx), y ökar åt norr (-yy): z = 0.5*x + 0.3*y
+        sx, sy = 0.5, 0.3
+        terr = sx * xx - sy * yy
+        f = Hojdfalt(terr.copy(), 1.0, 0.0, float(ny), terrang_z_m=terr.astype(np.float32))
+        ci, cj = 40, 40
+        for phi in riktningar_rad(36):
+            ex = math.sin(float(phi))
+            ey_north = math.cos(float(phi))
+            facit = math.atan(max(0.0, sx * ex + sy * ey_north))
+            h, _ = horisont_riktning_ruta(f, float(phi), 20.0, fonster=(ci, ci + 1, cj, cj + 1))
+            self.assertLess(abs(float(h[0, 0]) - facit), 1e-4, msg=f"phi={math.degrees(phi):.1f}")
+
+    def test_byggnad_pa_lutande_mark_paritet_och_monotoni(self) -> None:
+        """Byggnad på lutande mark: `horisont_riktning_ruta` matchar referens och är monoton."""
+        ny, nx = 70, 70
+        yy, xx = np.mgrid[0:ny, 0:nx].astype(np.float64)
+        terr = 0.4 * xx - 0.25 * yy + 20.0
+        z1 = terr.copy()
+        z1[20:30, 40:50] = terr[20:30, 40:50] + 12.0
+        z2 = z1.copy()
+        z2[20:30, 40:50] += 8.0  # höjt hus
+
+        f1 = Hojdfalt(z1, 1.0, 100.0, 200.0, terrang_z_m=terr)
+        f2 = Hojdfalt(z2, 1.0, 100.0, 200.0, terrang_z_m=terr)
+
+        rng = np.random.default_rng(17)
+        ii = rng.integers(10, 60, 40)
+        jj = rng.integers(10, 60, 40)
+        x = f1.x_min_m + (jj + 0.5)
+        y = f1.y_max_m - (ii + 0.5)
+
+        for phi in riktningar_rad(16)[[0, 2, 4, 6, 8, 11, 14]]:
+            h1, tr1 = horisont_riktning_ruta(f1, float(phi), 40.0, dtyp=np.float64)
+            ref1 = horisont_referens(f1, x, y, f1.z_m[ii, jj], np.full(40, float(phi)), 40.0)
+            self.assertLess(float(np.abs(h1[ii, jj] - ref1.h_rad).max()), 1e-6)
+            np.testing.assert_array_equal(tr1[ii, jj], ref1.trunkerad)
+
+            # Monotoni: höjt hus får aldrig sänka horisontvinkeln utanför byggnaden
+            h2, _ = horisont_riktning_ruta(f2, float(phi), 40.0, dtyp=np.float64)
+            utanfor = np.ones((ny, nx), dtype=bool)
+            utanfor[20:30, 40:50] = False
+            self.assertGreaterEqual(float((h2[utanfor] - h1[utanfor]).min()), -1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()

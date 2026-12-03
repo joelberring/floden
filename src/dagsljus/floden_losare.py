@@ -852,8 +852,15 @@ def _hamta_forberaknad_horisont(
 def _horisont_post_bytes(post: _HorisontCachePost) -> int:
     """Exakt storlek i byte (`nbytes`) för alla NumPy-arrayer i en cachad horisontpost."""
     totalt = int(post.falt.z_m.nbytes) + int(post.h_rad.nbytes) + int(post.trunk.nbytes)
+    if post.falt.terrang_z_m is not None:
+        totalt += int(post.falt.terrang_z_m.nbytes)
     if post.falt_utan_standard is not None:
         totalt += int(post.falt_utan_standard.z_m.nbytes)
+        if (
+            post.falt_utan_standard.terrang_z_m is not None
+            and post.falt_utan_standard.terrang_z_m is not post.falt.terrang_z_m
+        ):
+            totalt += int(post.falt_utan_standard.terrang_z_m.nbytes)
     if post.h0_rad is not None:
         totalt += int(post.h0_rad.nbytes)
     return totalt
@@ -892,7 +899,11 @@ def rensa_horisont_cache() -> None:
 
 
 def _dsm_sha256(falt: Hojdfalt) -> str:
-    return hashlib.sha256(np.ascontiguousarray(falt.z_m, dtype=np.float64).tobytes()).hexdigest()
+    h = hashlib.sha256(np.ascontiguousarray(falt.z_m, dtype=np.float64).tobytes())
+    if falt.terrang_z_m is not None:
+        h.update(b"|terrang_v1|")
+        h.update(np.ascontiguousarray(falt.terrang_z_m, dtype=np.float32).tobytes())
+    return h.hexdigest()
 
 
 def _ruta_recept_nycklar(ruta: Any) -> tuple[str, str]:
