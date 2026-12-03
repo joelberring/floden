@@ -131,14 +131,17 @@ export const STANDARD_VARMESTRESS_PARAM: Readonly<VarmestressParam> = {
 };
 
 export type VarmestressForvalId =
+  | "varmebolja_dygnsprofil"
+  | "sommardag_dygnsprofil"
   | "varmebolja"
   | "sommardag"
-  | "sommardag_dygnsprofil"
   | "platsens_smhi_p95"
   | "platsens_smhi_p99"
   | "anpassa";
 
 export type VarmestressKontrast = "p2_p98" | "fast";
+
+export type VarmestressDygnsTimme = "medel" | "timmar" | "max" | number;
 
 export interface PlatsensSmhiUtciForval {
   id: "platsens_smhi_p95" | "platsens_smhi_p99" | string;
@@ -176,13 +179,31 @@ export interface PlatsensVaderUtciInfo {
 }
 
 export interface VarmestressForvalPost {
-  id: "varmebolja" | "sommardag" | "sommardag_dygnsprofil";
+  id: "varmebolja_dygnsprofil" | "sommardag_dygnsprofil" | "varmebolja" | "sommardag";
   etikett: string;
   param: Readonly<VarmestressParam>;
 }
 
 /** En-klicks väderförval för Mikroklimat (UTCI / T_mrt) i Steg 2. */
 export const VARMESTRESS_FORVAL: ReadonlyArray<VarmestressForvalPost> = [
+  {
+    id: "varmebolja_dygnsprofil",
+    etikett: "Värmebölja – dygnsprofil 08–19 (topp 30 °C)",
+    param: { ...STANDARD_VARMESTRESS_PARAM },
+  },
+  {
+    id: "sommardag_dygnsprofil",
+    etikett: "Varm sommardag – dygnsprofil 09/12/15/18",
+    param: {
+      t_luft_c: 24.0,
+      relativ_fuktighet_pct: 45.0,
+      vind_10m_m_s: 2.0,
+      sol_direkt_w_m2: 650.0,
+      sol_diffus_w_m2: 130.0,
+      solhojd_grad: 45.0,
+      solazimut_grad: 224.0,
+    },
+  },
   {
     id: "varmebolja",
     etikett: "Värmebölja · 30 °C, 21 juli kl. 14",
@@ -199,19 +220,6 @@ export const VARMESTRESS_FORVAL: ReadonlyArray<VarmestressForvalPost> = [
       sol_diffus_w_m2: 110.0,
       solhojd_grad: 48.0,
       solazimut_grad: 180.0,
-    },
-  },
-  {
-    id: "sommardag_dygnsprofil",
-    etikett: "Varm sommardag – dygnsprofil 09/12/15/18",
-    param: {
-      t_luft_c: 24.0,
-      relativ_fuktighet_pct: 45.0,
-      vind_10m_m_s: 2.0,
-      sol_direkt_w_m2: 650.0,
-      sol_diffus_w_m2: 130.0,
-      solhojd_grad: 45.0,
-      solazimut_grad: 224.0,
     },
   },
 ];
@@ -241,6 +249,10 @@ export interface VarmestressLagerRef {
 export interface VarmestressDygnsSteg {
   timme: number;
   klockslag: string;
+  t_luft_c?: number;
+  relativ_fuktighet_pct?: number;
+  sol_direkt_w_m2?: number;
+  sol_diffus_w_m2?: number;
   solhojd_grad: number;
   solazimut_grad: number;
   solbelyst_andel_fore_pct: number;
@@ -249,8 +261,44 @@ export interface VarmestressDygnsSteg {
   utci_max_c: number | null;
   utci_p90_c?: number | null;
   tmrt_medel_c?: number | null;
+  tmrt_max_c?: number | null;
+  stressklasser?: UtciStressklassPost[];
   utanfor_giltighetsomrade_pct: number;
   lager: VarmestressLagerRef;
+  lager_fore?: VarmestressLagerRef | null;
+  png?: string;
+  png_fore?: string | null;
+  geotiff?: string | null;
+  geotiff_url?: string | null;
+  geotiff_fore?: string | null;
+  geotiff_fore_url?: string | null;
+}
+
+export interface VarmestressDygnsSammanfattning {
+  medel_c: number | null;
+  min_c: number | null;
+  max_c: number | null;
+  p90_c: number | null;
+  stressklasser?: UtciStressklassPost[];
+  lager?: VarmestressLagerRef;
+  lager_fore?: VarmestressLagerRef | null;
+  png?: string;
+  png_fore?: string | null;
+  geotiff?: string | null;
+  geotiff_url?: string | null;
+  geotiff_fore?: string | null;
+  geotiff_fore_url?: string | null;
+}
+
+export interface VarmestressTimmarSammanfattning {
+  troskel_c: number;
+  troskel_etikett: string;
+  antal_timmar_totalt: number;
+  medel_h: number | null;
+  min_h: number | null;
+  max_h: number | null;
+  p90_h: number | null;
+  lager?: VarmestressLagerRef;
   lager_fore?: VarmestressLagerRef | null;
   png?: string;
   png_fore?: string | null;
@@ -264,21 +312,12 @@ export interface VarmestressDygnsProfil {
   datum: string;
   tidszon: string;
   timmar: number[];
+  integration_timmar?: number[];
+  dynamisk_meteo?: boolean;
   steg: VarmestressDygnsSteg[];
-  utci_dygn_max_c?: {
-    medel_c: number | null;
-    min_c: number | null;
-    max_c: number | null;
-    p90_c: number | null;
-    lager?: VarmestressLagerRef;
-    lager_fore?: VarmestressLagerRef | null;
-    png?: string;
-    png_fore?: string | null;
-    geotiff?: string | null;
-    geotiff_url?: string | null;
-    geotiff_fore?: string | null;
-    geotiff_fore_url?: string | null;
-  } | null;
+  utci_dygn_medel_c?: VarmestressDygnsSammanfattning | null;
+  utci_dygn_max_c?: VarmestressDygnsSammanfattning | null;
+  utci_timmar_stress?: VarmestressTimmarSammanfattning | null;
 }
 
 export interface UtciStressklassPost {
@@ -349,7 +388,9 @@ export interface VarmestressAnalysSvar {
   efter: VarmestressStatBlock | null;
   jamforelse: VarmestressJamforelseBlock | null;
   dygnsprofil?: VarmestressDygnsProfil | null;
-  utci_dygn_max_c?: VarmestressDygnsProfil["utci_dygn_max_c"];
+  utci_dygn_medel_c?: VarmestressDygnsSammanfattning | null;
+  utci_dygn_max_c?: VarmestressDygnsSammanfattning | null;
+  utci_timmar_stress?: VarmestressTimmarSammanfattning | null;
   geotiff?: Record<string, string | null>;
   lager: {
     utci_c_fore?: VarmestressLagerRef | null;
@@ -379,7 +420,7 @@ export interface VarmestressPanelTillstand {
   aktivtLagerRoll: VarmestressLagerRoll | null;
   forval?: VarmestressForvalId;
   kontrast?: VarmestressKontrast;
-  dygnsTimme?: number | "max" | null;
+  dygnsTimme?: VarmestressDygnsTimme | null;
   aktivtLage?: string;
   platsensVader?: PlatsensVaderUtciInfo | null;
 }
@@ -465,7 +506,8 @@ export function varmestressAnalysUrl(
   if (
     forval === "platsens_smhi_p95" ||
     forval === "platsens_smhi_p99" ||
-    forval === "sommardag_dygnsprofil"
+    forval === "sommardag_dygnsprofil" ||
+    forval === "varmebolja_dygnsprofil"
   ) {
     q.set("forval", forval);
   }
@@ -509,17 +551,29 @@ export function valjVarmestressLager(
   svar: VarmestressAnalysSvar | null,
   roll: VarmestressLagerRoll | null,
   lage: string,
-  dygnsTimme?: number | "max" | null,
+  dygnsTimme?: VarmestressDygnsTimme | null,
 ): VarmestressLagerRef | null {
   if (!svar || !roll) return null;
-  if (roll === "utci_c" && svar.dygnsprofil && dygnsTimme != null && lage !== "skillnad") {
-    if (dygnsTimme === "max" && svar.dygnsprofil.utci_dygn_max_c) {
+  if (roll === "utci_c" && svar.dygnsprofil && lage !== "skillnad") {
+    const effTimme: VarmestressDygnsTimme | null =
+      dygnsTimme ?? (svar.dygnsprofil.utci_dygn_medel_c ? "medel" : null);
+    if (effTimme === "medel" && svar.dygnsprofil.utci_dygn_medel_c) {
+      const dygnMedel = svar.dygnsprofil.utci_dygn_medel_c;
+      const valt = lage === "nulage" ? (dygnMedel.lager_fore ?? dygnMedel.lager) : dygnMedel.lager;
+      if (valt) return valt;
+    }
+    if (effTimme === "timmar" && svar.dygnsprofil.utci_timmar_stress) {
+      const tim = svar.dygnsprofil.utci_timmar_stress;
+      const valt = lage === "nulage" ? (tim.lager_fore ?? tim.lager) : tim.lager;
+      if (valt) return valt;
+    }
+    if (effTimme === "max" && svar.dygnsprofil.utci_dygn_max_c) {
       const dygnMax = svar.dygnsprofil.utci_dygn_max_c;
       const valt = lage === "nulage" ? (dygnMax.lager_fore ?? dygnMax.lager) : dygnMax.lager;
       if (valt) return valt;
     }
-    if (typeof dygnsTimme === "number") {
-      const steg = svar.dygnsprofil.steg.find((st) => st.timme === dygnsTimme);
+    if (typeof effTimme === "number") {
+      const steg = svar.dygnsprofil.steg.find((st) => st.timme === effTimme);
       if (steg) {
         const valt = lage === "nulage" ? (steg.lager_fore ?? steg.lager) : steg.lager;
         if (valt) return valt;
@@ -622,9 +676,10 @@ export function gyfPanelHtml(t: GyfPanelTillstand): string {
 export function varmestressPanelHtml(t: VarmestressPanelTillstand): string {
   const s = t.svar;
   const p = t.param;
-  const forval: VarmestressForvalId = t.forval ?? "varmebolja";
+  const forval: VarmestressForvalId = t.forval ?? "varmebolja_dygnsprofil";
   const kontrast: VarmestressKontrast = t.kontrast ?? "p2_p98";
-  const dygnsTimme = t.dygnsTimme ?? null;
+  const dygnsTimme: VarmestressDygnsTimme | null =
+    t.dygnsTimme ?? (s?.dygnsprofil ? (s.dygnsprofil.utci_dygn_medel_c ? "medel" : "max") : null);
   const aktivtLager = valjVarmestressLager(s, t.aktivtLagerRoll, t.aktivtLage ?? "nulage", dygnsTimme);
 
   let kropp = `<p class="flode-liten flode-dampad">Välj ett väderförval ovan för att beräkna 6-riktnings T<sub>mrt</sub> och UTCI ur projektets K1 v2-geometri (verklig SVF och skugga)${t.scenario ? ` för nuläge och förslag <strong>${esc(t.scenario)}</strong>` : ""}.</p>`;
@@ -633,10 +688,51 @@ export function varmestressPanelHtml(t: VarmestressPanelTillstand): string {
   } else if (t.fel) {
     kropp = `<p class="flode-liten flode-fel" role="alert">${esc(t.fel)}</p>`;
   } else if (s) {
-    const utciMedel = arTal(s.utci_medel_c) ? `${formatera(s.utci_medel_c, 1)} °C` : "–";
-    const utciMax = arTal(s.utci_max_c) ? `${formatera(s.utci_max_c, 1)} °C` : "–";
-    const tmrtMedel = arTal(s.tmrt_medel_c) ? `${formatera(s.tmrt_medel_c, 1)} °C` : "–";
-    const tmrtMax = arTal(s.tmrt_max_c) ? `${formatera(s.tmrt_max_c, 1)} °C` : "–";
+    // Synka visade nyckeltal och stressklasser med valt dygnsläge (Dagmedel / Timmar / Dygnsmax / klockslag)
+    let utciRubrik = "UTCI (medel / max)";
+    let utciMedelVal: number | null | undefined = s.utci_medel_c;
+    let utciMaxVal: number | null | undefined = s.utci_max_c;
+    let tmrtMedelVal: number | null | undefined = s.tmrt_medel_c;
+    let tmrtMaxVal: number | null | undefined = s.tmrt_max_c;
+    let aktivaKlasser: UtciStressklassPost[] = s.stressklasser;
+    let timmarKpiHtml = "";
+
+    if (s.dygnsprofil) {
+      if (dygnsTimme === "medel" && s.dygnsprofil.utci_dygn_medel_c) {
+        const dm = s.dygnsprofil.utci_dygn_medel_c;
+        utciRubrik = "Dagmedel UTCI 08–19 (medel / max)";
+        utciMedelVal = dm.medel_c;
+        utciMaxVal = dm.max_c;
+        if (dm.stressklasser && dm.stressklasser.length > 0) aktivaKlasser = dm.stressklasser;
+      } else if (dygnsTimme === "max" && s.dygnsprofil.utci_dygn_max_c) {
+        const dx = s.dygnsprofil.utci_dygn_max_c;
+        utciRubrik = "Dygnsmax UTCI (medel / max)";
+        utciMedelVal = dx.medel_c;
+        utciMaxVal = dx.max_c;
+        if (dx.stressklasser && dx.stressklasser.length > 0) aktivaKlasser = dx.stressklasser;
+      } else if (dygnsTimme === "timmar" && s.dygnsprofil.utci_timmar_stress) {
+        const tm = s.dygnsprofil.utci_timmar_stress;
+        utciRubrik = "Dagmedel UTCI 08–19 (medel / max)";
+        const mH = arTal(tm.medel_h) ? `${formatera(tm.medel_h, 1)} h` : "–";
+        const xH = arTal(tm.max_h) ? `${formatera(tm.max_h, 0)} h` : "–";
+        timmarKpiHtml = `<div><dt>Timmar &gt; ${esc(formateraHogst(tm.troskel_c, 0))} °C (medel / max)</dt><dd><strong>${esc(mH)}</strong> <span class="flode-dampad">/ ${esc(xH)} av ${tm.antal_timmar_totalt} h</span></dd></div>`;
+      } else if (typeof dygnsTimme === "number") {
+        const st = s.dygnsprofil.steg.find((x) => x.timme === dygnsTimme);
+        if (st) {
+          utciRubrik = `UTCI kl. ${st.klockslag} (medel / max)`;
+          utciMedelVal = st.utci_medel_c;
+          utciMaxVal = st.utci_max_c;
+          if (arTal(st.tmrt_medel_c)) tmrtMedelVal = st.tmrt_medel_c;
+          if (arTal(st.tmrt_max_c)) tmrtMaxVal = st.tmrt_max_c;
+          if (st.stressklasser && st.stressklasser.length > 0) aktivaKlasser = st.stressklasser;
+        }
+      }
+    }
+
+    const utciMedel = arTal(utciMedelVal) ? `${formatera(utciMedelVal, 1)} °C` : "–";
+    const utciMax = arTal(utciMaxVal) ? `${formatera(utciMaxVal, 1)} °C` : "–";
+    const tmrtMedel = arTal(tmrtMedelVal) ? `${formatera(tmrtMedelVal, 1)} °C` : "–";
+    const tmrtMax = arTal(tmrtMaxVal) ? `${formatera(tmrtMaxVal, 1)} °C` : "–";
 
     let jfrHtml = "";
     if (s.jamforelse && arTal(s.jamforelse.delta_utci_medel_c)) {
@@ -648,10 +744,10 @@ export function varmestressPanelHtml(t: VarmestressPanelTillstand): string {
         ${arTal(dt) ? `<div><dt>Före/efter ΔT<sub>mrt</sub> (medel)</dt><dd>${esc(formateraDelta(dt, 2, "°C"))}</dd></div>` : ""}`;
     }
 
-    const synligaKlasser = s.stressklasser
+    const synligaKlasser = aktivaKlasser
       .filter((k) => k.andel_pct > 0.01)
       .sort((a, b) => b.klass_id - a.klass_id);
-    const klassRader = (synligaKlasser.length > 0 ? synligaKlasser : s.stressklasser.filter((k) => k.klass_id >= 0).reverse())
+    const klassRader = (synligaKlasser.length > 0 ? synligaKlasser : aktivaKlasser.filter((k) => k.klass_id >= 0).reverse())
       .map((k) => {
         const bredd = Math.min(100, Math.max(0, Math.round(k.andel_pct)));
         return `<tr>
@@ -679,16 +775,36 @@ export function varmestressPanelHtml(t: VarmestressPanelTillstand): string {
       ? `<div class="ar-inline-legend" aria-label="Teckenförklaring för värmestress">${varmelagerTeckenHtml(aktivtLager)}</div>`
       : "";
 
+    const dygnsOversiktKnappar: string[] = [];
+    if (s.dygnsprofil?.utci_dygn_medel_c) {
+      const dm = s.dygnsprofil.utci_dygn_medel_c;
+      dygnsOversiktKnappar.push(
+        `<button type="button" data-vs-timme="medel" aria-pressed="${dygnsTimme === "medel"}">Dagmedel 08–19${arTal(dm.medel_c) ? ` (${formatera(dm.medel_c, 1)} °C)` : ""}</button>`,
+      );
+    }
+    if (s.dygnsprofil?.utci_timmar_stress) {
+      const tm = s.dygnsprofil.utci_timmar_stress;
+      dygnsOversiktKnappar.push(
+        `<button type="button" data-vs-timme="timmar" aria-pressed="${dygnsTimme === "timmar"}">Timmar &gt; ${esc(formateraHogst(tm.troskel_c, 0))} °C${arTal(tm.medel_h) ? ` (${formatera(tm.medel_h, 1)} h)` : ""}</button>`,
+      );
+    }
+    if (s.dygnsprofil?.utci_dygn_max_c) {
+      const dx = s.dygnsprofil.utci_dygn_max_c;
+      dygnsOversiktKnappar.push(
+        `<button type="button" data-vs-timme="max" aria-pressed="${dygnsTimme === "max"}">Dygnsmax${arTal(dx.max_c) ? ` (${formatera(dx.max_c, 1)} °C)` : ""}</button>`,
+      );
+    }
+
     const dygnsHtml = s.dygnsprofil
       ? `<div class="ar-vs-dygnsprofil">
-          <div class="flode-segment liten" role="group" aria-label="Dygnsprofil klockslag">
+          ${dygnsOversiktKnappar.length > 0 ? `<div class="flode-segment liten ar-vs-dygn-oversikt" role="group" aria-label="Dygnsöversikt">${dygnsOversiktKnappar.join("")}</div>` : ""}
+          <div class="flode-segment liten ar-vs-dygn-klocka" role="group" aria-label="Dygnsprofil klockslag">
             ${s.dygnsprofil.steg
               .map(
                 (st) =>
-                  `<button type="button" data-vs-timme="${st.timme}" aria-pressed="${dygnsTimme === st.timme}">${esc(st.klockslag)} (${arTal(st.utci_medel_c) ? `${formatera(st.utci_medel_c, 1)} °C` : "–"})</button>`,
+                  `<button type="button" data-vs-timme="${st.timme}" aria-pressed="${dygnsTimme === st.timme}">${esc(st.klockslag)}<span class="ar-vs-timme-val">${arTal(st.utci_medel_c) ? `${formatera(st.utci_medel_c, 1)} °C` : "–"}</span></button>`,
               )
               .join("")}
-            ${s.dygnsprofil.utci_dygn_max_c ? `<button type="button" data-vs-timme="max" aria-pressed="${dygnsTimme === "max"}">Dygnsmax (${arTal(s.dygnsprofil.utci_dygn_max_c.max_c) ? `${formatera(s.dygnsprofil.utci_dygn_max_c.max_c, 1)} °C` : "–"})</button>` : ""}
           </div>
         </div>`
       : "";
@@ -706,8 +822,9 @@ export function varmestressPanelHtml(t: VarmestressPanelTillstand): string {
       ${dygnsHtml}
       ${inlineLegendHtml}
       <dl class="flode-tal ar-vs-tal">
-        <div><dt>UTCI (medel / max)</dt><dd><strong>${esc(utciMedel)}</strong> <span class="flode-dampad">/ ${esc(utciMax)}</span></dd></div>
+        <div><dt>${esc(utciRubrik)}</dt><dd><strong>${esc(utciMedel)}</strong> <span class="flode-dampad">/ ${esc(utciMax)}</span></dd></div>
         <div><dt>T<sub>mrt</sub> (medel / max)</dt><dd><strong>${esc(tmrtMedel)}</strong> <span class="flode-dampad">/ ${esc(tmrtMax)}</span></dd></div>
+        ${timmarKpiHtml}
         ${jfrHtml}
       </dl>
       ${utanforHtml}
@@ -761,9 +878,13 @@ export function varmestressPanelHtml(t: VarmestressPanelTillstand): string {
       : "";
 
   const paramSamman =
-    forval !== "anpassa"
-      ? `<p class="flode-liten flode-dampad ar-vs-paramrad">${esc(formateraHogst(p.t_luft_c, 1))} °C · ${esc(formateraHogst(p.relativ_fuktighet_pct, 0))} % RH · vind ${esc(formateraHogst(p.vind_10m_m_s, 1))} m/s · solhöjd ${esc(formateraHogst(p.solhojd_grad, 0))}°</p>`
-      : "";
+    forval === "varmebolja_dygnsprofil"
+      ? `<p class="flode-liten flode-dampad ar-vs-paramrad">21 juli kl. 08–19 CEST (12 tim) · topp ${esc(formateraHogst(p.t_luft_c, 1))} °C kl. 15 · vind ${esc(formateraHogst(p.vind_10m_m_s, 1))} m/s · klar himmel</p>`
+      : forval === "sommardag_dygnsprofil"
+        ? `<p class="flode-liten flode-dampad ar-vs-paramrad">21 juli kl. 09/12/15/18 CEST · ${esc(formateraHogst(p.t_luft_c, 1))} °C · ${esc(formateraHogst(p.relativ_fuktighet_pct, 0))} % RH · vind ${esc(formateraHogst(p.vind_10m_m_s, 1))} m/s</p>`
+        : forval !== "anpassa"
+          ? `<p class="flode-liten flode-dampad ar-vs-paramrad">${esc(formateraHogst(p.t_luft_c, 1))} °C · ${esc(formateraHogst(p.relativ_fuktighet_pct, 0))} % RH · vind ${esc(formateraHogst(p.vind_10m_m_s, 1))} m/s · solhöjd ${esc(formateraHogst(p.solhojd_grad, 0))}°</p>`
+          : "";
 
   return `
     <section class="ar-doman-kort ar-vs-panel" id="ar-vs-panel" aria-label="Mikroklimat och värmestress">
@@ -808,9 +929,10 @@ export function varmelagerTeckenHtml(lager: VarmestressLagerRef): string {
       <span class="flode-liten flode-dampad">Blått = svalare efter åtgärd, rött = varmare.${lager.tak_maskat ? " Tak är maskade." : ""}</span>`;
   }
   if (tf.typ === "kontinuerlig") {
+    const mitt = 0.5 * (tf.min + tf.max);
     return `<span class="flode-kort-rubrik">${esc(titel)}</span>
       <span class="flode-band" style="background:linear-gradient(90deg,${tf.stopp.map((c) => esc(c)).join(",")})"></span>
-      <span class="flode-bandtext"><span>${esc(formatera(tf.min, 1))}</span><span>${esc(formatera(tf.max, 1))} ${esc(lager.enhet)}</span></span>
+      <span class="flode-bandtext"><span>${esc(formatera(tf.min, 1))}</span><span>${esc(formatera(mitt, 1))}</span><span>${esc(formatera(tf.max, 1))} ${esc(lager.enhet)}</span></span>
       ${lager.tak_maskat ? `<span class="flode-liten flode-dampad">Ljusgrå yta: tak, inte mark.</span>` : ""}`;
   }
   return `<span class="flode-kort-rubrik">${esc(titel)}</span>`;
@@ -872,9 +994,9 @@ export function kopplaGyfUtciPaneler(
     svar: null,
     scenario: opts.hamtaScenario(),
     aktivtLagerRoll: null,
-    forval: "varmebolja",
+    forval: "varmebolja_dygnsprofil",
     kontrast: "p2_p98",
-    dygnsTimme: null,
+    dygnsTimme: "medel",
     aktivtLage: opts.hamtaLage(),
   };
 
@@ -1053,7 +1175,8 @@ export function kopplaGyfUtciPaneler(
       }
       const tv = m.dataset.vsTimme;
       if (tv) {
-        vsState.dygnsTimme = tv === "max" ? "max" : Number(tv);
+        vsState.dygnsTimme =
+          tv === "medel" || tv === "timmar" || tv === "max" ? tv : Number(tv);
         if (vsState.aktivtLagerRoll === null) vsState.aktivtLagerRoll = "utci_c";
         synkaVarmelager();
         rita();
@@ -1063,6 +1186,8 @@ export function kopplaGyfUtciPaneler(
       if (fv) {
         vsState.forval = fv;
         vsState.fel = null;
+        vsState.dygnsTimme =
+          fv === "varmebolja_dygnsprofil" || fv === "sommardag_dygnsprofil" ? "medel" : null;
         if (fv === "anpassa") {
           rita();
           behallare.querySelector<HTMLInputElement>("#ar-vs-tluft")?.focus();

@@ -121,6 +121,11 @@ export const ROLL_ETIKETTER: Record<string, { etikett: string; enhet: string; hj
     enhet: "°C",
     hjalp: "Universal Thermal Climate Index (°C) enligt Bröde m.fl. (2012) ur verklig SVF, skugga och väderparametrar (skiss).",
   },
+  utci_timmar_stress: {
+    etikett: "Timmar med värmestress",
+    enhet: "h",
+    hjalp: "Antal dagtimmar (08–19 CEST) med UTCI över Brödes (2012) värmestresströskel (skiss).",
+  },
   t_mrt_c: {
     etikett: "Medelstrålningstemperatur (T_mrt)",
     enhet: "°C",

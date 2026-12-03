@@ -1792,6 +1792,40 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.ar-vs-dygnsprofil {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ar-vs-dygn-oversikt {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+}
+.ar-vs-dygn-oversikt button {
+  padding: 5px 6px;
+  font-size: 11px;
+  line-height: 1.25;
+  white-space: normal;
+  text-align: center;
+}
+.ar-vs-dygn-klocka {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ar-vs-dygn-klocka button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 4px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.ar-vs-timme-val {
+  font-size: 10px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
 .ar-inline-legend {
   display: flex;
   flex-direction: column;

@@ -125,6 +125,7 @@ MASKADE_ROLLER = frozenset(
         "max_djup",
         "fara",
         "utci_c",
+        "utci_timmar_stress",
         "t_mrt_c",
         "ekvivalent_ljudniva_dba",
     }
@@ -153,6 +154,7 @@ ETIKETTER: dict[str, tuple[str, str]] = {
     "sammanhangande_soltimmar": ("Sammanhängande soltimmar", "h"),
     "skuggmask": ("Solläge vid klockslag", ""),
     "utci_c": ("Värmestress (UTCI)", "°C"),
+    "utci_timmar_stress": ("Timmar med värmestress", "h"),
     "t_mrt_c": ("Medelstrålningstemperatur (T_mrt)", "°C"),
     "vsc_fasad": ("Dagsljus på fasad (VSC)", "%"),
     "gyf": ("Grönytefaktor (GYF)", ""),
@@ -184,6 +186,7 @@ SKALA_FOR_ROLL: dict[str, str] = {
     "hastighet": "hastighet",
     "fara": "fara",
     "utci_c": "varme",
+    "utci_timmar_stress": "varme",
     "t_mrt_c": "varme",
     "ekvivalent_ljudniva_dba": "fara",
     "ankomsttid": "tid",

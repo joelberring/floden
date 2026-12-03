@@ -81,8 +81,12 @@ from markmodell.hinder_oppningar import HARDGJORT, VATTEN
 from mikroklimat import (
     UTCI_STRESSKLASSER,
     VarmestressResultat,
+    berakna_tmrt,
+    berakna_utci,
     berakna_varmestress,
     jamfor_varmestress,
+    klassificera_utci,
+    mattat_angtryck_hpa,
     varmestress_jamforelse_till_dict,
     varmestress_till_dict,
 )
@@ -290,7 +294,10 @@ class VarmestressLagerCache:
         self._lock = threading.Lock()
         self._data: OrderedDict[tuple[str, str], tuple[bytes, Utbredning]] = OrderedDict()
         self._total_bytes = 0
-        self._geotiff_data: OrderedDict[tuple[str, str], tuple[bytes, Utbredning]] = OrderedDict()
+        self._geotiff_data: OrderedDict[
+            tuple[str, str],
+            tuple[bytes | tuple[NDArray[np.float32], float], Utbredning],
+        ] = OrderedDict()
         self._geotiff_bytes = 0
 
     def _budget_bytes(self) -> int:
@@ -355,6 +362,15 @@ class VarmestressLagerCache:
                 self._data.move_to_end(nyckel)
             return post
 
+    @staticmethod
+    def _geotiff_post_bytes(
+        post: tuple[bytes | tuple[NDArray[np.float32], float], Utbredning],
+    ) -> int:
+        payload = post[0]
+        if isinstance(payload, bytes):
+            return len(payload)
+        return int(payload[0].nbytes)
+
     def satt_geotiff(
         self, projekt_id: str, lager_id: str, tif_bytes: bytes, utbredning: Utbredning
     ) -> None:
@@ -364,7 +380,7 @@ class VarmestressLagerCache:
         with self._lock:
             gammal = self._geotiff_data.pop(nyckel, None)
             if gammal is not None:
-                self._geotiff_bytes -= len(gammal[0])
+                self._geotiff_bytes -= self._geotiff_post_bytes(gammal)
             if budget <= 0 or storlek > budget:
                 return
             self._geotiff_data[nyckel] = (tif_bytes, utbredning)
@@ -373,8 +389,36 @@ class VarmestressLagerCache:
             while self._geotiff_data and (
                 len(self._geotiff_data) > self._max_poster or self._geotiff_bytes > budget
             ):
-                _, (bort_tif, _) = self._geotiff_data.popitem(last=False)
-                self._geotiff_bytes -= len(bort_tif)
+                _, bort_post = self._geotiff_data.popitem(last=False)
+                self._geotiff_bytes -= self._geotiff_post_bytes(bort_post)
+
+    def satt_geotiff_raster(
+        self,
+        projekt_id: str,
+        lager_id: str,
+        raster_f32: NDArray[np.float32],
+        utbredning: Utbredning,
+        cell_m: float,
+    ) -> None:
+        """Lagrar float32-raster för lat GeoTIFF-kodning vid första `.tif`-anropet."""
+        nyckel = (projekt_id, lager_id)
+        budget = self._budget_bytes()
+        arr = np.ascontiguousarray(raster_f32, dtype=np.float32)
+        storlek = int(arr.nbytes)
+        with self._lock:
+            gammal = self._geotiff_data.pop(nyckel, None)
+            if gammal is not None:
+                self._geotiff_bytes -= self._geotiff_post_bytes(gammal)
+            if budget <= 0 or storlek > budget:
+                return
+            self._geotiff_data[nyckel] = ((arr, float(cell_m)), utbredning)
+            self._geotiff_data.move_to_end(nyckel)
+            self._geotiff_bytes += storlek
+            while self._geotiff_data and (
+                len(self._geotiff_data) > self._max_poster or self._geotiff_bytes > budget
+            ):
+                _, bort_post = self._geotiff_data.popitem(last=False)
+                self._geotiff_bytes -= self._geotiff_post_bytes(bort_post)
 
     def hamta_geotiff(self, projekt_id: str, lager_id: str) -> tuple[bytes, Utbredning] | None:
         if not _LAGER_ID_RE.match(lager_id):
@@ -384,9 +428,21 @@ class VarmestressLagerCache:
         nyckel = (projekt_id, lager_id)
         with self._lock:
             post = self._geotiff_data.get(nyckel)
-            if post is not None:
-                self._geotiff_data.move_to_end(nyckel)
-            return post
+            if post is None:
+                return None
+            self._geotiff_data.move_to_end(nyckel)
+            payload, utbr = post
+            if isinstance(payload, bytes):
+                return payload, utbr
+            arr, cell_m = payload
+        tif_bytes = _geotiff_bytes_i_minnet(
+            arr,
+            x_min=utbr.x_min,
+            y_max=utbr.y_max,
+            cell_m=cell_m,
+        )
+        self.satt_geotiff(projekt_id, lager_id, tif_bytes, utbr)
+        return tif_bytes, utbr
 
 
 class _SvfCache:
@@ -1926,13 +1982,71 @@ def _sammanfatta_varmestress(
 
 
 _DYGNSPROFIL_TIMMAR_CEST: tuple[int, ...] = (9, 12, 15, 18)
+_DYGN_INTEGRATION_TIMMAR_CEST: tuple[int, ...] = (8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)
 _DYGNSPROFIL_DATUM = "2026-07-21"
 _SOMMARDAG_T_LUFT_C = 24.0
 _SOMMARDAG_RH_PCT = 45.0
 _SOMMARDAG_VIND_10M_M_S = 2.0
 _SOMMARDAG_SOL_DIREKT_W_M2 = 650.0
 _SOMMARDAG_SOL_DIFFUS_W_M2 = 130.0
+_SOMMARDAG_ENKEL_T_LUFT_C = 25.0
+_SOMMARDAG_ENKEL_RH_PCT = 50.0
+_SOMMARDAG_ENKEL_VIND_10M_M_S = 2.5
+_SOMMARDAG_ENKEL_SOL_DIREKT_W_M2 = 650.0
+_SOMMARDAG_ENKEL_SOL_DIFFUS_W_M2 = 110.0
+_SOMMARDAG_ENKEL_SOLHOJD_GRAD = 48.0
+_VARMEBOLJA_DYGN_AMPLITUD_C = 8.0
+_VARMEBOLJA_DYGN_TOPP_TIMME_CEST = 15.0
 _MAX_INKREMENTELL_KUB_BYTES = 300_000_000
+
+
+def _dygns_meteo_for_timme(
+    timme_cest: int,
+    solhojd_grad: float,
+    *,
+    t_max_c: float,
+    rh_vid_max_pct: float,
+    sol_dir_ref_w_m2: float,
+    sol_diff_ref_w_m2: float,
+    ref_solhojd_grad: float = STANDARD_SOLHOJD_GRAD,
+) -> tuple[float, float, float, float]:
+    """Deterministisk klarhimmels-dygnskurva (skiss) för `(Ta, RH, DNI, DHI)` per klockslag.
+
+    - Lufttemperatur `Ta(h)`: sinusformad klarhimmelskurva med dygnstopp `t_max_c` kl. 15:00 CEST
+      och amplitud `_VARMEBOLJA_DYGN_AMPLITUD_C` (8 °C; kl. 08 ≈ T_max − 5 °C, kl. 15 = T_max).
+    - Relativ luftfuktighet `RH(h)`: konstant ångtryck (konstant specifik fuktighet under klar
+      sommardag) via Hardy (1998) `mattat_angtryck_hpa`, begränsat till `[5, 95]` %.
+    - Direkt/diffus klarhimmelssol: optisk luftmassa enligt Kasten & Young (1989) och
+      transmittans `0.7^(AM^0.678)` (Meinel & Meinel 1976), normerad mot `ref_solhojd_grad`.
+    """
+    fas = 2.0 * math.pi * (float(timme_cest) - _VARMEBOLJA_DYGN_TOPP_TIMME_CEST) / 24.0
+    ta_h = float(t_max_c) - 0.5 * _VARMEBOLJA_DYGN_AMPLITUD_C * (1.0 - math.cos(fas))
+    es_ref = float(mattat_angtryck_hpa(float(t_max_c)))
+    es_h = float(mattat_angtryck_hpa(ta_h))
+    if math.isfinite(es_ref) and math.isfinite(es_h) and es_h > 0.0:
+        ea_ref = es_ref * (float(rh_vid_max_pct) / 100.0)
+        rh_h = min(95.0, max(5.0, 100.0 * ea_ref / es_h))
+    else:
+        rh_h = float(rh_vid_max_pct)
+
+    if solhojd_grad <= 0.0:
+        return ta_h, rh_h, 0.0, 0.0
+
+    def _luftmassa_ky(hojd_deg: float) -> float:
+        h_eff = max(0.5, float(hojd_deg))
+        return float(
+            1.0 / (math.sin(math.radians(h_eff)) + 0.50572 * ((h_eff + 6.07995) ** (-1.6364)))
+        )
+
+    am_h = _luftmassa_ky(solhojd_grad)
+    am_ref = _luftmassa_ky(ref_solhojd_grad)
+    trans_kvot = (0.7 ** (am_h**0.678)) / (0.7 ** (am_ref**0.678))
+    dni_h = max(0.0, float(sol_dir_ref_w_m2) * trans_kvot)
+    sin_kvot = max(0.0, math.sin(math.radians(solhojd_grad))) / max(
+        1e-6, math.sin(math.radians(ref_solhojd_grad))
+    )
+    dhi_h = max(0.0, float(sol_diff_ref_w_m2) * (sin_kvot**0.4))
+    return ta_h, rh_h, dni_h, dhi_h
 
 
 def _geotiff_bytes_i_minnet(
@@ -1956,6 +2070,7 @@ def _geotiff_bytes_i_minnet(
             transform=from_origin(float(x_min), float(y_max), float(cell_m), float(cell_m)),
             nodata=np.nan,
             compress="deflate",
+            zlevel=1,
         ) as ds:
             ds.write(arr, 1)
         return bytes(mem.read())
@@ -1997,6 +2112,16 @@ def _punktvis_nanmax(rastren: Sequence[NDArray[np.float64]]) -> NDArray[np.float
     return ut
 
 
+def _punktvis_nanmean(rastren: Sequence[NDArray[np.float64]]) -> NDArray[np.float64]:
+    """Punktvis medelvärde över rasterstack utan RuntimeWarning på all-NaN-celler."""
+    stack = np.stack([np.asarray(a, dtype=np.float64) for a in rastren], axis=0)
+    giltig = np.any(np.isfinite(stack), axis=0)
+    ut = np.full(stack.shape[1:], np.nan, dtype=np.float64)
+    if bool(np.any(giltig)):
+        ut[giltig] = np.nanmean(stack[:, giltig], axis=0)
+    return ut
+
+
 def _sammanfatta_raster_stat(raster_f64: NDArray[np.float64]) -> dict[str, float | None]:
     """Sammanfattar medel/min/max/p90 med skydd för all-NaN-raster."""
     arr = np.asarray(raster_f64, dtype=np.float64)
@@ -2011,15 +2136,53 @@ def _sammanfatta_raster_stat(raster_f64: NDArray[np.float64]) -> dict[str, float
     }
 
 
+def _stressklasser_fran_utci_raster(raster_f64: NDArray[np.float64]) -> list[dict[str, Any]]:
+    """Beräknar exakt Bröde (2012) stressklassfördelning direkt ur ett UTCI-raster."""
+    arr = np.asarray(raster_f64, dtype=np.float64)
+    giltig = np.isfinite(arr)
+    antal = int(np.count_nonzero(giltig))
+    klass_arr = klassificera_utci(arr[giltig]) if antal > 0 else np.empty(0, dtype=np.int8)
+    ut: list[dict[str, Any]] = []
+    for k in UTCI_STRESSKLASSER:
+        andel = float(np.count_nonzero(klass_arr == k.klass_id) / antal) if antal > 0 else 0.0
+        ut.append(
+            {
+                "klass_id": int(k.klass_id),
+                "namn_sv": k.namn_sv,
+                "nedre_grans_c": k.nedre_grans_c,
+                "ovre_grans_c": k.ovre_grans_c,
+                "andel": andel,
+                "andel_pct": 100.0 * andel,
+            }
+        )
+    return ut
+
+
+def _sammanfatta_timmar_stat(raster_f64: NDArray[np.float64]) -> dict[str, float | None]:
+    """Sammanfattar medel/min/max/p90 för ett timantalraster (`h`)."""
+    arr = np.asarray(raster_f64, dtype=np.float64)
+    giltig = arr[np.isfinite(arr)]
+    if giltig.size == 0:
+        return {"medel_h": None, "min_h": None, "max_h": None, "p90_h": None}
+    return {
+        "medel_h": float(np.mean(giltig)),
+        "min_h": float(np.min(giltig)),
+        "max_h": float(np.max(giltig)),
+        "p90_h": float(np.percentile(giltig, 90.0)),
+    }
+
+
 def _utci_skala_for_kontrast(
     roll: str,
     rastren: Sequence[NDArray[np.float32]],
     kontrast: str,
 ) -> tuple[float, float]:
     """Returnerar (lo, hi) enligt valt kontrastläge ('p2_p98' eller 'fast')."""
+    if roll == "utci_timmar_stress":
+        return 0.0, float(len(_DYGN_INTEGRATION_TIMMAR_CEST))
     if kontrast == "fast":
         if roll == "utci_c":
-            return 0.0, 46.0
+            return 9.0, 46.0
         if roll == "t_mrt_c":
             return 10.0, 70.0
     return percentil_intervall(rastren, 2.0, 98.0)
@@ -2466,10 +2629,12 @@ def _rendera_varmestress_lager(
     kontrast: str = "p2_p98",
     lager_cache: VarmestressLagerCache | None,
     geotiff_sokvag: Path | None = None,
+    etikett_override: str | None = None,
 ) -> dict[str, Any]:
     skillnad = typ == "skillnad"
     farg = farg_for_roll(roll, skillnad=skillnad, lo=lo, hi=hi)
-    etikett, enhet = etikett_och_enhet(roll)
+    etikett_bas, enhet = etikett_och_enhet(roll)
+    etikett = etikett_override if etikett_override else etikett_bas
     raster_f32 = np.asarray(raster_f64, dtype=np.float32)
     har_tak = bool(np.any(tak_mask_win))
     troskel = 0.05 if skillnad else 0.0
@@ -2488,13 +2653,13 @@ def _rendera_varmestress_lager(
     if lager_cache is not None:
         lager_cache.satt(omrade_id, lager_id, bild.png, utbredning)
         if not skillnad:
-            tif_bytes = _geotiff_bytes_i_minnet(
+            lager_cache.satt_geotiff_raster(
+                omrade_id,
+                lager_id,
                 raster_f32,
-                x_min=utbredning.x_min,
-                y_max=utbredning.y_max,
-                cell_m=cell_m,
+                utbredning,
+                cell_m,
             )
-            lager_cache.satt_geotiff(omrade_id, lager_id, tif_bytes, utbredning)
 
     kodat_proj = urllib.parse.quote(omrade_id, safe="")
     kodat_id = urllib.parse.quote(lager_id, safe="")
@@ -2617,10 +2782,24 @@ def kor_varmestress_analys(
         std_vind = _SOMMARDAG_VIND_10M_M_S
         std_sol_dir = _SOMMARDAG_SOL_DIREKT_W_M2
         std_sol_diff = _SOMMARDAG_SOL_DIFFUS_W_M2
-    elif forval_id is not None and forval_id not in ("varmebolja", "sommardag", "anpassa"):
+    elif forval_id == "varmebolja_dygnsprofil":
+        std_t_luft = STANDARD_T_LUFT_C
+        std_rh = STANDARD_RH_PCT
+        std_vind = STANDARD_VIND_10M_M_S
+        std_sol_dir = STANDARD_SOL_DIREKT_W_M2
+        std_sol_diff = STANDARD_SOL_DIFFUS_W_M2
+    elif forval_id == "sommardag":
+        std_t_luft = _SOMMARDAG_ENKEL_T_LUFT_C
+        std_rh = _SOMMARDAG_ENKEL_RH_PCT
+        std_vind = _SOMMARDAG_ENKEL_VIND_10M_M_S
+        std_sol_dir = _SOMMARDAG_ENKEL_SOL_DIREKT_W_M2
+        std_sol_diff = _SOMMARDAG_ENKEL_SOL_DIFFUS_W_M2
+        std_solhojd = _SOMMARDAG_ENKEL_SOLHOJD_GRAD
+    elif forval_id is not None and forval_id not in ("varmebolja", "anpassa"):
         raise FlodenWebbFel(
-            f"Okänt UTCI-förval '{forval_id}'. Giltiga förval: varmebolja, sommardag, "
-            "sommardag_dygnsprofil, platsens_smhi_p95, platsens_smhi_p99, anpassa.",
+            f"Okänt UTCI-förval '{forval_id}'. Giltiga förval: varmebolja_dygnsprofil, "
+            "sommardag_dygnsprofil, varmebolja, sommardag, platsens_smhi_p95, "
+            "platsens_smhi_p99, anpassa.",
             status_kod=400,
         )
 
@@ -2800,13 +2979,18 @@ def kor_varmestress_analys(
     )
     max_avst_m = max(max_avst_m, cell_eff_m * 4.0)
 
-    ar_dygnsprofil = forval_id == "sommardag_dygnsprofil"
+    ar_dygnsprofil = forval_id in ("sommardag_dygnsprofil", "varmebolja_dygnsprofil")
+    dynamisk_dygnsmeteo = forval_id == "varmebolja_dygnsprofil"
+    visade_dygn_nycklar: tuple[str, ...] = tuple(f"{h:02d}" for h in _DYGNSPROFIL_TIMMAR_CEST)
+    aktiva_int_timmar: tuple[int, ...] = (
+        _DYGN_INTEGRATION_TIMMAR_CEST if dynamisk_dygnsmeteo else _DYGNSPROFIL_TIMMAR_CEST
+    )
     if ar_dygnsprofil:
         e_c = 0.5 * (utbredning.x_min + utbredning.x_max)
         n_c = 0.5 * (utbredning.y_min + utbredning.y_max)
         lat_c, lon_c = lat_lon_fran_3011(e_c, n_c)
         tid_utc = np.array(
-            [f"{_DYGNSPROFIL_DATUM}T{h - 2:02d}:00:00" for h in _DYGNSPROFIL_TIMMAR_CEST],
+            [f"{_DYGNSPROFIL_DATUM}T{h - 2:02d}:00:00" for h in aktiva_int_timmar],
             dtype="datetime64[s]",
         )
         try:
@@ -2821,14 +3005,31 @@ def kor_varmestress_analys(
                 float(math.degrees(float(hojd_arr[idx]))),
                 float(math.degrees(float(az_arr[idx])) % 360.0),
             )
-            for idx, h in enumerate(_DYGNSPROFIL_TIMMAR_CEST)
+            for idx, h in enumerate(aktiva_int_timmar)
         ]
-        solhojd_grad = sol_steg[2][1]  # kl. 15:00 CEST som primärt klockslag
-        solazimut_grad = sol_steg[2][2]
+        sol_steg_visade: list[tuple[str, float, float]] = [
+            s for s in sol_steg if s[0] in visade_dygn_nycklar
+        ]
+        steg_15 = next(s for s in sol_steg if s[0] == "15")
+        solhojd_grad = steg_15[1]  # kl. 15:00 CEST som primärt klockslag
+        solazimut_grad = steg_15[2]
         primar_nyckel = "15"
     else:
         sol_steg = [("primar", solhojd_grad, solazimut_grad)]
+        sol_steg_visade = sol_steg
         primar_nyckel = "primar"
+
+    def _meteo_for_steg(steg_nyckel: str, sh_g: float) -> tuple[float, float, float, float]:
+        if dynamisk_dygnsmeteo and steg_nyckel.isdigit():
+            return _dygns_meteo_for_timme(
+                int(steg_nyckel),
+                sh_g,
+                t_max_c=t_luft_c,
+                rh_vid_max_pct=relativ_fuktighet_pct,
+                sol_dir_ref_w_m2=sol_direkt_w_m2,
+                sol_diff_ref_w_m2=sol_diffus_w_m2,
+            )
+        return t_luft_c, relativ_fuktighet_pct, sol_direkt_w_m2, sol_diffus_w_m2
 
     sc_pack = _ladda_scenario_andringar(
         kartverktyg,
@@ -2927,32 +3128,79 @@ def kor_varmestress_analys(
 
     res_steg_fore: dict[str, VarmestressResultat] = {}
     skugga_steg_fore: dict[str, NDArray[np.float64]] = {}
+    meteo_per_steg: dict[str, tuple[float, float, float, float]] = {}
+    utci_sum_fore = np.zeros(aktiv_fore.shape, dtype=np.float64)
+    utci_cnt_fore = np.zeros(aktiv_fore.shape, dtype=np.int16)
+    tmrt_sum_fore = np.zeros(aktiv_fore.shape, dtype=np.float64)
+    tmrt_cnt_fore = np.zeros(aktiv_fore.shape, dtype=np.int16)
+    utci_max_all_fore = np.full(aktiv_fore.shape, -np.inf, dtype=np.float64)
+    timmar_over_32_fore = np.zeros(aktiv_fore.shape, dtype=np.int16)
+    timmar_over_26_fore = np.zeros(aktiv_fore.shape, dtype=np.int16)
     for steg_nyckel, sh_g, _ in sol_steg:
         sk_f = np.where(aktiv_fore, skugga_steg_fore_raw[steg_nyckel], np.nan)
-        skugga_steg_fore[steg_nyckel] = sk_f
         sol_rad_s = math.radians(max(0.0, sh_g))
+        ta_s, rh_s, dir_s, diff_s = _meteo_for_steg(steg_nyckel, sh_g)
+        meteo_per_steg[steg_nyckel] = (ta_s, rh_s, dir_s, diff_s)
+        behov_full = (
+            not ar_dygnsprofil or steg_nyckel in visade_dygn_nycklar or steg_nyckel == primar_nyckel
+        )
         try:
-            res_steg_fore[steg_nyckel] = berakna_varmestress(
-                svf=svf_fore,
-                skuggmask=sk_f,
-                solhojd_rad=sol_rad_s,
-                sol_direkt_w_m2=sol_direkt_w_m2,
-                sol_diffus_w_m2=sol_diffus_w_m2,
-                t_luft_c=t_luft_c,
-                relativ_fuktighet_pct=relativ_fuktighet_pct,
-                vind_10m_m_s=vind_10m_m_s,
-                trad_mask=trad_fore,
-                tillat_utci_extrapolering=False,
-            )
+            if behov_full:
+                res_s = berakna_varmestress(
+                    svf=svf_fore,
+                    skuggmask=sk_f,
+                    solhojd_rad=sol_rad_s,
+                    sol_direkt_w_m2=dir_s,
+                    sol_diffus_w_m2=diff_s,
+                    t_luft_c=ta_s,
+                    relativ_fuktighet_pct=rh_s,
+                    vind_10m_m_s=vind_10m_m_s,
+                    trad_mask=trad_fore,
+                    tillat_utci_extrapolering=False,
+                )
+                u_s = res_s.utci.utci_c
+                t_s = res_s.tmrt.t_mrt_c
+                res_steg_fore[steg_nyckel] = res_s
+                skugga_steg_fore[steg_nyckel] = sk_f
+                varningar.extend(res_s.varningar)
+            else:
+                tmrt_s = berakna_tmrt(
+                    svf=svf_fore,
+                    skuggmask=sk_f,
+                    solhojd_rad=sol_rad_s,
+                    sol_direkt_w_m2=dir_s,
+                    sol_diffus_w_m2=diff_s,
+                    t_luft_c=ta_s,
+                    relativ_fuktighet_pct=rh_s,
+                    trad_mask=trad_fore,
+                )
+                utci_s = berakna_utci(
+                    t_luft_c=ta_s,
+                    t_mrt_c=tmrt_s.t_mrt_c,
+                    vind_10m_m_s=vind_10m_m_s,
+                    relativ_fuktighet_pct=rh_s,
+                    tillat_extrapolering=False,
+                )
+                u_s = utci_s.utci_c
+                t_s = tmrt_s.t_mrt_c
+                varningar.extend(utci_s.varningar)
         except ValueError as exc:
             raise FlodenWebbFel(f"Ogiltiga värmestressparametrar: {exc}", status_kod=400) from exc
+        if ar_dygnsprofil:
+            ok_u = np.isfinite(u_s)
+            ok_t = np.isfinite(t_s)
+            utci_sum_fore[ok_u] += u_s[ok_u]
+            utci_cnt_fore[ok_u] += 1
+            tmrt_sum_fore[ok_t] += t_s[ok_t]
+            tmrt_cnt_fore[ok_t] += 1
+            utci_max_all_fore[ok_u] = np.maximum(utci_max_all_fore[ok_u], u_s[ok_u])
+            timmar_over_32_fore += (ok_u & (u_s > 32.0)).astype(np.int16)
+            timmar_over_26_fore += (ok_u & (u_s > 26.0)).astype(np.int16)
 
     res_fore = res_steg_fore[primar_nyckel]
     skugga_fore = skugga_steg_fore[primar_nyckel]
 
     fore_block = _sammanfatta_varmestress(res_fore, aktiv_fore)
-    for res_s in res_steg_fore.values():
-        varningar.extend(res_s.varningar)
 
     svf_medel_fore = float(np.nanmean(svf_fore))
     sol_andel_fore_pct = 100.0 * float(np.nanmean(skugga_fore))
@@ -2967,6 +3215,13 @@ def kor_varmestress_analys(
     bygg_efter_win: NDArray[np.bool_] | None = None
     delta_utci: NDArray[np.float64] | None = None
     delta_tmrt: NDArray[np.float64] | None = None
+    utci_sum_efter: NDArray[np.float64] | None = None
+    utci_cnt_efter: NDArray[np.int16] | None = None
+    tmrt_sum_efter: NDArray[np.float64] | None = None
+    tmrt_cnt_efter: NDArray[np.int16] | None = None
+    utci_max_all_efter: NDArray[np.float64] | None = None
+    timmar_over_32_efter: NDArray[np.int16] | None = None
+    timmar_over_26_efter: NDArray[np.int16] | None = None
     geo_meta_efter: dict[str, Any] = {}
     sc_nyckel = "nulage"
 
@@ -3076,26 +3331,73 @@ def kor_varmestress_analys(
         svf_efter = np.where(aktiv_efter, svf_efter_raw, np.nan)
         trad_efter = trad_raw_efter & aktiv_efter
 
+        utci_sum_efter = np.zeros(aktiv_efter.shape, dtype=np.float64)
+        utci_cnt_efter = np.zeros(aktiv_efter.shape, dtype=np.int16)
+        tmrt_sum_efter = np.zeros(aktiv_efter.shape, dtype=np.float64)
+        tmrt_cnt_efter = np.zeros(aktiv_efter.shape, dtype=np.int16)
+        utci_max_all_efter = np.full(aktiv_efter.shape, -np.inf, dtype=np.float64)
+        timmar_over_32_efter = np.zeros(aktiv_efter.shape, dtype=np.int16)
+        timmar_over_26_efter = np.zeros(aktiv_efter.shape, dtype=np.int16)
         for steg_nyckel, sh_g, _ in sol_steg:
             sk_e = np.where(aktiv_efter, skugga_steg_efter_raw[steg_nyckel], np.nan)
             sol_rad_s = math.radians(max(0.0, sh_g))
+            ta_s, rh_s, dir_s, diff_s = meteo_per_steg[steg_nyckel]
+            behov_full_e = (
+                not ar_dygnsprofil
+                or steg_nyckel in visade_dygn_nycklar
+                or steg_nyckel == primar_nyckel
+            )
             try:
-                res_steg_efter[steg_nyckel] = berakna_varmestress(
-                    svf=svf_efter,
-                    skuggmask=sk_e,
-                    solhojd_rad=sol_rad_s,
-                    sol_direkt_w_m2=sol_direkt_w_m2,
-                    sol_diffus_w_m2=sol_diffus_w_m2,
-                    t_luft_c=t_luft_c,
-                    relativ_fuktighet_pct=relativ_fuktighet_pct,
-                    vind_10m_m_s=vind_10m_m_s,
-                    trad_mask=trad_efter,
-                    tillat_utci_extrapolering=False,
-                )
+                if behov_full_e:
+                    res_e_s = berakna_varmestress(
+                        svf=svf_efter,
+                        skuggmask=sk_e,
+                        solhojd_rad=sol_rad_s,
+                        sol_direkt_w_m2=dir_s,
+                        sol_diffus_w_m2=diff_s,
+                        t_luft_c=ta_s,
+                        relativ_fuktighet_pct=rh_s,
+                        vind_10m_m_s=vind_10m_m_s,
+                        trad_mask=trad_efter,
+                        tillat_utci_extrapolering=False,
+                    )
+                    u_e = res_e_s.utci.utci_c
+                    t_e = res_e_s.tmrt.t_mrt_c
+                    res_steg_efter[steg_nyckel] = res_e_s
+                else:
+                    tmrt_e_s = berakna_tmrt(
+                        svf=svf_efter,
+                        skuggmask=sk_e,
+                        solhojd_rad=sol_rad_s,
+                        sol_direkt_w_m2=dir_s,
+                        sol_diffus_w_m2=diff_s,
+                        t_luft_c=ta_s,
+                        relativ_fuktighet_pct=rh_s,
+                        trad_mask=trad_efter,
+                    )
+                    utci_e_s = berakna_utci(
+                        t_luft_c=ta_s,
+                        t_mrt_c=tmrt_e_s.t_mrt_c,
+                        vind_10m_m_s=vind_10m_m_s,
+                        relativ_fuktighet_pct=rh_s,
+                        tillat_extrapolering=False,
+                    )
+                    u_e = utci_e_s.utci_c
+                    t_e = tmrt_e_s.t_mrt_c
             except ValueError as exc:
                 raise FlodenWebbFel(
                     f"Ogiltiga värmestressparametrar för scenario: {exc}", status_kod=400
                 ) from exc
+            if ar_dygnsprofil:
+                ok_u = np.isfinite(u_e)
+                ok_t = np.isfinite(t_e)
+                utci_sum_efter[ok_u] += u_e[ok_u]
+                utci_cnt_efter[ok_u] += 1
+                tmrt_sum_efter[ok_t] += t_e[ok_t]
+                tmrt_cnt_efter[ok_t] += 1
+                utci_max_all_efter[ok_u] = np.maximum(utci_max_all_efter[ok_u], u_e[ok_u])
+                timmar_over_32_efter += (ok_u & (u_e > 32.0)).astype(np.int16)
+                timmar_over_26_efter += (ok_u & (u_e > 26.0)).astype(np.int16)
 
         res_efter = res_steg_efter[primar_nyckel]
         skugga_efter = np.where(aktiv_efter, skugga_steg_efter_raw[primar_nyckel], np.nan)
@@ -3170,22 +3472,108 @@ def kor_varmestress_analys(
         else None
     )
 
+    utci_dygn_medel_fore: NDArray[np.float64] | None = None
+    utci_dygn_medel_efter: NDArray[np.float64] | None = None
+    tmrt_dygn_medel_fore: NDArray[np.float64] | None = None
+    tmrt_dygn_medel_efter: NDArray[np.float64] | None = None
     utci_dygn_max_fore: NDArray[np.float64] | None = None
     utci_dygn_max_efter: NDArray[np.float64] | None = None
+    utci_timmar_stress_fore: NDArray[np.float64] | None = None
+    utci_timmar_stress_efter: NDArray[np.float64] | None = None
+    stress_troskel_c: float = 32.0
     if ar_dygnsprofil:
-        utci_dygn_max_fore = _punktvis_nanmax([r.utci.utci_c for r in res_steg_fore.values()])
-        utci_dygn_max_efter = (
-            _punktvis_nanmax([r.utci.utci_c for r in res_steg_efter.values()])
-            if res_steg_efter
-            else None
+        utci_dygn_medel_fore = np.where(
+            utci_cnt_fore > 0, utci_sum_fore / np.maximum(utci_cnt_fore, 1), np.nan
         )
+        tmrt_dygn_medel_fore = np.where(
+            tmrt_cnt_fore > 0, tmrt_sum_fore / np.maximum(tmrt_cnt_fore, 1), np.nan
+        )
+        if dynamisk_dygnsmeteo:
+            utci_dygn_max_fore = np.where(utci_cnt_fore > 0, utci_max_all_fore, np.nan)
+        else:
+            utci_dygn_max_fore = _punktvis_nanmax([r.utci.utci_c for r in res_steg_fore.values()])
+        if (
+            res_efter is not None
+            and utci_sum_efter is not None
+            and utci_cnt_efter is not None
+            and tmrt_sum_efter is not None
+            and tmrt_cnt_efter is not None
+            and utci_max_all_efter is not None
+        ):
+            utci_dygn_medel_efter = np.where(
+                utci_cnt_efter > 0, utci_sum_efter / np.maximum(utci_cnt_efter, 1), np.nan
+            )
+            tmrt_dygn_medel_efter = np.where(
+                tmrt_cnt_efter > 0, tmrt_sum_efter / np.maximum(tmrt_cnt_efter, 1), np.nan
+            )
+            if dynamisk_dygnsmeteo:
+                utci_dygn_max_efter = np.where(utci_cnt_efter > 0, utci_max_all_efter, np.nan)
+            else:
+                utci_dygn_max_efter = _punktvis_nanmax(
+                    [r.utci.utci_c for r in res_steg_efter.values()]
+                )
+
+        max_topp = (
+            float(np.nanmax(utci_dygn_max_fore))
+            if np.any(np.isfinite(utci_dygn_max_fore))
+            else 0.0
+        )
+        if utci_dygn_max_efter is not None and np.any(np.isfinite(utci_dygn_max_efter)):
+            max_topp = max(max_topp, float(np.nanmax(utci_dygn_max_efter)))
+        stress_troskel_c = 32.0 if max_topp > 32.0 else 26.0
+        tim_src_f = timmar_over_32_fore if stress_troskel_c >= 32.0 else timmar_over_26_fore
+        utci_timmar_stress_fore = np.where(utci_cnt_fore > 0, tim_src_f.astype(np.float64), np.nan)
+        if (
+            utci_cnt_efter is not None
+            and timmar_over_32_efter is not None
+            and timmar_over_26_efter is not None
+        ):
+            tim_src_e = timmar_over_32_efter if stress_troskel_c >= 32.0 else timmar_over_26_efter
+            utci_timmar_stress_efter = np.where(
+                utci_cnt_efter > 0, tim_src_e.astype(np.float64), np.nan
+            )
+        if (
+            jfr_block is not None
+            and utci_dygn_medel_efter is not None
+            and tmrt_dygn_medel_efter is not None
+        ):
+            delta_utci = np.asarray(utci_dygn_medel_efter - utci_dygn_medel_fore, dtype=np.float64)
+            delta_tmrt = np.asarray(tmrt_dygn_medel_efter - tmrt_dygn_medel_fore, dtype=np.float64)
+            du_ok = delta_utci[np.isfinite(delta_utci)]
+            dt_ok = delta_tmrt[np.isfinite(delta_tmrt)]
+            if du_ok.size > 0:
+                jfr_block["delta_utci_medel_c"] = float(np.mean(du_ok))
+                jfr_block["delta_utci_min_c"] = float(np.min(du_ok))
+                jfr_block["delta_utci_max_c"] = float(np.max(du_ok))
+            if dt_ok.size > 0:
+                jfr_block["delta_tmrt_medel_c"] = float(np.mean(dt_ok))
+                jfr_block["delta_t_mrt_medel_c"] = float(np.mean(dt_ok))
+                jfr_block["delta_tmrt_min_c"] = float(np.min(dt_ok))
+                jfr_block["delta_tmrt_max_c"] = float(np.max(dt_ok))
+
     utci_prim_fore_arr = (
-        utci_dygn_max_fore if utci_dygn_max_fore is not None else res_fore.utci.utci_c
+        utci_dygn_medel_fore
+        if (dynamisk_dygnsmeteo and utci_dygn_medel_fore is not None)
+        else (utci_dygn_max_fore if utci_dygn_max_fore is not None else res_fore.utci.utci_c)
     )
     utci_prim_efter_arr: NDArray[np.float64] | None = (
-        utci_dygn_max_efter
-        if utci_dygn_max_efter is not None
-        else (res_efter.utci.utci_c if res_efter is not None else None)
+        utci_dygn_medel_efter
+        if (dynamisk_dygnsmeteo and utci_dygn_medel_efter is not None)
+        else (
+            utci_dygn_max_efter
+            if utci_dygn_max_efter is not None
+            else (res_efter.utci.utci_c if res_efter is not None else None)
+        )
+    )
+    tmrt_prim_fore_arr = (
+        tmrt_dygn_medel_fore
+        if (dynamisk_dygnsmeteo and tmrt_dygn_medel_fore is not None)
+        else res_fore.tmrt.t_mrt_c
+    )
+    tmrt_prim_efter_arr: NDArray[np.float64] | None = (
+        tmrt_dygn_medel_efter
+        if (dynamisk_dygnsmeteo and tmrt_dygn_medel_efter is not None)
+        else (res_efter.tmrt.t_mrt_c if res_efter is not None else None)
     )
 
     utci_fore_tif: Path | None = None
@@ -3198,7 +3586,9 @@ def kor_varmestress_analys(
         utci_aktiv_arr = (
             utci_prim_efter_arr if utci_prim_efter_arr is not None else utci_prim_fore_arr
         )
-        tmrt_aktiv_arr = res_efter.tmrt.t_mrt_c if res_efter is not None else res_fore.tmrt.t_mrt_c
+        tmrt_aktiv_arr = (
+            tmrt_prim_efter_arr if tmrt_prim_efter_arr is not None else tmrt_prim_fore_arr
+        )
         utci_aktiv_tif = _atomisk_skriv_geotiff(
             utci_tif_mapp / "utci_c.tif",
             utci_aktiv_arr,
@@ -3222,7 +3612,7 @@ def kor_varmestress_analys(
             )
             tmrt_fore_tif = _atomisk_skriv_geotiff(
                 utci_tif_mapp / "t_mrt_fore_c.tif",
-                res_fore.tmrt.t_mrt_c,
+                tmrt_prim_fore_arr,
                 utbredning=utbredning,
                 cell_m=cell_eff_m,
             )
@@ -3231,19 +3621,36 @@ def kor_varmestress_analys(
             tmrt_fore_tif = tmrt_aktiv_tif
 
     # Gemensamma skalor för före och efter så lagren går att jämföra direkt
-    utci_rastren = [np.asarray(r.utci.utci_c, dtype=np.float32) for r in res_steg_fore.values()]
-    utci_rastren.extend(
+    utci_prim_rastren = [np.asarray(utci_prim_fore_arr, dtype=np.float32)]
+    if utci_prim_efter_arr is not None:
+        utci_prim_rastren.append(np.asarray(utci_prim_efter_arr, dtype=np.float32))
+    utci_prim_lo, utci_prim_hi = _utci_skala_for_kontrast("utci_c", utci_prim_rastren, kontrast)
+
+    utci_steg_rastren = [
+        np.asarray(r.utci.utci_c, dtype=np.float32) for r in res_steg_fore.values()
+    ]
+    utci_steg_rastren.extend(
         np.asarray(r.utci.utci_c, dtype=np.float32) for r in res_steg_efter.values()
     )
     if utci_dygn_max_fore is not None:
-        utci_rastren.append(np.asarray(utci_dygn_max_fore, dtype=np.float32))
+        utci_steg_rastren.append(np.asarray(utci_dygn_max_fore, dtype=np.float32))
     if utci_dygn_max_efter is not None:
-        utci_rastren.append(np.asarray(utci_dygn_max_efter, dtype=np.float32))
-    tmrt_rastren = [np.asarray(res_fore.tmrt.t_mrt_c, dtype=np.float32)]
-    if res_efter is not None:
-        tmrt_rastren.append(np.asarray(res_efter.tmrt.t_mrt_c, dtype=np.float32))
-    utci_lo, utci_hi = _utci_skala_for_kontrast("utci_c", utci_rastren, kontrast)
+        utci_steg_rastren.append(np.asarray(utci_dygn_max_efter, dtype=np.float32))
+    utci_lo, utci_hi = _utci_skala_for_kontrast("utci_c", utci_steg_rastren, kontrast)
+    if not dynamisk_dygnsmeteo:
+        utci_prim_lo, utci_prim_hi = utci_lo, utci_hi
+
+    tmrt_rastren = [np.asarray(tmrt_prim_fore_arr, dtype=np.float32)]
+    if tmrt_prim_efter_arr is not None:
+        tmrt_rastren.append(np.asarray(tmrt_prim_efter_arr, dtype=np.float32))
     tmrt_lo, tmrt_hi = _utci_skala_for_kontrast("t_mrt_c", tmrt_rastren, kontrast)
+
+    prim_utci_etikett = (
+        "Dagmedel UTCI (08–19)"
+        if dynamisk_dygnsmeteo
+        else ("Dygnsmax UTCI (09–18)" if ar_dygnsprofil else None)
+    )
+    prim_tmrt_etikett = "Dagmedel T_mrt (08–19)" if dynamisk_dygnsmeteo else None
 
     lager: dict[str, dict[str, Any] | None] = {
         "utci_c_fore": _rendera_varmestress_lager(
@@ -3255,18 +3662,19 @@ def kor_varmestress_analys(
             tak_mask_win=bygg_fore_win,
             utbredning=utbredning,
             cell_m=cell_eff_m,
-            lo=utci_lo,
-            hi=utci_hi,
+            lo=utci_prim_lo,
+            hi=utci_prim_hi,
             kontrast=kontrast,
             lager_cache=lager_cache,
             geotiff_sokvag=utci_fore_tif,
+            etikett_override=prim_utci_etikett,
         ),
         "t_mrt_c_fore": _rendera_varmestress_lager(
             omrade_id=omrade_id,
             roll="t_mrt_c",
             typ="bas",
             lager_id=f"vs_{bas_tag}_t_mrt_c_fore",
-            raster_f64=res_fore.tmrt.t_mrt_c,
+            raster_f64=tmrt_prim_fore_arr,
             tak_mask_win=bygg_fore_win,
             utbredning=utbredning,
             cell_m=cell_eff_m,
@@ -3275,6 +3683,7 @@ def kor_varmestress_analys(
             kontrast=kontrast,
             lager_cache=lager_cache,
             geotiff_sokvag=tmrt_fore_tif,
+            etikett_override=prim_tmrt_etikett,
         ),
         "utci_c_efter": None,
         "t_mrt_c_efter": None,
@@ -3304,18 +3713,23 @@ def kor_varmestress_analys(
             tak_mask_win=bygg_efter_win,
             utbredning=utbredning,
             cell_m=cell_eff_m,
-            lo=utci_lo,
-            hi=utci_hi,
+            lo=utci_prim_lo,
+            hi=utci_prim_hi,
             kontrast=kontrast,
             lager_cache=lager_cache,
             geotiff_sokvag=utci_efter_tif,
+            etikett_override=prim_utci_etikett,
         )
         lager["t_mrt_c_efter"] = _rendera_varmestress_lager(
             omrade_id=omrade_id,
             roll="t_mrt_c",
             typ="scenario",
             lager_id=f"vs_{bas_tag}_t_mrt_c_efter",
-            raster_f64=res_efter.tmrt.t_mrt_c,
+            raster_f64=(
+                tmrt_prim_efter_arr
+                if tmrt_prim_efter_arr is not None
+                else res_efter.tmrt.t_mrt_c
+            ),
             tak_mask_win=bygg_efter_win,
             utbredning=utbredning,
             cell_m=cell_eff_m,
@@ -3324,6 +3738,7 @@ def kor_varmestress_analys(
             kontrast=kontrast,
             lager_cache=lager_cache,
             geotiff_sokvag=tmrt_efter_tif,
+            etikett_override=prim_tmrt_etikett,
         )
         lager["utci_c_skillnad"] = _rendera_varmestress_lager(
             omrade_id=omrade_id,
@@ -3338,6 +3753,7 @@ def kor_varmestress_analys(
             hi=max(0.1, abs(d_utci_lo), abs(d_utci_hi)),
             kontrast=kontrast,
             lager_cache=lager_cache,
+            etikett_override="Skillnad dagmedel UTCI (efter − före)" if ar_dygnsprofil else None,
         )
         lager["t_mrt_c_skillnad"] = _rendera_varmestress_lager(
             omrade_id=omrade_id,
@@ -3352,6 +3768,7 @@ def kor_varmestress_analys(
             hi=max(0.1, abs(d_tmrt_lo), abs(d_tmrt_hi)),
             kontrast=kontrast,
             lager_cache=lager_cache,
+            etikett_override="Skillnad dagmedel T_mrt (efter − före)" if ar_dygnsprofil else None,
         )
 
     aktiv_utci_lager = lager["utci_c_efter"] or lager["utci_c_fore"]
@@ -3377,10 +3794,13 @@ def kor_varmestress_analys(
         )
 
     dygnsprofil_ut: dict[str, Any] | None = None
+    utci_dygn_medel_summary: dict[str, Any] | None = None
     utci_dygn_max_summary: dict[str, Any] | None = None
+    utci_timmar_summary: dict[str, Any] | None = None
+    tmrt_dygn_medel_stat: dict[str, float | None] | None = None
     if ar_dygnsprofil:
         steg_lista: list[dict[str, Any]] = []
-        for steg_nyckel, sh_g, sa_g in sol_steg:
+        for steg_nyckel, sh_g, sa_g in sol_steg_visade:
             r_f = res_steg_fore[steg_nyckel]
             r_e = res_steg_efter.get(steg_nyckel)
             aktiv_r = r_e if r_e is not None else r_f
@@ -3399,6 +3819,7 @@ def kor_varmestress_analys(
                 if utci_tif_mapp is not None
                 else None
             )
+            step_etikett = f"UTCI kl. {steg_nyckel}:00"
             step_lager = _rendera_varmestress_lager(
                 omrade_id=omrade_id,
                 roll="utci_c",
@@ -3413,6 +3834,7 @@ def kor_varmestress_analys(
                 kontrast=kontrast,
                 lager_cache=lager_cache,
                 geotiff_sokvag=step_tif,
+                etikett_override=step_etikett,
             )
             if r_e is not None:
                 step_fore_tif = (
@@ -3439,6 +3861,7 @@ def kor_varmestress_analys(
                     kontrast=kontrast,
                     lager_cache=lager_cache,
                     geotiff_sokvag=step_fore_tif,
+                    etikett_override=step_etikett,
                 )
                 geotiff_ut[f"utci_{steg_nyckel}_c_fore"] = (
                     str(step_fore_tif) if step_fore_tif is not None else None
@@ -3455,12 +3878,17 @@ def kor_varmestress_analys(
             )
             aktiv_s_block = efter_s_block if efter_s_block is not None else fore_s_block
             sol_pct_f = 100.0 * float(np.nanmean(skugga_steg_fore[steg_nyckel]))
+            ta_s, rh_s, dir_s, diff_s = meteo_per_steg[steg_nyckel]
             geotiff_ut[f"utci_{steg_nyckel}_c"] = str(step_tif) if step_tif is not None else None
             geotiff_ut[f"utci_{steg_nyckel}_c_url"] = step_lager["geotiff_url"]
             steg_lista.append(
                 {
                     "timme": int(steg_nyckel),
                     "klockslag": f"{steg_nyckel}:00",
+                    "t_luft_c": round(ta_s, 2),
+                    "relativ_fuktighet_pct": round(rh_s, 1),
+                    "sol_direkt_w_m2": round(dir_s, 1),
+                    "sol_diffus_w_m2": round(diff_s, 1),
                     "solhojd_grad": round(sh_g, 3),
                     "solazimut_grad": round(sa_g, 3),
                     "solbelyst_andel_fore_pct": sol_pct_f,
@@ -3469,6 +3897,8 @@ def kor_varmestress_analys(
                     "utci_max_c": aktiv_s_block["utci_max_c"],
                     "utci_p90_c": aktiv_s_block["utci_p90_c"],
                     "tmrt_medel_c": aktiv_s_block["tmrt_medel_c"],
+                    "tmrt_max_c": aktiv_s_block["tmrt_max_c"],
+                    "stressklasser": aktiv_s_block["stressklasser"],
                     "utanfor_giltighetsomrade_pct": aktiv_s_block["utanfor_giltighetsomrade_pct"],
                     "fore": fore_s_block,
                     "efter": efter_s_block,
@@ -3483,7 +3913,110 @@ def kor_varmestress_analys(
                 }
             )
 
+        assert utci_dygn_medel_fore is not None
+        assert tmrt_dygn_medel_fore is not None
         assert utci_dygn_max_fore is not None
+        assert utci_timmar_stress_fore is not None
+        utci_dygn_medel_aktiv = (
+            utci_dygn_medel_efter if utci_dygn_medel_efter is not None else utci_dygn_medel_fore
+        )
+        tmrt_dygn_medel_aktiv = (
+            tmrt_dygn_medel_efter if tmrt_dygn_medel_efter is not None else tmrt_dygn_medel_fore
+        )
+        tmrt_dygn_medel_stat = _sammanfatta_raster_stat(tmrt_dygn_medel_aktiv)
+        medel_etikett = (
+            "Dagmedel UTCI (08–19)" if dynamisk_dygnsmeteo else "Dagmedel UTCI (09–18)"
+        )
+        if dynamisk_dygnsmeteo:
+            medel_lager = lager["utci_c_efter"] or lager["utci_c_fore"]
+            medel_fore_lager = lager["utci_c_fore"]
+            medel_tif_ut = utci_aktiv_tif
+            medel_fore_tif_ut = utci_fore_tif
+        else:
+            medel_rastren_s = [np.asarray(utci_dygn_medel_fore, dtype=np.float32)]
+            if utci_dygn_medel_efter is not None:
+                medel_rastren_s.append(np.asarray(utci_dygn_medel_efter, dtype=np.float32))
+            m_lo, m_hi = _utci_skala_for_kontrast("utci_c", medel_rastren_s, kontrast)
+            medel_tak = (
+                bygg_efter_win
+                if (res_efter is not None and bygg_efter_win is not None)
+                else bygg_fore_win
+            )
+            medel_tif_ut = (
+                _atomisk_skriv_geotiff(
+                    utci_tif_mapp / "utci_dygn_medel_c.tif",
+                    utci_dygn_medel_aktiv,
+                    utbredning=utbredning,
+                    cell_m=cell_eff_m,
+                )
+                if utci_tif_mapp is not None
+                else None
+            )
+            medel_lager = _rendera_varmestress_lager(
+                omrade_id=omrade_id,
+                roll="utci_c",
+                typ="scenario" if res_efter is not None else "bas",
+                lager_id=f"vs_{bas_tag}_utci_dygn_medel_c",
+                raster_f64=utci_dygn_medel_aktiv,
+                tak_mask_win=medel_tak,
+                utbredning=utbredning,
+                cell_m=cell_eff_m,
+                lo=m_lo,
+                hi=m_hi,
+                kontrast=kontrast,
+                lager_cache=lager_cache,
+                geotiff_sokvag=medel_tif_ut,
+                etikett_override=medel_etikett,
+            )
+            if res_efter is not None:
+                medel_fore_tif_ut = (
+                    _atomisk_skriv_geotiff(
+                        utci_tif_mapp / "utci_dygn_medel_c_fore.tif",
+                        utci_dygn_medel_fore,
+                        utbredning=utbredning,
+                        cell_m=cell_eff_m,
+                    )
+                    if utci_tif_mapp is not None
+                    else None
+                )
+                medel_fore_lager = _rendera_varmestress_lager(
+                    omrade_id=omrade_id,
+                    roll="utci_c",
+                    typ="bas",
+                    lager_id=f"vs_{bas_tag}_utci_dygn_medel_c_fore",
+                    raster_f64=utci_dygn_medel_fore,
+                    tak_mask_win=bygg_fore_win,
+                    utbredning=utbredning,
+                    cell_m=cell_eff_m,
+                    lo=m_lo,
+                    hi=m_hi,
+                    kontrast=kontrast,
+                    lager_cache=lager_cache,
+                    geotiff_sokvag=medel_fore_tif_ut,
+                    etikett_override=medel_etikett,
+                )
+            else:
+                medel_fore_tif_ut = medel_tif_ut
+                medel_fore_lager = medel_lager
+        assert medel_lager is not None and medel_fore_lager is not None
+        medel_stat_fore = _sammanfatta_raster_stat(utci_dygn_medel_fore)
+        medel_stat_aktiv = _sammanfatta_raster_stat(utci_dygn_medel_aktiv)
+        medel_klasser_aktiv = _stressklasser_fran_utci_raster(utci_dygn_medel_aktiv)
+        utci_dygn_medel_summary = {
+            **medel_stat_aktiv,
+            "stressklasser": medel_klasser_aktiv,
+            "fore": medel_stat_fore,
+            "efter": medel_stat_aktiv if utci_dygn_medel_efter is not None else None,
+            "png": medel_lager["png"],
+            "png_fore": medel_fore_lager["png"],
+            "lager": medel_lager,
+            "lager_fore": medel_fore_lager,
+            "geotiff": str(medel_tif_ut) if medel_tif_ut is not None else None,
+            "geotiff_url": medel_lager["geotiff_url"],
+            "geotiff_fore": str(medel_fore_tif_ut) if medel_fore_tif_ut is not None else None,
+            "geotiff_fore_url": medel_fore_lager["geotiff_url"],
+        }
+
         utci_dygn_max_aktiv = (
             utci_dygn_max_efter if utci_dygn_max_efter is not None else utci_dygn_max_fore
         )
@@ -3502,60 +4035,98 @@ def kor_varmestress_analys(
             if (res_efter is not None and bygg_efter_win is not None)
             else bygg_fore_win
         )
-        max_lager = _rendera_varmestress_lager(
-            omrade_id=omrade_id,
-            roll="utci_c",
-            typ="scenario" if res_efter is not None else "bas",
-            lager_id=f"vs_{bas_tag}_utci_dygn_max_c",
-            raster_f64=utci_dygn_max_aktiv,
-            tak_mask_win=max_tak,
-            utbredning=utbredning,
-            cell_m=cell_eff_m,
-            lo=utci_lo,
-            hi=utci_hi,
-            kontrast=kontrast,
-            lager_cache=lager_cache,
-            geotiff_sokvag=max_tif,
-        )
-        if res_efter is not None:
-            max_fore_tif = (
-                _atomisk_skriv_geotiff(
-                    utci_tif_mapp / "utci_dygn_max_c_fore.tif",
-                    utci_dygn_max_fore,
-                    utbredning=utbredning,
-                    cell_m=cell_eff_m,
+        max_etikett = "Dygnsmax UTCI (08–19)" if dynamisk_dygnsmeteo else "Dygnsmax UTCI (09–18)"
+        if not dynamisk_dygnsmeteo:
+            prim_max_aktiv = lager["utci_c_efter"] or lager["utci_c_fore"]
+            prim_max_fore = lager["utci_c_fore"]
+            assert prim_max_aktiv is not None and prim_max_fore is not None
+            max_lager = {
+                **prim_max_aktiv,
+                "geotiff": str(max_tif) if max_tif is not None else prim_max_aktiv["geotiff"],
+            }
+            if res_efter is not None:
+                max_fore_tif = (
+                    _atomisk_skriv_geotiff(
+                        utci_tif_mapp / "utci_dygn_max_c_fore.tif",
+                        utci_dygn_max_fore,
+                        utbredning=utbredning,
+                        cell_m=cell_eff_m,
+                    )
+                    if utci_tif_mapp is not None
+                    else None
                 )
-                if utci_tif_mapp is not None
-                else None
-            )
-            max_fore_lager = _rendera_varmestress_lager(
+                max_fore_lager = {
+                    **prim_max_fore,
+                    "geotiff": (
+                        str(max_fore_tif) if max_fore_tif is not None else prim_max_fore["geotiff"]
+                    ),
+                }
+                geotiff_ut["utci_dygn_max_c_fore"] = (
+                    str(max_fore_tif) if max_fore_tif is not None else None
+                )
+                geotiff_ut["utci_dygn_max_c_fore_url"] = max_fore_lager["geotiff_url"]
+            else:
+                max_fore_tif = max_tif
+                max_fore_lager = max_lager
+        else:
+            max_lager = _rendera_varmestress_lager(
                 omrade_id=omrade_id,
                 roll="utci_c",
-                typ="bas",
-                lager_id=f"vs_{bas_tag}_utci_dygn_max_c_fore",
-                raster_f64=utci_dygn_max_fore,
-                tak_mask_win=bygg_fore_win,
+                typ="scenario" if res_efter is not None else "bas",
+                lager_id=f"vs_{bas_tag}_utci_dygn_max_c",
+                raster_f64=utci_dygn_max_aktiv,
+                tak_mask_win=max_tak,
                 utbredning=utbredning,
                 cell_m=cell_eff_m,
                 lo=utci_lo,
                 hi=utci_hi,
                 kontrast=kontrast,
                 lager_cache=lager_cache,
-                geotiff_sokvag=max_fore_tif,
+                geotiff_sokvag=max_tif,
+                etikett_override=max_etikett,
             )
-            geotiff_ut["utci_dygn_max_c_fore"] = (
-                str(max_fore_tif) if max_fore_tif is not None else None
-            )
-            geotiff_ut["utci_dygn_max_c_fore_url"] = max_fore_lager["geotiff_url"]
-        else:
-            max_fore_tif = max_tif
-            max_fore_lager = max_lager
+            if res_efter is not None:
+                max_fore_tif = (
+                    _atomisk_skriv_geotiff(
+                        utci_tif_mapp / "utci_dygn_max_c_fore.tif",
+                        utci_dygn_max_fore,
+                        utbredning=utbredning,
+                        cell_m=cell_eff_m,
+                    )
+                    if utci_tif_mapp is not None
+                    else None
+                )
+                max_fore_lager = _rendera_varmestress_lager(
+                    omrade_id=omrade_id,
+                    roll="utci_c",
+                    typ="bas",
+                    lager_id=f"vs_{bas_tag}_utci_dygn_max_c_fore",
+                    raster_f64=utci_dygn_max_fore,
+                    tak_mask_win=bygg_fore_win,
+                    utbredning=utbredning,
+                    cell_m=cell_eff_m,
+                    lo=utci_lo,
+                    hi=utci_hi,
+                    kontrast=kontrast,
+                    lager_cache=lager_cache,
+                    geotiff_sokvag=max_fore_tif,
+                    etikett_override=max_etikett,
+                )
+                geotiff_ut["utci_dygn_max_c_fore"] = (
+                    str(max_fore_tif) if max_fore_tif is not None else None
+                )
+                geotiff_ut["utci_dygn_max_c_fore_url"] = max_fore_lager["geotiff_url"]
+            else:
+                max_fore_tif = max_tif
+                max_fore_lager = max_lager
         max_stat_fore = _sammanfatta_raster_stat(utci_dygn_max_fore)
         max_stat_aktiv = _sammanfatta_raster_stat(utci_dygn_max_aktiv)
+        max_klasser_aktiv = _stressklasser_fran_utci_raster(utci_dygn_max_aktiv)
         geotiff_ut["utci_dygn_max_c"] = str(max_tif) if max_tif is not None else None
         geotiff_ut["utci_dygn_max_c_url"] = max_lager["geotiff_url"]
         utci_dygn_max_summary = {
             **max_stat_aktiv,
+            "stressklasser": max_klasser_aktiv,
             "fore": max_stat_fore,
             "efter": max_stat_aktiv if utci_dygn_max_efter is not None else None,
             "png": max_lager["png"],
@@ -3567,15 +4138,117 @@ def kor_varmestress_analys(
             "geotiff_fore": str(max_fore_tif) if max_fore_tif is not None else None,
             "geotiff_fore_url": max_fore_lager["geotiff_url"],
         }
+
+        # Timmar med värmestress över Brödes tröskel (32 °C stark, annars 26 °C måttlig)
+        utci_timmar_aktiv = (
+            utci_timmar_stress_efter
+            if utci_timmar_stress_efter is not None
+            else utci_timmar_stress_fore
+        )
+        tim_lo, tim_hi = 0.0, float(len(aktiva_int_timmar))
+        troskel_etikett = (
+            "stark värmestress" if stress_troskel_c >= 32.0 else "måttlig värmestress"
+        )
+        tim_etikett = f"Timmar > {stress_troskel_c:g} °C ({troskel_etikett})"
+        tim_tif = (
+            _atomisk_skriv_geotiff(
+                utci_tif_mapp / "utci_timmar_stress.tif",
+                utci_timmar_aktiv,
+                utbredning=utbredning,
+                cell_m=cell_eff_m,
+            )
+            if utci_tif_mapp is not None
+            else None
+        )
+        tim_lager = _rendera_varmestress_lager(
+            omrade_id=omrade_id,
+            roll="utci_timmar_stress",
+            typ="scenario" if res_efter is not None else "bas",
+            lager_id=f"vs_{bas_tag}_utci_timmar_stress",
+            raster_f64=utci_timmar_aktiv,
+            tak_mask_win=max_tak,
+            utbredning=utbredning,
+            cell_m=cell_eff_m,
+            lo=tim_lo,
+            hi=tim_hi,
+            kontrast=kontrast,
+            lager_cache=lager_cache,
+            geotiff_sokvag=tim_tif,
+            etikett_override=tim_etikett,
+        )
+        if res_efter is not None:
+            tim_fore_tif = (
+                _atomisk_skriv_geotiff(
+                    utci_tif_mapp / "utci_timmar_stress_fore.tif",
+                    utci_timmar_stress_fore,
+                    utbredning=utbredning,
+                    cell_m=cell_eff_m,
+                )
+                if utci_tif_mapp is not None
+                else None
+            )
+            tim_fore_lager = _rendera_varmestress_lager(
+                omrade_id=omrade_id,
+                roll="utci_timmar_stress",
+                typ="bas",
+                lager_id=f"vs_{bas_tag}_utci_timmar_stress_fore",
+                raster_f64=utci_timmar_stress_fore,
+                tak_mask_win=bygg_fore_win,
+                utbredning=utbredning,
+                cell_m=cell_eff_m,
+                lo=tim_lo,
+                hi=tim_hi,
+                kontrast=kontrast,
+                lager_cache=lager_cache,
+                geotiff_sokvag=tim_fore_tif,
+                etikett_override=tim_etikett,
+            )
+            geotiff_ut["utci_timmar_stress_fore"] = (
+                str(tim_fore_tif) if tim_fore_tif is not None else None
+            )
+            geotiff_ut["utci_timmar_stress_fore_url"] = tim_fore_lager["geotiff_url"]
+        else:
+            tim_fore_tif = tim_tif
+            tim_fore_lager = tim_lager
+        tim_stat_fore = _sammanfatta_timmar_stat(utci_timmar_stress_fore)
+        tim_stat_aktiv = _sammanfatta_timmar_stat(utci_timmar_aktiv)
+        geotiff_ut["utci_timmar_stress"] = str(tim_tif) if tim_tif is not None else None
+        geotiff_ut["utci_timmar_stress_url"] = tim_lager["geotiff_url"]
+        utci_timmar_summary = {
+            **tim_stat_aktiv,
+            "troskel_c": float(stress_troskel_c),
+            "troskel_etikett": troskel_etikett,
+            "antal_timmar_totalt": len(aktiva_int_timmar),
+            "fore": tim_stat_fore,
+            "efter": tim_stat_aktiv if utci_timmar_stress_efter is not None else None,
+            "png": tim_lager["png"],
+            "png_fore": tim_fore_lager["png"],
+            "lager": tim_lager,
+            "lager_fore": tim_fore_lager,
+            "geotiff": str(tim_tif) if tim_tif is not None else None,
+            "geotiff_url": tim_lager["geotiff_url"],
+            "geotiff_fore": str(tim_fore_tif) if tim_fore_tif is not None else None,
+            "geotiff_fore_url": tim_fore_lager["geotiff_url"],
+        }
+
         dygnsprofil_ut = {
             "datum": _DYGNSPROFIL_DATUM,
             "tidszon": "CEST",
             "timmar": list(_DYGNSPROFIL_TIMMAR_CEST),
+            "integration_timmar": list(aktiva_int_timmar),
+            "dynamisk_meteo": bool(dynamisk_dygnsmeteo),
             "steg": steg_lista,
+            "utci_dygn_medel_c": utci_dygn_medel_summary,
             "utci_dygn_max_c": utci_dygn_max_summary,
+            "utci_timmar_stress": utci_timmar_summary,
         }
 
     aktiv = efter_block if efter_block is not None else fore_block
+    prim_dygn_summary = (
+        utci_dygn_medel_summary
+        if (dynamisk_dygnsmeteo and utci_dygn_medel_summary is not None)
+        else utci_dygn_max_summary
+    )
     varningar = [*forval_varningar, *varningar]
     parametrar_ut = {
         "t_luft_c": float(t_luft_c),
@@ -3608,36 +4281,58 @@ def kor_varmestress_analys(
             **geo_meta_efter,
         },
         "utci_medel_c": (
-            utci_dygn_max_summary["medel_c"]
-            if utci_dygn_max_summary is not None
+            prim_dygn_summary["medel_c"]
+            if prim_dygn_summary is not None
             else aktiv["utci_medel_c"]
         ),
         "utci_min_c": (
-            utci_dygn_max_summary["min_c"]
-            if utci_dygn_max_summary is not None
+            prim_dygn_summary["min_c"]
+            if prim_dygn_summary is not None
             else aktiv["utci_min_c"]
         ),
         "utci_max_c": (
-            utci_dygn_max_summary["max_c"]
-            if utci_dygn_max_summary is not None
+            prim_dygn_summary["max_c"]
+            if prim_dygn_summary is not None
             else aktiv["utci_max_c"]
         ),
         "utci_p90_c": (
-            utci_dygn_max_summary["p90_c"]
-            if utci_dygn_max_summary is not None
+            prim_dygn_summary["p90_c"]
+            if prim_dygn_summary is not None
             else aktiv["utci_p90_c"]
         ),
-        "tmrt_medel_c": aktiv["tmrt_medel_c"],
-        "tmrt_min_c": aktiv["tmrt_min_c"],
-        "tmrt_max_c": aktiv["tmrt_max_c"],
-        "tmrt_p90_c": aktiv["tmrt_p90_c"],
+        "tmrt_medel_c": (
+            tmrt_dygn_medel_stat["medel_c"]
+            if (dynamisk_dygnsmeteo and tmrt_dygn_medel_stat is not None)
+            else aktiv["tmrt_medel_c"]
+        ),
+        "tmrt_min_c": (
+            tmrt_dygn_medel_stat["min_c"]
+            if (dynamisk_dygnsmeteo and tmrt_dygn_medel_stat is not None)
+            else aktiv["tmrt_min_c"]
+        ),
+        "tmrt_max_c": (
+            tmrt_dygn_medel_stat["max_c"]
+            if (dynamisk_dygnsmeteo and tmrt_dygn_medel_stat is not None)
+            else aktiv["tmrt_max_c"]
+        ),
+        "tmrt_p90_c": (
+            tmrt_dygn_medel_stat["p90_c"]
+            if (dynamisk_dygnsmeteo and tmrt_dygn_medel_stat is not None)
+            else aktiv["tmrt_p90_c"]
+        ),
         "utanfor_giltighetsomrade_pct": aktiv["utanfor_giltighetsomrade_pct"],
-        "stressklasser": aktiv["stressklasser"],
+        "stressklasser": (
+            prim_dygn_summary["stressklasser"]
+            if prim_dygn_summary is not None
+            else aktiv["stressklasser"]
+        ),
         "fore": fore_block,
         "efter": efter_block,
         "jamforelse": jfr_block,
         "dygnsprofil": dygnsprofil_ut,
+        "utci_dygn_medel_c": utci_dygn_medel_summary,
         "utci_dygn_max_c": utci_dygn_max_summary,
+        "utci_timmar_stress": utci_timmar_summary,
         "lager": lager,
         "geotiff": geotiff_ut,
         "osaker_data": {
