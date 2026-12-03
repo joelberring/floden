@@ -331,17 +331,23 @@ def berakna_tmrt(
     tk_mark_s = np.where(giltig, tk_mark, 293.15)
     tk_vagg_sol_s = np.where(giltig, tk_vagg_sol, 293.15)
 
-    sigma_ta4 = STEFAN_BOLTZMANN_W_M2_K4 * np.power(tk_luft_s, 4)
+    tk_luft_2 = tk_luft_s * tk_luft_s
+    tk_luft_4 = tk_luft_2 * tk_luft_2
+    tk_mark_2 = tk_mark_s * tk_mark_s
+    tk_mark_4 = tk_mark_2 * tk_mark_2
+    tk_vagg_2 = tk_vagg_sol_s * tk_vagg_sol_s
+    tk_vagg_4 = tk_vagg_2 * tk_vagg_2
+
+    sigma_ta4 = STEFAN_BOLTZMANN_W_M2_K4 * tk_luft_4
     l_himmel = eps_h_a * sigma_ta4
     l_trad = emissivitet_trad * sigma_ta4 + (1.0 - emissivitet_trad) * l_himmel
     l_vagg_emit = eps_v_a * STEFAN_BOLTZMANN_W_M2_K4 * (
-        vagg_solandel * np.power(tk_vagg_sol_s, 4)
-        + (1.0 - vagg_solandel) * np.power(tk_luft_s, 4)
+        vagg_solandel * tk_vagg_4 + (1.0 - vagg_solandel) * tk_luft_4
     )
     l_vagg = l_vagg_emit + (1.0 - eps_v_a) * l_himmel
 
     l_ned = svf_eff * l_himmel + f_trad * l_trad + f_vagg * l_vagg
-    l_upp = eps_m_a * STEFAN_BOLTZMANN_W_M2_K4 * np.power(tk_mark_s, 4) + (1.0 - eps_m_a) * l_ned
+    l_upp = eps_m_a * STEFAN_BOLTZMANN_W_M2_K4 * tk_mark_4 + (1.0 - eps_m_a) * l_ned
     l_sida = 0.5 * l_ned + 0.5 * l_upp
 
     # Total absorberad medelstrålningstäthet S_str [W/m²] och T_mrt [°C].
@@ -357,7 +363,7 @@ def berakna_tmrt(
     )
     s_str = alpha_k * k_viktad + eps_p * l_viktad
     s_str_saker = np.where(giltig, np.maximum(s_str, 0.0), 1.0)
-    t_mrt = np.power(s_str_saker / (eps_p * STEFAN_BOLTZMANN_W_M2_K4), 0.25) - KELVIN_OFFSET_C
+    t_mrt = np.sqrt(np.sqrt(s_str_saker / (eps_p * STEFAN_BOLTZMANN_W_M2_K4))) - KELVIN_OFFSET_C
 
     def _maskera(arr: FloatRaster) -> FloatRaster:
         return np.asarray(np.where(giltig, arr, np.nan), dtype=np.float64)

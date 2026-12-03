@@ -387,6 +387,8 @@ _ROLL_TILL_STIL: Final[dict[str, str]] = {
     "laeq": "buller_dba",
     "utci": "mikroklimat_utci",
     "utci_c": "mikroklimat_utci",
+    "utci_dygn_medel_c": "mikroklimat_utci",
+    "utci_dygn_max_c": "mikroklimat_utci",
     "t_mrt_c": "mikroklimat_utci",
 }
 

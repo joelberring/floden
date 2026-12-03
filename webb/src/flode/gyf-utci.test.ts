@@ -501,3 +501,139 @@ test("valjVarmestressLager returnerar lager_fore (bas) för nulage och lager (sc
   assert.notEqual(maxNulage?.id, maxEfter?.id);
   assert.equal(valjVarmestressLager(svarDygn, "utci_c", "skillnad", 12)?.typ, "skillnad");
 });
+
+test("varmebolja_dygnsprofil är förvald dygnsprofil med Dagmedel, Timmar > 32 °C, Dygnsmax och synkade nyckeltal", () => {
+  const url = new URL(
+    varmestressAnalysUrl("demo", STANDARD_VARMESTRESS_PARAM, null, "varmebolja_dygnsprofil", "p2_p98"),
+    "http://localhost",
+  );
+  assert.equal(url.searchParams.get("forval"), "varmebolja_dygnsprofil");
+  assert.equal(url.searchParams.get("kontrast"), "p2_p98");
+
+  const lagMedelFore: VarmestressLagerRef = {
+    ...EXEMPEL_LAGER("utci_c", "bas"),
+    id: "vs_test_medel_fore",
+    etikett: "Dagmedel UTCI (08–19)",
+    skala: { min: 29.0, max: 35.0 },
+    teckenforklaring: { typ: "kontinuerlig", min: 29.0, max: 35.0, stopp: [...(PALETTER.varme ?? [])] },
+  };
+  const lagTimmarFore: VarmestressLagerRef = {
+    ...EXEMPEL_LAGER("utci_c", "bas"),
+    id: "vs_test_timmar_fore",
+    roll: "utci_timmar_stress",
+    etikett: "Timmar > 32 °C (stark värmestress)",
+    enhet: "h",
+    skala: { min: 0, max: 12 },
+    teckenforklaring: { typ: "kontinuerlig", min: 0, max: 12, stopp: [...(PALETTER.varme ?? [])] },
+  };
+  const lagKl12Fore: VarmestressLagerRef = {
+    ...EXEMPEL_LAGER("utci_c", "bas"),
+    id: "vs_test_12_fore",
+    etikett: "UTCI kl. 12:00",
+    skala: { min: 27.0, max: 37.5 },
+    teckenforklaring: { typ: "kontinuerlig", min: 27.0, max: 37.5, stopp: [...(PALETTER.varme ?? [])] },
+  };
+
+  const svarDygn: VarmestressAnalysSvar = {
+    ...EXEMPEL_VARMESTRESS,
+    forval: "varmebolja_dygnsprofil",
+    dygnsprofil: {
+      datum: "2026-07-21",
+      tidszon: "CEST",
+      timmar: [9, 12, 15, 18],
+      integration_timmar: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      dynamisk_meteo: true,
+      steg: [
+        {
+          timme: 12,
+          klockslag: "12:00",
+          t_luft_c: 28.8,
+          solhojd_grad: 50,
+          solazimut_grad: 160,
+          solbelyst_andel_fore_pct: 75,
+          utci_medel_c: 33.1,
+          utci_max_c: 36.8,
+          tmrt_medel_c: 54.0,
+          tmrt_max_c: 61.2,
+          utanfor_giltighetsomrade_pct: 0,
+          lager: lagKl12Fore,
+          lager_fore: lagKl12Fore,
+        },
+      ],
+      utci_dygn_medel_c: {
+        medel_c: 32.8,
+        min_c: 28.1,
+        max_c: 35.4,
+        p90_c: 34.9,
+        lager: lagMedelFore,
+        lager_fore: lagMedelFore,
+      },
+      utci_dygn_max_c: {
+        medel_c: 36.2,
+        min_c: 29.9,
+        max_c: 37.7,
+        p90_c: 37.4,
+        lager: EXEMPEL_LAGER("utci_c", "bas"),
+        lager_fore: EXEMPEL_LAGER("utci_c", "bas"),
+      },
+      utci_timmar_stress: {
+        troskel_c: 32,
+        troskel_etikett: "stark värmestress",
+        antal_timmar_totalt: 12,
+        medel_h: 7.4,
+        min_h: 0,
+        max_h: 11,
+        p90_h: 11,
+        lager: lagTimmarFore,
+        lager_fore: lagTimmarFore,
+      },
+    },
+  };
+
+  assert.equal(valjVarmestressLager(svarDygn, "utci_c", "nulage", "medel")?.id, "vs_test_medel_fore");
+  assert.equal(valjVarmestressLager(svarDygn, "utci_c", "nulage", "timmar")?.id, "vs_test_timmar_fore");
+  assert.equal(valjVarmestressLager(svarDygn, "utci_c", "nulage", 12)?.id, "vs_test_12_fore");
+
+  const htmlMedel = varmestressPanelHtml({
+    param: { ...STANDARD_VARMESTRESS_PARAM },
+    laddar: false,
+    fel: null,
+    svar: svarDygn,
+    scenario: null,
+    aktivtLagerRoll: "utci_c",
+    forval: "varmebolja_dygnsprofil",
+    dygnsTimme: "medel",
+  });
+  assert.match(htmlMedel, /data-vs-timme="medel" aria-pressed="true"/);
+  assert.match(htmlMedel, /Dagmedel UTCI \(08–19\) \(°C\) · skiss/);
+  assert.match(htmlMedel, /<span>29,0<\/span><span>32,0<\/span><span>35,0 °C<\/span>/);
+  assert.match(htmlMedel, /32,8 °C/);
+
+  const htmlTim = varmestressPanelHtml({
+    param: { ...STANDARD_VARMESTRESS_PARAM },
+    laddar: false,
+    fel: null,
+    svar: svarDygn,
+    scenario: null,
+    aktivtLagerRoll: "utci_c",
+    forval: "varmebolja_dygnsprofil",
+    dygnsTimme: "timmar",
+  });
+  assert.match(htmlTim, /data-vs-timme="timmar" aria-pressed="true"/);
+  assert.match(htmlTim, /Timmar &gt; 32 °C \(stark värmestress\) \(h\) · skiss/);
+  assert.match(htmlTim, /7,4 h/);
+  assert.match(htmlTim, /av 12 h/);
+
+  const html12 = varmestressPanelHtml({
+    param: { ...STANDARD_VARMESTRESS_PARAM },
+    laddar: false,
+    fel: null,
+    svar: svarDygn,
+    scenario: null,
+    aktivtLagerRoll: "utci_c",
+    forval: "varmebolja_dygnsprofil",
+    dygnsTimme: 12,
+  });
+  assert.match(html12, /UTCI kl\. 12:00 \(°C\) · skiss/);
+  assert.match(html12, /33,1 °C/);
+});

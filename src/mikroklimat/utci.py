@@ -493,6 +493,34 @@ def _evaluera_utci_polynom(
 ) -> FloatRaster:
     """Evaluerar det exakta 210-termers 6:e-ordningens UTCI-polynomet i float64."""
     form = ta.shape
+    if ta.size > 16:
+        ta0 = float(ta.flat[0])
+        va0 = float(va.flat[0])
+        pa0 = float(pa.flat[0])
+        if bool(np.all(ta == ta0) and np.all(va == va0) and np.all(pa == pa0)):
+            # Algebraiskt identisk reduktion när Ta, va och Pa är rumsligt konstanta:
+            # samla exakta 210-termerskoefficienter per potens av d_tmrt (grad 0..6) och
+            # evaluera med Horners metod.
+            ta_s = [1.0]
+            va_s = [1.0]
+            pa_s = [1.0]
+            for _ in range(6):
+                ta_s.append(ta_s[-1] * ta0)
+                va_s.append(va_s[-1] * va0)
+                pa_s.append(pa_s[-1] * pa0)
+            c = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            for p_dt, p_pa, inre_termer in _UTCI_GRUPPERADE_TERMER:
+                s = 0.0
+                for koeff, p_ta, p_va in inre_termer:
+                    s += koeff * ta_s[p_ta] * va_s[p_va]
+                c[p_dt] += s * pa_s[p_pa]
+            ut = np.full(form, c[6], dtype=np.float64)
+            for k in (5, 4, 3, 2, 1, 0):
+                ut *= d_tmrt
+                ut += c[k]
+            ut += ta0
+            return ut
+
     ett = np.ones(form, dtype=np.float64)
 
     ta_p: list[FloatRaster] = [ett]

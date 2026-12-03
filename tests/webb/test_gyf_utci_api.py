@@ -915,3 +915,80 @@ def test_asgi_semafor_svalter_inte_latta_gyf_och_get_lasningar() -> None:
     assert FlodenAsgiApp._ar_tung_berakning("POST", "/api/analys/gyf") is False
     assert FlodenAsgiApp._ar_tung_berakning("GET", "/api/analys/varmestress") is False
     assert FlodenAsgiApp._ar_tung_berakning("POST", "/api/analys/varmestress") is True
+
+
+# ------------------------------------------------------------------ 6. Dygnsprofil UTCI (12h)
+
+
+def test_varmebolja_dygnsprofil_kontinuerlig_fargskala_och_timmar_stress(tmp_path: Path) -> None:
+    """Verifierar 12-timmars dygnsprofil (`varmebolja_dygnsprofil`): dagmedel, timmar > 32 °C,
+    fysikalisk dygnskurva (topp kl. 15, lägre luftmassa mitt på dagen) och kontinuerlig färgskala
+    (inte kollapsad till 2 färger)."""
+    app, _ = _bygg_demo_app(tmp_path)
+
+    st, data = _get_json(
+        app,
+        "/api/analys/varmestress?omrade_id=demokvarteret&forval=varmebolja_dygnsprofil",
+    )
+    assert st == 200, data
+    assert data["forval"] == "varmebolja_dygnsprofil"
+    assert data["metodstatus"] == "skiss"
+
+    dygn = data["dygnsprofil"]
+    assert dygn is not None
+    assert dygn["timmar"] == [9, 12, 15, 18]
+    assert dygn["integration_timmar"] == list(range(8, 20))
+    assert dygn["dynamisk_meteo"] is True
+    assert len(dygn["steg"]) == 4
+
+    steg_by_h = {int(s["timme"]): s for s in dygn["steg"]}
+    # Klarhimmels-dygnskurva: varmast kl. 15 (30 °C), svalare kl. 09; direkt sol störst mitt på dagen
+    assert steg_by_h[15]["t_luft_c"] == pytest.approx(30.0, abs=0.05)
+    assert steg_by_h[9]["t_luft_c"] < steg_by_h[15]["t_luft_c"] - 2.0
+    assert steg_by_h[12]["sol_direkt_w_m2"] > steg_by_h[18]["sol_direkt_w_m2"]
+    assert steg_by_h[9]["relativ_fuktighet_pct"] > steg_by_h[15]["relativ_fuktighet_pct"]
+
+    # Dagmedel-lager är primärt och använder hela den kontinuerliga färgskalan (ej 2-färgs-kollaps)
+    medel_lag = data["lager"]["utci_c_fore"]
+    assert medel_lag is not None
+    assert medel_lag["etikett"] == "Dagmedel UTCI (08–19)"
+    assert dygn["utci_dygn_medel_c"]["medel_c"] == pytest.approx(data["utci_medel_c"])
+    assert sum(k["andel_pct"] for k in data["stressklasser"]) == pytest.approx(100.0, abs=1e-4)
+
+    st_png, _, png_b = app.hantera_forfragan("GET", medel_lag["png"], b"")
+    assert st_png == 200
+    rgba = np.asarray(Image.open(BytesIO(png_b)).convert("RGBA"))
+    vis = rgba[rgba[..., 3] > 0][:, :3]
+    q_rgb = np.unique((vis // 32) * 32, axis=0)
+    assert len(q_rgb) >= 10, f"För få färgkluster i dagmedel-PNG: {len(q_rgb)}"
+
+    # Kontrollera GeoTIFF-histogrammet för dagmedel: minst 7 av 10 decilintervall befolkade (>= 1 %)
+    st_tif, _, tif_b = app.hantera_forfragan("GET", medel_lag["geotiff_url"], b"")
+    assert st_tif == 200
+    import rasterio
+
+    with rasterio.MemoryFile(tif_b) as mem, mem.open() as ds:
+        arr = ds.read(1)
+    ok = arr[np.isfinite(arr)]
+    hist, _ = np.histogram(ok, bins=10)
+    befolkade = sum(1 for h in hist if h / ok.size >= 0.01)
+    assert befolkade >= 7, f"Dagmedel-UTCI kollapsade i histogrammet: {befolkade}/10"
+
+    # Timmar > 32 °C och Dygnsmax finns med egna renderade PNG-lager och matchande enheter
+    tim = dygn["utci_timmar_stress"]
+    assert tim is not None
+    assert tim["troskel_c"] == pytest.approx(32.0)
+    assert tim["antal_timmar_totalt"] == 12
+    assert 0.0 <= tim["min_h"] <= tim["medel_h"] <= tim["max_h"] <= 12.0
+    assert tim["lager"]["roll"] == "utci_timmar_stress"
+    assert tim["lager"]["enhet"] == "h"
+    st_tpng, _, tpng_b = app.hantera_forfragan("GET", tim["png"], b"")
+    assert st_tpng == 200 and tpng_b.startswith(b"\x89PNG\r\n\x1a\n")
+
+    # Förval `sommardag` använder sina egna standardparametrar (25 °C) även via direkt API-anrop
+    st_som, data_som = _get_json(
+        app, "/api/analys/varmestress?omrade_id=demokvarteret&forval=sommardag"
+    )
+    assert st_som == 200, data_som
+    assert data_som["parametrar"]["t_luft_c"] == pytest.approx(25.0)
+    assert data_som["parametrar"]["vind_10m_m_s"] == pytest.approx(2.5)
