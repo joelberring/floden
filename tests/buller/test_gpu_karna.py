@@ -160,3 +160,72 @@ def test_buller_k21_avvisar_gpu_for_nord2000_men_stoder_baslinje_wgpu(tmp_path: 
     assert str(matv_gpu["berakningsplats"]).startswith("wgpu_")
     assert matv_gpu["nord2000_konform"] is False
     assert abs(float(matv_cpu["laeq_max_dba"]) - float(matv_gpu["laeq_max_dba"])) < 0.05
+
+
+def test_baslinje_gpu_avvisar_icke_andlig_och_ogiltig_batch_som_cpu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gap 3: `wgpu` och `cuda` avvisar icke-ändliga/ogiltiga batcher med `BullerFel` som CPU."""
+    vader = Vader()
+
+    def _batch(
+        *,
+        x_m: list[float] | None = None,
+        z_m: list[float] | None = None,
+        sigma: list[float] | None = None,
+        kh: float = 0.5,
+        mh: float = 2.0,
+    ) -> Profilbatch:
+        xv = np.array(x_m if x_m is not None else [0.0, 50.0], dtype=np.float64)
+        zv = np.array(z_m if z_m is not None else [0.0, 0.0], dtype=np.float64)
+        sv = np.array(sigma if sigma is not None else [200.0] * (len(xv) - 1), dtype=np.float64)
+        rv = np.zeros(len(xv) - 1, dtype=np.float64)
+        return Profilbatch(
+            x_m=xv,
+            z_m=zv,
+            flodesresistivitet_kNsm4=sv,
+            rahet_m=rv,
+            start=np.array([0, len(xv)], dtype=np.int64),
+            kalla_hojd_m=np.array([kh], dtype=np.float64),
+            mottagare_hojd_m=np.array([mh], dtype=np.float64),
+            okant_markslag=np.array([False], dtype=np.bool_),
+        )
+
+    ogiltiga = [
+        _batch(z_m=[0.0, float("nan")]),
+        _batch(z_m=[0.0, float("inf")]),
+        _batch(x_m=[0.0, float("nan")]),
+        _batch(x_m=[1.0, 50.0]),
+        _batch(x_m=[0.0, 20.0, 10.0]),
+        _batch(kh=float("nan")),
+        _batch(mh=-0.5),
+        _batch(sigma=[float("nan")]),
+        _batch(sigma=[0.0]),
+    ]
+
+    for bad in ogiltiga:
+        with pytest.raises(BullerFel):
+            berakna_baslinje_batch_gpu(bad, vader, enhet="cpu")
+        if wgpu_tillganglig():
+            with pytest.raises(BullerFel):
+                berakna_baslinje_batch_gpu(bad, vader, enhet="wgpu")
+
+    # Kontrollera även att CUDA-valet kör _validera_batch innan kernelanrop (även utan NVIDIA-GPU).
+    monkeypatch.setattr("buller.gpu_karna.cuda_tillganglig", lambda: True)
+    monkeypatch.setattr(
+        "buller.gpu_karna._berakna_cuda",
+        lambda *_args, **_kwargs: (
+            pytest.fail("_berakna_cuda ska inte nås för ogiltig batch")  # type: ignore[return-value]
+        ),
+    )
+    for bad in ogiltiga:
+        with pytest.raises(BullerFel):
+            berakna_baslinje_batch_gpu(bad, vader, enhet="cuda")
+
+    # Akustiskt hård mark (+inf) är giltig på både CPU och wgpu.
+    hard_batch = _batch(sigma=[np.inf])
+    ut_cpu, _, _ = berakna_baslinje_batch_gpu(hard_batch, vader, enhet="cpu")
+    assert np.all(np.isfinite(ut_cpu))
+    if wgpu_tillganglig():
+        ut_gpu, _, _ = berakna_baslinje_batch_gpu(hard_batch, vader, enhet="wgpu")
+        assert np.all(np.isfinite(ut_gpu))

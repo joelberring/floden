@@ -88,7 +88,7 @@ def bedom_cedval_brasklapp(text: str) -> tuple[bool, bool]:
     low = " ".join(text.lower().split())
     har_avsaknad = False
     har_falskt_pastaende = False
-    for klaus in re.split(r"[.!?;,]+|\b(?:men|dock)\b", low):
+    for klaus in re.split(r"[.!?;,:()]+|\b(?:men|dock|och)\b", low):
         del_txt = klaus.strip()
         if not del_txt:
             continue
@@ -111,6 +111,71 @@ def bedom_cedval_brasklapp(text: str) -> tuple[bool, bool]:
         ):
             har_avsaknad = True
         elif past_m is not None:
+            har_falskt_pastaende = True
+    return har_avsaknad, har_falskt_pastaende
+
+
+_NORD2000_ORD_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bnord2000[-\s]*konform\w*\b|\bkonform\w*\s+med\s+nord2000\b",
+    re.I,
+)
+_NORD2000_NEG_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:ej|inte|icke|aldrig|saknar|saknas|utan|avsaknad\s+av|ingen|inga|inget)\b",
+    re.I,
+)
+_NORD2000_KONTRAST_PASTAENDE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:inte|ej|icke)\b.*?\butan\s+(?:är\s+|blir\s+|var\s+|fullt\s+|helt\s+)?(?:nord2000[-\s]*konform\w*|konform\w*\s+med\s+nord2000)\b",
+    re.I,
+)
+_NORD2000_PASTAENDE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:"
+    r"\b(?:är|blir|blev|var|anses(?:\s+vara)?|bedöms(?:\s+vara)?|klassas\s+som|utgör)\s+"
+    r"(?:nu\s+|numera\s+|en\s+|ett\s+|fullt\s+|helt\s+|helt\s+och\s+hållet\s+|också\s+|dessutom\s+|fortfarande\s+){0,4}"
+    r"(?:nord2000[-\s]*konform\w*|konform\w*\s+med\s+nord2000)\b"
+    r"|\b(?:fullt|helt)\s+(?:nord2000[-\s]*konform\w*|konform\w*\s+med\s+nord2000)\b"
+    r"|\b(?:nord2000[-\s]*konform\w*)\s+(?:modell\w*|beräkning\w*|kärna\w*|resultat\w*|utredning\w*|metod\w*|bullerberäkning\w*|ljudberäkning\w*)\b"
+    r"|\b(?:uppfyller|klarar)\s+(?:[^\s]+\s+){0,3}nord2000(?:[-\s]*konform\w*)?\b"
+    r")",
+    re.I,
+)
+_NORD2000_BOOL_TRUE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bnord2000_konform\s*=\s*true\b",
+    re.I,
+)
+_NORD2000_BOOL_FALSE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bnord2000_konform\s*=\s*false\b",
+    re.I,
+)
+
+
+def bedom_nord2000_brasklapp(text: str) -> tuple[bool, bool]:
+    """Returnerar `(har_avsaknad, har_falskt_pastaende)` för Nord2000-konformitet."""
+    low = " ".join(text.lower().split())
+    har_avsaknad = False
+    har_falskt_pastaende = False
+    for klaus in re.split(r"[.!?;,:()]+|\b(?:men|dock|och)\b", low):
+        del_txt = klaus.strip()
+        if not del_txt:
+            continue
+        if _NORD2000_BOOL_TRUE_RE.search(del_txt):
+            har_falskt_pastaende = True
+        if _NORD2000_BOOL_FALSE_RE.search(del_txt):
+            har_avsaknad = True
+        ord_m = _NORD2000_ORD_RE.search(del_txt)
+        if _NORD2000_KONTRAST_PASTAENDE_RE.search(del_txt):
+            har_falskt_pastaende = True
+            continue
+        if ord_m is None:
+            if (
+                _NORD2000_PASTAENDE_RE.search(del_txt)
+                and _NORD2000_NEG_RE.search(del_txt) is None
+            ):
+                har_falskt_pastaende = True
+            continue
+        neg_m = _NORD2000_NEG_RE.search(del_txt[: ord_m.start()])
+        if neg_m is not None:
+            har_avsaknad = True
+        elif _NORD2000_PASTAENDE_RE.search(del_txt):
             har_falskt_pastaende = True
     return har_avsaknad, har_falskt_pastaende
 
@@ -305,18 +370,16 @@ def _kontrollera_skiss_brasklappar(text: str, underlag: RapportUnderlag) -> list
             avvikelser.append(
                 "Bullerrapporten saknar obligatorisk skissmarkering ('skiss')."
             )
-        if (
-            not re.search(r"\bnord2000_konform\s*=\s*false\b", low)
-            and "ej nord2000-konformt" not in low
-            and "inte nord2000-konformt" not in low
-        ):
+        har_avsaknad, har_falskt = bedom_nord2000_brasklapp(low)
+        if not har_avsaknad:
             avvikelser.append(
                 "Bullerrapporten saknar obligatorisk begränsningsbrasklapp "
                 "(NORD2000_KONFORM = False / ej Nord2000-konformt)."
             )
-        if re.search(r"\bnord2000_konform\s*=\s*true\b", low):
+        if har_falskt:
             avvikelser.append(
-                "Bullerrapporten påstår felaktigt att NORD2000_KONFORM = True."
+                "Bullerrapporten påstår felaktigt att buller är Nord2000-konformt "
+                "(NORD2000_KONFORM = True)."
             )
     elif modul == "luft" or modul.startswith("luft."):
         if "skiss" not in low:

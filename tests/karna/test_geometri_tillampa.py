@@ -6,11 +6,15 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
-from karna.geometri.rasterfil import skriv_raster
-from karna.geometri.tillampa import tillampa_pa_v2_ruta
+from karna.geometri.rasterfil import las_raster, skriv_raster
+from karna.geometri.tillampa import _rivning_markslag, tillampa_pa_v2_ruta
+from karna.scenario import Andring, ScenarioFel
 from lapp.kontrakt import HojdYta, ProjektLapp
-from markmodell.byggnadsregister import skriv_byggnader_gpkg
+from markmodell.byggnadsregister import ByggnadsPost, skriv_byggnader_gpkg
+from markmodell.hinder_oppningar import BYGGNAD, brann_in_byggnader
+from markmodell.rutnat import Ruta
 from testsvit.k1_io import EPSG_SWEREF99_1800, GeoTransformInfo
 
 
@@ -131,3 +135,102 @@ def test_kb4_verklig_andring_pa_v2_ruta_med_nan_raknar_ej_nan_som_andrade(tmp_pa
     assert andrad is True
     recept = json.loads((ut / "recept.json").read_text(encoding="utf-8"))
     assert recept["antal_andrade_celler"] == 16
+
+
+def test_byggnad_bort_ogiltig_markslag_avvisas_med_scenariofel(tmp_path: Path) -> None:
+    """Gap 1: `byggnad_bort` med ogiltig `markslag` kastar `ScenarioFel`, aldrig `OverflowError`."""
+    mapp = tmp_path / "bas_riv"
+    mapp.mkdir(parents=True, exist_ok=True)
+    h, b, dx = 20, 20, 0.5
+    x_min, y_max = 150000.0, 6580010.0
+    geo = GeoTransformInfo(
+        bredd=b,
+        hojd=h,
+        x_min=x_min,
+        y_max=y_max,
+        pixelstorlek_x=dx,
+        pixelstorlek_y=dx,
+        epsg=EPSG_SWEREF99_1800,
+        dtype="float32",
+    )
+    hus = ByggnadsPost(
+        byggnad_id="b1",
+        polygon=(
+            (150002.0, 6580002.0),
+            (150006.0, 6580002.0),
+            (150006.0, 6580006.0),
+            (150002.0, 6580006.0),
+        ),
+        hal=(),
+        takhojd_rh2000=16.0,
+        markhojd_rh2000=10.0,
+        hojd_m=6.0,
+        kalla="test",
+    )
+    terrang = np.full((h, b), 10.0, dtype=np.float32)
+    slag0 = np.ones((h, b), dtype=np.uint8)
+    osak = np.full((h, b), 0.03, dtype=np.float32)
+    ruta = Ruta(
+        e_min_m=x_min,
+        n_min_m=y_max - h * dx,
+        storlek_m=b * dx,
+        overlapp_m=0.0,
+        upplosning_m=dx,
+    )
+    mark, slag = brann_in_byggnader(terrang, slag0, ruta, [hus.till_byggnad()])
+    skriv_raster(mapp / "mark.tif", np.asarray(mark, dtype=np.float32), geo)
+    skriv_raster(mapp / "terrang.tif", terrang, geo)
+    skriv_raster(mapp / "osakerhet.tif", osak, geo)
+    skriv_raster(mapp / "markslag.tif", np.asarray(slag, dtype=np.uint8), geo)
+    skriv_byggnader_gpkg(
+        mapp / "byggnader.gpkg", (hus,), (geo.x_min, geo.y_min, geo.x_max, geo.y_max)
+    )
+    (mapp / "recept.json").write_text(
+        json.dumps({"kontrakt": "K1/v2", "ruta_id": "mm_riv", "installningar": {"k1_version": 2}}),
+        encoding="utf-8",
+    )
+
+    for idx, ogiltig in enumerate(
+        (999, -1, 256, BYGGNAD, 1e30, True, False, 1.5, "1", "x", [1])
+    ):
+        with pytest.raises(ScenarioFel):
+            tillampa_pa_v2_ruta(
+                mapp,
+                tmp_path / f"ut_bad_{idx}",
+                lapp=None,
+                sektioner=None,
+                geometri=(
+                    Andring(
+                        typ="byggnad_bort",
+                        andring_id=f"riv_bad_{idx}",
+                        geometri=None,
+                        egenskaper={"byggnads_id": "b1", "markslag": ogiltig},
+                    ),
+                ),
+                bas_recept_sha256="a" * 64,
+            )
+
+    for ogiltig_flyt in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ScenarioFel):
+            _rivning_markslag(ogiltig_flyt)
+
+    ut_ok = tmp_path / "ut_ok"
+    andrad = tillampa_pa_v2_ruta(
+        mapp,
+        ut_ok,
+        lapp=None,
+        sektioner=None,
+        geometri=(
+            Andring(
+                typ="byggnad_bort",
+                andring_id="riv_ok",
+                geometri=None,
+                egenskaper={"byggnads_id": "b1", "markslag": 4},
+            ),
+        ),
+        bas_recept_sha256="a" * 64,
+    )
+    assert andrad is True
+    slag_ut, _ = las_raster(ut_ok / "markslag.tif")
+    bygg_mask = slag == BYGGNAD
+    assert np.all(slag_ut[bygg_mask] == 4)

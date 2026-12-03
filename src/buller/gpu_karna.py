@@ -295,6 +295,44 @@ def valj_buller_enhet(enhet: str = "auto") -> str:
 
 
 def _validera_batch(batch: Profilbatch) -> None:
+    n_banor = batch.antal
+    if batch.start.ndim != 1 or n_banor < 0:
+        raise BullerFel("Profilbatch.start måste vara en 1D-array med minst ett element.")
+    if int(batch.start[0]) != 0 or int(batch.start[-1]) != batch.x_m.shape[0]:
+        raise BullerFel("Profilbatch.start stämmer inte med x_m:s längd.")
+    if batch.z_m.shape != batch.x_m.shape:
+        raise BullerFel("Terrangprofil kräver minst två punkter och lika långa x_m och z_m.")
+    if batch.kalla_hojd_m.shape != (n_banor,) or batch.mottagare_hojd_m.shape != (n_banor,):
+        raise BullerFel("kalla_hojd_m och mottagare_hojd_m ska ha en post per profil.")
+    if n_banor > 0 and bool(np.any(np.diff(batch.start) < 2)):
+        raise BullerFel("Terrangprofil kräver minst två punkter per profil.")
+    n_seg_forvantad = batch.x_m.shape[0] - n_banor
+    if (
+        batch.flodesresistivitet_kNsm4.shape != (n_seg_forvantad,)
+        or batch.rahet_m.shape != (n_seg_forvantad,)
+    ):
+        raise BullerFel("Markegenskaper ska anges per segment (n - 1 värden).")
+    if not bool(np.all(np.isfinite(batch.x_m))):
+        raise BullerFel("Terrangprofilen innehåller icke-ändliga x-koordinater.")
+    if not bool(np.all(np.isfinite(batch.z_m))):
+        raise BullerFel("Terrangprofilen innehåller icke-ändliga höjder.")
+    if (
+        not bool(np.all(np.isfinite(batch.kalla_hojd_m)))
+        or not bool(np.all(np.isfinite(batch.mottagare_hojd_m)))
+        or bool(np.any(batch.kalla_hojd_m < 0.0))
+        or bool(np.any(batch.mottagare_hojd_m < 0.0))
+    ):
+        raise BullerFel("Höjd över mark får inte vara negativ eller icke-ändlig.")
+    if n_banor > 0:
+        if not bool(np.all(batch.x_m[batch.start[:-1]] == 0.0)):
+            raise BullerFel("x_m ska börja på 0 och vara strikt växande.")
+        dx = np.diff(batch.x_m)
+        if n_banor > 1:
+            intern = np.ones(dx.shape[0], dtype=bool)
+            intern[batch.start[1:-1] - 1] = False
+            dx = dx[intern]
+        if not bool(np.all(dx > 0.0)):
+            raise BullerFel("x_m ska börja på 0 och vara strikt växande.")
     sigma = batch.flodesresistivitet_kNsm4
     if sigma.size > 0 and (bool(np.any(np.isnan(sigma))) or not bool(np.all(sigma > 0.0))):
         raise BullerFel("Flödesresistiviteten ska vara större än 0 i alla segment.")

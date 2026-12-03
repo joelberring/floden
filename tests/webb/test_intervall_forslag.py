@@ -692,3 +692,111 @@ def test_dubbelt_entre_id_avvisas_med_400(tmp_path: Path) -> None:
     )
     assert st_koll == 400
     assert "hus_e" in d_koll.get("fel", "")
+
+
+def test_byggnad_bort_ogiltigt_markslag_ger_http_400(tmp_path: Path) -> None:
+    """Gap 1: `byggnad_bort` med ogiltigt `markslag` ger HTTP 400 (ej `OverflowError` 500)."""
+    hus = ByggnadsPost(
+        byggnad_id="hus_bas",
+        polygon=(
+            (150012.0, 6580012.0),
+            (150022.0, 6580012.0),
+            (150022.0, 6580022.0),
+            (150012.0, 6580022.0),
+        ),
+        hal=(),
+        takhojd_rh2000=18.0,
+        markhojd_rh2000=10.0,
+        hojd_m=8.0,
+        kalla="test",
+    )
+    demo = tmp_path / "varld"
+    _skriv_k1_v2_demokvarter(
+        demo, terrang=np.full((24, 24), 10.0, dtype=np.float32), byggnader=[hus]
+    )
+    app = _skapa_app(tmp_path, demomapp=demo)
+
+    ogiltiga = (999, -1, 256, 9, 1e30, float("nan"), float("inf"), True, False, 1.5, "x", "1")
+    for ep in ("/api/analys/intervall", "/api/analys/svf-intervall"):
+        for ogiltig in ogiltiga:
+            st, _, svar = _post(
+                app,
+                ep,
+                {
+                    "omrade_id": PROJEKT_ID,
+                    "andringar": [
+                        {
+                            "typ": "byggnad_bort",
+                            "andring_id": "riv1",
+                            "egenskaper": {"byggnads_id": "hus_bas", "markslag": ogiltig},
+                        }
+                    ],
+                },
+            )
+            assert st == 400, (ep, ogiltig, st, svar)
+
+    st_ok, _, _ = _post(
+        app,
+        "/api/analys/intervall",
+        {
+            "omrade_id": PROJEKT_ID,
+            "andringar": [
+                {
+                    "typ": "byggnad_bort",
+                    "andring_id": "riv_ok",
+                    "egenskaper": {"byggnads_id": "hus_bas", "markslag": 4},
+                }
+            ],
+        },
+    )
+    assert st_ok == 200
+
+
+def test_inline_lapp_byggnader_ogiltiga_polygonkoordinater_ger_http_400(tmp_path: Path) -> None:
+    """Gap 2: trasiga koordinater i inline `lapp.byggnader` ger HTTP 400 (aldrig HTTP 500)."""
+    demo = tmp_path / "varld"
+    _skriv_k1_v2_demokvarter(demo, terrang=np.full((24, 24), 10.0, dtype=np.float32), byggnader=[])
+    app = _skapa_app(tmp_path, demomapp=demo)
+
+    trasiga_byggnader: list[dict[str, Any]] = [
+        {
+            "polygon": [["x", 1], [150010.0, 6580010.0], [150010.0, 6580020.0]],
+            "entre_rh2000": 10.0,
+            "hinderhojd_m": 10.0,
+        },
+        {"polygon": [[]], "entre_rh2000": 10.0, "hinderhojd_m": 10.0},
+        {"polygon": [[150000.0]], "entre_rh2000": 10.0, "hinderhojd_m": 10.0},
+        {
+            "polygon": [[True, 6580000.0], [150010.0, 6580010.0], [150010.0, 6580020.0]],
+            "entre_rh2000": 10.0,
+            "hinderhojd_m": 10.0,
+        },
+        {
+            "polygon": [[150000.0, float("nan")], [150010.0, 6580010.0], [150010.0, 6580020.0]],
+            "entre_rh2000": 10.0,
+            "hinderhojd_m": 10.0,
+        },
+        {
+            "polygon": [[150000.0, float("inf")], [150010.0, 6580010.0], [150010.0, 6580020.0]],
+            "entre_rh2000": 10.0,
+            "hinderhojd_m": 10.0,
+        },
+        {"polygon": [123, "xy"], "entre_rh2000": 10.0, "hinderhojd_m": 10.0},
+        {
+            "polygon": [
+                [150000.0, 6580000.0, 5.0],
+                [150010.0, 6580010.0, 5.0],
+                [150010.0, 6580020.0, 5.0],
+            ],
+            "entre_rh2000": 10.0,
+            "hinderhojd_m": 10.0,
+        },
+    ]
+
+    for byggnad in trasiga_byggnader:
+        st, _, svar = _post(
+            app,
+            "/api/analys/intervall",
+            {"omrade_id": PROJEKT_ID, "lapp": {"byggnader": [byggnad]}},
+        )
+        assert st == 400, (byggnad, st, svar)

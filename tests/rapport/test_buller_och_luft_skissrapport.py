@@ -868,3 +868,124 @@ def test_cedval_jakande_pastaende_och_radbrytning_i_sprak_och_slutsatskontroll()
     sfel = sprakfel(p_ws, r_med_metod)
     assert any("uppfyller kravet" in f for f in sfel), sfel
     assert any("hög numerisk precision" in f for f in sfel), sfel
+
+
+def test_tier5_gap4_gap5_gap6_luft_cedval_och_nord2000_prosakontroll() -> None:
+    """Regressionstester för Gap 4 (`_LUFT_BERAKNAT`), Gap 5 (`bedom_cedval_brasklapp`) och Gap 6 (Nord2000-prosa)."""
+    from rapport.kontroll import bedom_cedval_brasklapp, bedom_nord2000_brasklapp
+
+    # Gap 4: modal+infinitiv, presens passiv -as och plural 'de' i luftfel
+    bel_mkn = Belagg(
+        adress="mkn.fore.lagst_antal_dygn",
+        korning_id="k-luft",
+        fil="mkn.json",
+        fil_sha256="a" * 64,
+        manifest="run.json",
+        manifest_sha256="b" * 64,
+        analys="mkn",
+        losare="luft.mkn",
+        scenarier=("bas",),
+        mottagare="mark",
+        namnare="hel",
+        matt="lagst_antal_dygn",
+        storhet="dygn",
+        enhet="dygn",
+        tidsdefinition="dygn",
+        statistik="min",
+        varde=5.0,
+        upplosning=1.0,
+        jamforbarhet="j" * 64,
+    )
+    p_mkn = Pastaende(
+        pastaende_id="p-gap4",
+        fraga_id="LU-01",
+        status="visat",
+        text="Platshållare.",
+        belagg=(bel_mkn,),
+        fordjupning="nej",
+    )
+    for otillaten in (
+        "Floden skulle beräkna den lokala halten.",
+        "Floden kan beräkna halten.",
+        "Floden skulle räkna ut halten.",
+        "Floden kan modellera spridningen.",
+        "Floden kan ha beräknat halten.",
+        "Floden skulle ha modellerat spridningen.",
+        "Floden har beräknat de lokala halterna.",
+        "Halten beräknas i Floden.",
+        "Haltbidraget beräknas av Floden.",
+        "Spridningen modelleras i Floden.",
+    ):
+        fel = luftfel(p_mkn, otillaten)
+        assert any("given timserie" in f for f in fel), (otillaten, fel)
+
+    for giltig in (
+        "Floden kan inte beräkna halten.",
+        "Floden skulle inte räkna ut halten.",
+        "Det är inte så att Floden kan beräkna halten.",
+        "Floden har inte beräknat de lokala halterna.",
+        "Halten beräknas i ett annat verktyg.",
+        "Halten beräknas inte av Floden.",
+    ):
+        assert luftfel(p_mkn, giltig) == [], giltig
+
+    # Gap 5: negation före 'och', ':', '(' får inte dölja efterföljande CEDVAL-påstående
+    for falsk_cedval in (
+        "Saknar detaljer och är validerad mot CEDVAL.",
+        "Saknar stöd: modellen är validerad mot CEDVAL.",
+        "Modellen saknar CEDVAL-validering (validerad mot vindtunnel).",
+        "Modellen är ännu inte validerad mot CEDVAL och är godkänd mot vindtunnel.",
+    ):
+        _, har_falskt = bedom_cedval_brasklapp(falsk_cedval)
+        assert har_falskt is True, falsk_cedval
+
+    for giltig_cedval in (
+        "Modellerna saknar ännu verifierad validering mot vindtunneldata (CEDVAL).",
+        "Modellen saknar validering mot CEDVAL och vindtunneldata.",
+        "Modellen saknar validering mot vindtunnel och är inte CEDVAL-validerad.",
+    ):
+        har_avsaknad, har_falskt = bedom_cedval_brasklapp(giltig_cedval)
+        assert (har_avsaknad, har_falskt) == (True, False), giltig_cedval
+
+    # Gap 6: jakande Nord2000-konformt prosapåstående avvisas trots samtidig brasklapp
+    r_buller = Rapport(
+        rapport_id="rap-gap6",
+        niva=1,
+        amne="buller",
+        projekt="demokvarteret",
+        titel="Buller gap6",
+        skapad="2026-12-03T00:00:00Z",
+        fragor=("BU-01",),
+        korningar=(),
+        mottagare=(),
+        pastaenden=(),
+        kartor=(),
+        metoder=(),
+        metodnotis={},
+        dataklass="oppen",
+        handelser=(),
+    )
+    underlag_buller = _syntetiskt_underlag(
+        "karna:buller.nord2000", nyckel="laeq_max_dba", varde=64.2
+    )
+    for falsk_nord in (
+        "Buller skiss, ej Nord2000-konformt. Resultatet är fullt Nord2000-konformt.",
+        "Buller skiss, ej Nord2000-konformt. Modellen är fullt Nord2000-konform.",
+        "Buller skiss, NORD2000_KONFORM = False. Resultatet är Nord2000-konformt.",
+        "Buller skiss, ej Nord2000-konformt. Detta är en Nord2000-konform modell.",
+        "Buller skiss, ej Nord2000-konformt. Beräkningen är konform med Nord2000.",
+    ):
+        fel_b = _bullertext(r_buller, falsk_nord)
+        assert any("Nord2000-konformt" in f for f in fel_b), (falsk_nord, fel_b)
+        with pytest.raises(RapportKontrollFel, match="Nord2000-konformt"):
+            kontrollera_rapport(falsk_nord, underlag_buller)
+
+    for giltig_nord in (
+        "Buller skiss, ej Nord2000-konformt.",
+        "Buller skiss, inte Nord2000-konformt. Saknat underlag: Nord2000-konform meteorologisk årsmedelviktning samt Lden-viktning (dag/kväll/natt).",
+        "Buller skiss. Beräkningen är inte Nord2000-konform (NORD2000_KONFORM = False). Saknat underlag: Konform Nord2000-beräkning.",
+    ):
+        assert _bullertext(r_buller, giltig_nord) == [], giltig_nord
+        assert kontrollera_rapport(giltig_nord, underlag_buller).godkand is True
+        har_avs, har_falsk = bedom_nord2000_brasklapp(giltig_nord)
+        assert (har_avs, har_falsk) == (True, False), giltig_nord

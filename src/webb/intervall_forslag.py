@@ -33,7 +33,7 @@ from dynamik.nodmodell import DynamikFel, EntrePunkt
 from karna import ritlager as ritl
 from karna.geometri.lasa import las_terrang
 from karna.geometri.rasterfil import GeometriFel, ruta_fran_geo
-from karna.geometri.tillampa import _ny_post, _polygon
+from karna.geometri.tillampa import _ny_post, _polygon, _rivning_markslag
 from karna.geometri.tillampa import _tal as _geom_tal
 from karna.k9_till_k1 import dela_andringar, k9_till_lapp
 from karna.ritat import RitatFel
@@ -629,6 +629,10 @@ def _tillampa_geometri_pa_register(
                 )
             reg[bid] = p.med_tak(ny_tak)
         elif a.typ == "byggnad_bort":
+            try:
+                _rivning_markslag(e.get("markslag"), a)
+            except ScenarioFel as exc:
+                raise FlodenWebbFel(str(exc), status_kod=400) from exc
             bid = str(e["byggnads_id"])
             borttagna.append((reg.pop(bid), a))
             nya_bygg_ids.discard(bid)
@@ -656,14 +660,13 @@ def _fyll_rivna_byggceller(
     for p, bort_a in borttagna:
         _, b_ut = _brann_in_byggnader_pa_geo(np.zeros_like(terrang), geo, [p])
         m = (b_ut == MARKSLAG_BYGGNAD) & (~kvar)
-        kod = None if bort_a is None else bort_a.egenskaper.get("markslag")
-        if kod is not None and not isinstance(kod, bool):
-            try:
-                fyll_slag[m] = np.uint8(int(kod))
-            except (TypeError, ValueError) as exc:
-                raise FlodenWebbFel(
-                    f"Ogiltig markslagskod vid byggnad_bort: {exc}", status_kod=400
-                ) from exc
+        raw_kod = None if bort_a is None else bort_a.egenskaper.get("markslag")
+        try:
+            kod = _rivning_markslag(raw_kod, bort_a)
+        except ScenarioFel as exc:
+            raise FlodenWebbFel(str(exc), status_kod=400) from exc
+        if kod is not None:
+            fyll_slag[m] = np.uint8(kod)
         else:
             borta_narmaste |= m
     if np.any(borta_narmaste):

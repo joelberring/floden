@@ -42,6 +42,7 @@ from markmodell.byggnadsregister import (
 )
 from markmodell.hinder_oppningar import (
     BYGGNAD,
+    GILTIGA_MARKSLAG,
     HARDGJORT,
     Oppning,
     brann_in_byggnader,
@@ -57,6 +58,32 @@ if TYPE_CHECKING:
 GEOMETRI_VERSION = "1"
 GEOMETRI_TYPER: frozenset[str] = frozenset({"byggnad_bort", "byggnad_hojd", "vegetation"})
 VEGETATION_STEG_M = 1.0
+_GILTIGA_RIVNING_MARKSLAG: frozenset[int] = GILTIGA_MARKSLAG - {BYGGNAD}
+
+
+def _rivning_markslag(kod: Any, a: Andring | None = None) -> int | None:
+    """Validerar valfri ersättningskod för `byggnad_bort` (0–8, ej `BYGGNAD` = 9)."""
+    if kod is None:
+        return None
+    namn = f"byggnad_bort '{a.andring_id}'" if a is not None else "byggnad_bort"
+    if isinstance(kod, bool):
+        raise ScenarioFel(
+            f"{namn}: 'markslag' måste vara en heltalskod i 0–8, fick {kod!r}."
+        )
+    if isinstance(kod, int | np.integer) or (
+        isinstance(kod, float) and math.isfinite(kod) and kod.is_integer()
+    ):
+        val = int(kod)
+    else:
+        raise ScenarioFel(
+            f"{namn}: 'markslag' måste vara en heltalskod i 0–8, fick {kod!r}."
+        )
+    if val not in _GILTIGA_RIVNING_MARKSLAG:
+        raise ScenarioFel(
+            f"{namn}: ogiltigt markslag {val} vid rivning "
+            f"(tillåtna koder: 0–8, ej byggnad={BYGGNAD})."
+        )
+    return val
 
 Ring = tuple[tuple[float, float], ...]
 
@@ -378,6 +405,7 @@ def tillampa_pa_v2_ruta(
                 raise ScenarioFel(f"byggnad_hojd '{a.andring_id}': taket hamnar under marken.")
             reg[bid] = p.med_tak(ny_tak)
         elif a.typ == "byggnad_bort":
+            _rivning_markslag(e.get("markslag"), a)
             bid = str(e["byggnads_id"])
             if bid in reg:
                 borttagna.append((reg.pop(bid), a))
@@ -440,11 +468,16 @@ def tillampa_pa_v2_ruta(
                     continue
                 m, (r0, r1, k0, k1) = traff
                 borta[r0:r1, k0:k1] |= m
-                kod = None if bort_a is None else bort_a.egenskaper.get("markslag")
+                kod = (
+                    None
+                    if bort_a is None
+                    else _rivning_markslag(bort_a.egenskaper.get("markslag"), bort_a)
+                )
                 if kod is not None:
                     sub = fyll_slag[r0:r1, k0:k1]
-                    sub[m & ~kvar] = np.uint8(int(kod))
-                    borta[r0:r1, k0:k1] &= ~(m & ~kvar)
+                    ej_kvar = m & ~kvar[r0:r1, k0:k1]
+                    sub[ej_kvar] = np.uint8(kod)
+                    borta[r0:r1, k0:k1] &= ~ej_kvar
             borta &= ~kvar
             fyll_slag = _fyll_narmaste(fyll_slag, borta, ~borta & (fyll_slag != BYGGNAD))
         z3, s3 = brann_in_byggnader(terrang1, fyll_slag, mm, bygg)

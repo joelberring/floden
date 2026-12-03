@@ -41,6 +41,7 @@ from konto import (
 from lapp.kontrakt import (
     HojdYta,
     LappByggnad,
+    LappFel,
     LappGata,
     LappMagasin,
     LappMarkslag,
@@ -776,10 +777,37 @@ def _bygg_projektlapp_fran_payload(
             and kopia["polygon"]
         ):
             pts = kopia["polygon"]
-            mean_e = sum(float(p[0]) for p in pts) / len(pts)
-            mean_n = sum(float(p[1]) for p in pts) / len(pts)
+            bid = kopia["byggnad_id"]
+            rensade_pts: list[tuple[float, float]] = []
+            for p_idx, p in enumerate(pts):
+                if isinstance(p, str | bytes) or not isinstance(p, Sequence) or len(p) != 2:
+                    raise LappFel(
+                        f"LappByggnad '{bid}'.polygon[{p_idx}] måste vara en punkt [E, N]."
+                    )
+                raw_e, raw_n = p[0], p[1]
+                if isinstance(raw_e, bool) or isinstance(raw_n, bool):
+                    raise LappFel(
+                        f"LappByggnad '{bid}'.polygon[{p_idx}] får inte ha bool-koordinater."
+                    )
+                try:
+                    e_val = float(raw_e)
+                    n_val = float(raw_n)
+                except (TypeError, ValueError) as exc:
+                    raise LappFel(
+                        f"LappByggnad '{bid}'.polygon[{p_idx}] ogiltig koordinat: {exc}"
+                    ) from exc
+                if not (math.isfinite(e_val) and math.isfinite(n_val)):
+                    raise LappFel(
+                        f"LappByggnad '{bid}'.polygon[{p_idx}] måste ha ändliga koordinater."
+                    )
+                rensade_pts.append((e_val, n_val))
+            mean_e = sum(p[0] for p in rensade_pts) / len(rensade_pts)
+            mean_n = sum(p[1] for p in rensade_pts) / len(rensade_pts)
             kopia["entre_punkt"] = [mean_e, mean_n]
-        byggnader.append(LappByggnad.fran_dict(kopia))
+        try:
+            byggnader.append(LappByggnad.fran_dict(kopia))
+        except (TypeError, ValueError, IndexError) as exc:
+            raise LappFel(f"Ogiltig LappByggnad '{kopia['byggnad_id']}': {exc}") from exc
 
     magasin: list[LappMagasin] = []
     for idx, item in enumerate(lapp_data.get("magasin", []) or []):

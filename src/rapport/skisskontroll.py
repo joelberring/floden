@@ -240,9 +240,9 @@ _LUFT_FORBEHALL: Final[re.Pattern[str]] = re.compile(
     re.I,
 )
 _LUFT_BERAKNAT: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:beräkna[dt]\w*|framräkna[dt]\w*|modellera[dt]\w*)\s+(?:(?:den|det|en|ett)\s+)?(?:lokal\w*\s+)?(?:halt\w*|spridning\w*)\b|"
-    r"\b(?:halt\w*|spridning\w*|haltbidrag\w*)\s+(?:är\s+|har\s+)?(?:beräkna[dt]\w*|beräknats|framräkna[dt]\w*|framräknats|modellera[dt]\w*|modellerats)\b|"
-    r"\bfloden\s+(?:har\s+|kan\s+|skulle\s+)?(?:beräknat|beräknar|beräknade|räknat|räknar|räknade|modellerat|modellerar|modellerade)\s+(?:ut\s+|fram\s+)?(?:(?:den|det|en|ett)\s+)?(?:lokal\w*\s+)?(?:halt\w*|spridning\w*|haltbidrag\w*)\b",
+    r"\b(?:beräkna[dt]\w*|framräkna[dt]\w*|modellera[dt]\w*)\s+(?:(?:den|det|de|en|ett)\s+)?(?:lokal\w*\s+)?(?:halt\w*|spridning\w*)\b|"
+    r"\b(?:halt\w*|spridning\w*|haltbidrag\w*)\s+(?:är\s+|har\s+|kan\s+|skulle\s+)?(?:beräkna[dt]\w*|beräknas|beräknats|framräkna[dt]\w*|framräknas|framräknats|modellera[dt]\w*|modelleras|modellerats)\b|"
+    r"\bfloden\s+(?:(?:kan|skulle)\s+ha\s+|har\s+|kan\s+|skulle\s+)?(?:beräkna|beräknat|beräknar|beräknade|framräkna|framräknat|framräknar|framräknade|räkna|räknat|räknar|räknade|modellera|modellerat|modellerar|modellerade)\s+(?:ut\s+|fram\s+)?(?:(?:den|det|de|en|ett)\s+)?(?:lokal\w*\s+)?(?:halt\w*|spridning\w*|haltbidrag\w*)\b",
     re.I,
 )
 _LUFT_EXTERN: Final[re.Pattern[str]] = re.compile(
@@ -898,18 +898,19 @@ def _bullertext(r: Rapport, text: str) -> list[str]:
         return fel
 
     if not NORD2000_KONFORM:
+        from rapport.kontroll import bedom_nord2000_brasklapp
+
         if "buller" not in low or "skiss" not in low:
             fel.append("Rapporten saknar tydlig skissmarkering för buller.")
-        if (
-            not re.search(r"\bnord2000_konform\s*=\s*false\b", low)
-            and "ej nord2000-konformt" not in low
-            and "inte nord2000-konformt" not in low
-        ):
+        har_avsaknad, har_falskt = bedom_nord2000_brasklapp(low)
+        if not har_avsaknad:
             fel.append(
                 "Rapporten anger inte uttryckligen att buller inte är Nord2000-konformt (NORD2000_KONFORM = False)."
             )
-        if re.search(r"\bnord2000_konform\s*=\s*true\b", low):
-            fel.append("Dokumentet påstår felaktigt att buller är Nord2000-konformt (NORD2000_KONFORM = True).")
+        if har_falskt:
+            fel.append(
+                "Dokumentet påstår felaktigt att buller är Nord2000-konformt (NORD2000_KONFORM = True)."
+            )
     return fel
 
 
