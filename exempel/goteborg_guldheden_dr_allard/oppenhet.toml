@@ -1,0 +1,5 @@
+kontrakt = "floden-oppenhet/v1"
+oppen = true
+licens = "CC0-1.0"
+kalla = "Göteborgs Stad (öppen höjdmodell 2022 & baskarta, CC0), Naturvårdsverket NMD (CC0) samt SMHI (CC-BY-4.0)."
+anledning = "Självförsörjande öppet Göteborgsexempel utan stängda data."

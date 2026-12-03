@@ -1,0 +1,187 @@
+{
+  "andel_svag_vind_pct": 5.812492862852575,
+  "antal_giltiga": 8757,
+  "antal_svag_vind": 509,
+  "ar": 2025,
+  "bortfiltrerade": 0,
+  "bortfiltrerade_per_orsak": {},
+  "kalla": "SMHI Öppna data (MetObs, STRÅNG & luftkvalitet). © SMHI.",
+  "karna_3011": [
+    -212461.08687479125,
+    6411565.290276949,
+    -207461.08687479125,
+    6416565.290276949
+  ],
+  "licens": "CC-BY-4.0",
+  "medelvind_m_s": 2.749183510334589,
+  "p95_vind_m_s": 5.9,
+  "period": "corrected-archive",
+  "referenshojd_m": 10.0,
+  "sektorer": [
+    {
+      "andel_av_vind_pct": 3.443258971871969,
+      "andel_pct": 3.2431197898823796,
+      "antal": 284,
+      "centrum_grad": 0.0,
+      "medelvind_m_s": 1.999647887323944,
+      "namn": "N",
+      "p95_vind_m_s": 4.484999999999997,
+      "sektor_index": 0
+    },
+    {
+      "andel_av_vind_pct": 5.977206595538313,
+      "andel_pct": 5.629781888774694,
+      "antal": 493,
+      "centrum_grad": 22.5,
+      "medelvind_m_s": 2.501622718052739,
+      "namn": "NNO",
+      "p95_vind_m_s": 5.3,
+      "sektor_index": 1
+    },
+    {
+      "andel_av_vind_pct": 10.208535402521823,
+      "andel_pct": 9.615165010848465,
+      "antal": 842,
+      "centrum_grad": 45.0,
+      "medelvind_m_s": 2.2109263657957245,
+      "namn": "NO",
+      "p95_vind_m_s": 5.0,
+      "sektor_index": 2
+    },
+    {
+      "andel_av_vind_pct": 4.498060135790495,
+      "andel_pct": 4.236610711430855,
+      "antal": 371,
+      "centrum_grad": 67.5,
+      "medelvind_m_s": 1.9140161725067384,
+      "namn": "ONO",
+      "p95_vind_m_s": 3.8499999999999996,
+      "sektor_index": 3
+    },
+    {
+      "andel_av_vind_pct": 3.370514064015519,
+      "andel_pct": 3.1746031746031744,
+      "antal": 278,
+      "centrum_grad": 90.0,
+      "medelvind_m_s": 2.0694244604316547,
+      "namn": "O",
+      "p95_vind_m_s": 4.1,
+      "sektor_index": 4
+    },
+    {
+      "andel_av_vind_pct": 2.70368574199806,
+      "andel_pct": 2.54653420121046,
+      "antal": 223,
+      "centrum_grad": 112.5,
+      "medelvind_m_s": 2.0834080717488783,
+      "namn": "OSO",
+      "p95_vind_m_s": 3.7,
+      "sektor_index": 5
+    },
+    {
+      "andel_av_vind_pct": 7.335111542192046,
+      "andel_pct": 6.908758707319858,
+      "antal": 605,
+      "centrum_grad": 135.0,
+      "medelvind_m_s": 2.3647933884297525,
+      "namn": "SO",
+      "p95_vind_m_s": 4.4,
+      "sektor_index": 6
+    },
+    {
+      "andel_av_vind_pct": 6.074199806013579,
+      "andel_pct": 5.721137375813635,
+      "antal": 501,
+      "centrum_grad": 157.5,
+      "medelvind_m_s": 2.317365269461078,
+      "namn": "SSO",
+      "p95_vind_m_s": 4.5,
+      "sektor_index": 7
+    },
+    {
+      "andel_av_vind_pct": 8.159553831231813,
+      "andel_pct": 7.685280347150851,
+      "antal": 673,
+      "centrum_grad": 180.0,
+      "medelvind_m_s": 3.1084695393759287,
+      "namn": "S",
+      "p95_vind_m_s": 5.8,
+      "sektor_index": 8
+    },
+    {
+      "andel_av_vind_pct": 9.517458777885548,
+      "andel_pct": 8.964257165696015,
+      "antal": 785,
+      "centrum_grad": 202.5,
+      "medelvind_m_s": 3.3919745222929936,
+      "namn": "SSV",
+      "p95_vind_m_s": 5.7,
+      "sektor_index": 9
+    },
+    {
+      "andel_av_vind_pct": 11.651309408341415,
+      "andel_pct": 10.9740778805527,
+      "antal": 961,
+      "centrum_grad": 225.0,
+      "medelvind_m_s": 3.4389177939646203,
+      "namn": "SV",
+      "p95_vind_m_s": 6.0,
+      "sektor_index": 10
+    },
+    {
+      "andel_av_vind_pct": 12.184772065955384,
+      "andel_pct": 11.476533059266872,
+      "antal": 1005,
+      "centrum_grad": 247.5,
+      "medelvind_m_s": 4.214328358208955,
+      "namn": "VSV",
+      "p95_vind_m_s": 7.4,
+      "sektor_index": 11
+    },
+    {
+      "andel_av_vind_pct": 5.698351115421921,
+      "andel_pct": 5.367134863537741,
+      "antal": 470,
+      "centrum_grad": 270.0,
+      "medelvind_m_s": 3.784255319148936,
+      "namn": "V",
+      "p95_vind_m_s": 7.654999999999996,
+      "sektor_index": 12
+    },
+    {
+      "andel_av_vind_pct": 4.522308438409311,
+      "andel_pct": 4.25944958319059,
+      "antal": 373,
+      "centrum_grad": 292.5,
+      "medelvind_m_s": 3.0943699731903487,
+      "namn": "VNV",
+      "p95_vind_m_s": 5.839999999999998,
+      "sektor_index": 13
+    },
+    {
+      "andel_av_vind_pct": 2.303588748787585,
+      "andel_pct": 2.1696928171748318,
+      "antal": 190,
+      "centrum_grad": 315.0,
+      "medelvind_m_s": 2.3926315789473684,
+      "namn": "NV",
+      "p95_vind_m_s": 4.854999999999999,
+      "sektor_index": 14
+    },
+    {
+      "andel_av_vind_pct": 2.3520853540252182,
+      "andel_pct": 2.2153705606943017,
+      "antal": 194,
+      "centrum_grad": 337.5,
+      "medelvind_m_s": 1.9989690721649482,
+      "namn": "NNV",
+      "p95_vind_m_s": 4.1,
+      "sektor_index": 15
+    }
+  ],
+  "station_avstand_km": 2.15,
+  "station_id": "71420",
+  "station_namn": "Göteborg A",
+  "summa_andel_pct": 100.0,
+  "svag_vind_grans_m_s": 0.5
+}

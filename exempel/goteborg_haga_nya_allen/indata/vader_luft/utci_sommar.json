@@ -1,0 +1,86 @@
+{
+  "antal_timmar_analyserade": 2208,
+  "ar": 2025,
+  "bortfiltrerade": 24,
+  "bortfiltrerade_per_serie": {
+    "globalstralning": 24,
+    "relativ_fuktighet": 0,
+    "temperatur": 0,
+    "vindhastighet": 0
+  },
+  "kalla": "SMHI Öppna data (MetObs, STRÅNG & luftkvalitet). © SMHI.",
+  "kallor_sha256": {
+    "metobs_nederbord": "20d44882e84e4060a75f9bb5c7ec3a4b82d7dd3587da828b5768fd01dfa7c1a9",
+    "metobs_relativ_fuktighet": "ca8b2b4a23aa19438d79e1186d89c58f8fe8c0ff2d8900ed22130c622b73abd5",
+    "metobs_stationer_nederbord": "02e6f58ac31946fb533b8ae90f17b66b13f1a7fb19671b4d14cf19945b2883dc",
+    "metobs_stationer_relativ_fuktighet": "a5d74f7cc55a9c0cac84afad38d625d33204a547b09df592ede653565d6cc6a0",
+    "metobs_stationer_temp": "0e0fec3941c5c066424c72ae27fc7d82acd6428f26fa90b171d5e10d51506dac",
+    "metobs_stationer_vindhastighet": "a6d4ad3e0fe06599d0c619850cdab73885995e5e41d1c36812708c15e2089d70",
+    "metobs_stationer_vindriktning": "99f5727c2d47a72e3c6cace8dc9de1140af73894308de91be14acb343a46b150",
+    "metobs_temperatur": "646cac96aaa2964a2156fb0fd44b12e4c9d93048aa26a3f0e2bbc7f99f756772",
+    "metobs_vindhastighet": "93370f93567d7b75e70274314e4344fe57d7ce31c28ec7b38471115ff3893e5b",
+    "metobs_vindriktning": "805715f8519ac1255aa1136747dc410e196d69904be90d0c521edcc9d288a9a5",
+    "strang_direkt_normal_118": "5a18db43acb3b3e90ea40f02bd3abb981249bc1e4446a598c577b5532c30030f",
+    "strang_global_117": "5f8837c574c28bf88f6460e594cf4cc41e509312d3d216222b4f798862cbd175"
+  },
+  "karna_3011": [
+    -212461.08687479125,
+    6411565.290276949,
+    -207461.08687479125,
+    6416565.290276949
+  ],
+  "licens": "CC-BY-4.0",
+  "period": "corrected-archive",
+  "scenario_p95": {
+    "antal_rh_matchade": 112,
+    "antal_stralning_matchade": 112,
+    "antal_timmar_i_urval": 112,
+    "antal_vind_matchade": 112,
+    "etikett": "p95",
+    "globalstralning_w_m2": 541.6,
+    "percentil": 95.0,
+    "rh_pct": 47.0,
+    "t_luft_c": 24.3,
+    "vind_10m_m_s": 2.9
+  },
+  "scenario_p99": {
+    "antal_rh_matchade": 24,
+    "antal_stralning_matchade": 24,
+    "antal_timmar_i_urval": 24,
+    "antal_vind_matchade": 24,
+    "etikett": "p99",
+    "globalstralning_w_m2": 596.8499999999999,
+    "percentil": 99.0,
+    "rh_pct": 44.0,
+    "t_luft_c": 27.0,
+    "vind_10m_m_s": 3.45
+  },
+  "sommarmanader": [
+    6,
+    7,
+    8
+  ],
+  "station_avstand_km": 2.15,
+  "station_id": "71420",
+  "station_namn": "Göteborg A",
+  "strang": {
+    "antal_direkt_normal_timmar": 2161,
+    "antal_global_timmar": 2161,
+    "direkt_normal_p95_dag_w_m2": 860.72,
+    "direkt_normal_p99_dag_w_m2": 908.1,
+    "direkt_normal_sha256": "5a18db43acb3b3e90ea40f02bd3abb981249bc1e4446a598c577b5532c30030f",
+    "fran_datum": "2025-06-01",
+    "global_p95_dag_w_m2": 764.93,
+    "global_p99_dag_w_m2": 836.75,
+    "global_sha256": "5f8837c574c28bf88f6460e594cf4cc41e509312d3d216222b4f798862cbd175",
+    "kalla": "SMHI Öppna data (STRÅNG v1, CC BY 4.0). © SMHI.",
+    "lat_grader": 57.70116,
+    "licens": "CC-BY-4.0",
+    "lon_grader": 11.95807,
+    "till_datum": "2025-08-31"
+  },
+  "t_max_c": 29.3,
+  "t_medel_c": 17.494746376811595,
+  "t_p95_c": 24.3,
+  "t_p99_c": 27.0
+}

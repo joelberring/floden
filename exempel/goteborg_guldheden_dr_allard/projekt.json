@@ -1,0 +1,30 @@
+{
+  "kontrakt": "floden-exempel/v1",
+  "projekt_id": "goteborg-guldheden-dr-allard",
+  "namn": "Göteborg – Guldheden och Doktor Allards Gata",
+  "kommun": "goteborg",
+  "geografi": "goteborg-guldheden-exempel@v1",
+  "koordinatsystem": "EPSG:3011",
+  "hojdsystem": "RH 2000",
+  "karna_3011": [
+    -209490.0,
+    6412060.0,
+    -209110.0,
+    6412440.0
+  ],
+  "avgransning_3011": [
+    -209490.0,
+    6412060.0,
+    -209110.0,
+    6412440.0
+  ],
+  "k1_utbredning_3011": [
+    -209500.0,
+    6412050.0,
+    -209100.0,
+    6412450.0
+  ],
+  "beskrivning": "Öppet exempelprojekt i Guldheden (Doktor Allards Gata / Doktor Fries Torg). Kuperad urbergsterräng (25,16 m höjdskillnad i klippt 400×400 m delruta, +56,26 till +81,42 m RH 2000; ~37 m på hela 500 m-moderrutan), grönstråk med NMD-skog och referenskällan mindre-hackspett-goteborg-2023, uppmätt tung trafikandel och hastighet samt komplett surrogat-LHS-designrum.",
+  "oppen": true,
+  "licens": "CC0-1.0 / CC-BY-4.0 (SMHI)"
+}

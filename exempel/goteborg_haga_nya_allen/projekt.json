@@ -1,0 +1,30 @@
+{
+  "kontrakt": "floden-exempel/v1",
+  "projekt_id": "goteborg-haga-nya-allen",
+  "namn": "Göteborg – Haga och Nya Allén",
+  "kommun": "goteborg",
+  "geografi": "goteborg-haga-exempel@v1",
+  "koordinatsystem": "EPSG:3011",
+  "hojdsystem": "RH 2000",
+  "karna_3011": [
+    -209960.0,
+    6413580.0,
+    -209560.0,
+    6413980.0
+  ],
+  "avgransning_3011": [
+    -209960.0,
+    6413580.0,
+    -209560.0,
+    6413980.0
+  ],
+  "k1_utbredning_3011": [
+    -209980.0,
+    6413560.0,
+    -209540.0,
+    6414000.0
+  ],
+  "beskrivning": "Öppet exempelprojekt i centrala Göteborg (Haga / Nya Allén / Rosenlundskanalen). Innehåller sluten kvartersstad, kanalvattenyta (markslag=8), Västlänkens schakt (-7,06 m RH 2000), park/träd (NMD) och tung stadstrafik på Nya Allén, Sprängkullsgatan och Vasagatan.",
+  "oppen": true,
+  "licens": "CC0-1.0 / CC-BY-4.0 (SMHI)"
+}

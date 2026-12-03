@@ -1,0 +1,12 @@
+{
+  "kalla": "Naturvårdsverket NMD 2018 basskikt 10 m, klippt ur öppna goteborg-centrum/v8",
+  "licens": "CC0-1.0",
+  "epsg": 3011,
+  "utbredning_3011": [
+    -210000.0,
+    6411550.0,
+    -208600.0,
+    6412950.0
+  ],
+  "cell_m": 10.0
+}

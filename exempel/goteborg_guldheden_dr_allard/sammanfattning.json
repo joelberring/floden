@@ -1,0 +1,290 @@
+{
+  "kontrakt": "floden-exempel-sammanfattning/v1",
+  "projekt_id": "goteborg-guldheden-dr-allard",
+  "namn": "Göteborg – Guldheden och Doktor Allards Gata",
+  "kommun": "goteborg",
+  "karna_3011": [
+    -209490.0,
+    6412060.0,
+    -209110.0,
+    6412440.0
+  ],
+  "oppen": true,
+  "licens": "CC0-1.0 / CC-BY-4.0 (SMHI)",
+  "skapat": "2026-12-03T15:13:07+00:00",
+  "kord_med_enhet": {
+    "buller_baslinje": "wgpu",
+    "luft": "wgpu"
+  },
+  "gpu_diagnostik": {
+    "cuda_tillganglig": false,
+    "cuda_vram_mb": null,
+    "wgpu_tillganglig": true,
+    "wgpu_adapter": {
+      "vendor": "",
+      "architecture": "",
+      "device": "Apple M4",
+      "description": "",
+      "adapter_type": "IntegratedGPU",
+      "backend_type": "Metal",
+      "limits": {
+        "max-bind-groups": 8,
+        "max-bind-groups-plus-vertex-buffers": 0,
+        "max-binding-array-elements-per-shader-stage": 1000000,
+        "max-binding-array-sampler-elements-per-shader-stage": 500000,
+        "max-bindings-per-bind-group": 65535,
+        "max-buffer-size": 9534832640,
+        "max-color-attachment-bytes-per-sample": 128,
+        "max-color-attachments": 8,
+        "max-compute-invocations-per-workgroup": 1024,
+        "max-compute-workgroup-size-x": 1024,
+        "max-compute-workgroup-size-y": 1024,
+        "max-compute-workgroup-size-z": 1024,
+        "max-compute-workgroup-storage-size": 32768,
+        "max-compute-workgroups-per-dimension": 65535,
+        "max-dynamic-storage-buffers-per-pipeline-layout": 4,
+        "max-dynamic-uniform-buffers-per-pipeline-layout": 8,
+        "max-immediate-size": 4096,
+        "max-inter-stage-shader-variables": 31,
+        "max-multiview-view-count": 8,
+        "max-non-sampler-bindings": 4294967295,
+        "max-sampled-textures-per-shader-stage": 128,
+        "max-samplers-per-shader-stage": 16,
+        "max-storage-buffer-binding-size": 4294967292,
+        "max-storage-buffers-per-shader-stage": 31,
+        "max-storage-textures-per-shader-stage": 128,
+        "max-texture-array-layers": 2048,
+        "max-texture-dimension-1d": 16384,
+        "max-texture-dimension-2d": 16384,
+        "max-texture-dimension-3d": 2048,
+        "max-uniform-buffer-binding-size": 4294967295,
+        "max-uniform-buffers-per-shader-stage": 31,
+        "max-vertex-attributes": 31,
+        "max-vertex-buffer-array-stride": 2048,
+        "max-vertex-buffers": 16,
+        "min-storage-buffer-offset-alignment": 256,
+        "min-uniform-buffer-offset-alignment": 256
+      }
+    },
+    "wgpu_fel": null,
+    "rekommenderad_berakningsplats": "wgpu_metal_f32"
+  },
+  "terrang": {
+    "min_rh2000_m": 56.26,
+    "max_rh2000_m": 81.42,
+    "relief_m": 25.16,
+    "max_lutning_grader": 88.32
+  },
+  "domaner": {
+    "skyfall": {
+      "statisk_max_djup_m": 1.4771,
+      "tvad_max_djup_m": 1.3849,
+      "intervall_fore_max_djup_m": 1.4771,
+      "intervall_efter_max_djup_m": 1.4771,
+      "kortid_s": 38.597
+    },
+    "dagsljus": {
+      "svf_medel_fore": 0.8424,
+      "soltimmar_medel_fore": 7.502,
+      "vsc_medel_pct_fore": 33.31,
+      "svf_intervall_fore_max_medel": 0.8259,
+      "svf_intervall_efter_max_medel": 0.8229,
+      "kortid_s": 8.293
+    },
+    "utci": {
+      "forval": "platsens_smhi_p95",
+      "fore_medel_c": 29.39,
+      "efter_medel_c": 29.37,
+      "kortid_s": 1.039
+    },
+    "gyf": {
+      "profil": "goteborg",
+      "fore": 0.343,
+      "efter": 0.342
+    },
+    "ekologi": {
+      "natverk": "mindre-hackspett-nacka",
+      "kvalitetskalla": "Göteborg 2023:11 (mindre-hackspett-goteborg-2023.toml) + barrskog-nacka/adellov-nacka",
+      "eca_fore_m2": 208431.7,
+      "eca_efter_m2": 208431.7,
+      "antal_flackar_fore": 9,
+      "kortid_s": 2.672
+    },
+    "buller": {
+      "metodstatus": "skiss",
+      "nord2000_konform": false,
+      "rapport_sparrad": false,
+      "nord2000_cpu_max_laeq_dba": 70.7,
+      "baslinje_gpu_enhet": "wgpu",
+      "baslinje_gpu_max_laeq_dba": 70.65,
+      "baslinje_gpu_kortid_s": 8.4453,
+      "kortid_s": 29.895
+    },
+    "luft": {
+      "metodstatus": "skiss",
+      "cedval_validerad": false,
+      "backend": "wgpu",
+      "berakningsplats": "wgpu_metal_f32",
+      "vind_forstarkning_max": 0.211,
+      "nox_3d_max_arsmedel_ug_m3": 20.867,
+      "mkn_bakgrund_no2_ug_m3": 9.959,
+      "mkn_dygn_over_50_intervall": [
+        1,
+        77
+      ],
+      "luft_skiss_no2_tot_ug_m3": 16.09,
+      "kortid_s": 13.42
+    },
+    "rutt": {
+      "antal_kanter_totalt": 12,
+      "antal_kanter_med_risk": 2,
+      "max_kumulativ_kant_sannolikhet": 1.0,
+      "kortid_s": 26.988
+    },
+    "surrogat": {
+      "mall_id": "goteborg_guldheden_pilot_v1",
+      "antal_lhs_punkter": 4,
+      "mottagare": {
+        "floden_2d": {
+          "dr_allards_gata": {
+            "gransvarde_m": 0.2,
+            "min_m": 0.017,
+            "max_m": 0.0207,
+            "besked": "under",
+            "besked_etikett": "Under gränsvärdet"
+          },
+          "lagpunkt_gard": {
+            "gransvarde_m": 0.2,
+            "min_m": 0.351,
+            "max_m": 0.8234,
+            "besked": "over",
+            "besked_etikett": "Över gränsvärdet"
+          },
+          "troskel_slag": {
+            "gransvarde_m": 0.15,
+            "min_m": 0.0153,
+            "max_m": 0.2843,
+            "besked": "osakert",
+            "besked_etikett": "Osäkert: simulera i 2D"
+          },
+          "magasin_utlopp": {
+            "gransvarde_m": 0.3,
+            "min_m": 0.3955,
+            "max_m": 0.5579,
+            "besked": "over",
+            "besked_etikett": "Över gränsvärdet"
+          }
+        },
+        "floden_statisk": {
+          "dr_allards_gata": {
+            "gransvarde_m": 0.2,
+            "min_m": 0.0,
+            "max_m": 0.0,
+            "besked": "under",
+            "besked_etikett": "Under gränsvärdet"
+          },
+          "lagpunkt_gard": {
+            "gransvarde_m": 0.2,
+            "min_m": 0.4398,
+            "max_m": 0.9768,
+            "besked": "over",
+            "besked_etikett": "Över gränsvärdet"
+          },
+          "troskel_slag": {
+            "gransvarde_m": 0.15,
+            "min_m": 0.0179,
+            "max_m": 0.3729,
+            "besked": "osakert",
+            "besked_etikett": "Osäkert: simulera i 2D"
+          },
+          "magasin_utlopp": {
+            "gransvarde_m": 0.3,
+            "min_m": 0.4663,
+            "max_m": 0.7164,
+            "besked": "over",
+            "besked_etikett": "Över gränsvärdet"
+          }
+        }
+      },
+      "kortid_s": 22.42
+    },
+    "rapport": {
+      "buller": {
+        "rapport_id": "r-b71f13fd1e38",
+        "amne": "buller",
+        "godkand": true,
+        "rapport_json": "rapport/buller/rapport.json",
+        "pdf": "rapport/buller/buller_skissrapport.pdf",
+        "docx": "rapport/buller/buller_skissrapport.docx"
+      },
+      "luft": {
+        "rapport_id": "r-e574ee5c49f6",
+        "amne": "luft",
+        "godkand": true,
+        "rapport_json": "rapport/luft/rapport.json",
+        "pdf": "rapport/luft/luft_skissrapport.pdf",
+        "docx": "rapport/luft/luft_skissrapport.docx"
+      },
+      "samlad": {
+        "rapport_id": "r-2de962cf2eb5",
+        "amne": "samlad",
+        "godkand": true,
+        "rapport_json": "rapport/samlad/rapport.json",
+        "pdf": "rapport/samlad/samlad_skissrapport.pdf",
+        "docx": "rapport/samlad/samlad_skissrapport.docx"
+      },
+      "markdown": [
+        "rapport/markdown/buller_md/rapport.md",
+        "rapport/markdown/luft_md/rapport.md"
+      ],
+      "kortid_s": 45.441
+    }
+  },
+  "run_manifests": [
+    "buller/buller/efter/run.json",
+    "buller/buller/fore/run.json",
+    "buller/gpu_baslinje/run.json",
+    "buller/run.json",
+    "dagsljus/horisont/efter/mm_-209500_6412050/run.json",
+    "dagsljus/horisont/fore/mm_-209500_6412050/run.json",
+    "dagsljus/run.json",
+    "dagsljus/skuggmask/efter/mm_-209500_6412050/run.json",
+    "dagsljus/skuggmask/fore/mm_-209500_6412050/run.json",
+    "dagsljus/soltimmar_fasad/efter/mm_-209500_6412050/run.json",
+    "dagsljus/soltimmar_fasad/fore/mm_-209500_6412050/run.json",
+    "dagsljus/soltimmar_mark/efter/mm_-209500_6412050/run.json",
+    "dagsljus/soltimmar_mark/fore/mm_-209500_6412050/run.json",
+    "dagsljus/soltimmar_sammanhangande/efter/mm_-209500_6412050/run.json",
+    "dagsljus/soltimmar_sammanhangande/fore/mm_-209500_6412050/run.json",
+    "dagsljus/svf_intervall/run.json",
+    "dagsljus/svf_mark/efter/mm_-209500_6412050/run.json",
+    "dagsljus/svf_mark/fore/mm_-209500_6412050/run.json",
+    "dagsljus/vsc_fasad/efter/mm_-209500_6412050/run.json",
+    "dagsljus/vsc_fasad/fore/mm_-209500_6412050/run.json",
+    "ekologi/konnektivitet/efter/run.json",
+    "ekologi/konnektivitet/fore/run.json",
+    "ekologi/run.json",
+    "gyf/run.json",
+    "luft/halt/fore/run.json",
+    "luft/mkn/fore/run.json",
+    "luft/run.json",
+    "luft/vindkomfort/fore/run.json",
+    "rapport/markdown/buller_md/run.json",
+    "rapport/markdown/luft_md/run.json",
+    "rutt/run.json",
+    "skyfall/dynamik/efter/run.json",
+    "skyfall/dynamik/fore/run.json",
+    "skyfall/intervall/run.json",
+    "skyfall/lutning/efter/mm_-209500_6412050/run.json",
+    "skyfall/lutning/fore/mm_-209500_6412050/run.json",
+    "skyfall/run.json",
+    "skyfall/skyfall_2d/efter/run.json",
+    "skyfall/skyfall_2d/fore/run.json",
+    "skyfall/statisk/efter/run.json",
+    "skyfall/statisk/fore/run.json",
+    "surrogat/run.json",
+    "utci/run.json"
+  ],
+  "total_kortid_s": 189.25,
+  "bristdokument": "docs/buller-och-luft-brister.md"
+}

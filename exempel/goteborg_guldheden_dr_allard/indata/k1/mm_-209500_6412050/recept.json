@@ -1,0 +1,54 @@
+{
+  "epsg": 3011,
+  "hojdsystem": "RH 2000",
+  "installningar": {
+    "byggnadshojd_fran_laser": false,
+    "k1_version": 2,
+    "max_avstand_m": 3.0,
+    "osakerhet_max_avstand_varning_m": 3.0,
+    "overlapp_m": 0.0,
+    "skanning_alder_ar": 0.0,
+    "snaptolerans_m": 0.25,
+    "storlek_m": 400.0,
+    "upplosning_m": 1.0,
+    "vegetation_upplosning_m": 1.0
+  },
+  "kallor": [
+    {
+      "kalla": "baskarta",
+      "roll": "brytlinjer",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "kalla": "baskarta",
+      "roll": "byggnader",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "kalla": "byggnadskalla",
+      "roll": "byggnadskandidater",
+      "sha256": "30ab988f80ff99b3b109d9e12fe438db4e851950fbdab5782f3fad8853f1b31a"
+    },
+    {
+      "kalla": "minne:grundraster",
+      "roll": "grundraster",
+      "sha256": "3f14abe7865a399db49baf01846fafaede5564e5bc052cd9e5cb81bdf5d22236"
+    },
+    {
+      "kalla": "oppningar",
+      "roll": "oppningar",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    }
+  ],
+  "kodversion": "goteborg-cc0-klipp",
+  "kontrakt": "K1/v2",
+  "recept_sha256": "7811376a3a363c546a73176c2190246f67a4e47167daee444021a3c110cd3bdc",
+  "ruta": "mm_-209500_6412050",
+  "upplosning_m": 1.0,
+  "yttre_bbox": [
+    -209500.0,
+    6412050.0,
+    -209100.0,
+    6412450.0
+  ]
+}

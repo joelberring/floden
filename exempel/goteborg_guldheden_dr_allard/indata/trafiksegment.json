@@ -1,0 +1,89 @@
+{
+  "kalla": "Göteborgs Stad – Trafikmängdskatalogen (data/referens/goteborg_trafikmangder_amvd.csv)",
+  "licens": "CC0-1.0",
+  "koordinatsystem": "EPSG:3011",
+  "segment": [
+    {
+      "id": "dr_allards_gata_s",
+      "gatunamn": "Doktor Allards Gata (Dr Forselius Gata – Dr Westrings Gata)",
+      "koordinater": [
+        [
+          -209452.0,
+          6412080.0
+        ],
+        [
+          -209450.0,
+          6412120.0
+        ],
+        [
+          -209450.0,
+          6412160.0
+        ]
+      ],
+      "adt_fordon_dygn": 4900.0,
+      "andel_tung_pct": 10.0,
+      "hastighet_km_h": 37.0,
+      "antal_korfalt": 2,
+      "vagbredd_m": 7.5,
+      "avstand_m": 10.0,
+      "gaturum_kvot": 0.4,
+      "kalla": "goteborg_trafikmangder_amvd.csv rad 2 (Doktor Allards Gata, ÅMVD 4 900, 10 % tung, median 37 km/h, P85 39 km/h, 2018)."
+    },
+    {
+      "id": "dr_allards_gata_n",
+      "gatunamn": "Doktor Allards Gata (Wavrinskys Plats – Dr Fries Torg)",
+      "koordinater": [
+        [
+          -209450.0,
+          6412160.0
+        ],
+        [
+          -209452.0,
+          6412240.0
+        ],
+        [
+          -209462.0,
+          6412280.0
+        ],
+        [
+          -209478.0,
+          6412320.0
+        ]
+      ],
+      "adt_fordon_dygn": 2500.0,
+      "andel_tung_pct": 8.0,
+      "hastighet_km_h": 48.0,
+      "antal_korfalt": 2,
+      "vagbredd_m": 7.5,
+      "avstand_m": 10.0,
+      "gaturum_kvot": 0.35,
+      "kalla": "goteborg_trafikmangder_amvd.csv rad 6 (Doktor Allards Gata, ÅMVD 2 500, 8 % tung, median 48 km/h, P85 50 km/h, 2018)."
+    },
+    {
+      "id": "dr_fries_torg_strak",
+      "gatunamn": "Doktor Fries Torg / Guldhedens spårvagnsstråk",
+      "koordinater": [
+        [
+          -209222.0,
+          6412108.0
+        ],
+        [
+          -209290.0,
+          6412240.0
+        ],
+        [
+          -209335.0,
+          6412354.0
+        ]
+      ],
+      "adt_fordon_dygn": 2100.0,
+      "andel_tung_pct": 8.0,
+      "hastighet_km_h": 48.0,
+      "antal_korfalt": 2,
+      "vagbredd_m": 7.0,
+      "avstand_m": 12.0,
+      "gaturum_kvot": 0.3,
+      "kalla": "goteborg_trafikmangder_amvd.csv rad 3 (Doktor Fries Torg – Dr Forselius Gata, ÅMVD 2 100, 2020); tung andel 8 % och medianhastighet 48 km/h från rad 6."
+    }
+  ]
+}

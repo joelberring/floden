@@ -1,0 +1,100 @@
+{
+  "indata": [
+    {
+      "fil": "minne:grundraster",
+      "roll": "grundraster",
+      "sha256": "58a5d1664953f47a035419144f3567a24ef9a20f174c703dde2011bd5dd008ad"
+    },
+    {
+      "fil": "baskarta",
+      "roll": "brytlinjer",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "fil": "baskarta",
+      "roll": "byggnader",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "fil": "oppningar",
+      "roll": "oppningar",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "fil": "byggnadskalla",
+      "roll": "byggnadskandidater",
+      "sha256": "8ec942937acc70e88a06dd7824ccf3a6c0b030b95b8660eebe909084db6e8b91"
+    }
+  ],
+  "kodversion": "goteborg-cc0-klipp",
+  "kontrakt": "K0/v1",
+  "matvarden": {
+    "antal_byggnader": 138,
+    "antal_celler": 193600,
+    "kortid_s": 0.0964,
+    "osakerhet_max_m": 0.2082,
+    "osakerhet_medel_m": 0.0913,
+    "snap_losa_fore": 0,
+    "snap_slutna": 0,
+    "vegetation_skriven": false
+  },
+  "modul": "markmodell",
+  "parametrar": {
+    "byggnadshojd_fran_laser": false,
+    "k1_version": 2,
+    "max_avstand_m": 3.0,
+    "osakerhet_max_avstand_varning_m": 3.0,
+    "overlapp_m": 0.0,
+    "recept_sha256": "111048bf3ced0ddc74064466de1d56857578c9e31f066f8da9045aaaa3783cb2",
+    "ruta": "mm_-209980_6413560",
+    "skanning_alder_ar": 0.0,
+    "snaptolerans_m": 0.25,
+    "storlek_m": 440.0,
+    "upplosning_m": 1.0,
+    "vegetation_upplosning_m": 1.0
+  },
+  "start": "2026-12-03T12:00:00+00:00",
+  "utdata": [
+    {
+      "fil": "mark.tif",
+      "roll": "mark",
+      "sha256": "d882853861abcfc37bcdedb6445bad7f22df7d46937a10b43f205bf0f5073f27"
+    },
+    {
+      "fil": "osakerhet.tif",
+      "roll": "osakerhet",
+      "sha256": "19f6207ae20b0b5ac458adbede41ebc2cc23353559f23f5da7ae9b3d6c25f301"
+    },
+    {
+      "fil": "markslag.tif",
+      "roll": "markslag",
+      "sha256": "38e7bf8d92538ac19c529ccb5d4ba3fca9762f67b814a64a5a47e29e106e143a"
+    },
+    {
+      "fil": "terrang.tif",
+      "roll": "terrang",
+      "sha256": "dcf89d44e39117634a44b6f72d83b19db23c79f45d3d3db2a8ccc29076abd33f"
+    },
+    {
+      "fil": "byggnader.gpkg",
+      "roll": "byggnader",
+      "sha256": "8c527512196c70baa29e389e6eeaeacda716b2701f761c5180289c4be83494f5"
+    },
+    {
+      "fil": "brytlinjer.gpkg",
+      "roll": "brytlinjer",
+      "sha256": "89356ec85dc35f619f6ef77f1e8f69eda0708c431ba495a2f16aa50b2b8d3ac3"
+    },
+    {
+      "fil": "oppningar.gpkg",
+      "roll": "oppningar",
+      "sha256": "abd41391bba1ba74f8f88e30478862ad5b1e208e7be210ff2858289788c945ed"
+    },
+    {
+      "fil": "recept.json",
+      "roll": "recept",
+      "sha256": "1dfce837aaefea8349bdea0bdb7878617c1876a86f17d01dba8be5e939ee6f6f"
+    }
+  ],
+  "varningar": []
+}

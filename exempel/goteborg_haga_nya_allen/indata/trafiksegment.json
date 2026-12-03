@@ -1,0 +1,119 @@
+{
+  "kalla": "Göteborgs Stad – Trafikmängdskatalogen (data/referens/goteborg_trafikmangder_amvd.csv)",
+  "licens": "CC0-1.0",
+  "koordinatsystem": "EPSG:3011",
+  "segment": [
+    {
+      "id": "nya_allen_v",
+      "gatunamn": "Nya Allén (Sprängkullsgatan – Pusterviksgatan)",
+      "koordinater": [
+        [
+          -209950.0,
+          6413912.0
+        ],
+        [
+          -209780.0,
+          6413908.0
+        ]
+      ],
+      "adt_fordon_dygn": 7700.0,
+      "andel_tung_pct": 9.0,
+      "hastighet_km_h": 44.0,
+      "antal_korfalt": 2,
+      "vagbredd_m": 8.0,
+      "avstand_m": 12.0,
+      "gaturum_kvot": 0.45,
+      "kalla": "goteborg_trafikmangder_amvd.csv rad 20 (Nya Allén, ÅMVD 7 700, 2018); tung andel 9 % och medianhastighet 44 km/h från parallellsträckan Parkgatan rad 27."
+    },
+    {
+      "id": "nya_allen_o",
+      "gatunamn": "Nya Allén (Viktoriagatan – Sprängkullsgatan)",
+      "koordinater": [
+        [
+          -209780.0,
+          6413908.0
+        ],
+        [
+          -209580.0,
+          6413905.0
+        ]
+      ],
+      "adt_fordon_dygn": 10000.0,
+      "andel_tung_pct": 9.0,
+      "hastighet_km_h": 44.0,
+      "antal_korfalt": 2,
+      "vagbredd_m": 8.0,
+      "avstand_m": 12.0,
+      "gaturum_kvot": 0.45,
+      "kalla": "goteborg_trafikmangder_amvd.csv rad 24 (Nya Allén, ÅMVD 10 000, 2019); tung andel 9 % och medianhastighet 44 km/h från parallellsträckan Parkgatan rad 27."
+    },
+    {
+      "id": "sprangkullsgatan",
+      "gatunamn": "Sprängkullsgatan (Parkgatan – Vasagatan)",
+      "koordinater": [
+        [
+          -209708.0,
+          6413850.0
+        ],
+        [
+          -209695.0,
+          6413810.0
+        ],
+        [
+          -209695.0,
+          6413775.0
+        ],
+        [
+          -209715.0,
+          6413730.0
+        ],
+        [
+          -209722.0,
+          6413690.0
+        ],
+        [
+          -209727.0,
+          6413655.0
+        ],
+        [
+          -209743.0,
+          6413610.0
+        ],
+        [
+          -209745.0,
+          6413580.0
+        ]
+      ],
+      "adt_fordon_dygn": 11700.0,
+      "andel_tung_pct": 9.0,
+      "hastighet_km_h": 44.0,
+      "antal_korfalt": 2,
+      "vagbredd_m": 8.0,
+      "avstand_m": 10.0,
+      "gaturum_kvot": 0.85,
+      "kalla": "goteborg_trafikmangder_amvd.csv rad 34 (Sprängkullsgatan, ÅMVD 11 700, 2018); tung andel 9 % och medianhastighet 44 km/h från anslutande Parkgatan rad 27."
+    },
+    {
+      "id": "vasagatan",
+      "gatunamn": "Vasagatan (Haga Kyrkogata – Sprängkullsgatan)",
+      "koordinater": [
+        [
+          -209727.0,
+          6413655.0
+        ],
+        [
+          -209575.0,
+          6413655.0
+        ]
+      ],
+      "adt_fordon_dygn": 6900.0,
+      "andel_tung_pct": 12.0,
+      "hastighet_km_h": 20.0,
+      "antal_korfalt": 2,
+      "vagbredd_m": 7.0,
+      "avstand_m": 10.0,
+      "gaturum_kvot": 0.75,
+      "kalla": "goteborg_trafikmangder_amvd.csv rad 37 (Vasagatan, ÅMVD 6 900, 2020); tung andel 12 % och medianhastighet 20 km/h från Vasagatan rad 38."
+    }
+  ]
+}
