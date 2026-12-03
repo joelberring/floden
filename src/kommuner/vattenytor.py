@@ -55,6 +55,82 @@ _HOG_VATTENNIVA_LOGG_M = 20.0
 STANDARD_RECIPIENT_MIN_YTA_M2 = 2_500.0
 """Minsta sammanhängande yta (m²) för att en sluten vattenyta utan rand- eller huvudvattendragsstöd ska räknas som öppen recipient."""
 
+STANDARD_MAX_SPILLED_DJUP_M = 10.0
+"""Tröskel (m) för geometriskt överrinningsskydd: en komponent som sjunker > 10 m under sin strandlinjenivå
+samtidigt som strandlinjestödet är orimligt litet (eller innehåller celler > 5 m över sin egen nivå via
+Voronoi-skarv mellan högt och lågt vatten) avvisas som läckande höjd-damm även utan NMD."""
+
+STANDARD_MIN_NMD_VATTEN_ANDEL_STOR = 0.05
+"""Minsta andel NMD-vattenceller (kod 61/62) i stora vattenkomponenter (>= recipient_min_yta_m2 och >= 100
+giltiga NMD-celler), för att hindra att en enstaka damm med ett par NMD-vattenpixlar översvämmar omgivande
+skogs- eller grässluttning."""
+
+
+def komplettera_nmd_recipienter(
+    slag_grund: NDArray[np.uint8] | None,
+    rec_mask: NDArray[np.bool_] | None,
+    *,
+    ruta: Ruta,
+    recipient_min_yta_m2: float = STANDARD_RECIPIENT_MIN_YTA_M2,
+    ytter_bbox_3011: tuple[float, float, float, float] | None = None,
+) -> NDArray[np.bool_] | None:
+    """Kompletterar `recipient_mask` över samlad vattenmask (`strandlinjer | NMD-vatten`).
+
+    Stora öppna vattendrag/hav ur NMD (`markslag == 8`, t.ex. Göta älv) som inte täcktes av
+    baskartans strandlinjekluster klassas som öppna recipienter (`HAV_NOD_ID`) när komponenten
+    ansluter till befintlig recipient, har yta >= `recipient_min_yta_m2` eller når domänens
+    ytterrand. Isolerade smådammar (< 2 500 m²) förblir stängda (`False`).
+    """
+    from scipy.ndimage import label as nd_label
+
+    from markmodell.hinder_oppningar import VATTEN
+
+    if slag_grund is None:
+        return rec_mask
+    vatten_mask = np.asarray(slag_grund == VATTEN, dtype=bool)
+    if not bool(np.any(vatten_mask)):
+        return rec_mask
+
+    ut_rec = (
+        np.array(rec_mask, dtype=bool, copy=True)
+        if rec_mask is not None
+        else np.zeros(vatten_mask.shape, dtype=bool)
+    )
+    etiketter, antal = nd_label(vatten_mask)
+    if antal == 0:
+        return ut_rec
+
+    px = float(ruta.upplosning_m)
+    min_celler = max(1, int(math.ceil(float(recipient_min_yta_m2) / (px * px))))
+    storlekar = np.bincount(etiketter.ravel(), minlength=antal + 1)
+
+    godkanda = np.zeros(antal + 1, dtype=bool)
+    godkanda[1:] = storlekar[1:] >= min_celler
+
+    if bool(np.any(ut_rec)):
+        traff_ids = np.unique(etiketter[ut_rec & vatten_mask])
+        godkanda[traff_ids[traff_ids > 0]] = True
+
+    if ytter_bbox_3011 is not None and vatten_mask.shape[0] > 0 and vatten_mask.shape[1] > 0:
+        e0, n0, e1, n1 = ruta.yttre_bbox
+        ye0, yn0, ye1, yn1 = ytter_bbox_3011
+        tol = 1.5 * px
+        if e0 <= ye0 + tol:
+            ids = np.unique(etiketter[:, 0])
+            godkanda[ids[ids > 0]] = True
+        if e1 >= ye1 - tol:
+            ids = np.unique(etiketter[:, -1])
+            godkanda[ids[ids > 0]] = True
+        if n0 <= yn0 + tol:
+            ids = np.unique(etiketter[-1, :])
+            godkanda[ids[ids > 0]] = True
+        if n1 >= yn1 - tol:
+            ids = np.unique(etiketter[0, :])
+            godkanda[ids[ids > 0]] = True
+
+    ut_rec |= godkanda[etiketter]
+    return ut_rec
+
 
 @dataclass(frozen=True)
 class VattenKomponentDiagnos:
@@ -1753,11 +1829,43 @@ def vattenytor_for_rutor(
 
         status: Literal["godkand", "avvisad_outlier", "avvisad_land"] = "godkand"
         skal = ""
-        if komp_nmd_giltig[r_idx] > 0 and komp_nmd_vatten[r_idx] == 0:
+        antal_strand_rot = len(strand_per_rot[rot])
+        nmd_gilt_n = int(komp_nmd_giltig[r_idx])
+        nmd_vat_n = int(komp_nmd_vatten[r_idx])
+        nmd_vat_andel = (float(nmd_vat_n) / float(nmd_gilt_n)) if nmd_gilt_n > 0 else None
+        if nmd_gilt_n > 0 and nmd_vat_n == 0:
             status = "avvisad_land"
             skal = (
                 f"Komponent ({yta_m2:.0f} m²) saknar stöd av NMD-vatten (kod 61/62) bland "
-                f"{int(komp_nmd_giltig[r_idx])} NMD-celler; avvisas som låglänt land bakom kaj/strand."
+                f"{nmd_gilt_n} NMD-celler; avvisas som låglänt land bakom kaj/strand."
+            )
+        elif (
+            nmd_vat_andel is not None
+            and nmd_gilt_n >= 100
+            and yta_m2 >= max(1_000.0, float(recipient_min_yta_m2))
+            and nmd_vat_andel < STANDARD_MIN_NMD_VATTEN_ANDEL_STOR
+        ):
+            status = "avvisad_land"
+            skal = (
+                f"Stor komponent ({yta_m2:.0f} m²) har endast {nmd_vat_andel * 100:.1f} % "
+                f"NMD-vattenstöd ({nmd_vat_n}/{nmd_gilt_n} celler, gräns "
+                f"{STANDARD_MIN_NMD_VATTEN_ANDEL_STOR * 100:.0f} %); avvisas som läckande "
+                "höjd-damm eller låglänt land."
+            )
+        elif (
+            n_cell > 0
+            and (niva_m - kz_min) > STANDARD_MAX_SPILLED_DJUP_M
+            and (
+                antal_strand_rot < 0.25 * math.sqrt(float(n_cell))
+                or (kz_max - niva_m) > 5.0
+            )
+        ):
+            status = "avvisad_land"
+            skal = (
+                f"Komponent ({yta_m2:.0f} m², nivå {niva_m:.2f} m RH 2000) sjunker "
+                f"{niva_m - kz_min:.2f} m under strandnivån (z=[{kz_min:.2f}, {kz_max:.2f}] m) "
+                f"med endast {antal_strand_rot} strandceller; avvisas som läckande höjd-damm "
+                "över sluttning/låglänt land."
             )
         elif max_overhojd_over_omgivning_m is not None:
             if overhojd is not None and overhojd > max_overhojd_over_omgivning_m:
