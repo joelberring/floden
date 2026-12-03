@@ -81,11 +81,33 @@ def _tal(e: Mapping[str, Any], namn: str, a: Andring) -> float:
 
 def _polygon(a: Andring) -> tuple[Ring, tuple[Ring, ...]]:
     g = a.geometri
-    if g is None or g.get("type") != "Polygon" or not g.get("coordinates"):
+    if not isinstance(g, Mapping) or g.get("type") != "Polygon":
+        raise ScenarioFel(f"{a.typ} '{a.andring_id}': geometrin måste vara en GeoJSON Polygon.")
+    coords = g.get("coordinates")
+    if not isinstance(coords, Sequence) or isinstance(coords, str | bytes) or not coords:
         raise ScenarioFel(f"{a.typ} '{a.andring_id}': geometrin måste vara en GeoJSON Polygon.")
     ringar: list[Ring] = []
-    for r in g["coordinates"]:
-        pts = [(float(p[0]), float(p[1])) for p in r]
+    for r in coords:
+        if not isinstance(r, Sequence) or isinstance(r, str | bytes):
+            raise ScenarioFel(f"{a.typ} '{a.andring_id}': ogiltig polygonring.")
+        pts: list[tuple[float, float]] = []
+        for p in r:
+            if not isinstance(p, Sequence) or isinstance(p, str | bytes) or len(p) < 2:
+                raise ScenarioFel(f"{a.typ} '{a.andring_id}': ogiltig polygonpunkt.")
+            raw_x, raw_y = p[0], p[1]
+            if isinstance(raw_x, bool) or isinstance(raw_y, bool):
+                raise ScenarioFel(f"{a.typ} '{a.andring_id}': polygonkoordinater måste vara tal.")
+            try:
+                fx, fy = float(raw_x), float(raw_y)
+            except (TypeError, ValueError) as exc:
+                raise ScenarioFel(
+                    f"{a.typ} '{a.andring_id}': polygonkoordinater måste vara tal."
+                ) from exc
+            if not (math.isfinite(fx) and math.isfinite(fy)):
+                raise ScenarioFel(
+                    f"{a.typ} '{a.andring_id}': polygonkoordinater måste vara ändliga tal."
+                )
+            pts.append((fx, fy))
         if len(pts) > 1 and pts[0] == pts[-1]:
             pts = pts[:-1]
         if len(pts) < 3:
@@ -191,7 +213,28 @@ def _ny_post(
         tak_rh2000 = mark + hojd_m
     if tak_rh2000 - mark <= 0.0:
         raise ScenarioFel(f"byggnad_ny '{a_id}': taket ligger inte över marken.")
-    vaningar = egenskaper.get("vaningar")
+    vaningar_raw = egenskaper.get("vaningar")
+    vaningar: int | None
+    if vaningar_raw is None:
+        vaningar = None
+    elif isinstance(vaningar_raw, bool):
+        raise ScenarioFel(
+            f"byggnad_ny '{a_id}': 'vaningar' måste vara ett heltal >= 1, fick {vaningar_raw!r}."
+        )
+    elif isinstance(vaningar_raw, int):
+        vaningar = vaningar_raw
+    elif (
+        isinstance(vaningar_raw, float)
+        and math.isfinite(vaningar_raw)
+        and vaningar_raw.is_integer()
+    ):
+        vaningar = int(vaningar_raw)
+    else:
+        raise ScenarioFel(
+            f"byggnad_ny '{a_id}': 'vaningar' måste vara ett heltal >= 1, fick {vaningar_raw!r}."
+        )
+    if vaningar is not None and vaningar < 1:
+        raise ScenarioFel(f"byggnad_ny '{a_id}': 'vaningar' måste vara >= 1, fick {vaningar}.")
     return ByggnadsPost(
         byggnad_id=a_id,
         polygon=ring,
@@ -201,7 +244,7 @@ def _ny_post(
         hojd_m=tak_rh2000 - mark,
         takform=None if egenskaper.get("takform") is None else str(egenskaper["takform"]),
         andamal=None if egenskaper.get("andamal") is None else str(egenskaper["andamal"]),
-        vaningar=None if vaningar is None else int(vaningar),
+        vaningar=vaningar,
         kalla=kalla,
         osakerhet_hojd_m=None,
         hojdkalla="andring",

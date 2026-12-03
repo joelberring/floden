@@ -281,6 +281,38 @@ class TestRapportOchKontroll(unittest.TestCase):
             res = kontrollera_rapport(text, underlag, kart_rot=rot)
             self.assertTrue(res.godkand)
 
+    def test_motstridig_slutsats_med_radbrytning_stoppar_rapport(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rot = Path(tmp)
+            karta = rendera_djupkarta_png(
+                np.ones((4, 4), dtype=np.float64) * 0.35,
+                rot / "djupkarta.png",
+                titel="Testkarta",
+            )
+            underlag = _skapa_exempel_underlag("skyfallsutredning", karta, godkand=False)
+            text = (
+                f"# {underlag.titel}\n\n"
+                f"Körnings-id: `{underlag.korning_id}`\n\n"
+                "Slutsats: alla\ngränsvärden klaras.\n\n"
+                f"![Karta]({karta.name})\n"
+            )
+            with self.assertRaises(RapportKontrollFel) as ctx:
+                kontrollera_rapport(text, underlag, kart_rot=rot)
+            self.assertTrue(any("Motstridig slutsats" in rad for rad in ctx.exception.avvikelser))
+
+            underlag_ok = _skapa_exempel_underlag("skyfallsutredning", karta, godkand=True)
+            text_ok = (
+                f"# {underlag_ok.titel}\n\n"
+                f"Körnings-id: `{underlag_ok.korning_id}`\n\n"
+                "Slutsats: gränsvärde\növerskrids.\n\n"
+                f"![Karta]({karta.name})\n"
+            )
+            with self.assertRaises(RapportKontrollFel) as ctx_ok:
+                kontrollera_rapport(text_ok, underlag_ok, kart_rot=rot)
+            self.assertTrue(
+                any("Motstridig slutsats" in rad for rad in ctx_ok.exception.avvikelser)
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

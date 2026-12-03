@@ -7,7 +7,7 @@
 ## 1. Buller (`src/buller/`, `buller.nord2000`)
 
 ### 1.1 Icke-konformitet i Nord2000-testsvit (grupp N)
-- `NORD2000_KONFORM = False` är bibehållen i både `src/buller/losare_k21.py` och `src/buller/nord2000/karna.py`.
+- `NORD2000_KONFORM = False` är bibehållen i `src/buller/losare_k21.py` och `Nord2000Karna.nord2000_konform = False` i `src/buller/nord2000/karna.py`.
 - `METODSTATUS = "skiss"`; `RAPPORT_SPARRAD = False` möjliggör skissrapportexport (fristående `amne = "buller"` samt i `amne = "samlad"`) med tvingande kontroll i `src/rapport/skisskontroll.py` om att rapporterna alltid anger `skiss` och `NORD2000_KONFORM = False`.
 - **Testsvit grupp N (`33/80` godkända):**
   - `33` fall är godkända, `16` fall ska utredas (bl.a. `avv.buller.kulle_och_bank`, 8 fall i kulle och upphöjd väg, samt skärm-/dalfall), `4` fall är underkända (bl.a. `avv.buller.medvind_dal`, 3 fall i medvind över dal) och `27` fall är ej körbara (`5` `avv.buller.motvind_terrang` + `22` `avv.buller.ej_korbara_typer`, t.ex. kurvig väg, stadsgata, årsmedel och skog som kräver ej inkopplade delar av `VTT-R-02530-06` / KCB).

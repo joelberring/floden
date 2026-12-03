@@ -511,3 +511,184 @@ def test_inline_ritlager_skrivskyddat_och_cx23_prestanda(tmp_path: Path) -> None
     )
     assert filer_fore == filer_efter
     assert kv_fore == kv_efter
+
+
+def test_ogiltig_byggnad_ny_payload_ger_400_inte_500(tmp_path: Path) -> None:
+    """Gap 3: felaktiga `vaningar`/koordinater/`entre_punkt` i `byggnad_ny` ger HTTP 400."""
+    demo = tmp_path / "varld"
+    _skriv_k1_v2_demokvarter(demo, terrang=np.full((16, 16), 10.0, dtype=np.float32), byggnader=[])
+    app = _skapa_app(tmp_path, demomapp=demo)
+
+    giltig_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [150008.0, 6580008.0],
+                [150016.0, 6580008.0],
+                [150016.0, 6580016.0],
+                [150008.0, 6580016.0],
+                [150008.0, 6580008.0],
+            ]
+        ],
+    }
+    ogiltiga_fall = [
+        {
+            "typ": "byggnad_ny",
+            "andring_id": "bad_van_str",
+            "geometri": giltig_poly,
+            "egenskaper": {"hojd_m": 10.0, "vaningar": "tre"},
+        },
+        {
+            "typ": "byggnad_ny",
+            "andring_id": "bad_van_bool",
+            "geometri": giltig_poly,
+            "egenskaper": {"hojd_m": 10.0, "vaningar": True},
+        },
+        {
+            "typ": "byggnad_ny",
+            "andring_id": "bad_van_noll",
+            "geometri": giltig_poly,
+            "egenskaper": {"hojd_m": 10.0, "vaningar": 0},
+        },
+        {
+            "typ": "byggnad_ny",
+            "andring_id": "bad_coord_str",
+            "geometri": {
+                "type": "Polygon",
+                "coordinates": [
+                    [
+                        ["x", 6580010.0],
+                        [150020.0, 6580010.0],
+                        [150020.0, 6580020.0],
+                        [150010.0, 6580020.0],
+                    ]
+                ],
+            },
+            "egenskaper": {"hojd_m": 10.0},
+        },
+        {
+            "typ": "byggnad_ny",
+            "andring_id": "bad_coord_kort",
+            "geometri": {
+                "type": "Polygon",
+                "coordinates": [[[150010.0], [150020.0, 6580010.0], [150020.0, 6580020.0]]],
+            },
+            "egenskaper": {"hojd_m": 10.0},
+        },
+        {
+            "typ": "byggnad_ny",
+            "andring_id": "bad_entre",
+            "geometri": giltig_poly,
+            "egenskaper": {"hojd_m": 10.0, "entre_punkt": "inte-en-punkt"},
+        },
+    ]
+
+    for ep in ("/api/analys/svf-intervall", "/api/analys/intervall"):
+        for andr in ogiltiga_fall:
+            st, _, svar = _post(app, ep, {"omrade_id": PROJEKT_ID, "andringar": [andr]})
+            assert st == 400, (ep, andr["andring_id"], st, svar)
+
+
+def test_sparat_scenario_med_tom_andringar_och_ritlager_anvander_ritlager(tmp_path: Path) -> None:
+    """Gap 4: sparat scenario med `andringar: []` och `ritlager` använder `ritlager`."""
+    terr = np.full((24, 24), 10.0, dtype=np.float32)
+    demo = tmp_path / "varld"
+    _skriv_k1_v2_demokvarter(demo, terrang=terr, byggnader=[])
+    app = _skapa_app(tmp_path, demomapp=demo)
+
+    ritlager = {
+        "kontrakt": "floden-ritlager/v1",
+        "lager": [
+            {
+                "lager_id": "byggnad",
+                "namn": "Byggnad",
+                "roll": "byggnad",
+                "geometri": "polygon",
+                "kalla": "ritat",
+                "dataklass": "oppen",
+            }
+        ],
+        "objekt": [
+            {
+                "objekt_id": "rit_hus_tom_andr",
+                "lager_id": "byggnad",
+                "geometri": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [
+                            [150016.0, 6580016.0],
+                            [150032.0, 6580016.0],
+                            [150032.0, 6580032.0],
+                            [150016.0, 6580032.0],
+                            [150016.0, 6580016.0],
+                        ]
+                    ],
+                },
+                "egenskaper": {"hojd_m": 15.0},
+            }
+        ],
+    }
+    _spara_scenario(app, "rit-tom-andr", andringar=[], ritlager=ritlager)
+
+    st_s, _, d_s = _post(
+        app,
+        "/api/analys/svf-intervall",
+        {"omrade_id": PROJEKT_ID, "scenario": "rit-tom-andr", "antal_riktningar": 8},
+    )
+    assert st_s == 200
+    assert d_s["gemensam_oppen_mark"]["antal_nya_byggceller"] > 0
+    assert (
+        d_s["gemensam_oppen_mark"]["efter_svf_max_medel"]
+        < d_s["gemensam_oppen_mark"]["fore_svf_max_medel"]
+    )
+
+
+def test_dubbelt_entre_id_avvisas_med_400(tmp_path: Path) -> None:
+    """Gap 5: dubbla `entre_id` i `POST /api/analys/intervall` ger HTTP 400."""
+    demo = tmp_path / "varld"
+    _skriv_k1_v2_demokvarter(demo, terrang=np.full((24, 24), 10.0, dtype=np.float32), byggnader=[])
+    app = _skapa_app(tmp_path, demomapp=demo)
+
+    st, _, d = _post(
+        app,
+        "/api/analys/intervall",
+        {
+            "omrade_id": PROJEKT_ID,
+            "entreer": [
+                {"entre_id": "dup", "e_m": 150018.0, "n_m": 6580020.0},
+                {"entre_id": "dup", "e_m": 150030.0, "n_m": 6580010.0},
+            ],
+        },
+    )
+    assert st == 400
+    assert "dup" in d.get("fel", "")
+
+    st_koll, _, d_koll = _post(
+        app,
+        "/api/analys/intervall",
+        {
+            "omrade_id": PROJEKT_ID,
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "hus_e",
+                    "geometri": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [
+                                [150008.0, 6580008.0],
+                                [150016.0, 6580008.0],
+                                [150016.0, 6580016.0],
+                                [150008.0, 6580016.0],
+                                [150008.0, 6580008.0],
+                            ]
+                        ],
+                    },
+                    "egenskaper": {"hojd_m": 10.0, "entre_punkt": [150007.0, 6580012.0]},
+                }
+            ],
+            "entreer": [{"entre_id": "hus_e", "e_m": 150020.0, "n_m": 6580020.0}],
+        },
+    )
+    assert st_koll == 400
+    assert "hus_e" in d_koll.get("fel", "")

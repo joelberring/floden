@@ -94,14 +94,23 @@ def _dockerignore_regler() -> list[tuple[bool, str]]:
 
 
 def _monster_till_regex(monster: str) -> re.Pattern[str]:
-    delar = monster.split("/")
+    raa_delar = monster.split("/")
+    delar = [
+        d
+        for idx, d in enumerate(raa_delar)
+        if not (d == "**" and idx > 0 and raa_delar[idx - 1] == "**")
+    ]
     regex_delar: list[str] = ["^"]
     for idx, del_str in enumerate(delar):
         if del_str == "**":
-            if idx == len(delar) - 1:
-                regex_delar.append("(?:.*)?")
-            else:
+            if idx == 0 and len(delar) == 1:
+                regex_delar.append(".*")
+            elif idx == 0:
                 regex_delar.append("(?:.+/)?")
+            elif idx == len(delar) - 1:
+                regex_delar.append("(?:/.*)?")
+            else:
+                regex_delar.append("/(?:.+/)?")
             continue
         seg = ""
         for tkn in del_str:
@@ -112,11 +121,8 @@ def _monster_till_regex(monster: str) -> re.Pattern[str]:
             else:
                 seg += re.escape(tkn)
         regex_delar.append(seg)
-        if idx < len(delar) - 1:
-            if delar[idx + 1] == "**":
-                regex_delar.append("(?:/.+)?")
-            else:
-                regex_delar.append("/")
+        if idx < len(delar) - 1 and delar[idx + 1] != "**":
+            regex_delar.append("/")
     regex_delar.append("(?:/.*)?$")
     return re.compile("".join(regex_delar))
 
@@ -231,6 +237,30 @@ def test_dockerignore_exkluderar_target_stangda_data_och_lokala_filer() -> None:
     )
     for sokvag in ska_behallas:
         assert not _ar_ignorerad(sokvag, regler), f"Får INTE ignoreras av .dockerignore: {sokvag}"
+
+
+def test_monster_till_regex_hanterar_dubbelstjarna_pa_noll_eller_flera_nivaer() -> None:
+    """Gap 6: `a/**/b` matchar både `a/b` och djupare kataloger enligt `moby/patternmatcher`."""
+    pat_mitt = _monster_till_regex("a/**/b")
+    for ska_matcha in ("a/b", "a/x/b", "a/x/y/b", "a/b/c", "a/x/b/c"):
+        assert pat_mitt.match(ska_matcha), f"Borde matcha 'a/**/b': {ska_matcha}"
+    for ska_inte in ("ab", "a/xb", "ax/b"):
+        assert not pat_mitt.match(ska_inte), f"Får inte matcha 'a/**/b': {ska_inte}"
+
+    pat_led = _monster_till_regex("**/b")
+    for ska_matcha in ("b", "x/b", "x/y/b", "b/c"):
+        assert pat_led.match(ska_matcha), ska_matcha
+    assert not pat_led.match("xb")
+
+    pat_slut = _monster_till_regex("a/**")
+    for ska_matcha in ("a", "a/b", "a/b/c"):
+        assert pat_slut.match(ska_matcha), ska_matcha
+    assert not pat_slut.match("ab")
+
+    pat_flera = _monster_till_regex("a/**/b/**/c")
+    for ska_matcha in ("a/b/c", "a/x/b/c", "a/b/y/c", "a/x/b/y/c"):
+        assert pat_flera.match(ska_matcha), ska_matcha
+    assert not pat_flera.match("a/bc")
 
 
 def test_dockerignore_simulering_slapper_inga_forbjudna_filer_och_bevarar_kallkod() -> None:

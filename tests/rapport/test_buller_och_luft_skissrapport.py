@@ -625,5 +625,246 @@ def test_luftfel_avvisar_radbrytning_och_kombinerad_konfidensnegation() -> None:
         "Spridningen är beräknad\ni ett annat verktyg.",
         "Beräknad halt och spridning kommer från en extern modell.",
         "Det är inte så att Floden har beräknat halten.",
+        "Haltbidraget är framräknat utanför Floden.",
+        "Haltbidraget är beräknat av en extern modell, inte av Floden.",
+        "Floden har inte beräknat halten.",
+        "Floden har inte\n\nberäknat halten.",
+        "Intervallet är en känslighet, inte en statistisk konfidens.",
+        "Det är inte en statistisk konfidens utan en känslighet.",
+        "Flodens indata kommer från en extern modell där halten är beräknad.",
     ):
         assert luftfel(p, giltig_text) == [], f"Oväntat fel för {giltig_text!r}"
+
+    # Gap 1: styckebrytning mitt i mening, passiva/neutrumformer, preteritum, överbrett 'utan', satsgränsad konfidens
+    for otillaten_text in (
+        "Floden har\n\nberäknat halten för området.",
+        "Haltbidraget är beräknat i Floden från en given trafikserie.",
+        "Haltbidraget har beräknats av Floden ur en extern serie.",
+        "Flodens beräknade halt från given serie.",
+        "Floden beräknade halten ur en given serie.",
+        "Floden räknade den lokala halten.",
+        "Utan tvekan har Floden beräknat halten.",
+        "Detta är inte antaget utan Floden har beräknat halten.",
+        "Haltbidraget är beräknat.",
+        "Haltbidraget är modellerat.",
+    ):
+        fel = luftfel(p, otillaten_text)
+        assert any("given timserie" in f for f in fel), (otillaten_text, fel)
+
+    for konf_fel_text in (
+        "Det är inte sant; intervallet är en statistisk konfidens.",
+        "Intervallet är en konfidens. Det är inte en statistisk konfidens.",
+        "Det är inte en känslighet utan en statistisk konfidens.",
+        "Intervallet är en\n\nstatistisk konfidens.",
+    ):
+        fel = luftfel(p, konf_fel_text)
+        assert any("statistisk konfidens" in f for f in fel), (konf_fel_text, fel)
+
+    # Polariteten får inte vändas av '\n\n': "Normen klaras\n\ninte i intervallet." ska tolkas som "överskrids", inte "klaras"
+    b_under = [
+        Belagg(
+            adress="matvarde.mkn_fore.bas.lagst_antal_dygn",
+            korning_id="k-luft",
+            fil="mkn.json",
+            fil_sha256="a" * 64,
+            manifest="run.json",
+            manifest_sha256="b" * 64,
+            analys="mkn_fore",
+            losare="luft.mkn",
+            scenarier=("bas",),
+            mottagare="mark",
+            namnare="hel",
+            matt="lagst_antal_dygn",
+            storhet="dygn",
+            enhet="dygn",
+            tidsdefinition="dygn",
+            statistik="min",
+            varde=5.0,
+            upplosning=1.0,
+            jamforbarhet="j" * 64,
+        ),
+        Belagg(
+            adress="matvarde.mkn_fore.bas.hogst_antal_dygn",
+            korning_id="k-luft",
+            fil="mkn.json",
+            fil_sha256="a" * 64,
+            manifest="run.json",
+            manifest_sha256="b" * 64,
+            analys="mkn_fore",
+            losare="luft.mkn",
+            scenarier=("bas",),
+            mottagare="mark",
+            namnare="hel",
+            matt="hogst_antal_dygn",
+            storhet="dygn",
+            enhet="dygn",
+            tidsdefinition="dygn",
+            statistik="max",
+            varde=20.0,
+            upplosning=1.0,
+            jamforbarhet="j" * 64,
+        ),
+        Belagg(
+            adress="matvarde.mkn_fore.bas.max_dygn_ar_antal_dygn",
+            korning_id="k-luft",
+            fil="mkn.json",
+            fil_sha256="a" * 64,
+            manifest="run.json",
+            manifest_sha256="b" * 64,
+            analys="mkn_fore",
+            losare="luft.mkn",
+            scenarier=("bas",),
+            mottagare="mark",
+            namnare="hel",
+            matt="max_dygn_ar_antal_dygn",
+            storhet="dygn",
+            enhet="dygn",
+            tidsdefinition="dygn",
+            statistik="parameter",
+            varde=35.0,
+            upplosning=1.0,
+            jamforbarhet="j" * 64,
+        ),
+    ]
+    p_under = Pastaende(
+        pastaende_id="p-luft-pol",
+        fraga_id="LU-08",
+        status="visat",
+        text="Platshållare.",
+        belagg=tuple(b_under),
+        fordjupning="nej",
+    )
+    fel_pol = luftfel(p_under, "Normen klaras\n\ninte i intervallet.")
+    assert any("normen överskrids" in f and "motsatsen" in f for f in fel_pol), fel_pol
+
+
+def test_cedval_jakande_pastaende_och_radbrytning_i_sprak_och_slutsatskontroll() -> None:
+    """Gap 2: jakande CEDVAL-påstående avvisas i `_lufttext` och `kontrollera_rapport`, och whitespace normaliseras i `sprakfel`."""
+    from rapport.skisskontroll import sprakfel
+    from rapport.underlag import GransvardeKontroll
+
+    r_luft3d = Rapport(
+        rapport_id="rap-cedval-neg",
+        niva=1,
+        amne="luft",
+        projekt="demokvarteret",
+        titel="3D luft",
+        skapad="2026-12-03T00:00:00Z",
+        fragor=("LU-01",),
+        korningar=(
+            {
+                "korning_id": "k-3d",
+                "analyser": [{"id": "halt3d", "losare": "luft.halt"}],
+                "antaganden": [],
+            },
+        ),
+        mottagare=(),
+        pastaenden=(),
+        kartor=(),
+        metoder=(),
+        metodnotis={},
+        dataklass="oppen",
+        handelser=(),
+    )
+    for falsk_cedval in (
+        "Skiss. Intervallet är inte en statistisk konfidens. 3D-luftmodellen är fullt validerad mot CEDVAL-vindtunneldata.",
+        "Skiss. Intervallet är inte en statistisk konfidens. Modellen är validerad mot CEDVAL.",
+        "Skiss. Intervallet är inte en statistisk konfidens. Saknar CEDVAL-vindtunnelvalidering. Men modellen är validerad mot CEDVAL.",
+        "Skiss. Intervallet är inte en statistisk konfidens. Modellen är vindtunnelvaliderad.",
+    ):
+        fel = _lufttext(r_luft3d, falsk_cedval)
+        assert any("CEDVAL" in f or "vindtunnel" in f for f in fel), (falsk_cedval, fel)
+
+    for giltig_cedval in (
+        "Skiss. Intervallet är inte en statistisk konfidens. 3D-modellen saknar ännu CEDVAL-vindtunnelvalidering.",
+        "Skiss. Intervallet är inte en statistisk konfidens. Modellerna saknar ännu verifierad validering mot vindtunneldata (CEDVAL).",
+        "Skiss. Intervallet är inte en statistisk konfidens. Resultatet redovisas utan CEDVAL-validering.",
+        "Skiss (ej CEDVAL-validerad). Intervallet är inte en statistisk konfidens.",
+    ):
+        assert _lufttext(r_luft3d, giltig_cedval) == [], giltig_cedval
+
+    underlag_luft = _syntetiskt_underlag(
+        "karna:luft.halt", nyckel="max_arsmedel_ug_m3", varde=18.4
+    )
+    underlag_med_gv = RapportUnderlag(
+        rapport_typ=underlag_luft.rapport_typ,
+        titel=underlag_luft.titel,
+        omrade=underlag_luft.omrade,
+        manifest=underlag_luft.manifest,
+        metod=underlag_luft.metod,
+        osakerhet_text=underlag_luft.osakerhet_text,
+        kalla_angivelser=underlag_luft.kalla_angivelser,
+        tal=underlag_luft.tal,
+        tabeller=underlag_luft.tabeller,
+        kartor=underlag_luft.kartor,
+        gransvarden=[
+            GransvardeKontroll(
+                namn="PM10 dygn", uppmatt=55.0, grans=50.0, enhet="µg/m³", godkand=False
+            )
+        ],
+    )
+    with pytest.raises(RapportKontrollFel) as exc_info:
+        kontrollera_rapport(
+            "Skissrapport. Modellen är validerad mot CEDVAL.\nAlla\ngränsvärden klaras.",
+            underlag_med_gv,
+        )
+    avv = " | ".join(exc_info.value.avvikelser)
+    assert "CEDVAL" in avv
+    assert "Motstridig slutsats" in avv
+
+    with pytest.raises(RapportKontrollFel, match="CEDVAL"):
+        kontrollera_rapport(
+            "Skissrapport. Intervallet är inte en statistisk konfidens. Modellen är CEDVAL-validerad.",
+            underlag_luft,
+        )
+
+    # sprakfel måste normalisera radbrytningar innan fraskontroll
+    bel_skiss = Belagg(
+        adress="matvarde.halt.bas.max_arsmedel_ug_m3",
+        korning_id="k-3d",
+        fil="halt.json",
+        fil_sha256="a" * 64,
+        manifest="run.json",
+        manifest_sha256="b" * 64,
+        analys="halt",
+        losare="luft.halt",
+        scenarier=("bas",),
+        mottagare="mark",
+        namnare="hel",
+        matt="max_arsmedel_ug_m3",
+        storhet="halt",
+        enhet="µg/m³",
+        tidsdefinition="år",
+        statistik="max",
+        varde=18.4,
+        upplosning=0.1,
+        jamforbarhet="j" * 64,
+    )
+    r_med_metod = Rapport(
+        rapport_id="rap-sprak-ws",
+        niva=1,
+        amne="luft",
+        projekt="demokvarteret",
+        titel="Språk whitespace",
+        skapad="2026-12-03T00:00:00Z",
+        fragor=("LU-01",),
+        korningar=(),
+        mottagare=(),
+        pastaenden=(),
+        kartor=(),
+        metoder=({"losare": "luft.halt", "status": "skiss"},),
+        metodnotis={},
+        dataklass="oppen",
+        handelser=(),
+    )
+    p_ws = Pastaende(
+        pastaende_id="p-ws",
+        fraga_id="LU-01",
+        status="visat",
+        text="Området\nuppfyller\nkravet och har\nhög\nnumerisk precision.",
+        belagg=(bel_skiss,),
+        fordjupning="nej",
+    )
+    sfel = sprakfel(p_ws, r_med_metod)
+    assert any("uppfyller kravet" in f for f in sfel), sfel
+    assert any("hög numerisk precision" in f for f in sfel), sfel

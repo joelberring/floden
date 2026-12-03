@@ -101,7 +101,7 @@ def _pid(p: Pastaende) -> str:
 
 def mattfel(p: Pastaende) -> list[str]:
     fel: list[str] = []
-    text = text_utan_platshallare(p.text)
+    text = " ".join(text_utan_platshallare(p.text).split())
     for b in p.belagg:
         for falt in ("storhet", "tidsdefinition", "statistik"):
             if not str(getattr(b, falt)).strip():
@@ -151,24 +151,25 @@ def dagsljusfel(p: Pastaende, text: str) -> list[str]:
     """Mått och tidsstatistik för dagsljus: VSC är ingen dagsljusfaktor, soltimmar gäller marken
     och är en summa (inte sammanhängande tid), fasadpunkter är inga verkliga fönster."""
     fel: list[str] = []
+    norm = " ".join(text.split())
     vsc = any(b.matt.startswith("vsc:") for b in p.belagg)
     sol = any(b.losare == "dagsljus.soltimmar_mark" and "soltim" in b.matt for b in p.belagg)
-    if vsc and (m := _DF_ORD.search(text)):
+    if vsc and (m := _DF_ORD.search(norm)):
         fel.append(
             f"{_pid(p)}: texten säger '{m.group(0)}' men belägget är vertikal himmelskomponent "
             "(VSC) vid fasadpunkt, inte dagsljusfaktor i rum."
         )
-    if vsc and (m := _VERKLIGA_FONSTER.search(text)):
+    if vsc and (m := _VERKLIGA_FONSTER.search(norm)):
         fel.append(
             f"{_pid(p)}: texten säger '{m.group(0)}' men fasadpunkterna är genererade punkter, "
             "inte verkliga fönster."
         )
-    if sol and (m := _FASADSOL_ORD.search(text)):
+    if sol and (m := _FASADSOL_ORD.search(norm)):
         fel.append(
             f"{_pid(p)}: texten säger '{m.group(0)}' men soltimmarna gäller markytan, inte "
             "fasad eller fönster."
         )
-    if sol and _SAMMANHANGANDE_ORD.search(text):
+    if sol and _SAMMANHANGANDE_ORD.search(norm):
         fel.append(
             f"{_pid(p)}: soltimmarna är en summa per dygn, inte sammanhängande tid."
         )
@@ -209,19 +210,20 @@ def ekologifel(p: Pastaende, text: str) -> list[str]:
     if not any(b.losare == "ekologi.konnektivitet" for b in p.belagg):
         return []
     fel: list[str] = []
-    if m := _LIVSMILJO.search(text):
+    norm = " ".join(text.split())
+    if m := _LIVSMILJO.search(norm):
         fel.append(
             f"{_pid(p)}: texten säger '{m.group(0)}' om ett habitat ur NMD. Skriv 'potentiell "
             "livsmiljö, okänd kvalitet': NMD säger inget om ålder, struktur eller naturvärde."
         )
-    low = text.lower()
+    low = norm.lower()
     for fras in _EKO_FORBJUDET:
         if fras in low:
             fel.append(
                 f"{_pid(p)}: '{fras}' är en slutsats om verklig förekomst eller kvalitet. "
                 "Beräkningen visar potentiell livsmiljö och en modell för spridning, inte arternas förekomst."
             )
-    fel += _borttagningsfel(p, text)
+    fel += _borttagningsfel(p, norm)
     return fel
 
 
@@ -238,32 +240,55 @@ _LUFT_FORBEHALL: Final[re.Pattern[str]] = re.compile(
     re.I,
 )
 _LUFT_BERAKNAT: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:beräknad\w*|framräknad\w*|modellerad\w*)\s+(?:lokal\w*\s+)?(?:halt\w*|spridning\w*)\b|"
-    r"\b(?:halt\w*|spridning\w*|haltbidrag\w*)\s+(?:är\s+|har\s+)?(?:beräknad\w*|beräknats|framräknad\w*|modellerad\w*|modellerats)\b|"
-    r"\bfloden\s+(?:har\s+|kan\s+)?(?:beräknat|beräknar|räknat|räknar|modellerat|modellerar)\s+(?:ut\s+)?(?:halt\w*|spridning\w*|haltbidrag\w*)\b",
+    r"\b(?:beräkna[dt]\w*|framräkna[dt]\w*|modellera[dt]\w*)\s+(?:(?:den|det|en|ett)\s+)?(?:lokal\w*\s+)?(?:halt\w*|spridning\w*)\b|"
+    r"\b(?:halt\w*|spridning\w*|haltbidrag\w*)\s+(?:är\s+|har\s+)?(?:beräkna[dt]\w*|beräknats|framräkna[dt]\w*|framräknats|modellera[dt]\w*|modellerats)\b|"
+    r"\bfloden\s+(?:har\s+|kan\s+|skulle\s+)?(?:beräknat|beräknar|beräknade|räknat|räknar|räknade|modellerat|modellerar|modellerade)\s+(?:ut\s+|fram\s+)?(?:(?:den|det|en|ett)\s+)?(?:lokal\w*\s+)?(?:halt\w*|spridning\w*|haltbidrag\w*)\b",
     re.I,
 )
 _LUFT_EXTERN: Final[re.Pattern[str]] = re.compile(
     r"\b(extern\w*|given\w*|utanför floden|annat verktyg|annan modell)\b", re.I
 )
 _LUFT_NEG_FORE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:inte|ej|ingen|utan)\b(?:(?!\b(?:och|men)\b)[^,;.]){0,40}$", re.I
+    r"(?:\b(?:inte|ej|icke|aldrig|knappast|ingen|inget|inga|knappt|varken)\b|\butan\s+att\b)"
+    r"(?:(?!\b(?:och|men|utan)\b)[^,;.]){0,60}$",
+    re.I,
 )
 _LUFT_INTE_FLODEN: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:inte|ej)\s+(?:av|i|från|med)\s+floden\b", re.I
+    r"\b(?:inte|ej|icke)\s+(?:av|i|från|med|hos)\s+floden\b", re.I
 )
 _LUFT_FLODEN_SUBJ: Final[re.Pattern[str]] = re.compile(r"^\s*floden\b", re.I)
+_LUFT_FLODEN_POSS_FORE: Final[re.Pattern[str]] = re.compile(
+    r"\bflodens\s+(?:lokal\w*\s+)?$", re.I
+)
+_LUFT_FLODEN_PREP: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:av|i|med|genom|hos)\s+(?:hjälp\s+av\s+)?floden\b", re.I
+)
+_KONFIDENS_RE: Final[re.Pattern[str]] = re.compile(r"\bkonfidens\w*", re.I)
+
+
+def _ar_positiv_floden_attribution(mening: str, m: re.Match[str]) -> bool:
+    if _LUFT_FLODEN_SUBJ.match(m.group(0)):
+        return True
+    if _LUFT_FLODEN_POSS_FORE.search(mening[: m.start()]):
+        return True
+    # Avgränsa till samma sats (mellan komman/semikolon runt träffen)
+    klaus_start = max(mening.rfind(",", 0, m.start()), mening.rfind(";", 0, m.start())) + 1
+    c_end = mening.find(",", m.end())
+    s_end = mening.find(";", m.end())
+    slut = [i for i in (c_end, s_end) if i != -1]
+    klaus_slut = min(slut) if slut else len(mening)
+    klaus = mening[klaus_start:klaus_slut]
+    for fm in _LUFT_FLODEN_PREP.finditer(klaus):
+        if not _LUFT_NEG_FORE.search(klaus[: fm.start()]):
+            return True
+    return False
 
 
 def _meningar(text: str) -> list[str]:
-    norm = re.sub(r"\r\n?", "\n", text)
-    ut: list[str] = []
-    for stycke in re.split(r"\n\s*\n+", norm):
-        samlat = re.sub(r"\s+", " ", stycke).strip()
-        if not samlat:
-            continue
-        ut.extend(m.strip() for m in re.split(r"(?<=[.!?])\s+", samlat) if m.strip())
-    return ut
+    samlat = re.sub(r"\s+", " ", text).strip()
+    if not samlat:
+        return []
+    return [m.strip() for m in re.split(r"(?<=[.!?])\s+", samlat) if m.strip()]
 
 
 def luftfel(p: Pastaende, text: str) -> list[str]:
@@ -279,11 +304,12 @@ def luftfel(p: Pastaende, text: str) -> list[str]:
 
     fel: list[str] = []
     ren = text_utan_platshallare(text)
-    for mening in _meningar(ren):
+    meningar = _meningar(ren)
+    for mening in meningar:
         for m in _LUFT_BERAKNAT.finditer(mening):
             if _LUFT_NEG_FORE.search(mening[: m.start()]):
                 continue
-            if not _LUFT_FLODEN_SUBJ.match(m.group(0)) and (
+            if not _ar_positiv_floden_attribution(mening, m) and (
                 _LUFT_EXTERN.search(mening) or _LUFT_INTE_FLODEN.search(mening)
             ):
                 continue
@@ -292,14 +318,23 @@ def luftfel(p: Pastaende, text: str) -> list[str]:
                 "har räknats fram utanför Floden. Floden har inte beräknat halten eller spridningen."
             )
             break
-    low = ren.lower()
-    if "konfidens" in low and not re.search(r"\b(inte|ingen|ej)\b[^.]{0,60}konfidens", low):
-        fel.append(
-            f"{_pid(p)}: intervallet är en känslighet för två faktorer, inte en statistisk konfidens. "
-            "Skriv att det inte är en konfidens, eller använd ordet känslighet."
-        )
+    konfidens_fel = False
+    for mening in meningar:
+        for klaus in re.split(r"[,;:]", mening):
+            for km in _KONFIDENS_RE.finditer(klaus):
+                if not _LUFT_NEG_FORE.search(klaus[: km.start()]):
+                    fel.append(
+                        f"{_pid(p)}: intervallet är en känslighet för två faktorer, inte en statistisk konfidens. "
+                        "Skriv att det inte är en konfidens, eller använd ordet känslighet."
+                    )
+                    konfidens_fel = True
+                    break
+            if konfidens_fel:
+                break
+        if konfidens_fel:
+            break
     relation = intervallrelation(p.belagg)
-    for mening in _meningar(ren):
+    for mening in meningar:
         if not re.search(_NORMORD, mening, re.I):
             continue
         verb = _LUFT_PAASTAENDE.search(mening)
@@ -436,8 +471,12 @@ def scenariofel(p: Pastaende, r: Rapport) -> list[str]:
 def sprakfel(p: Pastaende, r: Rapport) -> list[str]:
     fel: list[str] = []
     texter = " ".join(
-        t for t in (p.text, p.forutsattning, p.motivering, *p.saknat_underlag) if t
-    ).lower()
+        " ".join(
+            t for t in (p.text, p.forutsattning, p.motivering, *p.saknat_underlag) if t
+        )
+        .lower()
+        .split()
+    )
     if r.niva == 1:
         for fras in _NIVA1_FORBJUDET:
             if fras in texter:
@@ -808,7 +847,7 @@ def _ekologitext(r: Rapport, text: str) -> list[str]:
     from rapport.samlad import amne_for_karta
 
     fel: list[str] = []
-    low = text.lower()
+    low = " ".join(text.lower().split())
     if "potentiell livsmiljö, okänd kvalitet" not in low:
         fel.append("Dokumentet säger inte 'potentiell livsmiljö, okänd kvalitet' (resultatets etikett).")
     if "signalart" not in low:
@@ -901,11 +940,18 @@ def _lufttext(r: Rapport, text: str) -> list[str]:
         if any("bakgrund" in a.lower() and "olika" in a.lower() and "varning" in a.lower() for k in r.korningar for a in k.get("antaganden", [])):
             fel.append("Analyserna för före och efter har olika bakgrund, faktorintervall eller gräns: de kan inte jämföras.")
     if analyser_3d:
+        from rapport.kontroll import bedom_cedval_brasklapp
+
         if "skiss" not in low:
             fel.append("Dokumentet saknar tydlig skissmarkering för 3D-luftmodellen.")
         if "inte en statistisk konfidens" not in low:
             fel.append("Dokumentet säger inte att resultatet inte är en statistisk konfidens.")
-        if "cedval" not in low and "vindtunnel" not in low:
+        har_cedval_avsaknad, har_cedval_pastaende = bedom_cedval_brasklapp(low)
+        if har_cedval_pastaende:
+            fel.append(
+                "Dokumentet påstår felaktigt att 3D-luftmodellen är validerad mot CEDVAL eller vindtunneldata."
+            )
+        elif not har_cedval_avsaknad:
             fel.append("Dokumentet anger inte att 3D-luftmodellen saknar CEDVAL-vindtunnelvalidering.")
     if not analyser_mkn and not analyser_3d:
         fel.append("Rapporten har ingen analys med lösaren luft.mkn, luft.halt eller luft.vindkomfort.")
@@ -987,7 +1033,7 @@ def _osakerhet(
             if dokumenttext is not None:
                 if dok_text is None:
                     dok_text = dokumenttext()
-                low_dok = dok_text.lower()
+                low_dok = " ".join(dok_text.lower().split())
                 if not any(
                     nyckel in low_dok for nyckel in ("osaker_data", "höjddata", "höjdlucka")
                 ):

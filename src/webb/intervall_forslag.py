@@ -240,8 +240,24 @@ def ladda_forslag_andringar(
                     raise
                 sc_dok = app.kartverktyg._las(omrade_id, scenario)  # noqa: SLF001 - samma paket
             sc_andr = sc_dok.get("andringar")
-            if isinstance(sc_andr, list):
-                ra_andringar.extend(dict(a) for a in sc_andr if isinstance(a, Mapping))
+            andr_lista = (
+                [dict(a) for a in sc_andr if isinstance(a, Mapping)]
+                if isinstance(sc_andr, list)
+                else []
+            )
+            if andr_lista:
+                ra_andringar.extend(andr_lista)
+                if sc_dok.get("ritlager") is not None:
+                    try:
+                        rit_k9 = ritl.oversatt(sc_dok["ritlager"]).k9
+                    except RitatFel as exc:
+                        raise FlodenWebbFel(
+                            f"Ogiltigt ritlager i scenario '{scenario}': {exc}", status_kod=400
+                        ) from exc
+                    bef_ids = {str(a.get("andring_id", "")) for a in andr_lista}
+                    ra_andringar.extend(
+                        a for a in rit_k9 if str(a.get("andring_id", "")) not in bef_ids
+                    )
             elif sc_dok.get("ritlager") is not None:
                 try:
                     ra_andringar.extend(ritl.oversatt(sc_dok["ritlager"]).k9)
@@ -483,7 +499,16 @@ def _ny_byggnad_med_valfri_entre(
 
     entre: EntrePunkt | None = None
     ep = e.get("entre_punkt")
-    if isinstance(ep, list | tuple) and len(ep) == 2:
+    if ep is not None:
+        if (
+            not isinstance(ep, list | tuple)
+            or len(ep) != 2
+            or isinstance(ep[0], bool)
+            or isinstance(ep[1], bool)
+        ):
+            raise ScenarioFel(
+                f"byggnad_ny '{a.andring_id}': entre_punkt måste vara [e_m, n_m]."
+            )
         try:
             ee, nn = float(ep[0]), float(ep[1])
             if not (math.isfinite(ee) and math.isfinite(nn)):
@@ -899,6 +924,10 @@ def kor_vatten_intervall_med_forslag(
     # Slå ihop unika entréer på fasta koordinater (Fälla 2: aldrig råa nod_id)
     entre_map: dict[str, EntrePunkt] = {}
     for ep in (*bygg_entreer, *forslag.entreer):
+        if ep.entre_id in entre_map:
+            raise FlodenWebbFel(
+                f"Dubbelt entre_id '{ep.entre_id}' i förslaget.", status_kod=400
+            )
         entre_map[ep.entre_id] = ep
     alla_entreer = tuple(entre_map[k] for k in sorted(entre_map))
 

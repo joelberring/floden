@@ -266,3 +266,29 @@ def test_buller_har_ingen_skissrapport_och_luft_kraver_luft_mkn(m: Miljo) -> Non
     for amne, text in (("buller", "bulleranalys"), ("luft", "luft.mkn")):
         with pytest.raises(RapportFel, match=text):
             m.rt.skapa(projekt="demokvarteret", amne=amne, korningar=["demo-ekologi"])
+
+
+def test_ekologifel_normaliserar_radbrytningar_och_mellanslag(m: Miljo) -> None:
+    """Gap 2: `ekologifel` får inte kringgås med radbrytningar mitt i förbjudna fraser."""
+    from dataclasses import replace
+
+    from rapport.skisskontroll import ekologifel
+
+    best = m.rt.bestallning_skapa(syfte=SYFTE, amnen=["ekologi"], projekt="demokvarteret", fragor=["EK-08"])
+    rr = m.rt.skapa(projekt="demokvarteret", korningar=["demo-ekologi"], bestallning=best)
+    kw = next(k for k in pastaenden(kontekst_fran_rapport(m.rt, rr), rr.fragor) if k["fraga_id"] == "EK-08")
+    m.rt.lagg_till_pastaende(rr.rapport_id, forfattare="referensflode", **kw)
+    p = m.rt.hamta(rr.rapport_id).pastaenden[0]
+
+    fel_art = ekologifel(
+        replace(p, text="Resultatet visar potentiell\nlivsmiljö och att arten\nförekommer i området."),
+        "Resultatet visar potentiell\nlivsmiljö och att arten\nförekommer i området.",
+    )
+    assert any("arten förekommer" in f for f in fel_art), fel_art
+    assert not any("potentiell" not in f and "'livsmiljö'" in f for f in fel_art), fel_art
+
+    fel_bort = ekologifel(
+        replace(p, text="Habitatområdet tas\nbort i planen."),
+        "Habitatområdet tas\nbort i planen.",
+    )
+    assert any("tas bort" in f for f in fel_bort), fel_bort

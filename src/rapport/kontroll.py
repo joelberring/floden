@@ -56,6 +56,64 @@ _NEGATIVA_GRANS_PASTAENDEN: Final[tuple[str, ...]] = (
     "uppfylls inte",
 )
 
+_CEDVAL_ORD_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:cedval|vindtunnel)\w*", re.I)
+_CEDVAL_NEG_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:saknar|saknas|utan|avsaknad\s+av|ej|inte|icke|aldrig|ingen|inga|inget)\b",
+    re.I,
+)
+_CEDVAL_KONTRAST_PASTAENDE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:inte|ej|icke)\b.*?\butan\s+(?:är\s+|fullt\s+|helt\s+)?(?:validera[dt]\w*|verifiera[dt]\w*|godkän[dt]\w*|konform\w*)",
+    re.I,
+)
+_CEDVAL_PASTAENDE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:"
+    r"\b(?:validera[dt]\w*|verifiera[dt]\w*|godkän[dt]\w*|konform\w*)\b"
+    r"|\b(?:cedval|vindtunnel)[-\s]*(?:validerad|validerat|verifierad|verifierat)\b"
+    r"|\b(?:genomgått|uppfyller|klarar)\s+(?:[^\s]+\s+){0,3}(?:cedval|vindtunnel)\w*"
+    r")",
+    re.I,
+)
+_CEDVAL_BOOL_TRUE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:cedval_validerad|jamford_mot_vindtunnel_data)\s*=\s*true\b",
+    re.I,
+)
+_CEDVAL_BOOL_FALSE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:cedval_validerad|jamford_mot_vindtunnel_data)\s*=\s*false\b",
+    re.I,
+)
+
+
+def bedom_cedval_brasklapp(text: str) -> tuple[bool, bool]:
+    """Returnerar `(har_avsaknad, har_falskt_pastaende)` för CEDVAL-/vindtunnelvalidering."""
+    low = " ".join(text.lower().split())
+    har_avsaknad = False
+    har_falskt_pastaende = False
+    for klaus in re.split(r"[.!?;,]+|\b(?:men|dock)\b", low):
+        del_txt = klaus.strip()
+        if not del_txt:
+            continue
+        if _CEDVAL_BOOL_TRUE_RE.search(del_txt):
+            har_falskt_pastaende = True
+            continue
+        if _CEDVAL_BOOL_FALSE_RE.search(del_txt):
+            har_avsaknad = True
+            continue
+        ord_m = _CEDVAL_ORD_RE.search(del_txt)
+        if ord_m is None:
+            continue
+        if _CEDVAL_KONTRAST_PASTAENDE_RE.search(del_txt):
+            har_falskt_pastaende = True
+            continue
+        past_m = _CEDVAL_PASTAENDE_RE.search(del_txt)
+        neg_m = _CEDVAL_NEG_RE.search(del_txt)
+        if neg_m is not None and neg_m.start() < ord_m.start() and (
+            past_m is None or neg_m.start() < past_m.start()
+        ):
+            har_avsaknad = True
+        elif past_m is not None:
+            har_falskt_pastaende = True
+    return har_avsaknad, har_falskt_pastaende
+
 
 class RapportKontrollFel(Exception):
     """Kastas när talkontroll, kartkontroll eller slutsatskontroll misslyckas."""
@@ -213,7 +271,7 @@ def _kontrollera_slutsatser(text: str, underlag: RapportUnderlag) -> list[str]:
     if not underlag.gransvarden:
         return []
 
-    gemen_text = text.lower()
+    gemen_text = " ".join(text.lower().split())
     har_overskridande = any(not gv.godkand for gv in underlag.gransvarden)
     alla_godkanda = all(gv.godkand for gv in underlag.gransvarden)
     avvikelser: list[str] = []
@@ -265,8 +323,14 @@ def _kontrollera_skiss_brasklappar(text: str, underlag: RapportUnderlag) -> list
             avvikelser.append(
                 "Luftrapporten saknar obligatorisk skissmarkering ('skiss')."
             )
+        har_cedval_avsaknad, har_cedval_pastaende = bedom_cedval_brasklapp(low)
+        if har_cedval_pastaende:
+            avvikelser.append(
+                "Luftrapporten påstår felaktigt att modellen är validerad mot "
+                "CEDVAL eller vindtunneldata."
+            )
         if (
-            "cedval" not in low
+            not har_cedval_avsaknad
             and "inte en statistisk konfidens" not in low
             and "inte statistisk konfidens" not in low
         ):
