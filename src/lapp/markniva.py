@@ -31,6 +31,7 @@ import numpy as np
 import shapely
 from numpy.typing import NDArray
 
+from gemensamt.geometri_klipp import klipp_ring_till_box
 from lapp.kontrakt import HojdYta, LappFel
 from sankgraf.typer import MARKSLAG_BYGGNAD
 from testsvit.k1_io import GeoTransformInfo
@@ -267,6 +268,25 @@ def tillampa_markniva(
 
     xs = [p[0] for p in ring]
     ys = [p[1] for p in ring]
+    poly_marg = max(1000.0, 4.0 * max(float(geo.x_max - geo.x_min), float(geo.y_max - geo.y_min)))
+    if (
+        min(xs) < float(geo.x_min) - poly_marg
+        or max(xs) > float(geo.x_max) + poly_marg
+        or min(ys) < float(geo.y_min) - poly_marg
+        or max(ys) > float(geo.y_max) + poly_marg
+    ):
+        klippt = klipp_ring_till_box(
+            ring,
+            float(geo.x_min) - poly_marg,
+            float(geo.y_min) - poly_marg,
+            float(geo.x_max) + poly_marg,
+            float(geo.y_max) + poly_marg,
+        )
+        if len(klippt) < 3:
+            return rord
+        ring = list(klippt)
+        xs = [p[0] for p in ring]
+        ys = [p[1] for p in ring]
     z_bas = np.asarray(mark_z, dtype=np.float64).copy()
     har_slant = yta.slant_forhallande is not None or yta.slant_bredd_m is not None
 
@@ -290,10 +310,16 @@ def tillampa_markniva(
         else:
             reach = max(reach, bredd_max)
 
-    kol0 = max(0, math.floor((min(xs) - reach - geo.x_min) / dx))
-    kol1 = min(geo.bredd, math.ceil((max(xs) + reach - geo.x_min) / dx) + 1)
-    rad0 = max(0, math.floor((geo.y_max - (max(ys) + reach)) / dy))
-    rad1 = min(geo.hojd, math.ceil((geo.y_max - (min(ys) - reach)) / dy) + 1)
+    c_emin = max(min(xs) - reach, float(geo.x_min) - dx)
+    c_emax = min(max(xs) + reach, float(geo.x_max) + dx)
+    c_nmin = max(min(ys) - reach, float(geo.y_min) - dy)
+    c_nmax = min(max(ys) + reach, float(geo.y_max) + dy)
+    if c_emax < geo.x_min or c_emin > geo.x_max or c_nmax < geo.y_min or c_nmin > geo.y_max:
+        return rord
+    kol0 = max(0, math.floor((c_emin - geo.x_min) / dx))
+    kol1 = min(geo.bredd, math.ceil((c_emax - geo.x_min) / dx) + 1)
+    rad0 = max(0, math.floor((geo.y_max - c_nmax) / dy))
+    rad1 = min(geo.hojd, math.ceil((geo.y_max - c_nmin) / dy) + 1)
     if kol1 <= kol0 or rad1 <= rad0:
         return rord
 

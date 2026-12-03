@@ -297,3 +297,45 @@ def test_rust_ger_samma_som_python_med_takvatten() -> None:
     assert float(np.max(np.abs(p.slut_djup_m - r.slut_djup_m))) == 0.0
     assert r.in_m3 == pytest.approx(p.in_m3, rel=1e-13)
     assert r.volymbalans()["volymfel_rel"] < 1e-12
+
+
+def test_takvatten_klipper_extrema_1e308_polygonkanter_utan_overflow() -> None:
+    from sankgraf.takvatten import _Linje, _prova_linje
+
+    s = np.full((20, 20), 9, dtype=np.uint8)
+    s[0, :] = 1
+    s[-1, :] = 1
+    geo = GeoTransformInfo(
+        bredd=20,
+        hojd=20,
+        x_min=0.0,
+        y_max=10.0,
+        pixelstorlek_x=0.5,
+        pixelstorlek_y=0.5,
+        epsg=3011,
+        dtype="float32",
+    )
+    z = np.full(s.shape, 10.0, dtype=np.float64)
+    huge_poly = ((-1e308, -1e308), (1e308, -1e308), (1e308, 1e308), (-1e308, 1e308))
+    t = bygg_takvatten(z, s, geo, byggnader=[TakPolygon("huge", huge_poly)])
+    assert t.antal_byggnader == 1
+    assert math.isfinite(t.extra_area_m2.sum())
+    assert t.extra_area_m2.sum() + t.ut_area_m2 == pytest.approx(t.takyta_m2, rel=1e-9)
+
+    # Diagonal 1e308-triangel med en kant som skär mitt igenom 0.5m-rastret
+    s_tri = np.ones((20, 20), dtype=np.uint8)
+    s_tri[2:10, 0:20] = 9
+    tri = ((-1e308, 5.0), (1e308, 5.0), (5.0, 1e308))
+    t_tri = bygg_takvatten(z, s_tri, geo, byggnader=[TakPolygon("tri", tri)])
+    assert math.isfinite(t_tri.extra_area_m2.sum())
+    assert t_tri.extra_area_m2.sum() + t_tri.ut_area_m2 == pytest.approx(t_tri.takyta_m2, rel=1e-9)
+
+    # Direkt anrop till _prova_linje med 1e308-segment ska aldrig ge OverflowError eller OOM
+    linje = _Linje(ring=0, kanter=[((-1e308, 5.0), (1e308, 5.0))])
+    tak_grupp = np.where(s_tri == 9, 0, -1).astype(np.int64)
+    mark_ok = (s_tri != 9) & np.isfinite(z)
+    prov = _prova_linje(
+        linje, 1.0, grupp=0, tak_grupp=tak_grupp, mark_ok=mark_ok, oppning=None, geo=geo
+    )
+    assert math.isfinite(prov.ut)
+    assert float(np.sum(prov.vikter)) + prov.ut == pytest.approx(1.0, rel=1e-9)

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from gemensamt.geometri_klipp import klipp_segment_till_box
 from markmodell.rutnat import Ruta
 
 STANDARDHOJDER_M: dict[str, float] = {
@@ -284,8 +285,21 @@ def _supercover_segment(
     successiva celler alltid delar minst en kant (4-grannskap). Därmed kan vatten
     inte läcka diagonalt genom en kantsten eller mur i en 4-granne-/8-granne-analys.
     """
-    e_min, _, _, n_max = ruta.yttre_bbox
+    e_min, n_min, e_max, n_max = ruta.yttre_bbox
     uppl = ruta.upplosning_m
+    kl = klipp_segment_till_box(
+        float(e0),
+        float(n0),
+        float(e1),
+        float(n1),
+        e_min - uppl,
+        n_min - uppl,
+        e_max + uppl,
+        n_max + uppl,
+    )
+    if kl is None:
+        return []
+    (e0, n0), (e1, n1) = kl
 
     # Kontinuerliga rutnätskoordinater (x = kolumn, y = rad)
     x0 = (e0 - e_min) / uppl

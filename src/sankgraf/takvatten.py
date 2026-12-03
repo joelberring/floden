@@ -42,6 +42,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from gemensamt.geometri_klipp import klipp_ring_till_box, klipp_segment_till_box
 from testsvit.k1_io import GeoTransformInfo
 
 MARKSLAG_BYGGNAD = 9
@@ -298,7 +299,9 @@ class _Linje:
         nx = sum(b[1] - a[1] for a, b in self.kanter)
         ny = sum(-(b[0] - a[0]) for a, b in self.kanter)
         n = math.hypot(nx, ny)
-        return (nx / n, ny / n) if n > 0 else (0.0, 0.0)
+        if not math.isfinite(n) or n <= 0.0:
+            return (0.0, 0.0)
+        return (nx / n, ny / n)
 
     def langsta_kant(self) -> tuple[tuple[float, float], tuple[float, float]]:
         return max(self.kanter, key=lambda k: math.dist(k[0], k[1]))
@@ -362,10 +365,14 @@ def _djup_bakom(poly: Any, linje: _Linje) -> float:
     (ax, ay), (bx, by) = linje.langsta_kant()
     nx, ny = by - ay, -(bx - ax)
     nn = math.hypot(nx, ny)
+    if not math.isfinite(nn) or nn <= 0.0:
+        return 0.0
     nx, ny = nx / nn, ny / nn
     mx, my = 0.5 * (ax + bx), 0.5 * (ay + by)
     x0, y0, x1, y1 = poly.bounds
     lang = 2.0 * math.hypot(x1 - x0, y1 - y0) + 1.0
+    if not math.isfinite(lang):
+        return 0.0
     eps = 1e-7
     start = (mx - nx * eps, my - ny * eps)
     stråle = LineString([start, (mx - nx * lang, my - ny * lang)])
@@ -387,7 +394,9 @@ def _linjevikter(
 
     def proportionellt(idx: list[int]) -> dict[int, float]:
         tot = sum(langder[i] for i in idx)
-        return {i: langder[i] / tot for i in idx} if tot > 0 else {}
+        if not math.isfinite(tot) or tot <= 0.0:
+            return {}
+        return {i: langder[i] / tot for i in idx}
 
     alla = list(range(len(linjer)))
     if klass == TAKFORM_PULPET:
@@ -448,15 +457,49 @@ def _prova_linje(
     ws: list[NDArray[np.float64]] = []
     ns: list[NDArray[np.float64]] = []
     L = linje.langd
+    steg_marg = 2.5 * max(dx, dy) + 1.0
+    box_xmin = float(geo.x_min) - steg_marg
+    box_ymin = float(geo.y_min) - steg_marg
+    box_xmax = float(geo.x_max) + steg_marg
+    box_ymax = float(geo.y_max) + steg_marg
+    ut_utanfor = 0.0
+    n_kanter = max(1, len(linje.kanter))
     for (ax, ay), (bx, by) in linje.kanter:
         lk = math.dist((ax, ay), (bx, by))
-        n = max(1, math.ceil(lk / s - 1e-9))
+        w_kant = (
+            vikt * (lk / L)
+            if math.isfinite(lk) and math.isfinite(L) and L > 0.0
+            else vikt / n_kanter
+        )
+        klippt = klipp_segment_till_box(
+            ax, ay, bx, by, box_xmin, box_ymin, box_xmax, box_ymax
+        )
+        if klippt is None:
+            ut_utanfor += w_kant
+            continue
+        (cx0, cy0), (cx1, cy1) = klippt
+        lk_klippt = math.dist((cx0, cy0), (cx1, cy1))
+        if not math.isfinite(lk_klippt) or lk_klippt <= 1e-12:
+            ut_utanfor += w_kant
+            continue
+        andel_inne = min(1.0, lk_klippt / lk) if (math.isfinite(lk) and lk > 0.0) else 1.0
+        w_inne = w_kant * andel_inne
+        ut_utanfor += w_kant - w_inne
+        n = max(1, math.ceil(lk_klippt / s - 1e-9))
         t = (np.arange(n, dtype=np.float64) + 0.5) / n
-        xs.append(ax + (bx - ax) * t)
-        ys.append(ay + (by - ay) * t)
-        ws.append(np.full(n, vikt * (lk / n) / L))
-        nx, ny = (by - ay) / lk, -(bx - ax) / lk
+        xs.append(cx0 + (cx1 - cx0) * t)
+        ys.append(cy0 + (cy1 - cy0) * t)
+        ws.append(np.full(n, w_inne / n))
+        nx, ny = (cy1 - cy0) / lk_klippt, -(cx1 - cx0) / lk_klippt
         ns.append(np.tile([nx, ny], (n, 1)))
+    if not xs:
+        return _Prov(
+            celler=np.zeros(0, dtype=np.int64),
+            vikter=np.zeros(0, dtype=np.float64),
+            ut=ut_utanfor,
+            ogiltiga=0,
+            i_oppning=0,
+        )
     x = np.concatenate(xs)
     y = np.concatenate(ys)
     w = np.concatenate(ws)
@@ -502,7 +545,7 @@ def _prova_linje(
     return _Prov(
         celler=cell[giltig],
         vikter=w[giltig],
-        ut=float(np.sum(w[ut_mask])),
+        ut=ut_utanfor + float(np.sum(w[ut_mask])),
         ogiltiga=int(np.count_nonzero(ogiltig)),
         i_oppning=int(np.count_nonzero(oppn)),
     )
@@ -565,6 +608,7 @@ def bygg_takvatten(
     """
     from scipy import ndimage
     from shapely.geometry import Polygon
+    from shapely.validation import make_valid
 
     andel = float(andel_ledning)
     if not (math.isfinite(andel) and 0.0 <= andel <= 1.0):
@@ -593,20 +637,67 @@ def bygg_takvatten(
         if antal:
             flaggor[namn] = flaggor.get(namn, 0) + int(antal)
 
+    poly_marg = max(1000.0, 4.0 * max(bredd * dx, hojd * dy))
+    klipp_xmin = float(geo.x_min) - poly_marg
+    klipp_ymin = float(geo.y_min) - poly_marg
+    klipp_xmax = float(geo.x_max) + poly_marg
+    klipp_ymax = float(geo.y_max) + poly_marg
+    klippta_ringar: dict[
+        int, tuple[tuple[tuple[float, float], ...], tuple[tuple[tuple[float, float], ...], ...]]
+    ] = {}
+
     for i, b in enumerate(poster):
-        xs = [p[0] for p in b.polygon]
-        ys = [p[1] for p in b.polygon]
-        c0 = max(0, int(math.floor((min(xs) - geo.x_min) / dx)) - 1)
-        c1 = min(bredd, int(math.ceil((max(xs) - geo.x_min) / dx)) + 1)
-        r0 = max(0, int(math.floor((geo.y_max - max(ys)) / dy)) - 1)
-        r1 = min(hojd, int(math.ceil((geo.y_max - min(ys)) / dy)) + 1)
+        if len(b.polygon) < 3:
+            continue
+        xs = [float(p[0]) for p in b.polygon]
+        ys = [float(p[1]) for p in b.polygon]
+        if not (all(math.isfinite(x) for x in xs) and all(math.isfinite(y) for y in ys)):
+            continue
+        b_emin, b_emax = min(xs), max(xs)
+        b_nmin, b_nmax = min(ys), max(ys)
+        if b_emax < geo.x_min or b_emin > geo.x_max or b_nmax < geo.y_min or b_nmin > geo.y_max:
+            continue
+        poly_use: tuple[tuple[float, float], ...] = tuple(
+            (float(p[0]), float(p[1])) for p in b.polygon
+        )
+        hal_use: tuple[tuple[tuple[float, float], ...], ...] = tuple(
+            tuple((float(p[0]), float(p[1])) for p in h) for h in b.hal
+        )
+        if (
+            b_emin < klipp_xmin
+            or b_emax > klipp_xmax
+            or b_nmin < klipp_ymin
+            or b_nmax > klipp_ymax
+        ):
+            poly_use = klipp_ring_till_box(poly_use, klipp_xmin, klipp_ymin, klipp_xmax, klipp_ymax)
+            if len(poly_use) < 3:
+                continue
+            hal_use = tuple(
+                hal_klippt
+                for h in hal_use
+                if len(
+                    hal_klippt := klipp_ring_till_box(
+                        h, klipp_xmin, klipp_ymin, klipp_xmax, klipp_ymax
+                    )
+                )
+                >= 3
+            )
+        klippta_ringar[i] = (poly_use, hal_use)
+        c_emin = max(b_emin, float(geo.x_min) - dx)
+        c_emax = min(b_emax, float(geo.x_max) + dx)
+        c_nmin = max(b_nmin, float(geo.y_min) - dy)
+        c_nmax = min(b_nmax, float(geo.y_max) + dy)
+        c0 = max(0, int(math.floor((c_emin - geo.x_min) / dx)) - 1)
+        c1 = min(bredd, int(math.ceil((c_emax - geo.x_min) / dx)) + 1)
+        r0 = max(0, int(math.floor((geo.y_max - c_nmax) / dy)) - 1)
+        r1 = min(hojd, int(math.ceil((geo.y_max - c_nmin) / dy)) + 1)
         if c1 <= c0 or r1 <= r0:
             continue
         cx = geo.x_min + (np.arange(c0, c1) + 0.5) * dx
         cy = geo.y_max - (np.arange(r0, r1) + 0.5) * dy
         xx, yy = np.meshgrid(cx, cy)
-        inne = _punkter_i_polygon(xx, yy, b.polygon)
-        for h in b.hal:
+        inne = _punkter_i_polygon(xx, yy, poly_use)
+        for h in hal_use:
             inne &= ~_punkter_i_polygon(xx, yy, h)
         sub = etikett[r0:r1, c0:c1]
         tak_sub = tak[r0:r1, c0:c1]
@@ -628,8 +719,19 @@ def bygg_takvatten(
     grupp_av_etikett: dict[int, int] = {}
     for i, b in enumerate(poster):
         if np.any(etikett == i):
+            poly_use, hal_use = klippta_ringar.get(i, (b.polygon, b.hal))
+            sh_poly: Any = Polygon(poly_use, list(hal_use))
+            if not sh_poly.is_valid:
+                sh_poly = make_valid(sh_poly)
+                if sh_poly.geom_type != "Polygon":
+                    polys = [g for g in getattr(sh_poly, "geoms", ()) if g.geom_type == "Polygon"]
+                    sh_poly = max(polys, key=lambda g: g.area) if polys else Polygon()
+            if sh_poly.is_empty or sh_poly.geom_type != "Polygon" or sh_poly.area <= 0.0:
+                raise TakvattenFel(
+                    f"Byggnad {b.byggnad_id}: ogiltig byggnadspolygon för takvatten."
+                )
             grupp_av_etikett[i] = len(grupper)
-            grupper.append((b.byggnad_id, "register", Polygon(b.polygon, list(b.hal)), b))
+            grupper.append((b.byggnad_id, "register", sh_poly, b))
     tak_grupp = np.full(form, -1, dtype=np.int64)
     for i, g in grupp_av_etikett.items():
         tak_grupp[etikett == i] = g
@@ -710,13 +812,17 @@ def bygg_takvatten(
             regel_fore = regel
             alla = {i: li.langd for i, li in enumerate(linjer)}
             tot_l = sum(alla.values())
-            prov2 = {
-                i: _prova_linje(
-                    linjer[i], v / tot_l, grupp=g, tak_grupp=tak_grupp, mark_ok=mark_ok,
-                    oppning=oppning_mask, geo=geo,
-                )
-                for i, v in alla.items()
-            }
+            prov2 = (
+                {
+                    i: _prova_linje(
+                        linjer[i], v / tot_l, grupp=g, tak_grupp=tak_grupp, mark_ok=mark_ok,
+                        oppning=oppning_mask, geo=geo,
+                    )
+                    for i, v in alla.items()
+                }
+                if tot_l > 0.0 and math.isfinite(tot_l)
+                else {}
+            )
             tot2 = sum(float(np.sum(p.vikter)) + p.ut for p in prov2.values())
             if tot2 > 0.0:
                 regel = REGEL_PLATT

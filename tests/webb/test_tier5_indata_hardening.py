@@ -675,3 +675,251 @@ def test_finding4_rapport_avvisar_1e308_regn_med_422(tmp_path: Path) -> None:
     )
     assert status == 422, (status, svar)
     assert isinstance(svar.get("fel"), str) and svar["fel"]
+
+
+# --- Reviewer 5 Findings 1–3: 1e308 överlappande polygoner/linjer & 0.5m-raster ---
+
+
+def _skapa_halvmeter_demo_app(rot: Path) -> FlodenApiApp:
+    varld = DemoVarld(upplosning_m=0.5, fokus_m=(200.0, 200.0, 260.0, 260.0))
+    bygg_ruta_vatten(varld, rot / "varld" / "vatten" / "bas")
+    tom_testsvit = rot / "tom-testsvit"
+    tom_testsvit.mkdir(exist_ok=True)
+    app = FlodenApiApp(
+        testsvit_rot=tom_testsvit,
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[rot / "fragor"],
+        cachemapp=rot / "cache",
+        korningsmapp=rot / "korningar",
+        kartverktygsmapp=rot / "kartverktyg",
+        rapportmapp=rot / "rapporter",
+    )
+    app.fragor.demomapp = rot / "varld"
+    return app
+
+
+def test_reviewer5_finding1_intervall_byggnad_ny_1e308_overlapp(tmp_path: Path) -> None:
+    app = _skapa_demo_app(tmp_path)
+    huge_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [-1e308, -1e308],
+                [1e308, -1e308],
+                [1e308, 1e308],
+                [-1e308, 1e308],
+                [-1e308, -1e308],
+            ]
+        ],
+    }
+    diag_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [-1e308, 6580250.0],
+                [1e308, 6580250.0],
+                [151250.0, 6580320.0],
+                [-1e308, 6580250.0],
+            ]
+        ],
+    }
+    for gid, geom in (("r5_f1_rect", huge_poly), ("r5_f1_diag", diag_poly)):
+        status, svar = _post(
+            app,
+            "/api/analys/intervall",
+            {
+                "omrade_id": "demokvarteret",
+                "andringar": [
+                    {
+                        "typ": "byggnad_ny",
+                        "andring_id": gid,
+                        "geometri": geom,
+                        "egenskaper": {"hojd_m": 9.0},
+                    }
+                ],
+            },
+        )
+        assert status in (200, 400), (gid, status, svar)
+        if status == 400:
+            assert isinstance(svar.get("fel"), str) and svar["fel"]
+
+
+def test_reviewer5_finding2_intervall_brytlinje_och_oppning_1e308(tmp_path: Path) -> None:
+    app = _skapa_demo_app(tmp_path)
+    linje_diag = {
+        "type": "LineString",
+        "coordinates": [[-1e308, -1e308], [1e308, 1e308]],
+    }
+    linje_kors = {
+        "type": "LineString",
+        "coordinates": [[-1e308, 6580250.0], [1e308, 6580250.0]],
+    }
+    linje_lokal = {
+        "type": "LineString",
+        "coordinates": [[151220.0, 6580220.0], [151260.0, 6580220.0]],
+    }
+    for andring in (
+        {
+            "typ": "brytlinje_ny",
+            "andring_id": "r5_f2_bryt_diag",
+            "geometri": linje_diag,
+            "egenskaper": {"typ": "mur", "hojd_m": 0.5},
+        },
+        {
+            "typ": "brytlinje_ny",
+            "andring_id": "r5_f2_bryt_kors",
+            "geometri": linje_kors,
+            "egenskaper": {"typ": "mur", "hojd_m": 0.5},
+        },
+        {
+            "typ": "oppning_ny",
+            "andring_id": "r5_f2_opp_diag",
+            "geometri": linje_diag,
+            "egenskaper": {"typ": "trumma", "bredd_m": 1.0, "botten_rh2000": 10.0},
+        },
+        {
+            "typ": "oppning_ny",
+            "andring_id": "r5_f2_opp_kors",
+            "geometri": linje_kors,
+            "egenskaper": {"typ": "trumma", "bredd_m": 1.0, "botten_rh2000": 10.0},
+        },
+        {
+            "typ": "oppning_ny",
+            "andring_id": "r5_f2_opp_bredd_1e308",
+            "geometri": linje_lokal,
+            "egenskaper": {"typ": "trumma", "bredd_m": 1e308, "botten_rh2000": 10.0},
+        },
+        {
+            "typ": "oppning_ny",
+            "andring_id": "r5_f2_opp_kors_bredd_1e308",
+            "geometri": linje_kors,
+            "egenskaper": {"typ": "trumma", "bredd_m": 1e308, "botten_rh2000": 10.0},
+        },
+    ):
+        status, svar = _post(
+            app,
+            "/api/analys/intervall",
+            {"omrade_id": "demokvarteret", "andringar": [andring]},
+        )
+        assert status in (200, 400), (andring["andring_id"], status, svar)
+        if status == 400:
+            assert isinstance(svar.get("fel"), str) and svar["fel"]
+
+
+def test_reviewer5_finding3_halvmeter_raster_1e308_och_api_intervall(tmp_path: Path) -> None:
+    import math
+
+    from lapp.tillampa import _linje_mask, _polygon_mask
+    from markmodell.byggnadsregister import markhojd_under_byggnad
+    from markmodell.hinder_oppningar import (
+        Byggnad,
+        Oppning,
+        byggnad_maske,
+        oppning_mask_i_ruta,
+    )
+    from markmodell.rutnat import Ruta
+    from testsvit.k1_io import GeoTransformInfo
+
+    ruta_05 = Ruta(
+        e_min_m=151200.0,
+        n_min_m=6580200.0,
+        storlek_m=20.0,
+        overlapp_m=0.0,
+        upplosning_m=0.5,
+    )
+    geo_05 = GeoTransformInfo(
+        bredd=40,
+        hojd=40,
+        x_min=151200.0,
+        y_max=6580220.0,
+        pixelstorlek_x=0.5,
+        pixelstorlek_y=0.5,
+        epsg=3011,
+        dtype="float32",
+    )
+    huge_ring = ((-1e308, -1e308), (1e308, -1e308), (1e308, 1e308), (-1e308, 1e308))
+    bm = byggnad_maske(Byggnad(polygon=huge_ring), ruta_05)
+    assert bm is not None and bm[1] == (0, 40, 0, 40) and bool(bm[0].all())
+
+    om_diag = oppning_mask_i_ruta(
+        Oppning("trumma", 1.0, 10.0, "test", ((-1e308, -1e308), (1e308, 1e308))),
+        ruta_05,
+    )
+    assert om_diag is None
+    om_kors = oppning_mask_i_ruta(
+        Oppning("trumma", 1.0, 10.0, "test", ((-1e308, 6580210.0), (1e308, 6580210.0))),
+        ruta_05,
+    )
+    assert om_kors is not None and bool(om_kors[0].any())
+
+    pm = _polygon_mask(huge_ring, geo_05)
+    assert pm.shape == (40, 40) and bool(pm.all())
+    lm = _linje_mask(((-1e308, 6580210.0), (1e308, 6580210.0)), geo_05, 1e308)
+    assert lm.shape == (40, 40) and bool(lm.all())
+
+    tz = np.full(ruta_05.form_rc, 13.25, dtype=np.float32)
+    mh = markhojd_under_byggnad(tz, ruta_05, ((1e308, 0.0), (1e308, 1.0), (-1e308, 2.0)))
+    assert math.isfinite(mh) and mh == pytest.approx(13.25)
+
+    # Fullständig 0.5m K1 v2-app: intervall och svf-intervall får aldrig krascha med 500
+    app = _skapa_halvmeter_demo_app(tmp_path)
+    huge_poly_geo = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [-1e308, -1e308],
+                [1e308, -1e308],
+                [1e308, 1e308],
+                [-1e308, 1e308],
+                [-1e308, -1e308],
+            ]
+        ],
+    }
+    linje_kors_geo = {
+        "type": "LineString",
+        "coordinates": [[-1e308, 6580230.0], [1e308, 6580230.0]],
+    }
+    for endpoint in ("/api/analys/intervall", "/api/analys/svf-intervall"):
+        for andring in (
+            {
+                "typ": "byggnad_ny",
+                "andring_id": "r5_05_bygg",
+                "geometri": huge_poly_geo,
+                "egenskaper": {"hojd_m": 8.0},
+            },
+            {
+                "typ": "markslag",
+                "andring_id": "r5_05_ms",
+                "geometri": huge_poly_geo,
+                "egenskaper": {"kod": 4},
+            },
+            {
+                "typ": "markhojd",
+                "andring_id": "r5_05_mh",
+                "geometri": huge_poly_geo,
+                "egenskaper": {"niva_rh2000": 12.0},
+            },
+        ):
+            st, sv = _post(app, endpoint, {"omrade_id": "demokvarteret", "andringar": [andring]})
+            assert st in (200, 400), (endpoint, andring["andring_id"], st, sv)
+
+    for andring in (
+        {
+            "typ": "brytlinje_ny",
+            "andring_id": "r5_05_bryt",
+            "geometri": linje_kors_geo,
+            "egenskaper": {"typ": "mur", "hojd_m": 0.5},
+        },
+        {
+            "typ": "oppning_ny",
+            "andring_id": "r5_05_opp",
+            "geometri": linje_kors_geo,
+            "egenskaper": {"typ": "trumma", "bredd_m": 1e308, "botten_rh2000": 10.0},
+        },
+    ):
+        st, sv = _post(
+            app,
+            "/api/analys/intervall",
+            {"omrade_id": "demokvarteret", "andringar": [andring]},
+        )
+        assert st in (200, 400), (andring["andring_id"], st, sv)

@@ -29,6 +29,7 @@ import numpy as np
 import shapely
 from numpy.typing import NDArray
 
+from gemensamt.geometri_klipp import saker_medelpunkt
 from markmodell.hinder_oppningar import Byggnad, byggnad_maske
 from markmodell.k1_skrivare import EPSG_SWEREF99_1800, K1SkrivFel, _initiera_gpkg_bas
 from markmodell.rutnat import Ruta
@@ -264,9 +265,18 @@ def markhojd_under_byggnad(
             ram = terrang_z[max(r0 - marg, 0) : r1 + marg, max(k0 - marg, 0) : k1 + marg]
             if np.isfinite(ram).any():
                 return float(np.nanmedian(ram))
-    cx = sum(p[0] for p in polygon) / len(polygon)
-    cy = sum(p[1] for p in polygon) / len(polygon)
-    rad, kol = ruta.koordinat_till_cell(cx, cy)
+    cx, cy = saker_medelpunkt(polygon)
+    if not (math.isfinite(cx) and math.isfinite(cy)):
+        return (
+            float(np.nanmedian(terrang_z))
+            if np.isfinite(terrang_z).any()
+            else float(terrang_z[0, 0])
+        )
+    e_min_y, n_min_y, e_max_y, n_max_y = ruta.yttre_bbox
+    uppl = ruta.upplosning_m
+    cx_c = min(max(cx, e_min_y - uppl), e_max_y + uppl)
+    cy_c = min(max(cy, n_min_y - uppl), n_max_y + uppl)
+    rad, kol = ruta.koordinat_till_cell(cx_c, cy_c)
     rad = min(max(rad, 0), terrang_z.shape[0] - 1)
     kol = min(max(kol, 0), terrang_z.shape[1] - 1)
     v0 = float(terrang_z[rad, kol])

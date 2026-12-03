@@ -11,6 +11,11 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from gemensamt.geometri_klipp import (
+    klipp_polylinje_till_box,
+    klipp_ring_till_box,
+    klipp_segment_till_box,
+)
 from gemensamt.hash import sha256_bytes
 from lapp.kontrakt import (
     Gatusektion,
@@ -88,16 +93,22 @@ def _polygon_mask(
 
     xs = [float(p[0]) for p in polygon]
     ys = [float(p[1]) for p in polygon]
+    if not (all(math.isfinite(x) for x in xs) and all(math.isfinite(y) for y in ys)):
+        return np.asarray(mask, dtype=np.bool_)
     e_min, e_max = min(xs), max(xs)
     n_min, n_max = min(ys), max(ys)
 
     if e_max < geo.x_min or e_min > geo.x_max or n_max < geo.y_min or n_min > geo.y_max:
         return np.asarray(mask, dtype=np.bool_)
 
-    kol0 = max(0, math.floor((e_min - geo.x_min) / dx))
-    kol1 = min(bredd, math.ceil((e_max - geo.x_min) / dx) + 1)
-    rad0 = max(0, math.floor((geo.y_max - n_max) / dy))
-    rad1 = min(hojd, math.ceil((geo.y_max - n_min) / dy) + 1)
+    c_emin = max(e_min, float(geo.x_min) - dx)
+    c_emax = min(e_max, float(geo.x_max) + dx)
+    c_nmin = max(n_min, float(geo.y_min) - dy)
+    c_nmax = min(n_max, float(geo.y_max) + dy)
+    kol0 = max(0, math.floor((c_emin - geo.x_min) / dx))
+    kol1 = min(bredd, math.ceil((c_emax - geo.x_min) / dx) + 1)
+    rad0 = max(0, math.floor((geo.y_max - c_nmax) / dy))
+    rad1 = min(hojd, math.ceil((geo.y_max - c_nmin) / dy) + 1)
     if kol1 <= kol0 or rad1 <= rad0:
         return np.asarray(mask, dtype=np.bool_)
 
@@ -112,6 +123,22 @@ def _polygon_mask(
     ring = list(polygon)
     if len(ring) > 1 and ring[0] == ring[-1]:
         ring.pop()
+    poly_marg = max(1000.0, 4.0 * max(bredd * dx, hojd * dy))
+    if (
+        e_min < float(geo.x_min) - poly_marg
+        or e_max > float(geo.x_max) + poly_marg
+        or n_min < float(geo.y_min) - poly_marg
+        or n_max > float(geo.y_max) + poly_marg
+    ):
+        ring = list(
+            klipp_ring_till_box(
+                ring,
+                float(geo.x_min) - poly_marg,
+                float(geo.y_min) - poly_marg,
+                float(geo.x_max) + poly_marg,
+                float(geo.y_max) + poly_marg,
+            )
+        )
     n_horn = len(ring)
     if n_horn < 3:
         return np.asarray(mask, dtype=np.bool_)
@@ -146,8 +173,12 @@ def _sampla_markhojd(
     e_m: float,
     n_m: float,
 ) -> float:
-    kol = min(geo.bredd - 1, max(0, math.floor((e_m - geo.x_min) / geo.pixelstorlek_x)))
-    rad = min(geo.hojd - 1, max(0, math.floor((geo.y_max - n_m) / geo.pixelstorlek_y)))
+    dx = float(geo.pixelstorlek_x)
+    dy = float(geo.pixelstorlek_y)
+    ec = min(max(float(e_m), float(geo.x_min) - dx), float(geo.x_max) + dx)
+    nc = min(max(float(n_m), float(geo.y_min) - dy), float(geo.y_max) + dy)
+    kol = min(geo.bredd - 1, max(0, math.floor((ec - geo.x_min) / dx)))
+    rad = min(geo.hojd - 1, max(0, math.floor((geo.y_max - nc) / dy)))
     val = float(mark_z[rad, kol])
     if not math.isfinite(val):
         raise LappFel(
@@ -232,10 +263,14 @@ def rastrera_parametrisk_gata(
             brytlinjer=(),
         )
 
-    kol0 = max(0, math.floor((e_min - geo.x_min) / dx))
-    kol1 = min(bredd, math.ceil((e_max - geo.x_min) / dx) + 1)
-    rad0 = max(0, math.floor((geo.y_max - n_max) / dy))
-    rad1 = min(hojd, math.ceil((geo.y_max - n_min) / dy) + 1)
+    c_emin = max(e_min, float(geo.x_min) - dx)
+    c_emax = min(e_max, float(geo.x_max) + dx)
+    c_nmin = max(n_min, float(geo.y_min) - dy)
+    c_nmax = min(n_max, float(geo.y_max) + dy)
+    kol0 = max(0, math.floor((c_emin - geo.x_min) / dx))
+    kol1 = min(bredd, math.ceil((c_emax - geo.x_min) / dx) + 1)
+    rad0 = max(0, math.floor((geo.y_max - c_nmax) / dy))
+    rad1 = min(hojd, math.ceil((geo.y_max - c_nmin) / dy) + 1)
     if kol1 <= kol0 or rad1 <= rad0:
         return GatuRastreringResultat(
             mark_z=ny_z,
@@ -398,17 +433,32 @@ def _linje_mask(
     Linjen samplas tätare än en halv cell; varje prov markerar sin cell, och masken vidgas sedan
     med radien i hela celler (minst en). Deterministisk, ingen slump.
     """
+    if not math.isfinite(radie_m) or radie_m < 0.0:
+        raise LappFel(f"Ogiltig linjeradie: {radie_m}")
     mask = np.zeros((geo.hojd, geo.bredd), dtype=bool)
+    if len(koordinater) < 2:
+        return mask
     dx = float(geo.pixelstorlek_x)
     dy = float(geo.pixelstorlek_y)
-    steg = 0.4 * min(dx, dy)
+    min_d = min(dx, dy)
+    steg = 0.4 * min_d
+    marg = 2.0 * max(dx, dy) + 1.0
+    box_xmin = float(geo.x_min) - marg
+    box_ymin = float(geo.y_min) - marg
+    box_xmax = float(geo.x_max) + marg
+    box_ymax = float(geo.y_max) + marg
     pts: list[tuple[float, float]] = []
     for (e0, n0), (e1, n1) in zip(koordinater[:-1], koordinater[1:], strict=True):
-        langd = math.hypot(e1 - e0, n1 - n0)
-        n = max(1, math.ceil(langd / steg))
-        pts.extend((e0 + (e1 - e0) * i / n, n0 + (n1 - n0) * i / n) for i in range(n))
-    if koordinater:
-        pts.append(koordinater[-1])
+        kl = klipp_segment_till_box(
+            float(e0), float(n0), float(e1), float(n1), box_xmin, box_ymin, box_xmax, box_ymax
+        )
+        if kl is None:
+            continue
+        (c0x, c0y), (c1x, c1y) = kl
+        langd = math.hypot(c1x - c0x, c1y - c0y)
+        n = max(1, math.ceil(langd / steg)) if langd > 0.0 else 1
+        pts.extend((c0x + (c1x - c0x) * i / n, c0y + (c1y - c0y) * i / n) for i in range(n))
+        pts.append((c1x, c1y))
     if not pts:
         return mask
     e = np.array([p[0] for p in pts])
@@ -417,7 +467,14 @@ def _linje_mask(
     rad = np.floor((geo.y_max - n_) / dy).astype(np.int64)
     ok = (kol >= 0) & (kol < geo.bredd) & (rad >= 0) & (rad < geo.hojd)
     mask[rad[ok], kol[ok]] = True
-    r = max(1, math.ceil(radie_m / min(dx, dy)))
+    if not np.any(mask):
+        return mask
+    max_r = max(geo.hojd, geo.bredd)
+    if radie_m >= max_r * min_d:
+        return np.ones((geo.hojd, geo.bredd), dtype=bool)
+    r = max(1, min(max_r, math.ceil(radie_m / min_d)))
+    if r >= max(geo.hojd - 1, geo.bredd - 1):
+        return np.ones((geo.hojd, geo.bredd), dtype=bool)
     ut = mask.copy()
     for dr in range(-r, r + 1):
         for dk in range(-r, r + 1):
@@ -481,6 +538,21 @@ def _klipp_brytlinjer(
     return kvar, bort
 
 
+def _klipp_polylinje_till_rutomrade(
+    koordinater: Sequence[tuple[float, float]],
+    geo: GeoTransformInfo,
+    marg_m: float,
+) -> list[tuple[tuple[float, float], ...]]:
+    """Klipper bara polylinjen om någon punkt ligger utanför rutans generösa omgivningsbox."""
+    xmin = float(geo.x_min) - marg_m
+    ymin = float(geo.y_min) - marg_m
+    xmax = float(geo.x_max) + marg_m
+    ymax = float(geo.y_max) + marg_m
+    if all(xmin <= p[0] <= xmax and ymin <= p[1] <= ymax for p in koordinater):
+        return [tuple((float(p[0]), float(p[1])) for p in koordinater)]
+    return [tuple(d) for d in klipp_polylinje_till_box(koordinater, xmin, ymin, xmax, ymax)]
+
+
 def _vektorandringar(
     lapp: ProjektLapp,
     geo: GeoTransformInfo,
@@ -499,33 +571,46 @@ def _vektorandringar(
 
     mask = np.zeros((geo.hojd, geo.bredd), dtype=bool)
     yta = _rutans_yta(geo)
+    marg_v = max(1000.0, 4.0 * max(float(geo.x_max - geo.x_min), float(geo.y_max - geo.y_min)))
     bas = list(bas_brytlinjer)
     for b in lapp.brytlinjer_bort:
-        sel = LineString(b.koordinater)
-        if not sel.intersects(yta):
-            continue
-        bas, tagna = _klipp_brytlinjer(bas, sel.buffer(b.tolerans_m), b.typ)
-        for t in tagna:
-            mask |= _linje_mask(t.koordinater, geo, b.tolerans_m)
+        for del_koord in _klipp_polylinje_till_rutomrade(b.koordinater, geo, marg_v):
+            sel = LineString(del_koord)
+            if not sel.intersects(yta):
+                continue
+            bas, tagna = _klipp_brytlinjer(bas, sel.buffer(b.tolerans_m), b.typ)
+            for t in tagna:
+                mask |= _linje_mask(t.koordinater, geo, b.tolerans_m)
     nya: list[BrytlinjePost] = list(kantstens)
     for n in lapp.brytlinjer_nya:
-        if not LineString(n.koordinater).intersects(yta):
-            continue
-        nya.append(BrytlinjePost(typ=n.typ, hojd_m=n.hojd_m, koordinater=tuple(n.koordinater)))
-        mask |= _linje_mask(n.koordinater, geo, 0.0)
+        for del_koord in _klipp_polylinje_till_rutomrade(n.koordinater, geo, marg_v):
+            if not LineString(del_koord).intersects(yta):
+                continue
+            nya.append(BrytlinjePost(typ=n.typ, hojd_m=n.hojd_m, koordinater=del_koord))
+            mask |= _linje_mask(del_koord, geo, 0.0)
     opp: list[OppningPost] = list(bas_oppningar)
     for o in lapp.oppningar_nya:
-        ls = LineString(o.koordinater)
-        if not ls.intersects(yta):
-            continue
-        opp.append(_oppningspost(o))
         halv = 0.5 * o.bredd_m
-        mask |= _linje_mask(o.koordinater, geo, halv)
-        zon = ls.buffer(halv, cap_style="flat")
-        bas, t1 = _klipp_brytlinjer(bas, zon)
-        nya, t2 = _klipp_brytlinjer(nya, zon)
-        for t in (*t1, *t2):
-            mask |= _linje_mask(t.koordinater, geo, halv)
+        halv_buf = min(halv, 2.0 * marg_v)
+        for del_koord in _klipp_polylinje_till_rutomrade(o.koordinater, geo, marg_v):
+            ls = LineString(del_koord)
+            if not ls.intersects(yta):
+                continue
+            opp.append(
+                OppningPost(
+                    typ=o.typ,
+                    bredd_m=o.bredd_m,
+                    botten_rh2000=o.botten_rh2000,
+                    kalla=OPPNING_KALLA_PLAN,
+                    koordinater=del_koord,
+                )
+            )
+            mask |= _linje_mask(del_koord, geo, halv)
+            zon = ls.buffer(halv_buf, cap_style="flat")
+            bas, t1 = _klipp_brytlinjer(bas, zon)
+            nya, t2 = _klipp_brytlinjer(nya, zon)
+            for t in (*t1, *t2):
+                mask |= _linje_mask(t.koordinater, geo, halv)
     return bas, nya, opp, mask
 
 

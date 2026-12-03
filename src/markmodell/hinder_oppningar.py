@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from gemensamt.geometri_klipp import klipp_ring_till_box, klipp_segment_till_box
 from markmodell.brytlinjer import _supercover_segment
 from markmodell.rutnat import Ruta
 
@@ -137,6 +138,7 @@ def byggnad_maske(
     """
     e_min_y, n_min_y, e_max_y, n_max_y = ruta.yttre_bbox
     rader, kolumner = ruta.form_rc
+    uppl = ruta.upplosning_m
     pe = [p[0] for p in byggnad.polygon]
     pn = [p[1] for p in byggnad.polygon]
     b_emin, b_emax = min(pe), max(pe)
@@ -145,17 +147,54 @@ def byggnad_maske(
     if b_emax < e_min_y or b_emin > e_max_y or b_nmax < n_min_y or b_nmin > n_max_y:
         return None
 
-    kol0 = max(0, int(math.floor((b_emin - e_min_y) / ruta.upplosning_m)) - 1)
-    kol1 = min(kolumner, int(math.ceil((b_emax - e_min_y) / ruta.upplosning_m)) + 1)
-    rad0 = max(0, int(math.floor((n_max_y - b_nmax) / ruta.upplosning_m)) - 1)
-    rad1 = min(rader, int(math.ceil((n_max_y - b_nmin) / ruta.upplosning_m)) + 1)
+    c_emin = max(b_emin, e_min_y - uppl)
+    c_emax = min(b_emax, e_max_y + uppl)
+    c_nmin = max(b_nmin, n_min_y - uppl)
+    c_nmax = min(b_nmax, n_max_y + uppl)
+    kol0 = max(0, int(math.floor((c_emin - e_min_y) / uppl)) - 1)
+    kol1 = min(kolumner, int(math.ceil((c_emax - e_min_y) / uppl)) + 1)
+    rad0 = max(0, int(math.floor((n_max_y - c_nmax) / uppl)) - 1)
+    rad1 = min(rader, int(math.ceil((n_max_y - c_nmin) / uppl)) + 1)
     if kol1 <= kol0 or rad1 <= rad0:
         return None
 
+    poly_marg = max(1000.0, 4.0 * max(e_max_y - e_min_y, n_max_y - n_min_y))
+    poly_use = byggnad.polygon
+    hal_use = byggnad.hal
+    if (
+        b_emin < e_min_y - poly_marg
+        or b_emax > e_max_y + poly_marg
+        or b_nmin < n_min_y - poly_marg
+        or b_nmax > n_max_y + poly_marg
+    ):
+        poly_use = klipp_ring_till_box(
+            byggnad.polygon,
+            e_min_y - poly_marg,
+            n_min_y - poly_marg,
+            e_max_y + poly_marg,
+            n_max_y + poly_marg,
+        )
+        if len(poly_use) < 3:
+            return None
+        hal_use = tuple(
+            k
+            for ring in byggnad.hal
+            if len(
+                k := klipp_ring_till_box(
+                    ring,
+                    e_min_y - poly_marg,
+                    n_min_y - poly_marg,
+                    e_max_y + poly_marg,
+                    n_max_y + poly_marg,
+                )
+            )
+            >= 3
+        )
+
     e_vektor, n_vektor = ruta.cell_centra_en()
     sub_e, sub_n = np.meshgrid(e_vektor[kol0:kol1], n_vektor[rad0:rad1])
-    mask = _punkter_i_polygon(sub_e, sub_n, byggnad.polygon)
-    for ring in byggnad.hal:
+    mask = _punkter_i_polygon(sub_e, sub_n, poly_use)
+    for ring in hal_use:
         mask &= ~_punkter_i_polygon(sub_e, sub_n, ring)
     if not np.any(mask):
         return None
@@ -233,31 +272,48 @@ def oppning_mask_i_ruta(
     ln = [p[1] for p in oppning.linje]
     e_min_y, n_min_y, e_max_y, n_max_y = ruta.yttre_bbox
     rader, kolumner = ruta.form_rc
+    uppl = ruta.upplosning_m
     o_emin, o_emax = min(le) - halv_bredd, max(le) + halv_bredd
     o_nmin, o_nmax = min(ln) - halv_bredd, max(ln) + halv_bredd
 
     if o_emax < e_min_y or o_emin > e_max_y or o_nmax < n_min_y or o_nmin > n_max_y:
         return None
 
-    kol0 = max(0, int(math.floor((o_emin - e_min_y) / ruta.upplosning_m)) - 1)
-    kol1 = min(kolumner, int(math.ceil((o_emax - e_min_y) / ruta.upplosning_m)) + 1)
-    rad0 = max(0, int(math.floor((n_max_y - o_nmax) / ruta.upplosning_m)) - 1)
-    rad1 = min(rader, int(math.ceil((n_max_y - o_nmin) / ruta.upplosning_m)) + 1)
+    c_emin = max(o_emin, e_min_y - uppl)
+    c_emax = min(o_emax, e_max_y + uppl)
+    c_nmin = max(o_nmin, n_min_y - uppl)
+    c_nmax = min(o_nmax, n_max_y + uppl)
+    kol0 = max(0, int(math.floor((c_emin - e_min_y) / uppl)) - 1)
+    kol1 = min(kolumner, int(math.ceil((c_emax - e_min_y) / uppl)) + 1)
+    rad0 = max(0, int(math.floor((n_max_y - c_nmax) / uppl)) - 1)
+    rad1 = min(rader, int(math.ceil((n_max_y - c_nmin) / uppl)) + 1)
     if kol1 <= kol0 or rad1 <= rad0:
         return None
 
     e_vektor, n_vektor = ruta.cell_centra_en()
     sub_e, sub_n = np.meshgrid(e_vektor[kol0:kol1], n_vektor[rad0:rad1])
     oppning_mask = np.zeros(sub_e.shape, dtype=bool)
+    max_span = max(e_max_y - e_min_y, n_max_y - n_min_y)
+    pad_d = min(halv_bredd, 2.0 * max_span + 10.0) + 2.0 * uppl
 
     for idx in range(len(oppning.linje) - 1):
         e0, n0 = oppning.linje[idx]
         e1, n1 = oppning.linje[idx + 1]
-        dist = _distans_till_segment(sub_e, sub_n, e0, n0, e1, n1)
-        oppning_mask |= dist <= halv_bredd
-        for rad, kol in _supercover_segment(e0, n0, e1, n1, ruta):
-            if rad0 <= rad < rad1 and kol0 <= kol < kol1:
-                oppning_mask[rad - rad0, kol - kol0] = True
+        kl_dist = klipp_segment_till_box(
+            e0, n0, e1, n1, e_min_y - pad_d, n_min_y - pad_d, e_max_y + pad_d, n_max_y + pad_d
+        )
+        if kl_dist is not None:
+            (de0, dn0), (de1, dn1) = kl_dist
+            dist = _distans_till_segment(sub_e, sub_n, de0, dn0, de1, dn1)
+            oppning_mask |= dist <= halv_bredd
+        kl_sc = klipp_segment_till_box(
+            e0, n0, e1, n1, e_min_y - uppl, n_min_y - uppl, e_max_y + uppl, n_max_y + uppl
+        )
+        if kl_sc is not None:
+            (se0, sn0), (se1, sn1) = kl_sc
+            for rad, kol in _supercover_segment(se0, sn0, se1, sn1, ruta):
+                if rad0 <= rad < rad1 and kol0 <= kol < kol1:
+                    oppning_mask[rad - rad0, kol - kol0] = True
 
     if not np.any(oppning_mask):
         return None

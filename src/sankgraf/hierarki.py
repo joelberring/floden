@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from gemensamt.geometri_klipp import klipp_segment_med_t, klipp_segment_till_box
 from sankgraf.flodesvagar import STANDARD_REFERENSDJUP_M, bygg_flodesvagar
 from sankgraf.rust_brygga import (
     GransparArrayer,
@@ -149,6 +150,7 @@ def _applicera_oppningar(
     dy = float(geo.pixelstorlek_y)
     e_vek = geo.x_min + (np.arange(bredd, dtype=np.float64) + 0.5) * dx
     n_vek = geo.y_max - (np.arange(hojd, dtype=np.float64) + 0.5) * dy
+    max_span = max(float(geo.x_max - geo.x_min), float(geo.y_max - geo.y_min))
 
     for opp in oppningar:
         if not opp.koordinater:
@@ -162,15 +164,20 @@ def _applicera_oppningar(
         if o_emax < geo.x_min or o_emin > geo.x_max or o_nmax < geo.y_min or o_nmin > geo.y_max:
             continue
 
-        kol0 = max(0, math.floor((o_emin - geo.x_min) / dx) - 1)
-        kol1 = min(bredd, math.ceil((o_emax - geo.x_min) / dx) + 1)
-        rad0 = max(0, math.floor((geo.y_max - o_nmax) / dy) - 1)
-        rad1 = min(hojd, math.ceil((geo.y_max - o_nmin) / dy) + 1)
+        c_emin = max(o_emin, float(geo.x_min) - dx)
+        c_emax = min(o_emax, float(geo.x_max) + dx)
+        c_nmin = max(o_nmin, float(geo.y_min) - dy)
+        c_nmax = min(o_nmax, float(geo.y_max) + dy)
+        kol0 = max(0, math.floor((c_emin - geo.x_min) / dx) - 1)
+        kol1 = min(bredd, math.ceil((c_emax - geo.x_min) / dx) + 1)
+        rad0 = max(0, math.floor((geo.y_max - c_nmax) / dy) - 1)
+        rad1 = min(hojd, math.ceil((geo.y_max - c_nmin) / dy) + 1)
         if kol1 <= kol0 or rad1 <= rad0:
             continue
 
         sub_e, sub_n = np.meshgrid(e_vek[kol0:kol1], n_vek[rad0:rad1])
         mask = np.zeros(sub_e.shape, dtype=bool)
+        pad_d = min(halv_bredd, 2.0 * max_span + 10.0) + 2.0 * max(dx, dy)
 
         if len(opp.koordinater) == 1:
             e0, n0 = opp.koordinater[0]
@@ -179,14 +186,38 @@ def _applicera_oppningar(
             for idx in range(len(opp.koordinater) - 1):
                 e0, n0 = opp.koordinater[idx]
                 e1, n1 = opp.koordinater[idx + 1]
-                mask |= _distans_till_segment(sub_e, sub_n, e0, n0, e1, n1) <= halv_bredd
-                x0 = (e0 - geo.x_min) / dx
-                y0 = (geo.y_max - n0) / dy
-                x1 = (e1 - geo.x_min) / dx
-                y1 = (geo.y_max - n1) / dy
-                for r, c in _supercover_celler(x0, y0, x1, y1):
-                    if rad0 <= r < rad1 and kol0 <= c < kol1:
-                        mask[r - rad0, c - kol0] = True
+                kl_dist = klipp_segment_till_box(
+                    float(e0),
+                    float(n0),
+                    float(e1),
+                    float(n1),
+                    float(geo.x_min) - pad_d,
+                    float(geo.y_min) - pad_d,
+                    float(geo.x_max) + pad_d,
+                    float(geo.y_max) + pad_d,
+                )
+                if kl_dist is not None:
+                    (de0, dn0), (de1, dn1) = kl_dist
+                    mask |= _distans_till_segment(sub_e, sub_n, de0, dn0, de1, dn1) <= halv_bredd
+                kl_sc = klipp_segment_till_box(
+                    float(e0),
+                    float(n0),
+                    float(e1),
+                    float(n1),
+                    float(geo.x_min) - dx,
+                    float(geo.y_min) - dy,
+                    float(geo.x_max) + dx,
+                    float(geo.y_max) + dy,
+                )
+                if kl_sc is not None:
+                    (se0, sn0), (se1, sn1) = kl_sc
+                    x0 = (se0 - geo.x_min) / dx
+                    y0 = (geo.y_max - sn0) / dy
+                    x1 = (se1 - geo.x_min) / dx
+                    y1 = (geo.y_max - sn1) / dy
+                    for r, c in _supercover_celler(x0, y0, x1, y1):
+                        if rad0 <= r < rad1 and kol0 <= c < kol1:
+                            mask[r - rad0, c - kol0] = True
 
         if not np.any(mask):
             continue
@@ -250,12 +281,30 @@ def _berakna_kantbarriarer(
         for idx in range(len(post.koordinater) - 1):
             e0, n0 = post.koordinater[idx]
             e1, n1 = post.koordinater[idx + 1]
-            x0 = (e0 - geo.x_min) / dx
-            y0 = (geo.y_max - n0) / dy
-            x1 = (e1 - geo.x_min) / dx
-            y1 = (geo.y_max - n1) / dy
-            zk0 = float(z_kron[idx]) if (har_3d and z_kron is not None) else None
-            zk1 = float(z_kron[idx + 1]) if (har_3d and z_kron is not None) else None
+            kl_seg = klipp_segment_med_t(
+                float(e0),
+                float(n0),
+                float(e1),
+                float(n1),
+                float(geo.x_min) - dx,
+                float(geo.y_min) - dy,
+                float(geo.x_max) + dx,
+                float(geo.y_max) + dy,
+            )
+            if kl_seg is None:
+                continue
+            (ce0, cn0), (ce1, cn1), t0_seg, t1_seg = kl_seg
+            x0 = (ce0 - geo.x_min) / dx
+            y0 = (geo.y_max - cn0) / dy
+            x1 = (ce1 - geo.x_min) / dx
+            y1 = (geo.y_max - cn1) / dy
+            zk0_orig = float(z_kron[idx]) if (har_3d and z_kron is not None) else None
+            zk1_orig = float(z_kron[idx + 1]) if (har_3d and z_kron is not None) else None
+            if zk0_orig is not None and zk1_orig is not None:
+                zk0: float | None = zk0_orig + t0_seg * (zk1_orig - zk0_orig)
+                zk1: float | None = zk0_orig + t1_seg * (zk1_orig - zk0_orig)
+            else:
+                zk0, zk1 = None, None
 
             def _z_vid(t_val: float, a: float | None = zk0, b: float | None = zk1) -> float | None:
                 if a is None or b is None:

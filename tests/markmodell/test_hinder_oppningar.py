@@ -136,6 +136,53 @@ class TestHinderOppningar(unittest.TestCase):
                 linje=((0.0, 0.0), (1.0, 0.0)),
             )
 
+    def test_halvmeter_och_extrema_1e308_geometrier(self) -> None:
+        from markmodell.byggnadsregister import markhojd_under_byggnad
+        from markmodell.hinder_oppningar import byggnad_maske, oppning_mask_i_ruta
+
+        ruta_05 = Ruta(
+            e_min_m=150000.0,
+            n_min_m=6576000.0,
+            storlek_m=10.0,
+            overlapp_m=0.0,
+            upplosning_m=0.5,
+        )
+        huge = Byggnad(
+            polygon=((-1e308, -1e308), (1e308, -1e308), (1e308, 1e308), (-1e308, 1e308)),
+            hinderhojd_m=8.0,
+        )
+        traff_b = byggnad_maske(huge, ruta_05)
+        self.assertIsNotNone(traff_b)
+        assert traff_b is not None
+        mask_b, win_b = traff_b
+        self.assertEqual(win_b, (0, 20, 0, 20))
+        self.assertTrue(bool(mask_b.all()))
+
+        opp_kors = Oppning(
+            typ="trumma",
+            bredd_m=1.0,
+            botten_rh2000=10.0,
+            kalla="test",
+            linje=((-1e308, 6576005.0), (1e308, 6576005.0)),
+        )
+        traff_o = oppning_mask_i_ruta(opp_kors, ruta_05)
+        self.assertIsNotNone(traff_o)
+        assert traff_o is not None
+        self.assertTrue(bool(traff_o[0].any()))
+
+        opp_diag = Oppning(
+            typ="trumma",
+            bredd_m=1.0,
+            botten_rh2000=10.0,
+            kalla="test",
+            linje=((-1e308, -1e308), (1e308, 1e308)),
+        )
+        self.assertIsNone(oppning_mask_i_ruta(opp_diag, ruta_05))
+
+        tz = np.full(ruta_05.form_rc, 11.5, dtype=np.float32)
+        mh = markhojd_under_byggnad(tz, ruta_05, ((1e308, 0.0), (1e308, 1.0), (-1e308, 2.0)))
+        self.assertAlmostEqual(mh, 11.5, places=5)
+
 
 if __name__ == "__main__":
     unittest.main()

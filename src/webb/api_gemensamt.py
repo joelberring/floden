@@ -26,6 +26,7 @@ from dynamik.ensemble import (
     EnsembleScenario,
 )
 from dynamik.nodmodell import EntrePunkt
+from gemensamt.geometri_klipp import klipp_ring_till_box
 from gemensamt.konfig import las_konfig
 from gemensamt.regn import (
     STANDARD_VARAKTIGHET_MIN,
@@ -325,6 +326,7 @@ def _brann_in_byggnader_pa_geo(
     e_vektor = e_min_y + (np.arange(bredd, dtype=np.float64) + 0.5) * dx
     n_vektor = n_max_y - (np.arange(hojd, dtype=np.float64) + 0.5) * dy
 
+    poly_marg = max(1000.0, 4.0 * max(e_max_y - e_min_y, n_max_y - n_min_y))
     for post in byggnader:
         byggnad = post.till_byggnad()
         pe = [p[0] for p in byggnad.polygon]
@@ -333,15 +335,50 @@ def _brann_in_byggnader_pa_geo(
         b_nmin, b_nmax = min(pn), max(pn)
         if b_emax < e_min_y or b_emin > e_max_y or b_nmax < n_min_y or b_nmin > n_max_y:
             continue
-        kol0 = max(0, int(math.floor((b_emin - e_min_y) / dx)) - 1)
-        kol1 = min(bredd, int(math.ceil((b_emax - e_min_y) / dx)) + 1)
-        rad0 = max(0, int(math.floor((n_max_y - b_nmax) / dy)) - 1)
-        rad1 = min(hojd, int(math.ceil((n_max_y - b_nmin) / dy)) + 1)
+        c_emin = max(b_emin, e_min_y - dx)
+        c_emax = min(b_emax, e_max_y + dx)
+        c_nmin = max(b_nmin, n_min_y - dy)
+        c_nmax = min(b_nmax, n_max_y + dy)
+        kol0 = max(0, int(math.floor((c_emin - e_min_y) / dx)) - 1)
+        kol1 = min(bredd, int(math.ceil((c_emax - e_min_y) / dx)) + 1)
+        rad0 = max(0, int(math.floor((n_max_y - c_nmax) / dy)) - 1)
+        rad1 = min(hojd, int(math.ceil((n_max_y - c_nmin) / dy)) + 1)
         if kol1 <= kol0 or rad1 <= rad0:
             continue
+        poly_use = byggnad.polygon
+        hal_use = byggnad.hal
+        if (
+            b_emin < e_min_y - poly_marg
+            or b_emax > e_max_y + poly_marg
+            or b_nmin < n_min_y - poly_marg
+            or b_nmax > n_max_y + poly_marg
+        ):
+            poly_use = klipp_ring_till_box(
+                byggnad.polygon,
+                e_min_y - poly_marg,
+                n_min_y - poly_marg,
+                e_max_y + poly_marg,
+                n_max_y + poly_marg,
+            )
+            if len(poly_use) < 3:
+                continue
+            hal_use = tuple(
+                k
+                for ring in byggnad.hal
+                if len(
+                    k := klipp_ring_till_box(
+                        ring,
+                        e_min_y - poly_marg,
+                        n_min_y - poly_marg,
+                        e_max_y + poly_marg,
+                        n_max_y + poly_marg,
+                    )
+                )
+                >= 3
+            )
         sub_e, sub_n = np.meshgrid(e_vektor[kol0:kol1], n_vektor[rad0:rad1])
-        mask = _punkter_i_polygon(sub_e, sub_n, byggnad.polygon)
-        for ring in byggnad.hal:
+        mask = _punkter_i_polygon(sub_e, sub_n, poly_use)
+        for ring in hal_use:
             mask &= ~_punkter_i_polygon(sub_e, sub_n, ring)
         if not np.any(mask):
             continue
