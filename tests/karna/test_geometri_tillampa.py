@@ -9,8 +9,16 @@ import numpy as np
 import pytest
 
 from karna.geometri.rasterfil import las_raster, skriv_raster
-from karna.geometri.tillampa import _rivning_markslag, tillampa_pa_v2_ruta
-from karna.scenario import Andring, ScenarioFel
+from karna.geometri.tillampa import (
+    _polygon,
+    _rivning_markslag,
+    _rutmask_polygon,
+    _tal,
+    tillampa_pa_v2_ruta,
+)
+from karna.k9_till_k1 import _linje, _ring, k9_till_lapp
+from karna.k9_till_k1 import _tal as k9_tal
+from karna.scenario import Andring, Planscenario, ScenarioFel
 from lapp.kontrakt import HojdYta, ProjektLapp
 from markmodell.byggnadsregister import ByggnadsPost, skriv_byggnader_gpkg
 from markmodell.hinder_oppningar import BYGGNAD, brann_in_byggnader
@@ -234,3 +242,91 @@ def test_byggnad_bort_ogiltig_markslag_avvisas_med_scenariofel(tmp_path: Path) -
     slag_ut, _ = las_raster(ut_ok / "markslag.tif")
     bygg_mask = slag == BYGGNAD
     assert np.all(slag_ut[bygg_mask] == 4)
+
+
+def test_tillampa_och_k9_till_k1_avvisar_overflow_och_bool_med_scenariofel() -> None:
+    """Findings 2 & 3: `10**400`, `inf`, `nan`, `bool` ger `ScenarioFel`, ej `OverflowError`."""
+    dummy_andring = Andring(
+        typ="byggnad_ny",
+        andring_id="b_test",
+        geometri={"type": "Polygon", "coordinates": [[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]]},
+        egenskaper={"hojd_m": 10**400},
+    )
+    for bad_val in (10**400, True, False, float("inf"), float("nan")):
+        with pytest.raises(ScenarioFel):
+            _tal({"x": bad_val}, "x", dummy_andring)
+        with pytest.raises(ScenarioFel):
+            k9_tal({"x": bad_val}, "x", dummy_andring)
+
+    bad_poly_andring = Andring(
+        typ="byggnad_ny",
+        andring_id="b_poly",
+        geometri={
+            "type": "Polygon",
+            "coordinates": [[[10**400, 0.0], [10.0, 0.0], [10.0, 10.0], [10**400, 0.0]]],
+        },
+        egenskaper={"hojd_m": 8.0},
+    )
+    with pytest.raises(ScenarioFel):
+        _polygon(bad_poly_andring)
+    with pytest.raises(ScenarioFel):
+        _ring(bad_poly_andring.geometri, bad_poly_andring)
+
+    bad_line_andring = Andring(
+        typ="brytlinje_ny",
+        andring_id="l_bad",
+        geometri={"type": "LineString", "coordinates": [[10**400, 0.0], [10.0, 0.0]]},
+        egenskaper={"typ": "mur", "hojd_m": 0.5},
+    )
+    with pytest.raises(ScenarioFel):
+        _linje(bad_line_andring.geometri, bad_line_andring)
+
+    geo = GeoTransformInfo(
+        bredd=10,
+        hojd=10,
+        x_min=150000.0,
+        y_max=6580010.0,
+        pixelstorlek_x=0.5,
+        pixelstorlek_y=0.5,
+        epsg=EPSG_SWEREF99_1800,
+        dtype="float32",
+    )
+    # Överlappande 1e308-polygon med dx=0.5 får aldrig kasta OverflowError i floor/ceil
+    traff = _rutmask_polygon(
+        ((-1e308, -1e308), (1e308, -1e308), (1e308, 1e308), (-1e308, 1e308)),
+        (),
+        geo,
+    )
+    assert traff is not None
+
+    sc = Planscenario(scenario_id="sc", bas_recept=("a" * 64,))
+    ok_poly = {
+        "type": "Polygon",
+        "coordinates": [[[150001.0, 6580001.0], [150005.0, 6580001.0], [150005.0, 6580005.0]]],
+    }
+    for bad_k3 in (
+        Andring(
+            typ="byggnad_ny",
+            andring_id="k3_b",
+            geometri=ok_poly,
+            egenskaper={"entre_rh2000": 10.0, "entre_punkt": [10**400, 6580002.0]},
+        ),
+        Andring(
+            typ="byggnad_ny",
+            andring_id="k3_btak",
+            geometri=ok_poly,
+            egenskaper={
+                "entre_rh2000": 10.0,
+                "entre_punkt": [150002.0, 6580002.0],
+                "tak_rh2000": 10**400,
+            },
+        ),
+        Andring(
+            typ="magasin",
+            andring_id="k3_mag",
+            geometri=ok_poly,
+            egenskaper={"volym_m3": 100.0, "botten_rh2000": 10**400},
+        ),
+    ):
+        with pytest.raises(ScenarioFel):
+            k9_till_lapp((bad_k3,), sc)

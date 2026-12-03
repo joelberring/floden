@@ -650,6 +650,22 @@ def generera_webb_rapport(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, An
     except DynamikFel as exc:
         raise FlodenWebbFel(f"Simuleringsfel: {exc}", status_kod=400) from exc
     stats = _raster_statistik(dyn.max_djup_m, omrade.geo)
+    if not all(
+        math.isfinite(float(v))
+        for v in (
+            stats["max_djup_m"],
+            stats["medel_djup_m"],
+            stats["oversvammad_area_m2"],
+            dyn.in_m3,
+            dyn.lagrat_m3,
+            dyn.ut_m3,
+            dyn.volymfel_rel,
+        )
+    ):
+        raise FlodenWebbFel(
+            "Simuleringsresultatet innehåller icke-ändliga numeriska värden.",
+            status_kod=422,
+        )
     titel = str(payload.get("titel") or f"Skyfallsrapport – {omrade.fall.namn}")
 
     raw_troskel = payload.get("skyfall_troskel_m")
@@ -777,31 +793,31 @@ def generera_webb_rapport(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, An
                     kalla=" / ".join(omrade.kallor),
                 )
             )
-        underlag = RapportUnderlag(
-            rapport_typ=kanonisk_typ,
-            titel=titel,
-            omrade=omrade.fall.namn,
-            manifest=manifest,
-            metod=(
-                "Deterministisk händelsestyrd sänkgrafmodell (T02/T03) i SWEREF 99 18 00 "
-                "(EPSG:3011) och RH 2000 med automatisk talkontroll (T08)."
-            ),
-            osakerhet_text=(
-                "Osäkerhet omfattar markmodellens höjdosäkerhet samt regnets "
-                "intensitets- och infiltrationsantaganden."
-            ),
-            kalla_angivelser=tuple(omrade.kallor),
-            tal=tal,
-            tabeller=[
-                TabellData(
-                    titel="Sammanfattning vattenbalans och djup",
-                    kolumner=["Storhet", "Värde", "Enhet"],
-                    rader=tabell_rader,
-                )
-            ],
-            kartor=kartor,
-        )
         try:
+            underlag = RapportUnderlag(
+                rapport_typ=kanonisk_typ,
+                titel=titel,
+                omrade=omrade.fall.namn,
+                manifest=manifest,
+                metod=(
+                    "Deterministisk händelsestyrd sänkgrafmodell (T02/T03) i SWEREF 99 18 00 "
+                    "(EPSG:3011) och RH 2000 med automatisk talkontroll (T08)."
+                ),
+                osakerhet_text=(
+                    "Osäkerhet omfattar markmodellens höjdosäkerhet samt regnets "
+                    "intensitets- och infiltrationsantaganden."
+                ),
+                kalla_angivelser=tuple(omrade.kallor),
+                tal=tal,
+                tabeller=[
+                    TabellData(
+                        titel="Sammanfattning vattenbalans och djup",
+                        kolumner=["Storhet", "Värde", "Enhet"],
+                        rader=tabell_rader,
+                    )
+                ],
+                kartor=kartor,
+            )
             rapp_res = generera_rapport(
                 underlag,
                 tmp_rot / "ut",

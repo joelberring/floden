@@ -33,6 +33,7 @@ byggas om med v2.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -77,24 +78,52 @@ def dela_andringar(
     return k3, geometri
 
 
+def _punkt_par(p: Any, kontext: str) -> tuple[float, float]:
+    if not isinstance(p, Sequence) or isinstance(p, str | bytes) or len(p) < 2:
+        raise ScenarioFel(f"{kontext}: ogiltig koordinatpunkt.")
+    raw_x, raw_y = p[0], p[1]
+    if isinstance(raw_x, bool) or isinstance(raw_y, bool):
+        raise ScenarioFel(f"{kontext}: koordinater måste vara ändliga tal.")
+    try:
+        fx, fy = float(raw_x), float(raw_y)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ScenarioFel(f"{kontext}: koordinater måste vara ändliga tal.") from exc
+    if not (math.isfinite(fx) and math.isfinite(fy)):
+        raise ScenarioFel(f"{kontext}: koordinater måste vara ändliga tal.")
+    return (fx, fy)
+
+
 def _ring(geometri: Mapping[str, Any] | None, a: Andring) -> tuple[tuple[float, float], ...]:
-    if geometri is None or geometri.get("type") != "Polygon":
+    if not isinstance(geometri, Mapping) or geometri.get("type") != "Polygon":
         raise ScenarioFel(f"{a.typ} '{a.andring_id}': geometrin måste vara en GeoJSON Polygon.")
     koord = geometri.get("coordinates")
-    if not isinstance(koord, Sequence) or not koord or len(koord) > 1:
+    if (
+        not isinstance(koord, Sequence)
+        or isinstance(koord, str | bytes)
+        or not koord
+        or len(koord) > 1
+    ):
         raise ScenarioFel(
             f"{a.typ} '{a.andring_id}': polygonen måste ha exakt en ring (hål stöds inte än)."
         )
-    punkter = [(float(p[0]), float(p[1])) for p in koord[0]]
+    ring0 = koord[0]
+    if not isinstance(ring0, Sequence) or isinstance(ring0, str | bytes):
+        raise ScenarioFel(f"{a.typ} '{a.andring_id}': ogiltig polygonring.")
+    kontext = f"{a.typ} '{a.andring_id}'"
+    punkter = [_punkt_par(p, kontext) for p in ring0]
     if len(punkter) > 1 and punkter[0] == punkter[-1]:
         punkter = punkter[:-1]
     return tuple(punkter)
 
 
 def _linje(geometri: Mapping[str, Any] | None, a: Andring) -> tuple[tuple[float, float], ...]:
-    if geometri is None or geometri.get("type") != "LineString":
+    if not isinstance(geometri, Mapping) or geometri.get("type") != "LineString":
         raise ScenarioFel(f"{a.typ} '{a.andring_id}': geometrin måste vara en GeoJSON LineString.")
-    return tuple((float(p[0]), float(p[1])) for p in geometri.get("coordinates", []))
+    koord = geometri.get("coordinates")
+    if not isinstance(koord, Sequence) or isinstance(koord, str | bytes):
+        raise ScenarioFel(f"{a.typ} '{a.andring_id}': ogiltiga linjekoordinater.")
+    kontext = f"{a.typ} '{a.andring_id}'"
+    return tuple(_punkt_par(p, kontext) for p in koord)
 
 
 def _tal(e: Mapping[str, Any], namn: str, a: Andring) -> float:
@@ -103,7 +132,30 @@ def _tal(e: Mapping[str, Any], namn: str, a: Andring) -> float:
     v = e[namn]
     if isinstance(v, bool) or not isinstance(v, int | float):
         raise ScenarioFel(f"{a.typ} '{a.andring_id}': '{namn}' måste vara ett tal, fick {v!r}.")
-    return float(v)
+    try:
+        fv = float(v)
+    except OverflowError as exc:
+        raise ScenarioFel(
+            f"{a.typ} '{a.andring_id}': '{namn}' måste vara ett ändligt tal, fick {v!r}."
+        ) from exc
+    if not math.isfinite(fv):
+        raise ScenarioFel(
+            f"{a.typ} '{a.andring_id}': '{namn}' måste vara ett ändligt tal, fick {v!r}."
+        )
+    return fv
+
+
+def _heltal(e: Mapping[str, Any], namn: str, a: Andring) -> int:
+    if namn not in e:
+        raise ScenarioFel(f"{a.typ} '{a.andring_id}' saknar egenskapen '{namn}'.")
+    v = e[namn]
+    if isinstance(v, bool):
+        raise ScenarioFel(f"{a.typ} '{a.andring_id}': '{namn}' måste vara ett heltal, fick {v!r}.")
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float) and math.isfinite(v) and v.is_integer():
+        return int(v)
+    raise ScenarioFel(f"{a.typ} '{a.andring_id}': '{namn}' måste vara ett heltal, fick {v!r}.")
 
 
 def _text(e: Mapping[str, Any], namn: str, a: Andring) -> str:
@@ -120,7 +172,7 @@ def markhojd_till_hojdyta(a: Andring) -> Any:
     from lapp.kontrakt import HojdYta, LappFel
 
     e = a.egenskaper
-    ms = e.get("markslag")
+    ms_val = _heltal(e, "markslag", a) if e.get("markslag") is not None else None
     hk: dict[str, Any] = {}
     if "osakerhet_m" in e:
         hk["osakerhet_m"] = _tal(e, "osakerhet_m", a)
@@ -158,13 +210,13 @@ def markhojd_till_hojdyta(a: Andring) -> Any:
                 f"markhojd '{a.andring_id}': slant måste vara {{forhallande | bredd_m, markslag?}}."
             )
         if "forhallande" in sl:
-            hk["slant_forhallande"] = float(sl["forhallande"])
+            hk["slant_forhallande"] = _tal(sl, "forhallande", a)
         if "bredd_m" in sl:
-            hk["slant_bredd_m"] = float(sl["bredd_m"])
+            hk["slant_bredd_m"] = _tal(sl, "bredd_m", a)
         if "markslag" in sl:
-            hk["slant_markslag"] = int(sl["markslag"])
+            hk["slant_markslag"] = _heltal(sl, "markslag", a)
     try:
-        return HojdYta(yta_id=a.andring_id, markslag=None if ms is None else int(ms), **hk)
+        return HojdYta(yta_id=a.andring_id, markslag=ms_val, **hk)
     except LappFel as exc:
         raise ScenarioFel(f"markhojd '{a.andring_id}': {exc}") from exc
 
@@ -201,44 +253,79 @@ def k9_till_lapp(andringar: Sequence[Andring], scenario: Planscenario) -> Any:
         if a.typ == "markhojd":
             hojdytor.append(markhojd_till_hojdyta(a))
         elif a.typ == "markslag":
-            markslag.append(
-                LappMarkslag(
-                    omrade_id=a.andring_id,
-                    polygon=_ring(a.geometri, a),
-                    markslag=int(_tal(e, "kod", a)),
+            try:
+                markslag.append(
+                    LappMarkslag(
+                        omrade_id=a.andring_id,
+                        polygon=_ring(a.geometri, a),
+                        markslag=_heltal(e, "kod", a),
+                    )
                 )
-            )
+            except LappFel as exc:
+                raise ScenarioFel(f"markslag '{a.andring_id}': {exc}") from exc
         elif a.typ == "magasin":
-            botten = e.get("botten_rh2000")
+            botten = _tal(e, "botten_rh2000", a) if e.get("botten_rh2000") is not None else None
             mk: dict[str, Any] = {}
             if "markslag" in e:
-                mk["markslag"] = int(_tal(e, "markslag", a))
-            magasin.append(
-                LappMagasin(
-                    magasin_id=a.andring_id,
-                    polygon=_ring(a.geometri, a),
-                    volym_m3=_tal(e, "volym_m3", a),
-                    botten_rh2000=None if botten is None else float(botten),
-                    **mk,
+                mk["markslag"] = _heltal(e, "markslag", a)
+            try:
+                magasin.append(
+                    LappMagasin(
+                        magasin_id=a.andring_id,
+                        polygon=_ring(a.geometri, a),
+                        volym_m3=_tal(e, "volym_m3", a),
+                        botten_rh2000=botten,
+                        **mk,
+                    )
                 )
-            )
+            except LappFel as exc:
+                raise ScenarioFel(f"magasin '{a.andring_id}': {exc}") from exc
         elif a.typ == "gata":
             if "sektion" not in e:
                 raise ScenarioFel(f"gata '{a.andring_id}' saknar egenskapen 'sektion'.")
             profil = e.get("profil_rh2000")
+            profil_ut: tuple[float, ...] | None = None
+            if profil is not None:
+                if isinstance(profil, str | bytes) or not isinstance(profil, Sequence):
+                    raise ScenarioFel(
+                        f"gata '{a.andring_id}': 'profil_rh2000' måste vara en lista av tal."
+                    )
+                prof_vals: list[float] = []
+                for idx_z, z in enumerate(profil):
+                    if isinstance(z, bool) or not isinstance(z, int | float):
+                        raise ScenarioFel(
+                            f"gata '{a.andring_id}': profil_rh2000[{idx_z}] måste vara ett tal."
+                        )
+                    try:
+                        fz = float(z)
+                    except OverflowError as exc:
+                        raise ScenarioFel(
+                            f"gata '{a.andring_id}': profil_rh2000[{idx_z}] måste vara "
+                            "ett ändligt tal."
+                        ) from exc
+                    if not math.isfinite(fz):
+                        raise ScenarioFel(
+                            f"gata '{a.andring_id}': profil_rh2000[{idx_z}] måste vara "
+                            "ett ändligt tal."
+                        )
+                    prof_vals.append(fz)
+                profil_ut = tuple(prof_vals)
             gk: dict[str, Any] = {}
             for namn in ("markslag_korbana", "markslag_gangbana"):
                 if namn in e:
-                    gk[namn] = int(_tal(e, namn, a))
-            gator.append(
-                LappGata(
-                    gata_id=a.andring_id,
-                    mittlinje=_linje(a.geometri, a),
-                    sektion=str(e["sektion"]),
-                    profil_rh2000=None if profil is None else tuple(float(z) for z in profil),
-                    **gk,
+                    gk[namn] = _heltal(e, namn, a)
+            try:
+                gator.append(
+                    LappGata(
+                        gata_id=a.andring_id,
+                        mittlinje=_linje(a.geometri, a),
+                        sektion=str(e["sektion"]),
+                        profil_rh2000=profil_ut,
+                        **gk,
+                    )
                 )
-            )
+            except LappFel as exc:
+                raise ScenarioFel(f"gata '{a.andring_id}': {exc}") from exc
         elif a.typ in ("brytlinje_ny", "brytlinje_bort", "oppning_ny"):
             try:
                 if a.typ == "brytlinje_ny":
@@ -280,23 +367,26 @@ def k9_till_lapp(andringar: Sequence[Andring], scenario: Planscenario) -> Any:
                     f"byggnad_ny '{a.andring_id}': K1-materialiseringen går via K3, som kräver "
                     "entre_rh2000 och entre_punkt [E, N]."
                 )
-            tak = e.get("tak_rh2000")
-            punkt = e["entre_punkt"]
+            tak_val = _tal(e, "tak_rh2000", a) if e.get("tak_rh2000") is not None else None
+            entre_pt = _punkt_par(e["entre_punkt"], f"byggnad_ny '{a.andring_id}' entre_punkt")
             kw: dict[str, Any] = {}
             if "hojd_m" in e:
                 kw["hinderhojd_m"] = _tal(e, "hojd_m", a)
             if "gransdjup_m" in e:
                 kw["gransdjup_m"] = _tal(e, "gransdjup_m", a)
-            byggnader.append(
-                LappByggnad(
-                    byggnad_id=a.andring_id,
-                    polygon=_ring(a.geometri, a),
-                    entre_rh2000=_tal(e, "entre_rh2000", a),
-                    entre_punkt=(float(punkt[0]), float(punkt[1])),
-                    tak_rh2000=None if tak is None else float(tak),
-                    **kw,
+            try:
+                byggnader.append(
+                    LappByggnad(
+                        byggnad_id=a.andring_id,
+                        polygon=_ring(a.geometri, a),
+                        entre_rh2000=_tal(e, "entre_rh2000", a),
+                        entre_punkt=entre_pt,
+                        tak_rh2000=tak_val,
+                        **kw,
+                    )
                 )
-            )
+            except LappFel as exc:
+                raise ScenarioFel(f"byggnad_ny '{a.andring_id}': {exc}") from exc
     return ProjektLapp(
         lapp_id=f"k9-{scenario.scenario_id}"[:120],
         bas_recept=scenario.bas_recept,

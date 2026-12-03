@@ -589,7 +589,7 @@ def _tolka_heltal(
     elif isinstance(raw, str):
         try:
             f = float(raw.strip())
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise FlodenWebbFel(f"Fältet '{namn}' måste vara ett heltal.", status_kod=400) from exc
         if not math.isfinite(f) or not f.is_integer():
             raise FlodenWebbFel(f"Fältet '{namn}' måste vara ett heltal.", status_kod=400)
@@ -673,15 +673,21 @@ def _byggnad_maske_geo(
 
     pe = [float(p[0]) for p in polygon]
     pn = [float(p[1]) for p in polygon]
+    if not (all(math.isfinite(v) for v in pe) and all(math.isfinite(v) for v in pn)):
+        return None
     b_emin, b_emax = min(pe), max(pe)
     b_nmin, b_nmax = min(pn), max(pn)
     if b_emax < e_min_y or b_emin > e_max_y or b_nmax < n_min_y or b_nmin > n_max_y:
         return None
 
-    kol0 = max(0, int(math.floor((b_emin - e_min_y) / px_x)) - 1)
-    kol1 = min(geo.bredd, int(math.ceil((b_emax - e_min_y) / px_x)) + 1)
-    rad0 = max(0, int(math.floor((n_max_y - b_nmax) / px_y)) - 1)
-    rad1 = min(geo.hojd, int(math.ceil((n_max_y - b_nmin) / px_y)) + 1)
+    c_emin = max(b_emin, e_min_y - px_x)
+    c_emax = min(b_emax, e_max_y + px_x)
+    c_nmin = max(b_nmin, n_min_y - px_y)
+    c_nmax = min(b_nmax, n_max_y + px_y)
+    kol0 = max(0, int(math.floor((c_emin - e_min_y) / px_x)) - 1)
+    kol1 = min(geo.bredd, int(math.ceil((c_emax - e_min_y) / px_x)) + 1)
+    rad0 = max(0, int(math.floor((n_max_y - c_nmax) / px_y)) - 1)
+    rad1 = min(geo.hojd, int(math.ceil((n_max_y - c_nmin) / px_y)) + 1)
     if kol1 <= kol0 or rad1 <= rad0:
         return None
 
@@ -715,8 +721,19 @@ def _markhojd_under_byggnad_geo(
                 return float(np.nanmedian(ram))
     cx = sum(float(p[0]) for p in polygon) / len(polygon)
     cy = sum(float(p[1]) for p in polygon) / len(polygon)
-    kol = min(max(int(math.floor((cx - geo.x_min) / geo.pixelstorlek_x)), 0), geo.bredd - 1)
-    rad = min(max(int(math.floor((geo.y_max - cy) / geo.pixelstorlek_y)), 0), geo.hojd - 1)
+    if not (math.isfinite(cx) and math.isfinite(cy)):
+        vals_ok = terrang_z[np.isfinite(terrang_z)]
+        return float(np.nanmedian(vals_ok)) if vals_ok.size else float("nan")
+    cx_c = min(
+        max(cx, float(geo.x_min)),
+        float(geo.x_min) + geo.bredd * float(geo.pixelstorlek_x),
+    )
+    cy_c = min(
+        max(cy, float(geo.y_max) - geo.hojd * float(geo.pixelstorlek_y)),
+        float(geo.y_max),
+    )
+    kol = min(max(int(math.floor((cx_c - geo.x_min) / geo.pixelstorlek_x)), 0), geo.bredd - 1)
+    rad = min(max(int(math.floor((geo.y_max - cy_c) / geo.pixelstorlek_y)), 0), geo.hojd - 1)
     v0 = float(terrang_z[rad, kol])
     if np.isfinite(v0):
         return v0
@@ -1115,20 +1132,42 @@ def _ladda_projekt_geometri(
 # ------------------------------------------------------------------ scenarioladdning & minne
 
 
+def _tolka_polygon_ringar(
+    geometri: Mapping[str, Any] | None,
+) -> list[list[tuple[float, float]]] | None:
+    if not isinstance(geometri, Mapping) or geometri.get("type") != "Polygon":
+        return None
+    koord = geometri.get("coordinates")
+    if not isinstance(koord, Sequence) or isinstance(koord, str | bytes) or not koord:
+        return None
+    ringar: list[list[tuple[float, float]]] = []
+    for r in koord:
+        if not isinstance(r, Sequence) or isinstance(r, str | bytes):
+            raise ValueError("Ogiltig polygonring.")
+        punkter: list[tuple[float, float]] = []
+        for p in r:
+            if not isinstance(p, Sequence) or isinstance(p, str | bytes) or len(p) < 2:
+                raise ValueError("Ogiltig polygonpunkt.")
+            raw_x, raw_y = p[0], p[1]
+            if isinstance(raw_x, bool) or isinstance(raw_y, bool):
+                raise ValueError("Polygonkoordinater måste vara ändliga tal.")
+            try:
+                fx, fy = float(raw_x), float(raw_y)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Polygonkoordinater måste vara ändliga tal.") from exc
+            if not (math.isfinite(fx) and math.isfinite(fy)):
+                raise ValueError("Polygonkoordinater måste vara ändliga tal.")
+            punkter.append((fx, fy))
+        if len(punkter) >= 3:
+            ringar.append(punkter)
+    return ringar or None
+
+
 def _rasterisera_polygon(
     geometri: Mapping[str, Any] | None,
     geo: GeoTransformInfo,
 ) -> NDArray[np.bool_] | None:
-    if not isinstance(geometri, Mapping) or geometri.get("type") != "Polygon":
-        return None
-    koord = geometri.get("coordinates")
-    if not isinstance(koord, Sequence) or not koord:
-        return None
-    ringar = [
-        [(float(p[0]), float(p[1])) for p in r]
-        for r in koord
-        if isinstance(r, Sequence) and len(r) >= 3
-    ]
+    ringar = _tolka_polygon_ringar(geometri)
     if not ringar:
         return None
     yttre = ringar[0]
@@ -1140,11 +1179,29 @@ def _rasterisera_polygon(
     if poly.is_empty:
         return None
     minx, miny, maxx, maxy = poly.bounds
+    if not (
+        math.isfinite(minx)
+        and math.isfinite(miny)
+        and math.isfinite(maxx)
+        and math.isfinite(maxy)
+    ):
+        raise ValueError("Polygonkoordinater måste vara ändliga tal.")
     px = float(geo.pixelstorlek_x)
-    k0 = max(int(math.floor((minx - geo.x_min) / px)) - 1, 0)
-    k1 = min(int(math.ceil((maxx - geo.x_min) / px)) + 1, geo.bredd)
-    r0 = max(int(math.floor((geo.y_max - maxy) / px)) - 1, 0)
-    r1 = min(int(math.ceil((geo.y_max - miny) / px)) + 1, geo.hojd)
+    e_max = float(geo.x_min) + geo.bredd * px
+    n_min = float(geo.y_max) - geo.hojd * px
+    if maxx < geo.x_min or minx > e_max or maxy < n_min or miny > geo.y_max:
+        return None
+    cx0 = max(minx, geo.x_min - px)
+    cx1 = min(maxx, e_max + px)
+    cy0 = max(miny, n_min - px)
+    cy1 = min(maxy, geo.y_max + px)
+    try:
+        k0 = max(int(math.floor((cx0 - geo.x_min) / px)) - 1, 0)
+        k1 = min(int(math.ceil((cx1 - geo.x_min) / px)) + 1, geo.bredd)
+        r0 = max(int(math.floor((geo.y_max - cy1) / px)) - 1, 0)
+        r1 = min(int(math.ceil((geo.y_max - cy0) / px)) + 1, geo.hojd)
+    except OverflowError as exc:
+        raise ValueError("Polygonkoordinater ligger utanför giltigt talområde.") from exc
     if k1 <= k0 or r1 <= r0:
         return None
     e = geo.x_min + (np.arange(k0, k1, dtype=np.float64) + 0.5) * px
@@ -1399,25 +1456,24 @@ def _tillampa_scenario_i_minnet(
             )
             try:
                 mask = _rasterisera_polygon(a.geometri, geo)
-            except (TypeError, ValueError, IndexError) as exc:
+            except (TypeError, ValueError, IndexError, OverflowError) as exc:
                 raise FlodenWebbFel(
                     f"Ogiltig geometri i byggnad_ny '{a.andring_id}': {exc}", status_kod=400
                 ) from exc
             if mask is None:
                 continue
             try:
-                koord = (a.geometri or {}).get("coordinates") or []
-                yttre = tuple((float(p[0]), float(p[1])) for p in koord[0])
+                ringar = _tolka_polygon_ringar(a.geometri)
+                if not ringar:
+                    continue
+                yttre = tuple(ringar[0])
                 if len(yttre) > 1 and yttre[0] == yttre[-1]:
                     yttre = yttre[:-1]
                 hal_ringar = tuple(
-                    tuple(
-                        (float(p[0]), float(p[1]))
-                        for p in (r[:-1] if len(r) > 1 and r[0] == r[-1] else r)
-                    )
-                    for r in koord[1:]
+                    tuple(r[:-1] if len(r) > 1 and r[0] == r[-1] else r)
+                    for r in ringar[1:]
                 )
-            except (TypeError, ValueError, IndexError) as exc:
+            except (TypeError, ValueError, IndexError, OverflowError) as exc:
                 raise FlodenWebbFel(
                     f"Ogiltig geometri i byggnad_ny '{a.andring_id}': {exc}", status_kod=400
                 ) from exc
@@ -1448,7 +1504,7 @@ def _tillampa_scenario_i_minnet(
                     osakerhet_hojd_m=None,
                     hojdkalla="andring",
                 )
-            except (ByggnadsregisterFel, TypeError, ValueError) as exc:
+            except (ByggnadsregisterFel, TypeError, ValueError, OverflowError) as exc:
                 raise FlodenWebbFel(
                     f"Ogiltig byggnad_ny '{a.andring_id}': {exc}", status_kod=400
                 ) from exc
@@ -1475,7 +1531,7 @@ def _tillampa_scenario_i_minnet(
             )
             try:
                 mask = _rasterisera_polygon(a.geometri, geo)
-            except (TypeError, ValueError, IndexError) as exc:
+            except (TypeError, ValueError, IndexError, OverflowError) as exc:
                 raise FlodenWebbFel(
                     f"Ogiltig geometri i markhojd '{a.andring_id}': {exc}", status_kod=400
                 ) from exc
@@ -1493,7 +1549,7 @@ def _tillampa_scenario_i_minnet(
             kod_val = _k9_heltal(kod, "kod", a, minst=0, max_v=9) if kod is not None else None
             try:
                 mask = _rasterisera_polygon(a.geometri, geo)
-            except (TypeError, ValueError, IndexError) as exc:
+            except (TypeError, ValueError, IndexError, OverflowError) as exc:
                 raise FlodenWebbFel(
                     f"Ogiltig geometri i markslag '{a.andring_id}': {exc}", status_kod=400
                 ) from exc
@@ -1510,7 +1566,7 @@ def _tillampa_scenario_i_minnet(
             )
             try:
                 mask = _rasterisera_polygon(a.geometri, geo)
-            except (TypeError, ValueError, IndexError) as exc:
+            except (TypeError, ValueError, IndexError, OverflowError) as exc:
                 raise FlodenWebbFel(
                     f"Ogiltig geometri i magasin '{a.andring_id}': {exc}", status_kod=400
                 ) from exc
@@ -1533,7 +1589,7 @@ def _tillampa_scenario_i_minnet(
             )
             try:
                 mask = _rasterisera_polygon(a.geometri, geo)
-            except (TypeError, ValueError, IndexError) as exc:
+            except (TypeError, ValueError, IndexError, OverflowError) as exc:
                 raise FlodenWebbFel(
                     f"Ogiltig geometri i vegetation '{a.andring_id}': {exc}", status_kod=400
                 ) from exc
@@ -4655,9 +4711,20 @@ def _langd_fran_segment_dict(seg: Mapping[str, Any], ctx: str) -> float:
         tot = 0.0
         prev: tuple[float, float] | None = None
         for pt in koord:
-            if not isinstance(pt, Sequence) or len(pt) < 2:
+            if (
+                not isinstance(pt, Sequence)
+                or isinstance(pt, str | bytes)
+                or len(pt) < 2
+                or isinstance(pt[0], bool)
+                or isinstance(pt[1], bool)
+            ):
                 raise FlodenWebbFel(f"{ctx}: ogiltig koordinat i 'koordinater'.", status_kod=400)
-            e_v, n_v = float(pt[0]), float(pt[1])
+            try:
+                e_v, n_v = float(pt[0]), float(pt[1])
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise FlodenWebbFel(
+                    f"{ctx}: ogiltig koordinat i 'koordinater'.", status_kod=400
+                ) from exc
             if not (math.isfinite(e_v) and math.isfinite(n_v)):
                 raise FlodenWebbFel(f"{ctx}: koordinat måste vara ändlig.", status_kod=400)
             if prev is not None:
@@ -4869,11 +4936,22 @@ def kor_luft_skiss_analys(
                     and not isinstance(p, str | bytes)
                     and len(p) >= 2
                     and isinstance(p[0], int | float)
+                    and not isinstance(p[0], bool)
                     and isinstance(p[1], int | float)
-                    and math.isfinite(float(p[0]))
-                    and math.isfinite(float(p[1]))
+                    and not isinstance(p[1], bool)
                 ):
-                    punkter.append([float(p[0]), float(p[1])])
+                    try:
+                        e_k, n_k = float(p[0]), float(p[1])
+                    except OverflowError as exc:
+                        raise FlodenWebbFel(
+                            f"{ctx}: koordinat är för stor för att vara ett ändligt tal.",
+                            status_kod=400,
+                        ) from exc
+                    if not (math.isfinite(e_k) and math.isfinite(n_k)):
+                        raise FlodenWebbFel(
+                            f"{ctx}: koordinat måste vara ändlig.", status_kod=400
+                        )
+                    punkter.append([e_k, n_k])
             if len(punkter) >= 2:
                 koordinater_ut = punkter
 

@@ -402,3 +402,276 @@ def test_gap3_demo_projekt_endpoints_avvisar_stora_json_heltal_med_400(tmp_path:
         {"amne": "skyfall", "skyfall_troskel_m": 10**400},
     )
     assert st_rap == 400, (st_rap, sv_rap)
+
+
+# --- Reviewer 4 Findings 1–4: K9-geometri 10**400 & /api/rapport 1e308 ---
+
+
+def test_finding1_gyf_och_varmestress_avvisar_stora_koordinater_med_400(tmp_path: Path) -> None:
+    app = _skapa_demo_app(tmp_path)
+    bad_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [10**400, N0],
+                [E0 + 10.0, N0],
+                [E0 + 10.0, N0 + 10.0],
+                [10**400, N0],
+            ]
+        ],
+    }
+    bad_hole_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [E0 + 20.0, N0 + 20.0],
+                [E0 + 35.0, N0 + 20.0],
+                [E0 + 35.0, N0 + 35.0],
+                [E0 + 20.0, N0 + 20.0],
+            ],
+            [
+                [10**400, N0 + 22.0],
+                [E0 + 28.0, N0 + 22.0],
+                [E0 + 28.0, N0 + 28.0],
+                [10**400, N0 + 22.0],
+            ],
+        ],
+    }
+
+    for andring in (
+        {
+            "typ": "byggnad_ny",
+            "andring_id": "f1_b1",
+            "geometri": bad_poly,
+            "egenskaper": {"hojd_m": 9.0},
+        },
+        {
+            "typ": "byggnad_ny",
+            "andring_id": "f1_b_hole",
+            "geometri": bad_hole_poly,
+            "egenskaper": {"hojd_m": 9.0},
+        },
+        {
+            "typ": "markhojd",
+            "andring_id": "f1_mh",
+            "geometri": bad_poly,
+            "egenskaper": {"niva_rh2000": 12.0},
+        },
+        {
+            "typ": "markslag",
+            "andring_id": "f1_ms",
+            "geometri": bad_poly,
+            "egenskaper": {"kod": 4},
+        },
+        {
+            "typ": "magasin",
+            "andring_id": "f1_mag",
+            "geometri": bad_poly,
+            "egenskaper": {"volym_m3": 50.0},
+        },
+        {
+            "typ": "vegetation",
+            "andring_id": "f1_veg",
+            "geometri": bad_poly,
+            "egenskaper": {"hojd_m": 6.0},
+        },
+    ):
+        st_gyf, sv_gyf = _post(
+            app,
+            "/api/analys/gyf",
+            {"omrade_id": "demokvarteret", "andringar": [andring]},
+        )
+        assert st_gyf == 400, (andring["typ"], st_gyf, sv_gyf)
+        assert isinstance(sv_gyf.get("fel"), str) and sv_gyf["fel"]
+
+    for endpoint in ("/api/analys/varmestress",):
+        for andring in (
+            {
+                "typ": "byggnad_ny",
+                "andring_id": "f1_vs_b",
+                "geometri": bad_poly,
+                "egenskaper": {"hojd_m": 9.0},
+            },
+            {
+                "typ": "markhojd",
+                "andring_id": "f1_vs_m",
+                "geometri": bad_poly,
+                "egenskaper": {"niva_rh2000": 12.0},
+            },
+        ):
+            st_vs, sv_vs = _post(
+                app,
+                endpoint,
+                {"omrade_id": "demokvarteret", "andringar": [andring]},
+            )
+            assert st_vs == 400, (andring["typ"], st_vs, sv_vs)
+            assert isinstance(sv_vs.get("fel"), str) and sv_vs["fel"]
+
+    # Överlappande 1e308-polygon får aldrig ge HTTP 500 i floor/ceil-indexering
+    huge_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [-1e308, -1e308],
+                [1e308, -1e308],
+                [1e308, 1e308],
+                [-1e308, 1e308],
+                [-1e308, -1e308],
+            ]
+        ],
+    }
+    st_huge, _sv_huge = _post(
+        app,
+        "/api/analys/gyf",
+        {
+            "omrade_id": "demokvarteret",
+            "andringar": [
+                {
+                    "typ": "markslag",
+                    "andring_id": "f1_huge",
+                    "geometri": huge_poly,
+                    "egenskaper": {"kod": 4},
+                }
+            ],
+        },
+    )
+    assert st_huge in (200, 400), st_huge
+
+    # luft_skiss: 10**400 i koordinater även när langd_m ges -> HTTP 400
+    st_ls, sv_ls = _post(
+        app,
+        "/api/analys/luft_skiss",
+        {
+            "omrade_id": "demokvarteret",
+            "vagsegment": [
+                {
+                    "adt_fordon_dygn": 5000,
+                    "hastighet_km_h": 50,
+                    "andel_tung_pct": 5,
+                    "langd_m": 100.0,
+                    "koordinater": [[10**400, N0], [E0 + 40.0, N0]],
+                }
+            ],
+        },
+    )
+    assert st_ls == 400, (st_ls, sv_ls)
+
+
+def test_finding2_intervall_och_svf_intervall_avvisar_stora_koordinater_i_byggnad_ny(
+    tmp_path: Path,
+) -> None:
+    app = _skapa_demo_app(tmp_path)
+    payload = {
+        "omrade_id": "demokvarteret",
+        "andringar": [
+            {
+                "typ": "byggnad_ny",
+                "andring_id": "f2_b1",
+                "geometri": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [
+                            [10**400, N0],
+                            [E0 + 10.0, N0],
+                            [E0 + 10.0, N0 + 10.0],
+                            [10**400, N0],
+                        ]
+                    ],
+                },
+                "egenskaper": {"hojd_m": 9.0},
+            }
+        ],
+    }
+    for endpoint in ("/api/analys/intervall", "/api/analys/svf-intervall"):
+        status, svar = _post(app, endpoint, payload)
+        assert status == 400, (endpoint, status, svar)
+        assert isinstance(svar.get("fel"), str) and svar["fel"]
+
+
+def test_finding3_intervall_avvisar_stora_tal_i_k9_till_k1(tmp_path: Path) -> None:
+    app = _skapa_demo_app(tmp_path)
+    ok_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [E0 + 20.0, N0 + 20.0],
+                [E0 + 35.0, N0 + 20.0],
+                [E0 + 35.0, N0 + 35.0],
+                [E0 + 20.0, N0 + 20.0],
+            ]
+        ],
+    }
+    bad_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [10**400, N0 + 20.0],
+                [E0 + 35.0, N0 + 20.0],
+                [E0 + 35.0, N0 + 35.0],
+                [10**400, N0 + 20.0],
+            ]
+        ],
+    }
+    bad_line = {
+        "type": "LineString",
+        "coordinates": [[10**400, N0 + 20.0], [E0 + 35.0, N0 + 20.0]],
+    }
+    for andring in (
+        {
+            "typ": "markhojd",
+            "andring_id": "f3_niva",
+            "geometri": ok_poly,
+            "egenskaper": {"niva_rh2000": 10**400},
+        },
+        {
+            "typ": "markhojd",
+            "andring_id": "f3_delta",
+            "geometri": ok_poly,
+            "egenskaper": {"delta_m": 10**400},
+        },
+        {
+            "typ": "markhojd",
+            "andring_id": "f3_ring",
+            "geometri": bad_poly,
+            "egenskaper": {"niva_rh2000": 12.0},
+        },
+        {
+            "typ": "brytlinje_ny",
+            "andring_id": "f3_linje",
+            "geometri": bad_line,
+            "egenskaper": {"typ": "mur", "hojd_m": 0.5},
+        },
+        {
+            "typ": "magasin",
+            "andring_id": "f3_mag",
+            "geometri": ok_poly,
+            "egenskaper": {"volym_m3": 50.0, "botten_rh2000": 10**400},
+        },
+        {
+            "typ": "gata",
+            "andring_id": "f3_gata",
+            "geometri": {
+                "type": "LineString",
+                "coordinates": [[E0 + 10.0, N0 + 10.0], [E0 + 40.0, N0 + 10.0]],
+            },
+            "egenskaper": {"sektion": "standard-12m", "profil_rh2000": [10**400, 10.0]},
+        },
+    ):
+        status, svar = _post(
+            app,
+            "/api/analys/intervall",
+            {"omrade_id": "demokvarteret", "andringar": [andring]},
+        )
+        assert status == 400, (andring["andring_id"], status, svar)
+        assert isinstance(svar.get("fel"), str) and svar["fel"]
+
+
+def test_finding4_rapport_avvisar_1e308_regn_med_422(tmp_path: Path) -> None:
+    app = _skapa_app(tmp_path)
+    status, svar = _post(
+        app,
+        "/api/rapport",
+        {"omrade_id": "A1_enkel_sanka", "intensitet_mm_h": 1e308},
+    )
+    assert status == 422, (status, svar)
+    assert isinstance(svar.get("fel"), str) and svar["fel"]

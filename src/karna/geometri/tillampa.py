@@ -101,9 +101,17 @@ def valj_k1_version(mappar: Sequence[Path]) -> int:
 
 def _tal(e: Mapping[str, Any], namn: str, a: Andring) -> float:
     v = e.get(namn)
-    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(float(v)):
+    if isinstance(v, bool) or not isinstance(v, int | float):
         raise ScenarioFel(f"{a.typ} '{a.andring_id}': '{namn}' måste vara ett tal, fick {v!r}.")
-    return float(v)
+    try:
+        fv = float(v)
+    except OverflowError as exc:
+        raise ScenarioFel(
+            f"{a.typ} '{a.andring_id}': '{namn}' måste vara ett ändligt tal, fick {v!r}."
+        ) from exc
+    if not math.isfinite(fv):
+        raise ScenarioFel(f"{a.typ} '{a.andring_id}': '{namn}' måste vara ett tal, fick {v!r}.")
+    return fv
 
 
 def _polygon(a: Andring) -> tuple[Ring, tuple[Ring, ...]]:
@@ -126,7 +134,7 @@ def _polygon(a: Andring) -> tuple[Ring, tuple[Ring, ...]]:
                 raise ScenarioFel(f"{a.typ} '{a.andring_id}': polygonkoordinater måste vara tal.")
             try:
                 fx, fy = float(raw_x), float(raw_y)
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise ScenarioFel(
                     f"{a.typ} '{a.andring_id}': polygonkoordinater måste vara tal."
                 ) from exc
@@ -203,11 +211,21 @@ def _rutmask_polygon(
 ) -> tuple[NDArray[np.bool_], tuple[int, int, int, int]] | None:
     xs = [p[0] for p in ring]
     ys = [p[1] for p in ring]
-    px = geo.pixelstorlek_x
-    k0 = max(int(math.floor((min(xs) - geo.x_min) / px)) - 1, 0)
-    k1 = min(int(math.ceil((max(xs) - geo.x_min) / px)) + 1, geo.bredd)
-    r0 = max(int(math.floor((geo.y_max - max(ys)) / px)) - 1, 0)
-    r1 = min(int(math.ceil((geo.y_max - min(ys)) / px)) + 1, geo.hojd)
+    px = float(geo.pixelstorlek_x)
+    minx, maxx = min(xs), max(xs)
+    miny, maxy = min(ys), max(ys)
+    e_max = float(geo.x_min) + geo.bredd * px
+    n_min = float(geo.y_max) - geo.hojd * px
+    if maxx < geo.x_min or minx > e_max or maxy < n_min or miny > geo.y_max:
+        return None
+    cx0 = max(minx, geo.x_min - px)
+    cx1 = min(maxx, e_max + px)
+    cy0 = max(miny, n_min - px)
+    cy1 = min(maxy, geo.y_max + px)
+    k0 = max(int(math.floor((cx0 - geo.x_min) / px)) - 1, 0)
+    k1 = min(int(math.ceil((cx1 - geo.x_min) / px)) + 1, geo.bredd)
+    r0 = max(int(math.floor((geo.y_max - cy1) / px)) - 1, 0)
+    r1 = min(int(math.ceil((geo.y_max - cy0) / px)) + 1, geo.hojd)
     if k1 <= k0 or r1 <= r0:
         return None
     e = geo.x_min + (np.arange(k0, k1) + 0.5) * px

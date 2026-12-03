@@ -451,10 +451,20 @@ def _ny_byggnad_med_valfri_entre(
         pe = [p[0] for p in ring]
         pn = [p[1] for p in ring]
         dx, dy = float(geo.pixelstorlek_x), float(geo.pixelstorlek_y)
-        kol0 = max(0, int(math.floor((min(pe) - geo.x_min) / dx)) - 1)
-        kol1 = min(geo.bredd, int(math.ceil((max(pe) - geo.x_min) / dx)) + 1)
-        rad0 = max(0, int(math.floor((geo.y_max - max(pn)) / dy)) - 1)
-        rad1 = min(geo.hojd, int(math.ceil((geo.y_max - min(pn)) / dy)) + 1)
+        b_emin, b_emax = min(pe), max(pe)
+        b_nmin, b_nmax = min(pn), max(pn)
+        e_max = float(geo.x_min) + geo.bredd * dx
+        n_min = float(geo.y_max) - geo.hojd * dy
+        if b_emax < geo.x_min or b_emin > e_max or b_nmax < n_min or b_nmin > geo.y_max:
+            raise ScenarioFel(f"byggnad_ny '{a.andring_id}' ligger utanför rutnätet.")
+        c_emin = max(b_emin, geo.x_min - dx)
+        c_emax = min(b_emax, e_max + dx)
+        c_nmin = max(b_nmin, n_min - dy)
+        c_nmax = min(b_nmax, geo.y_max + dy)
+        kol0 = max(0, int(math.floor((c_emin - geo.x_min) / dx)) - 1)
+        kol1 = min(geo.bredd, int(math.ceil((c_emax - geo.x_min) / dx)) + 1)
+        rad0 = max(0, int(math.floor((geo.y_max - c_nmax) / dy)) - 1)
+        rad1 = min(geo.hojd, int(math.ceil((geo.y_max - c_nmin) / dy)) + 1)
         e_v = geo.x_min + (np.arange(kol0, kol1, dtype=np.float64) + 0.5) * dx
         n_v = geo.y_max - (np.arange(rad0, rad1, dtype=np.float64) + 0.5) * dy
         if kol1 <= kol0 or rad1 <= rad0:
