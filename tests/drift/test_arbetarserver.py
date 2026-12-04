@@ -1,0 +1,717 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tester för arbetare vid behov (S5k): start/radering hos en falsk molnleverantör, budget,
+dataklass-spärren och att Hetzner-token aldrig syns. Inga anrop mot någon riktig molntjänst.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+import urllib.error
+import urllib.request
+from collections.abc import Mapping
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from drift import arbetarserver_cli
+from drift.arbetare_cli import JobbKorUtfall, kor_arbetare
+from drift.arbetarserver import (
+    ETIKETT_PRIS,
+    ArbetarRegister,
+    ArbetarserverKonfig,
+    HetznerKlient,
+    MolnFel,
+    MolnServer,
+    Pris,
+    PrisOkantFel,
+    SkapaBegaran,
+    StartUpptagenFel,
+    bygg_user_data,
+    dataklass_sparr_orsak,
+    far_skickas_till_molnarbetare,
+    godkann_korning,
+    kor_ett_varv,
+    las_arbetarserver_konfig,
+    planera,
+    samla_lage,
+    tolka_hetzner_pris,
+)
+from drift.jobbko import JobbKo, JobbPost
+from floden.cli import main
+
+T0 = 1_796_100_000.0  # 2026-12-01 04:40 UTC; testerna styr klockan själva
+HEMLIG = "hz-TEST-TOKEN-0123456789abcdefSECRET"
+PRIS = Pris(
+    mikroeur_per_enhet=100_000, enhet_s=3600, server_mikroeur=99_000, ipv4_mikroeur=1_000,
+    kalla="test",
+)
+
+
+class Klocka:
+    def __init__(self, t: float = T0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+class FalskKlient:
+    """Falsk molnleverantör: håller servrar i minnet och loggar varje anrop."""
+
+    def __init__(self, klocka: Klocka, pris: Pris | None = PRIS) -> None:
+        self.klocka = klocka
+        self.pris = pris
+        self.servrar: dict[int, MolnServer] = {}
+        self.anrop: list[tuple[str, Any]] = []
+        self.user_data: list[str] = []
+        self._nasta = 100
+
+    def las_pris(self, servertyp: str, plats: str, *, ipv4: bool) -> Pris:
+        self.anrop.append(("pris", servertyp))
+        if self.pris is None:
+            raise PrisOkantFel("Inget pris för servertypen i testet.")
+        return self.pris
+
+    def lista_servrar(self, etiketter: Mapping[str, str]) -> list[MolnServer]:
+        self.anrop.append(("lista", dict(etiketter)))
+        return [
+            s for s in self.servrar.values()
+            if all(s.etiketter.get(k) == v for k, v in etiketter.items())
+        ]
+
+    def skapa_server(self, begaran: SkapaBegaran) -> MolnServer:
+        self.anrop.append(("skapa", begaran.namn))
+        self.user_data.append(begaran.user_data)
+        self._nasta += 1
+        s = MolnServer(self._nasta, begaran.namn, self.klocka(), dict(begaran.etiketter))
+        self.servrar[s.server_id] = s
+        return s
+
+    def radera_server(self, server_id: int) -> None:
+        self.anrop.append(("radera", server_id))
+        del self.servrar[server_id]
+
+    def typer(self, typ: str) -> list[Any]:
+        return [a for t, a in self.anrop if t == typ]
+
+
+KONFIG = ArbetarserverKonfig(aktiv=True, krav_godkannande=False)
+
+
+def _ko(tmp_path: Path, klocka: Klocka) -> JobbKo:
+    ko = JobbKo(tmp_path / "drift" / "jobbko.sqlite", klocka=klocka)
+    ko.satt_kvot("org-1", max_aktiva_jobb=50, manadsbudget_sek=0.0)
+    return ko
+
+
+def _jobb(ko: JobbKo, **nyttolast: Any) -> JobbPost:
+    last = {"klass": "liten", "dataklass": "oppet", **nyttolast}
+    return ko.lagg_till("org-1", "konto-1", "proj-1", "2d", last, 0.0)
+
+
+def _varv(konfig: ArbetarserverKonfig, ko: JobbKo, klient: FalskKlient, klocka: Klocka) -> Any:
+    return kor_ett_varv(konfig, ko, klient, torrkor=False, nu=klocka())
+
+
+# --- start, ingen dubbelstart, tomgång ---------------------------------------------------------
+
+
+def test_startar_arbetare_nar_oppet_jobb_vantar(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert res.fel == []
+    assert len(klient.typer("skapa")) == 1
+    namn = klient.typer("skapa")[0]
+    rad = ArbetarRegister(ko).hamta(namn)
+    assert rad is not None and rad.status == "aktiv" and rad.pris_mikroeur_per_enhet == 100_000
+    server = next(iter(klient.servrar.values()))
+    assert server.etiketter["floden-roll"] == "arbetare"
+    assert server.etiketter[ETIKETT_PRIS] == "100000"
+    assert res.plan.uppskattning is not None
+    assert res.plan.uppskattning.till_dict()["uppskattning"] is True
+
+
+def test_ingen_start_utan_vantande_jobb(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    # Utan klass stannar jobbet lokalt; typen rapport är inget arbetarjobb.
+    ko.lagg_till("org-1", "k", "p", "2d", {"dataklass": "oppet"}, 0.0)
+    ko.lagg_till("org-1", "k", "p", "rapport", {"klass": "liten", "dataklass": "oppet"}, 0.0)
+
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert klient.typer("skapa") == []
+    assert res.plan.vantande_jobb == ()
+    assert klient.typer("pris") == []  # priset läses bara när en start är aktuell
+
+
+def test_ingen_dubbelstart(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    _jobb(ko)
+
+    _varv(KONFIG, ko, klient, klocka)
+    klocka.t += 60
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert len(klient.typer("skapa")) == 1
+    assert res.plan.start_nekad == "en arbetare finns redan (högst en åt gången)"
+    # Databasen stoppar också en andra levande server av samma klass.
+    with pytest.raises(StartUpptagenFel):
+        ArbetarRegister(ko).reservera_start("floden-arbetare-x", "liten", PRIS, klocka(),
+                                            godkannande_id=None)
+
+
+def test_raderas_efter_tomgang_men_inte_fore(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    jobb = _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    namn = klient.typer("skapa")[0]
+
+    klocka.t += 120
+    leasat = ko.hamta_nasta(namn, 99_999, urval=far_skickas_till_molnarbetare)
+    assert leasat is not None and leasat.jobb_id == jobb.jobb_id
+    klocka.t += 600  # jobbet pågår längre än tomgångstiden: ingen radering
+    _varv(KONFIG, ko, klient, klocka)
+    assert klient.typer("radera") == []
+    ko.slutfor(jobb.jobb_id, namn, 0.0)
+
+    klocka.t += 9 * 60
+    _varv(KONFIG, ko, klient, klocka)
+    assert klient.typer("radera") == []
+
+    klocka.t += 2 * 60
+    res = _varv(KONFIG, ko, klient, klocka)
+    assert len(klient.typer("radera")) == 1
+    assert any("tomgång" in a["orsak"] for a in res.utforda if a["typ"] == "radera")
+    rad = ArbetarRegister(ko).hamta(namn)
+    assert rad is not None and rad.status == "raderad"
+    # Bokfört: servern levde 2 + 10 + 9 + 2 = 23 min -> en påbörjad timme.
+    manad = res.plan.budget["ar_manad"]
+    assert ko.serverkostnad_manad_mikroeur(manad, "liten") == 100_000
+
+
+def test_hogsta_livslangd_raderar_aven_med_pagaende_jobb(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    namn = klient.typer("skapa")[0]
+    assert ko.hamta_nasta(namn, lease_sekunder=99_999) is not None
+
+    klocka.t += 3 * 3600 + 60
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert len(klient.typer("radera")) == 1
+    assert any(a["orsak"] == "högsta livslängd nådd" for a in res.utforda)
+    # Tre påbörjade timmar plus den fjärde som just påbörjats vid raderingen.
+    assert ko.bokforda_serverenheter(namn) == 4
+
+
+# --- omstart och föräldralösa -----------------------------------------------------------------
+
+
+def test_foraldralos_server_raderas(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    etiketter = {**KONFIG.etiketter(), ETIKETT_PRIS: "100000"}
+    klient.servrar[7] = MolnServer(7, "floden-arbetare-liten-gammal", klocka.t - 1800, etiketter)
+    # En server i en annan instans (t.ex. test) rörs inte.
+    annan = {**etiketter, "floden-instans": "test"}
+    klient.servrar[8] = MolnServer(8, "floden-arbetare-liten-test", klocka.t - 1800, annan)
+
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert klient.typer("radera") == [7]
+    assert 8 in klient.servrar
+    assert any("föräldralös" in a["orsak"] for a in res.utforda)
+    # Även den föräldralösa serverns påbörjade timme bokförs (pris ur etiketten).
+    assert ko.bokforda_serverenheter("floden-arbetare-liten-gammal") == 1
+
+
+def test_omstart_harleder_laget_ur_listan_och_kon(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    namn = klient.typer("skapa")[0]
+    assert ko.hamta_nasta(namn, lease_sekunder=99_999) is not None
+
+    # "Basservern startar om": nya objekt mot samma databasfil, samma leverantörslista.
+    klocka.t += 1800
+    ko2 = JobbKo(ko.db_sokvag, klocka=klocka)
+    res = _varv(KONFIG, ko2, klient, klocka)
+
+    assert klient.typer("radera") == []
+    assert len(klient.typer("skapa")) == 1
+    assert res.fel == []
+
+
+def test_registerrad_utan_server_markeras(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    namn = klient.typer("skapa")[0]
+    klient.servrar.clear()  # raderad utanför Floden (t.ex. i konsolen)
+
+    klocka.t += 60
+    _varv(KONFIG, ko, klient, klocka)
+
+    rad = ArbetarRegister(ko).hamta(namn)
+    assert rad is not None and rad.status == "raderad"
+
+
+# --- budget ------------------------------------------------------------------------------------
+
+
+def test_budget_nekar_nar_varsta_fallet_overskrider_taket(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    konfig = replace(KONFIG, budget_eur_per_manad=0.35)  # värsta fall 4 h x 0,10 = 0,40 euro
+
+    res = _varv(konfig, ko, klient, klocka)
+
+    assert klient.typer("skapa") == []
+    assert res.plan.start_nekad is not None and "överskrider taket" in res.plan.start_nekad
+    assert res.plan.uppskattning is not None
+    assert res.plan.uppskattning.varsta_fall_mikroeur == 400_000
+
+    ok = _varv(replace(KONFIG, budget_eur_per_manad=0.40), ko, klient, klocka)
+    assert ok.plan.start_nekad is None and len(klient.typer("skapa")) == 1
+
+
+def test_budget_nekar_nar_priset_ar_okant(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka, pris=None)
+    _jobb(ko)
+
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert klient.typer("skapa") == []
+    assert res.plan.start_nekad is not None and "pris okänt" in res.plan.start_nekad
+
+
+def test_hundra_procent_larm_ingen_start_och_radering_efter_pagaende_jobb(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    jobb = _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    namn = klient.typer("skapa")[0]
+    assert ko.hamta_nasta(namn, lease_sekunder=99_999) is not None
+    _jobb(ko)  # ett till väntar
+    # Månadens kostnad når taket genom andra (tidigare) servrar.
+    for n in range(1, 100):
+        ko.bokfor_serverenhet(
+            "floden-arbetare-liten-tidigare", "liten", n, klocka.t - 7200, 100_000
+        )
+
+    caplog.set_level(logging.WARNING, logger="drift.arbetarserver")
+    klocka.t += 60
+    res = _varv(KONFIG, ko, klient, klocka)
+    assert klient.typer("radera") == []  # pågående jobb får bli klart
+    assert res.plan.budget["larmniva"] == "100%"
+    assert sorted(ArbetarRegister(ko).utlosta_larm(res.plan.budget["ar_manad"], "liten")) == [
+        "100%", "50%", "80%",
+    ]
+    assert sum("100%" in r.getMessage() for r in caplog.records) == 1
+
+    ko.slutfor(jobb.jobb_id, namn, 0.0)
+    klocka.t += 60
+    res2 = _varv(KONFIG, ko, klient, klocka)
+    assert len(klient.typer("radera")) == 1
+    assert len(klient.typer("skapa")) == 1  # ingen ny start fast ett jobb väntar
+    assert res2.plan.start_nekad is not None
+    assert sum("100%" in r.getMessage() for r in caplog.records) == 1  # larmet loggas en gång
+
+
+def test_larmnivaer_50_och_80(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    for n in range(1, 51):  # 50 x 0,10 = 5,00 euro = 50 %
+        ko.bokfor_serverenhet("floden-arbetare-liten-a", "liten", n, klocka.t, 100_000)
+    res = _varv(KONFIG, ko, klient, klocka)
+    assert res.plan.budget["larmniva"] == "50%"
+    for n in range(51, 81):
+        ko.bokfor_serverenhet("floden-arbetare-liten-a", "liten", n, klocka.t, 100_000)
+    res = _varv(KONFIG, ko, klient, klocka)
+    assert res.plan.budget["larmniva"] == "80%"
+
+
+def test_bokforing_ar_idempotent(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    assert ko.bokfor_serverenhet("s-1", "liten", 1, klocka.t, 5) is True
+    assert ko.bokfor_serverenhet("s-1", "liten", 1, klocka.t, 5) is False
+    assert ko.serverkostnad_manad_mikroeur("2026-11") + ko.serverkostnad_manad_mikroeur(
+        "2026-12"
+    ) == 5
+
+
+def test_godkannande_kravs_och_forbrukas(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    konfig = replace(KONFIG, krav_godkannande=True)
+
+    res = _varv(konfig, ko, klient, klocka)
+    assert klient.typer("skapa") == []
+    assert res.plan.start_nekad is not None and "godkännande" in res.plan.start_nekad
+    assert res.plan.uppskattning is not None
+
+    godkann_korning(ko, res.plan.uppskattning, nu=klocka.t, godkand_av="konto-1")
+    _varv(konfig, ko, klient, klocka)
+    assert len(klient.typer("skapa")) == 1
+    assert ArbetarRegister(ko).giltigt_godkannande("liten", klocka.t) is None
+
+    with pytest.raises(Exception, match="e-post"):
+        godkann_korning(ko, res.plan.uppskattning, nu=klocka.t, godkand_av="a@b.se")
+
+
+def test_avstangd_startar_inget_och_raderar_ledig_server(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    klocka.t += 60
+    res = _varv(replace(KONFIG, aktiv=False), ko, klient, klocka)
+    assert len(klient.typer("radera")) == 1
+    assert len(klient.typer("skapa")) == 1
+    assert res.plan.start_nekad is not None
+
+
+def test_torrkorning_gor_inga_anrop(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    res = kor_ett_varv(KONFIG, ko, klient, torrkor=True, nu=klocka())
+    assert klient.anrop == []
+    assert res.torrkor is True
+    assert ArbetarRegister(ko).lista() == []
+
+
+# --- dataklass-spärren ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("nyttolast", "sparrad"),
+    [
+        ({"dataklass": "oppet"}, False),
+        ({"dataklass": "oppen"}, False),
+        ({}, True),
+        ({"dataklass": "internt"}, True),
+        ({"dataklass": "skyddat"}, True),
+        ({"dataklass": None}, True),
+        ({"dataklass": "oppet", "underlag": [{"dataklass": "oppet"}, {"dataklass": "internt"}]},
+         True),
+        ({"dataklass": "oppet", "geografi": {"stangd_baskarta": True}}, True),
+    ],
+)
+def test_dataklass_sparr(nyttolast: dict[str, Any], sparrad: bool) -> None:
+    assert (dataklass_sparr_orsak(nyttolast) is not None) is sparrad
+
+
+def test_icke_oppna_jobb_startar_ingen_server_och_leasas_inte(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    stangt = _jobb(ko, dataklass="internt", geografi="stockholm-test")
+    utan = ko.lagg_till("org-1", "k", "p", "2d", {"klass": "liten"}, 0.0)
+
+    res = _varv(KONFIG, ko, klient, klocka)
+    assert klient.typer("skapa") == []
+    assert {j for j, _ in res.plan.sparrade_jobb} == {stangt.jobb_id, utan.jobb_id}
+
+    oppet = _jobb(ko)
+    leasat = ko.hamta_nasta("floden-arbetare-liten-x", urval=far_skickas_till_molnarbetare)
+    assert leasat is not None and leasat.jobb_id == oppet.jobb_id
+    assert ko.hamta_nasta("floden-arbetare-liten-x", urval=far_skickas_till_molnarbetare) is None
+    post = ko.hamta_jobb(stangt.jobb_id)
+    assert post is not None and post.status == "ko"
+
+
+def test_molnarbetaren_kor_bara_oppna_jobb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    stangt = _jobb(ko, dataklass="internt")
+    oppet = _jobb(ko)
+    korda: list[str] = []
+
+    def exekverare(jobb: JobbPost, _kontext: Any) -> JobbKorUtfall:
+        korda.append(jobb.jobb_id)
+        return JobbKorUtfall()
+
+    monkeypatch.setenv("FLODEN_MOLNARBETARE", "1")
+    res = kor_arbetare(
+        ko, arbetare_id="floden-arbetare-liten-x", enhet="cpu", exekverare=exekverare,
+        en_gang=True, installera_signaler=False, arbetsrot=tmp_path / "arb",
+    )
+    assert res.antal_klara == 1
+    assert korda == [oppet.jobb_id]
+    kor_arbetare(
+        ko, arbetare_id="floden-arbetare-liten-x", enhet="cpu", exekverare=exekverare,
+        en_gang=True, installera_signaler=False, arbetsrot=tmp_path / "arb",
+    )
+    assert korda == [oppet.jobb_id]
+    post = ko.hamta_jobb(stangt.jobb_id)
+    assert post is not None and post.status == "ko"
+
+
+def test_user_data_har_inga_hemligheter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FLODEN_HETZNER_TOKEN", HEMLIG)
+    monkeypatch.setenv("FLODEN_S3_SECRET_KEY", "s3-HEMLIG-NYCKEL-xyz")
+    konfig = las_arbetarserver_konfig()
+    text = bygg_user_data(konfig, "floden-arbetare-liten-202612041200-ab12")
+    assert HEMLIG not in text
+    assert "s3-HEMLIG-NYCKEL-xyz" not in text
+    assert "FLODEN_S3" not in text
+    assert "FLODEN_MOLNARBETARE=1" in text
+    assert "floden-arbetare-liten-202612041200-ab12" in text
+
+
+# --- prislistan ----------------------------------------------------------------------------------
+
+
+def _pricing(valuta: str = "EUR", plats: str = "nbg1") -> dict[str, Any]:
+    return {
+        "pricing": {
+            "currency": valuta,
+            "server_types": [
+                {
+                    "name": "cx43",
+                    "prices": [
+                        {
+                            "location": plats,
+                            "price_hourly": {"net": "0.0150000000", "gross": "0.0178500000"},
+                            "price_monthly": {"net": "9.4900", "gross": "11.2931"},
+                        }
+                    ],
+                }
+            ],
+            "primary_ips": [
+                {
+                    "type": "ipv4",
+                    "prices": [
+                        {
+                            "location": plats,
+                            "price_hourly": {"net": "0.0008", "gross": "0.00095200"},
+                        }
+                    ],
+                }
+            ],
+        }
+    }
+
+
+def test_pris_las_ur_leverantorens_svar() -> None:
+    pris = tolka_hetzner_pris(_pricing(), "cx43", "nbg1", ipv4=True)
+    assert pris.server_mikroeur == 17_850
+    assert pris.ipv4_mikroeur == 952
+    assert pris.mikroeur_per_enhet == 18_802
+    assert tolka_hetzner_pris(_pricing(), "cx43", "nbg1", ipv4=False).mikroeur_per_enhet == 17_850
+    with pytest.raises(PrisOkantFel):
+        tolka_hetzner_pris(_pricing(plats="fsn1"), "cx43", "nbg1", ipv4=True)
+    with pytest.raises(PrisOkantFel):
+        tolka_hetzner_pris(_pricing(valuta="USD"), "cx43", "nbg1", ipv4=True)
+    with pytest.raises(PrisOkantFel):
+        tolka_hetzner_pris(_pricing(), "ccx63", "nbg1", ipv4=True)
+    with pytest.raises(PrisOkantFel):
+        tolka_hetzner_pris({}, "cx43", "nbg1", ipv4=True)
+
+
+# --- token: aldrig i loggar, fel eller utskrifter ---------------------------------------------
+
+
+class _Svar:
+    def __init__(self, data: dict[str, Any] | None) -> None:
+        self._data = b"" if data is None else json.dumps(data).encode()
+
+    def read(self, *_a: Any) -> bytes:
+        return self._data
+
+    def __enter__(self) -> _Svar:
+        return self
+
+    def __exit__(self, *_a: Any) -> None:
+        return None
+
+
+class FalskHetznerHttp:
+    """Låtsas vara api.hetzner.cloud på HTTP-nivå (ingen nätverkstrafik)."""
+
+    def __init__(self, klocka: Klocka, *, fel_pa_skapa: bool = False) -> None:
+        self.klocka = klocka
+        self.fel_pa_skapa = fel_pa_skapa
+        self.begaranden: list[urllib.request.Request] = []
+        self.servrar: list[dict[str, Any]] = []
+
+    def __call__(self, beg: urllib.request.Request, timeout: float) -> _Svar:
+        self.begaranden.append(beg)
+        assert beg.full_url.startswith("https://api.hetzner.cloud/v1/")
+        sokvag = beg.full_url.split("/v1", 1)[1]
+        metod = beg.get_method()
+        if metod == "GET" and sokvag.startswith("/pricing"):
+            return _Svar(_pricing())
+        if metod == "GET" and sokvag.startswith("/servers"):
+            return _Svar({"servers": self.servrar, "meta": {"pagination": {"next_page": None}}})
+        if metod == "POST" and sokvag == "/servers":
+            if self.fel_pa_skapa:
+                # Ett elakt fel som ekar tillbaka token: tvätten ska ta bort det.
+                kropp = json.dumps({"error": {"code": "forbidden", "message": f"bad {HEMLIG}"}})
+                raise urllib.error.HTTPError(
+                    beg.full_url, 403, "Forbidden", None,  # type: ignore[arg-type]
+                    io.BytesIO(kropp.encode()),
+                )
+            data = json.loads(beg.data or b"{}")  # type: ignore[arg-type]
+            server = {
+                "id": 4711, "name": data["name"], "status": "initializing",
+                "created": "2026-12-04T12:00:00+00:00", "labels": data["labels"],
+            }
+            self.servrar.append(server)
+            return _Svar({"server": server, "root_password": "rotlosen-ska-aldrig-synas"})
+        if metod == "DELETE":
+            self.servrar = [s for s in self.servrar if f"/servers/{s['id']}" != sokvag]
+            return _Svar(None)
+        raise AssertionError(f"oväntat anrop {metod} {sokvag}")
+
+
+def test_hetznerklienten_formaterar_anrop_och_doljer_token() -> None:
+    http = FalskHetznerHttp(Klocka())
+    klient = HetznerKlient(HEMLIG, oppnare=http)
+    assert HEMLIG not in repr(klient)
+    assert HEMLIG not in str(klient)
+
+    pris = klient.las_pris("cx43", "nbg1", ipv4=True)
+    assert pris.mikroeur_per_enhet == 18_802
+    servrar = klient.lista_servrar({"floden-roll": "arbetare", "floden-instans": "prod"})
+    assert servrar == []
+    lista = http.begaranden[-1]
+    assert "label_selector=floden-instans%3D%3Dprod%2Cfloden-roll%3D%3Darbetare" in lista.full_url
+    assert lista.get_header("Authorization") == f"Bearer {HEMLIG}"
+    s = klient.skapa_server(
+        SkapaBegaran("floden-arbetare-liten-1", "cx43", "nbg1", "docker-ce",
+                     {"floden-roll": "arbetare"}, "#cloud-config\n", True)
+    )
+    assert s.server_id == 4711
+    klient.radera_server(4711)
+    assert http.begaranden[-1].get_method() == "DELETE"
+
+
+def test_token_syns_aldrig_i_fel_loggar_eller_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    http = FalskHetznerHttp(Klocka(), fel_pa_skapa=True)
+
+    klient = HetznerKlient(HEMLIG, oppnare=http)
+    with pytest.raises(MolnFel) as info:
+        klient.skapa_server(
+            SkapaBegaran("floden-arbetare-liten-1", "cx43", "nbg1", "docker-ce", {}, "", True)
+        )
+    assert HEMLIG not in str(info.value)
+    assert "403" in str(info.value) and "[redakterad]" in str(info.value)
+    assert info.value.__cause__ is None  # `from None`: ursprungsfelet följer inte med
+
+    def nat_fel(beg: urllib.request.Request, timeout: float) -> Any:
+        raise urllib.error.URLError(f"anslutning nekad för {beg.get_header('Authorization')}")
+
+    with pytest.raises(MolnFel) as info2:
+        HetznerKlient(HEMLIG, oppnare=nat_fel).lista_servrar({})
+    assert HEMLIG not in str(info2.value)
+
+    # Hela CLI-vägen med token i miljön och den falska leverantören på HTTP-nivå.
+    ko_rot = tmp_path / "drift"
+    ko = JobbKo(ko_rot / "jobbko.sqlite")
+    ko.satt_kvot("org-1", max_aktiva_jobb=5, manadsbudget_sek=0.0)
+    _jobb(ko)
+    monkeypatch.setenv("FLODEN_HETZNER_TOKEN", HEMLIG)
+    monkeypatch.setenv("FLODEN_ARBETARE_AKTIV", "1")
+    monkeypatch.setenv("FLODEN_ARBETARE_KRAV_GODKANNANDE", "0")
+    monkeypatch.setattr(
+        arbetarserver_cli, "HetznerKlient", lambda token: HetznerKlient(token, oppnare=http)
+    )
+    for argv in (
+        ["drift", "arbetarserver", "status", "--ko-rot", str(ko_rot)],
+        ["drift", "arbetarserver", "planera", "--ko-rot", str(ko_rot), "--json"],
+        ["drift", "arbetarserver", "kor-en-gang", "--ko-rot", str(ko_rot), "--json"],
+    ):
+        main(argv)
+    ut = capsys.readouterr()
+    assert "forbidden" in ut.out  # felet från skapandet redovisas …
+    allt = ut.out + ut.err + caplog.text + "".join(str(r.args) for r in caplog.records)
+    assert HEMLIG not in allt  # … men token syns aldrig
+    assert "rotlosen" not in allt
+    db = (ko_rot / "jobbko.sqlite").read_bytes()
+    assert HEMLIG.encode() not in db
+
+
+def test_cli_kraver_token_utom_vid_torrkorning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("FLODEN_HETZNER_TOKEN", raising=False)
+    ko_rot = tmp_path / "drift"
+    assert main(["drift", "arbetarserver", "kor-en-gang", "--ko-rot", str(ko_rot)]) == 2
+    assert "FLODEN_HETZNER_TOKEN saknas" in capsys.readouterr().err
+    assert main(["drift", "arbetarserver", "kor-en-gang", "--torrkor", "--ko-rot",
+                 str(ko_rot)]) == 0
+    assert "TORRKÖRNING" in capsys.readouterr().out
+
+
+def test_konfig_las_ur_miljo_och_nekar_ogiltigt() -> None:
+    konfig = las_arbetarserver_konfig({})
+    assert konfig.budget_eur_per_manad == 10.0
+    assert konfig.aktiv is False and konfig.krav_godkannande is True
+    assert konfig.tomgang_s == 600.0
+    konfig = las_arbetarserver_konfig(
+        {"FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD": "2,5", "FLODEN_ARBETARE_TOMGANG_MIN": "5"}
+    )
+    assert konfig.budget_mikroeur == 2_500_000 and konfig.tomgang_s == 300.0
+    with pytest.raises(Exception, match="BUDGET"):
+        las_arbetarserver_konfig({"FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD": "-1"})
+    with pytest.raises(Exception, match="SERVERTYP"):
+        las_arbetarserver_konfig({"FLODEN_ARBETARE_SERVERTYP": "cx43; rm -rf /"})
+    with pytest.raises(Exception, match="AKTIV"):
+        las_arbetarserver_konfig({"FLODEN_ARBETARE_AKTIV": "kanske"})
+
+
+def test_planera_ar_ren(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    lage = samla_lage(KONFIG, ko, klient, nu=klocka())
+    plan = planera(lage, KONFIG)
+    assert [a.typ for a in plan.atgarder] == ["skapa"]
+    assert klient.typer("skapa") == []
+    assert ArbetarRegister(ko).lista() == []

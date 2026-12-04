@@ -69,6 +69,8 @@ from gemensamt.objektlagring import (
 _logg = logging.getLogger(__name__)
 
 FLODEN_JOBBKO_ROT_ENV: Final[str] = "FLODEN_JOBBKO_ROT"
+# Sätts i molnarbetarens cloud-init (S5k): arbetaren leasar bara jobb med öppna data.
+FLODEN_MOLNARBETARE_ENV: Final[str] = "FLODEN_MOLNARBETARE"
 STANDARD_KO_ROT: Final[Path] = Path("data/lokal/drift")
 STANDARD_KO_FILNAMN: Final[str] = "jobbko.sqlite"
 STANDARD_POLL_INTERVALL_S: Final[float] = 2.0
@@ -666,8 +668,18 @@ def kor_arbetare(
     stopp_event: threading.Event | None = None,
     installera_signaler: bool = True,
     arbetsrot: Path | None = None,
+    bara_oppna_data: bool | None = None,
 ) -> ArbetareResultat:
-    """Kör pull-arbetarloopen mot `JobbKo` med heartbeat, fel-isolering och graceful shutdown."""
+    """Kör pull-arbetarloopen mot `JobbKo` med heartbeat, fel-isolering och graceful shutdown.
+
+    `bara_oppna_data` (förval: sant när `FLODEN_MOLNARBETARE=1`) gör att arbetaren bara leasar jobb
+    med öppna data (`drift.arbetarserver.far_skickas_till_molnarbetare`); övriga lämnas i kön.
+    """
+    from drift.arbetarserver import far_skickas_till_molnarbetare
+
+    if bara_oppna_data is None:
+        bara_oppna_data = os.environ.get(FLODEN_MOLNARBETARE_ENV, "").strip() == "1"
+    urval = far_skickas_till_molnarbetare if bara_oppna_data else None
     if not math.isfinite(intervall_s) or intervall_s <= 0.0:
         raise ArbetareFel(f"intervall_s måste vara ändligt och > 0, fick {intervall_s!r}.")
     if isinstance(lease_s, bool) or not isinstance(lease_s, int) or lease_s <= 0:
@@ -753,7 +765,9 @@ def kor_arbetare(
 
             try:
                 ko.atertag_utgangna_leasar()
-                jobb = ko.hamta_nasta(eff_id, lease_sekunder=lease_s, typer=typer)
+                jobb = ko.hamta_nasta(
+                    eff_id, lease_sekunder=lease_s, typer=typer, urval=urval
+                )
             except JobbKoFel as exc:
                 # Valideringsfel (t.ex. ogiltigt arbetare_id / typer) ska avbryta direkt.
                 raise ArbetareFel(str(exc)) from exc
@@ -983,6 +997,10 @@ def registrera(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
     )
     arb.add_argument("--json", action="store_true", help="Skriv ut sammanfattning som JSON.")
 
+    from drift.arbetarserver_cli import registrera as registrera_arbetarserver
+
+    registrera_arbetarserver(drift_sub)
+
     stada = drift_sub.add_parser(
         "stada-disk",
         help="Städa lokal cache (temp, webb/lager, gamla körningar, K22-cache) utan krav på S3.",
@@ -1142,7 +1160,13 @@ def kor(args: argparse.Namespace) -> int:
         return _kor_arbetare_cli(args)
     if under == "stada-disk":
         return _kor_stada_disk(args)
-    print("Ange underkommando: 'arbetare' eller 'stada-disk'.", file=sys.stderr)
+    if under == "arbetarserver":
+        from drift.arbetarserver_cli import kor as kor_arbetarserver
+
+        return kor_arbetarserver(args)
+    print(
+        "Ange underkommando: 'arbetare', 'arbetarserver' eller 'stada-disk'.", file=sys.stderr
+    )
     return 2
 
 

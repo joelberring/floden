@@ -107,7 +107,63 @@ CREATE TABLE kostnadspost (
 CREATE INDEX idx_kostnadspost_org_manad ON kostnadspost (org_id, ar_manad);
 """
 
-_MIGRERINGAR: Final[tuple[str, ...]] = (_SCHEMA_V1,)
+# v2 (S5k, arbetare vid behov): serverkostnad per påbörjad faktureringsenhet i euro, registret
+# över arbetarservrar, utlösta larmnivåer och godkännanden per körning. Bara tillägg; v1-tabellerna
+# är orörda.
+_SCHEMA_V2 = """
+CREATE TABLE serverkostnad (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  server_namn TEXT NOT NULL,
+  klass TEXT NOT NULL,
+  enhet_nr INTEGER NOT NULL CHECK (enhet_nr >= 1),
+  enhet_start_utc REAL NOT NULL,
+  ar_manad TEXT NOT NULL,
+  belopp_mikroeur INTEGER NOT NULL CHECK (belopp_mikroeur >= 0),
+  bokford_utc REAL NOT NULL,
+  UNIQUE (server_namn, enhet_nr)
+);
+
+CREATE INDEX idx_serverkostnad_manad ON serverkostnad (ar_manad, klass);
+
+CREATE TABLE arbetarserver (
+  namn TEXT PRIMARY KEY,
+  klass TEXT NOT NULL,
+  server_id INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('startar', 'aktiv', 'raderad', 'misslyckad')),
+  skapad_utc REAL NOT NULL,
+  pris_mikroeur_per_enhet INTEGER CHECK (
+    pris_mikroeur_per_enhet IS NULL OR pris_mikroeur_per_enhet >= 0
+  ),
+  enhet_s INTEGER NOT NULL CHECK (enhet_s >= 1),
+  senast_aktiv_utc REAL NOT NULL,
+  avslutad_utc REAL,
+  orsak TEXT
+);
+
+CREATE UNIQUE INDEX idx_arbetarserver_en_levande ON arbetarserver (klass)
+  WHERE status IN ('startar', 'aktiv');
+
+CREATE TABLE arbetarlarm (
+  ar_manad TEXT NOT NULL,
+  klass TEXT NOT NULL,
+  niva TEXT NOT NULL,
+  utlost_utc REAL NOT NULL,
+  PRIMARY KEY (ar_manad, klass, niva)
+);
+
+CREATE TABLE arbetargodkannande (
+  id TEXT PRIMARY KEY,
+  klass TEXT NOT NULL,
+  max_mikroeur INTEGER NOT NULL CHECK (max_mikroeur >= 0),
+  skapad_utc REAL NOT NULL,
+  giltig_till_utc REAL NOT NULL,
+  godkand_av TEXT,
+  forbrukad_utc REAL,
+  server_namn TEXT
+);
+"""
+
+_MIGRERINGAR: Final[tuple[str, ...]] = (_SCHEMA_V1, _SCHEMA_V2)
 
 
 class JobbKoFel(Exception):
@@ -593,10 +649,13 @@ class JobbKo:
         lease_sekunder: int = STANDARD_LEASE_SEKUNDER,
         *,
         typer: Sequence[str] | None = None,
+        urval: Callable[[JobbPost], bool] | None = None,
     ) -> JobbPost | None:
         """Leasar nästa väntande jobb atomiskt via `BEGIN IMMEDIATE` (högst prioritet, äldst först).
 
-        Returnerar `None` om kön är tom (eller inget jobb matchar `typer`).
+        `urval` är ett valfritt villkor på hela jobbet (t.ex. dataklass-spärren för molnarbetare,
+        `drift.arbetarserver.far_skickas_till_molnarbetare`); jobb som inte uppfyller det lämnas
+        orörda i kön. Returnerar `None` om kön är tom (eller inget jobb matchar `typer`/`urval`).
         """
         aid = _validera_anonymt_id(arbetare_id, "arbetare_id")
         if isinstance(lease_sekunder, bool) or not isinstance(lease_sekunder, int | float):
@@ -618,26 +677,32 @@ class JobbKo:
         lease_utgar = nu + lease_s
 
         with self._transaktion() as conn:
+            limit_sql = "" if urval is not None else "LIMIT 1"
             if filtrerade_typer is None:
-                kandidat = conn.execute(
-                    """
-                    SELECT jobb_id FROM jobb
+                markor = conn.execute(
+                    f"""
+                    SELECT * FROM jobb
                     WHERE status = 'ko'
                     ORDER BY prioritet DESC, skapad_utc ASC, rowid ASC
-                    LIMIT 1
+                    {limit_sql}
                     """
-                ).fetchone()
+                )
             else:
                 platshallare = ", ".join("?" for _ in filtrerade_typer)
-                kandidat = conn.execute(
+                markor = conn.execute(
                     f"""
-                    SELECT jobb_id FROM jobb
+                    SELECT * FROM jobb
                     WHERE status = 'ko' AND typ IN ({platshallare})
                     ORDER BY prioritet DESC, skapad_utc ASC, rowid ASC
-                    LIMIT 1
+                    {limit_sql}
                     """,
                     filtrerade_typer,
-                ).fetchone()
+                )
+            kandidat: sqlite3.Row | None = None
+            for rad_k in markor:
+                if urval is None or urval(_rad_till_jobbpost(rad_k)):
+                    kandidat = rad_k
+                    break
             if kandidat is None:
                 return None
 
@@ -1015,3 +1080,75 @@ class JobbKo:
                 utnyttjande_pct=pct,
                 larmniva=larm,
             )
+
+    # --- Serverkostnad (S5k, arbetare vid behov) ------------------------------------------------
+    # Molnservrar kostar per påbörjad faktureringsenhet (Hetzner: påbörjad timme), oberoende av
+    # jobb. De bokförs därför i en egen tabell i samma kostnadsbok, i heltaliga mikro-euro, med en
+    # rad per server och enhet (idempotent: samma enhet bokförs aldrig två gånger). Månaden är den
+    # då enheten påbörjades (UTC).
+
+    def bokfor_serverenhet(
+        self,
+        server_namn: str,
+        klass: str,
+        enhet_nr: int,
+        enhet_start_utc: float,
+        belopp_mikroeur: int,
+    ) -> bool:
+        """Bokför en påbörjad faktureringsenhet för en arbetarserver. `False` om den redan fanns."""
+        namn = _validera_anonymt_id(server_namn, "server_namn")
+        kl = _validera_anonymt_id(klass, "klass")
+        if isinstance(enhet_nr, bool) or not isinstance(enhet_nr, int) or enhet_nr < 1:
+            raise JobbKoFel("enhet_nr måste vara ett heltal >= 1.")
+        if (
+            isinstance(belopp_mikroeur, bool)
+            or not isinstance(belopp_mikroeur, int)
+            or belopp_mikroeur < 0
+        ):
+            raise JobbKoFel("belopp_mikroeur måste vara ett heltal >= 0.")
+        start = float(enhet_start_utc)
+        if not math.isfinite(start):
+            raise JobbKoFel("enhet_start_utc måste vara ändligt.")
+        nu = float(self._klocka())
+        with self._transaktion() as conn:
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO serverkostnad (
+                    server_namn, klass, enhet_nr, enhet_start_utc, ar_manad,
+                    belopp_mikroeur, bokford_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (namn, kl, enhet_nr, start, _ar_manad_fran_epoch(start), belopp_mikroeur, nu),
+            )
+            return cur.rowcount == 1
+
+    def bokforda_serverenheter(self, server_namn: str) -> int:
+        """Högsta bokförda enhetsnummer för en server (0 om inget är bokfört)."""
+        namn = _validera_anonymt_id(server_namn, "server_namn")
+        with self._lasning() as conn:
+            rad = conn.execute(
+                "SELECT COALESCE(MAX(enhet_nr), 0) FROM serverkostnad WHERE server_namn = ?",
+                (namn,),
+            ).fetchone()
+            return int(rad[0])
+
+    def serverkostnad_manad_mikroeur(self, ar_manad: str, klass: str | None = None) -> int:
+        """Summan av bokförd serverkostnad (mikro-euro) för en månad, valfritt per klass."""
+        manad = _validera_ar_manad(ar_manad)
+        with self._lasning() as conn:
+            if klass is None:
+                rad = conn.execute(
+                    "SELECT COALESCE(SUM(belopp_mikroeur), 0) FROM serverkostnad "
+                    "WHERE ar_manad = ?",
+                    (manad,),
+                ).fetchone()
+            else:
+                kl = _validera_anonymt_id(klass, "klass")
+                rad = conn.execute(
+                    """
+                    SELECT COALESCE(SUM(belopp_mikroeur), 0) FROM serverkostnad
+                    WHERE ar_manad = ? AND klass = ?
+                    """,
+                    (manad, kl),
+                ).fetchone()
+            return int(rad[0])

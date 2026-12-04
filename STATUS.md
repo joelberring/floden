@@ -2,6 +2,33 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – S5k – Arbetare vid behov: start/radering hos Hetzner med månadstak (kod klar, ej inkopplad)
+Gjort (gren `s5k-arbetare`):
+- `src/drift/arbetarserver.py`: tunn klient mot Hetzner Cloud API v1 (standardbiblioteket; `GET /pricing`,
+  `GET/POST /servers`, `DELETE /servers/{id}`) bakom gränssnittet `MolnKlient`; token bara ur
+  `FLODEN_HETZNER_TOKEN`, hålls privat, tvättas ur alla fel. Ren planering (`planera`) och utförande (`utfor`):
+  bokför påbörjade timmar, larm 50/80/100 %, radering vid tomgång (10 min), högsta livslängd (3 h), 100 %,
+  avstängt läge och föräldralösa servrar (etikett `floden-roll=arbetare`, ingen levande registerrad); start
+  när arbetarjobb väntar, högst en per klass (unikt index i registret + fillås), högst 3 starter/timme.
+- Budget fail-closed: tak `FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD` (förval 10 €); pris ur leverantörens svar
+  (brutto, servertyp + IPv4); start nekas vid okänt pris eller om bokfört + värsta fall (livslängd + 1 h) > tak.
+  Uppskattning (`uppskatta_korning`) och godkännande (`godkann_korning`, förval krävs) som funktioner.
+- Dataklass-spärr: bara jobb där alla `dataklass` i nyttolasten är `oppet`/`oppen` (saknad = stängd,
+  `stangd_baskarta` spärrar). `JobbKo.hamta_nasta(urval=...)` och `kor_arbetare` med `FLODEN_MOLNARBETARE=1`
+  leasar bara sådana jobb. Cloud-init utan S3-nyckel och token.
+- `jobbko.py` schema v2 (bara tillägg): `serverkostnad` (mikro-euro per påbörjad enhet, idempotent),
+  `arbetarserver`, `arbetarlarm`, `arbetargodkannande`.
+- CLI `floden drift arbetarserver status|planera|kor-en-gang [--torrkor] [--json]` (`--godkann` på kor-en-gang).
+  Compose-tjänst `floden-arbetarserver` (profil, bara den får tokenen), förslag `deploy/floden-arbetarserver.
+  service/.timer` (inte aktiverade), `docs/DRIFT.md` *Arbetare vid behov*, rad i `docs/BESLUT.md`.
+Mätt (lokalt, inga anrop mot riktig molntjänst): `tests/drift/test_arbetarserver.py` 33 godkända (falsk
+leverantör och falsk HTTP-nivå); `tests/drift` 98 godkända, 1 överhoppad; `ruff check src tests tools` 0 fel;
+`mypy src` 0 fel. Uppstartstid och kostnad per körning är **inte mätta**.
+Öppet: kön över HTTPS med presignerade URL:er (arbetaren läser i dag bara lokal SQLite), inkoppling i serverns
+kö efter etapp 2.1, arbetarens avbildning, daglig avstämning mot Hetzner. Jobbköns nyttolastfält (`klass`,
+`dataklass`, `uppskattad_tid_s`) och HTTPS-köns protokoll står inte i `docs/DATAKONTRAKT.md`.
+Nästa: HTTPS-kön och resultatvägen; därefter skarpt prov med Joels token och `--godkann`.
+
 ## 2026-12-04 – Etapp 1, paket 1.1–1.3 – Körningarnas livscykel (K1, K4, W1, W3, W11)
 Gjort (tre commits, en PR, gren `e1-1-livscykel`):
 - **1.1 (K1, W1, W11):** processen som köar eller kör en körning håller ett `flock` på `korningar/<id>/.agare.las`
