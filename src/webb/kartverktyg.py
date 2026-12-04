@@ -837,6 +837,22 @@ def slug(namn: str) -> str:
     return s[:60]
 
 
+def _forsvunnen_korning(post: Mapping[str, Any], exc: FlodenWebbFel) -> dict[str, Any]:
+    """Status för en körning som pekaren nämner men som inte går att läsa (W11): `fel` med
+    besked i stället för att hoppas över, så att klienten inte väntar på den för evigt."""
+    return {
+        "korning_id": str(post.get("korning_id", "")),
+        "ref": post.get("ref"),
+        "fraga_id": post.get("fraga_id"),
+        "status": "fel",
+        "start": None,
+        "slut": None,
+        "fel": f"Körningen finns inte längre eller går inte att läsa ({exc}). Starta den igen.",
+        "fel_forklaring": None,
+        "framsteg": {"klara": 0, "totalt": 0},
+    }
+
+
 def _fel(text: str, status: int = 422) -> FlodenWebbFel:
     return FlodenWebbFel(text, status_kod=status)
 
@@ -2935,8 +2951,16 @@ class KartverktygTjanst:
         self._forhandsgranska_poster(poster)
         d = self._las_lage(projekt)
         korningar: dict[str, Any] = dict(d.get("korningar", {}))
+        senast_klara: dict[str, Any] = (
+            dict(d["senast_klara"]) if isinstance(d.get("senast_klara"), dict) else {}
+        )
         ut: list[dict[str, Any]] = []
         for p in poster:
+            # Är den förra körningen för mallen klar, sparas den som senast klara innan
+            # pekaren byts, så att den finns kvar om den nya fastnar eller faller (1.3, W3).
+            tidigare = korningar.get(p["mall"])
+            if isinstance(tidigare, dict) and self._ar_klar(tidigare.get("korning_id")):
+                senast_klara[p["mall"]] = tidigare
             svar = self.fragor.starta_korning(p["ref"], projekt)
             post_k: dict[str, Any] = {
                 "korning_id": svar["korning_id"],
@@ -2954,9 +2978,22 @@ class KartverktygTjanst:
         fil = self._lage_fil(projekt)
         skriv_atomiskt_text(
             fil,
-            json.dumps({"lage": "idag", "korningar": korningar}, indent=2, ensure_ascii=False) + "\n",
+            json.dumps(
+                {"lage": "idag", "korningar": korningar, "senast_klara": senast_klara},
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n",
         )
         return {"lage": "idag", "fragor": ut}
+
+    def _ar_klar(self, korning_id: Any) -> bool:
+        if not isinstance(korning_id, str) or not korning_id:
+            return False
+        try:
+            return bool(self.fragor.korning_status(korning_id)["status"] == "klar")
+        except FlodenWebbFel:
+            return False
 
     @staticmethod
     def _regn_text_fran_resultat(res: Mapping[str, Any]) -> str | None:
@@ -3296,11 +3333,12 @@ class KartverktygTjanst:
         kalla = self.kalla(projekt)
         mallar = dict(kalla.mallar)
         ut: list[dict[str, Any]] = []
-        for kort, k in self._las_lage(projekt).get("korningar", {}).items():
+
+        def _post(kort: str, k: Mapping[str, Any]) -> dict[str, Any]:
             try:
                 st = self.fragor.korning_status(k["korning_id"])
-            except FlodenWebbFel:
-                continue
+            except FlodenWebbFel as exc:
+                st = _forsvunnen_korning(k, exc)
             post: dict[str, Any] = {
                 "mall": kort,
                 "status": st,
@@ -3346,7 +3384,27 @@ class KartverktygTjanst:
                     post["sol"] = self._sol_info_fran_resultat(mallar, k["korning_id"], res)
                 except FlodenWebbFel:
                     pass
+            return post
+
+        lage = self._las_lage(projekt)
+        senast_klara = lage.get("senast_klara")
+        if not isinstance(senast_klara, dict):
+            senast_klara = {}
+        for kort, k in lage.get("korningar", {}).items():
+            post = _post(kort, k)
             ut.append(post)
+            # Pekaren till det senaste lyckade nuläget behålls tills den nya körningen är klar
+            # (1.3, W3): klienten återladdar bara klara poster, så det gamla visas kvar.
+            gammal = senast_klara.get(kort)
+            if (
+                post["status"]["status"] != "klar"
+                and isinstance(gammal, dict)
+                and gammal.get("korning_id")
+                and gammal.get("korning_id") != k.get("korning_id")
+            ):
+                gammal_post = _post(kort, gammal)
+                if gammal_post["status"]["status"] == "klar":
+                    ut.append(gammal_post)
         return {
             "lage": "idag",
             "korningar": ut,
@@ -3538,8 +3596,8 @@ class KartverktygTjanst:
         for kort, k in d.get("korningar", {}).items():
             try:
                 st = self.fragor.korning_status(k["korning_id"])
-            except FlodenWebbFel:
-                continue
+            except FlodenWebbFel as exc:
+                st = _forsvunnen_korning(k, exc)
             post: dict[str, Any] = {
                 "mall": kort,
                 "status": st,

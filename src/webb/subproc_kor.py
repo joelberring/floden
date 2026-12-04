@@ -19,6 +19,7 @@ så att:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -684,6 +685,26 @@ def _bygg_barnkommando(spec_fil: Path) -> list[str]:
     return [sys.executable, "-m", "webb.subproc_kor", "--spec-fil", str(spec_fil)]
 
 
+def fraga_fran_text(text: str, suffix: str, kalla: Path) -> Any:
+    """Tolkar en K20-fråga ur `text` (JSON eller TOML efter `suffix`) som om den låg i `kalla`:
+    relativa sökvägar läses relativt originalfilens mapp. Används för körningens låsta kopia
+    av frågan (åtgärdsplan 1.2, K4)."""
+    import tomllib
+
+    from karna.utredning import FragaFel, fraga_fran_dict
+
+    try:
+        data = json.loads(text) if suffix.lower() == ".json" else tomllib.loads(text)
+    except (json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise FragaFel(f"Kunde inte tolka {kalla}: {exc}") from exc
+    kalla_abs = Path(kalla).resolve()
+    return fraga_fran_dict(data, rot=kalla_abs.parent, kalla=kalla_abs)
+
+
+class FragaAndradFel(RuntimeError):
+    """Planen som barnprocessen fick fram är inte den som beställdes (K4)."""
+
+
 def kor_fraga_i_barnprocess(
     *,
     fraga_fil: Path,
@@ -695,8 +716,14 @@ def kor_fraga_i_barnprocess(
     poll_intervall_s: float = STANDARD_POLL_INTERVALL_S,
     hanterare: SubprocHanterare | None = None,
     extra_env: Mapping[str, str] | None = None,
+    fraga_kalla: Path | None = None,
+    plan_nyckel: str | None = None,
 ) -> SubprocResultat:
-    """Kör en K20-frågefil i en isolerad barnprocess med enbart JSON-serialiserbara sökvägar."""
+    """Kör en K20-frågefil i en isolerad barnprocess med enbart JSON-serialiserbara sökvägar.
+
+    Med `fraga_kalla` är `fraga_fil` körningens låsta kopia av frågan, och relativa sökvägar i
+    den läses relativt `fraga_kalla`. Med `plan_nyckel` faller barnprocessen om planen den får
+    fram inte är den som beställdes (1.2, K4)."""
     fraga_abs = Path(fraga_fil).resolve()
     cache_abs = Path(cachemapp).resolve()
     ut_abs = Path(utmapp).resolve()
@@ -716,6 +743,10 @@ def kor_fraga_i_barnprocess(
         "max_ram_mb": float(max_ram_mb),
         "max_tid_s": float(max_tid_s),
     }
+    if fraga_kalla is not None:
+        spec_payload["fraga_kalla"] = str(Path(fraga_kalla).resolve())
+    if plan_nyckel is not None:
+        spec_payload["plan_nyckel"] = str(plan_nyckel)
     fd, tmp_spec = tempfile.mkstemp(
         prefix=".subproc_spec_", suffix=".json", dir=str(status_abs.parent)
     )
@@ -829,8 +860,22 @@ def _kor_spec_fil(spec_fil: Path) -> int:
     _skriv_status("kor", klara=0, totalt=0)
     try:
         cache = _FramstegsCache(cachemapp)
-        fraga = las_fraga(fraga_fil)
+        if spec.get("fraga_kalla"):
+            fraga = fraga_fran_text(
+                fraga_fil.read_text(encoding="utf-8"), fraga_fil.suffix, Path(spec["fraga_kalla"])
+            )
+        else:
+            fraga = las_fraga(fraga_fil)
         plan = planera(fraga, cache)
+        if spec.get("plan_nyckel"):
+            nycklar = "\n".join(sorted(j.nyckel for j in plan.jobb))
+            fick = hashlib.sha256(nycklar.encode("utf-8")).hexdigest()
+            if fick != spec["plan_nyckel"]:
+                vantad = str(spec["plan_nyckel"])[:12]
+                raise FragaAndradFel(
+                    "Frågans underlag har ändrats sedan körningen beställdes (planens nyckel "
+                    f"{fick[:12]} i stället för {vantad}). Starta körningen igen."
+                )
         cache.bind_plan(plan)
         totalt = len(plan.jobb)
         _skriv_status("kor", klara=cache.antal_klara(), totalt=totalt)

@@ -99,6 +99,8 @@ def test_pagaende_korning_stoppar_raderingen_och_demokvarteret_kan_inte_raderas(
     k = _korning(v, "k-pagar", pid)
     v.app.fragor.korningar_for_projekt(pid)  # läser in körningarna (en pågående på disk räknas som avbruten)
     v.app.fragor._korningar["k-pagar"].status = "kor"  # noqa: SLF001
+    # En körning räknas bara som pågående om en levande process äger den (åtgärdsplan 1.1).
+    v.app.fragor._ta_agarlas(v.app.fragor._korningar["k-pagar"])  # noqa: SLF001
     status, d = v.http("anna", "POST", f"/api/projekt/{pid}/radera", {"bekrafta_namn": "Upptaget"})
     assert status == 409 and mapp.is_dir() and k.is_dir() and v.reg.projekt_finns(pid)
     status, d = v.http("cy", "POST", "/api/projekt/demokvarteret/radera", {"bekrafta_namn": "Demokvarteret"})
