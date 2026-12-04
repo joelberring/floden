@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import errno
 import hashlib
 import importlib
 import json
@@ -106,6 +107,9 @@ except ImportError:  # pragma: no cover
 
 _logg = logging.getLogger(__name__)
 AGARLAS = ".agare.las"
+_LAST_AV_ANNAN = frozenset({errno.EWOULDBLOCK, errno.EAGAIN})
+"""`flock`-fel som betyder att en annan process håller låset; andra fel betyder att låsning
+inte stöds och att ägarlåset hoppas över."""
 """Låsfil i körningens mapp. Ägande process håller ett `flock` från att körningen skapas
 tills den är klar eller fel; dör processen släpper kärnan låset (åtgärdsplan 1.1, K1)."""
 FEL_UTAN_AGARE = (
@@ -370,6 +374,7 @@ class FragaTjanst:
         self._ko_ordning: list[str] = []
         self._aktiva_korningar: set[str] = set()
         self._agarlas: dict[str, int | None] = {}
+        self._flock_varnad = False
         """Körningar som den här instansen äger (köade eller pågående), med låsfilens fd."""
         self._disk_stampel: dict[str, int] = {}
         """`korning.json`:s mtime (ns) när den senast lästes eller skrevs härifrån."""
@@ -849,9 +854,21 @@ class FragaTjanst:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as exc:
                 os.close(fd)
-                raise FlodenWebbFel(
-                    f"Körningen {k.korning_id} ägs redan av en annan process.", status_kod=409
-                ) from exc
+                if exc.errno in _LAST_AV_ANNAN:
+                    raise FlodenWebbFel(
+                        f"Körningen {k.korning_id} ägs redan av en annan process.", status_kod=409
+                    ) from exc
+                # Filsystemet stöder inte flock: kör utan ägarlås. Andra processer ser då
+                # låsfilen men kan inte pröva den, och faller tillbaka på tidsgränsen.
+                fd = None
+                if not self._flock_varnad:
+                    self._flock_varnad = True
+                    _logg.warning(
+                        "Ägarlås (flock) stöds inte i %s (%s); körningar övervakas bara med "
+                        "tidsgränsen.",
+                        self.korningsmapp,
+                        exc,
+                    )
         with self._lock:
             self._agarlas[k.korning_id] = fd
 
@@ -936,7 +953,9 @@ class FragaTjanst:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError:
-                    orsak = self._tid_overskriden(k)  # en levande process äger körningen
+                    # Låst av en levande process, eller låsning stöds inte (ENOLCK m.fl.): i
+                    # båda fallen avgör bara tidsgränsen, aldrig ett saknat lås.
+                    orsak = self._tid_overskriden(k)
                     if orsak is not None:
                         self._markera_fel(k, orsak)
                     return

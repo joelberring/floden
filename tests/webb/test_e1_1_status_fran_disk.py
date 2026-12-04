@@ -288,3 +288,71 @@ def test_statusvagen_visar_forsvunnen_korning_som_fel(demo: Any, tmp_path: Path)
     assert post["status"]["status"] == "fel"
     assert post["status"]["fel"]
     assert post["vyer"] == []
+
+
+def test_levande_korning_i_annan_process_ateranvands_inte(
+    tmp_path: Path, annan: AnnanProcess
+) -> None:
+    """Ett nytt klick med samma inställningar får inte återanvända en körning som en annan
+    process äger, levande eller fastnad: den här processen kan inte styra den (K1, W1)."""
+    t = _tjanst(tmp_path)
+    try:
+        t.lista_korningar()
+        annan.starta()
+        annan.vanta_pa_kor_pa_disk()
+        assert t.korning_status(annan.korning_id)["status"] == "kor"  # ägaren lever
+        ny = t.starta_korning(FRAGA)
+        assert ny["ateranvand"] is False
+        assert ny["korning_id"] != annan.korning_id
+        assert _vanta_status(t, ny["korning_id"], "klar")["status"] == "klar"
+        assert annan.slapp_och_vanta() == "klar"
+    finally:
+        t.stang()
+
+
+class _FcntlUtanFlock:
+    """Som `fcntl`, men filsystemet stöder inte `flock` (ENOLCK, t.ex. en nätverksmontering)."""
+
+    LOCK_EX = 2
+    LOCK_NB = 4
+    LOCK_UN = 8
+
+    @staticmethod
+    def flock(_fd: int, _op: int) -> None:
+        import errno
+
+        raise OSError(errno.ENOLCK, "No locks available")
+
+
+def test_filsystem_utan_flock_startar_och_doms_inte_till_fel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stöder filsystemet inte `flock` ska körningen ändå starta och bli klar, och en annan
+    process ska inte döma den till `fel` för att låset inte går att pröva (bara tidsgränsen
+    gäller då)."""
+    import threading
+
+    monkeypatch.setattr(fragor_mod, "fcntl", _FcntlUtanFlock)
+    slapp = threading.Event()
+    ursprunglig = fragor_mod.kor_fraga_i_barnprocess
+
+    def vanta_och_kor(**kw: Any) -> None:
+        assert slapp.wait(60 * TIDSFAKTOR)
+        ursprunglig(**kw)
+
+    monkeypatch.setattr(fragor_mod, "kor_fraga_i_barnprocess", vanta_och_kor)
+    agare = _tjanst(tmp_path)
+    annan_t = _tjanst(tmp_path)
+    try:
+        annan_t.lista_korningar()
+        s = agare.starta_korning(FRAGA)
+        kid = s["korning_id"]
+        _vanta_status(agare, kid, "kor", tid_s=30)
+        assert annan_t.korning_status(kid)["status"] == "kor"
+        slapp.set()
+        assert _vanta_status(agare, kid, "klar")["status"] == "klar"
+        assert _vanta_status(annan_t, kid, "klar", tid_s=10)["status"] == "klar"
+    finally:
+        slapp.set()
+        agare.stang()
+        annan_t.stang()
