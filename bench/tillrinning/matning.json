@@ -1,0 +1,2834 @@
+{
+  "paket": "P1 (åtgärdsplanen 2026-12-03), fynd G2: tillrinning uppströms",
+  "beskrivning": "PÅHITTAT område (bench/verklig_storlek) med 1 500 m påhittad omgivning (bench/tillrinning/generera.py). Skyfall läget idag, kallt, tom cache, serverns barnprocessväg; buffert som större fokus i frågan. Lösarna är oförändrade.",
+  "datum": "2026-12-04T21:48:06+00:00",
+  "maskin": {
+    "karnor": 2,
+    "ram_mb": 8024,
+    "swap": "ingen",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "os": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
+    "python": "3.13.18",
+    "numpy": "2.1.3",
+    "commit": "2c9b1e1666dd1f9464e0b7bf812cb6cf4aaeb620",
+    "andrade_filer_utanfor_bench": [],
+    "sankgraf_karna": "rust/sankgraf_karna/target/release/sankgraf_karna",
+    "delad_maskin": "Ja: maskinen delas med andra agenter som kör tester. Fallen kördes ett i taget; belastning, ledigt minne och vägg/CPU-kvot står per mätning."
+  },
+  "granser_server": {
+    "jobb_max_ram_mb": 2200.0,
+    "jobb_max_tid_s": 300.0,
+    "max_sankgraf_celler": "förval 4 500 000 (FLODEN_MAX_SANKGRAF_CELLER tomt i compose)",
+    "container_mem_limit": "3g",
+    "kalla": "docker-compose.prod.yml (förval), src/karna/inbyggda.py"
+  },
+  "granser_utan_grans": {
+    "tid_s": 3600.0,
+    "ram_mb": 5000.0,
+    "celltak": 200000000
+  },
+  "omrade": {
+    "kodversion": "bench-tillrinning/1",
+    "fro_omrade": 20261204,
+    "fro_omgivning": 20261205,
+    "omrade_m": [
+      1874.0,
+      1874.0
+    ],
+    "omrade_celler": 3511876,
+    "e0_m": 150000.0,
+    "n0_m": 6575000.0,
+    "varld_relativt_omradet_m": [
+      -1500.0,
+      -1500.0,
+      3500.0,
+      3500.0
+    ],
+    "rutor": 100,
+    "ruta_m": 500.0,
+    "omgivning": {
+      "lutning": "stiger 4 promille mot norr och 2 promille mot väster (uppströms: N och V)",
+      "brus_amplitud_m": 2.0,
+      "brus_steg_m": 250.0,
+      "sankor": 120,
+      "toning_m": 200.0,
+      "markslag": "gräs, inga hus eller träd"
+    },
+    "varianter_fokus_relativt_m": {
+      "0": [
+        0.0,
+        0.0,
+        1874.0,
+        1874.0
+      ],
+      "runt100": [
+        -100,
+        -100,
+        1974.0,
+        1974.0
+      ],
+      "upp100": [
+        -100,
+        0.0,
+        1874.0,
+        1974.0
+      ],
+      "runt500": [
+        -500,
+        -500,
+        2374.0,
+        2374.0
+      ],
+      "upp500": [
+        -500,
+        0.0,
+        1874.0,
+        2374.0
+      ],
+      "runt1500": [
+        -1500,
+        -1500,
+        3374.0,
+        3374.0
+      ],
+      "upp1500": [
+        -1500,
+        0.0,
+        1874.0,
+        3374.0
+      ]
+    },
+    "geografins_tillrinning": {
+      "cell_m": 10.0,
+      "funktion": "geografi.tillrinning.tillrinning_uppstroms",
+      "krav_buffert_m": 1626.0,
+      "krav_per_sida_m": {
+        "vast": 1500.0,
+        "ost": 156.0,
+        "nord": 1626.0,
+        "syd": 30.0
+      },
+      "nar_kanten": true,
+      "yta_utanfor_omradet_m2": 5698800.0,
+      "yta_utanfor_inom_m2": {
+        "100": 370200.0,
+        "500": 1790900.0,
+        "1500": 5234800.0
+      },
+      "tid_s": 1.2,
+      "anmarkning": "Geografierna räknar detta på 2 m-celler (tillrinning_cell_m); här 10 m. Mappningen sparar bara största värdet (krav_buffert_m), inte per sida."
+    },
+    "fragor": {
+      "statisk_0": "fragor/statisk_0.toml",
+      "statisk_runt100": "fragor/statisk_runt100.toml",
+      "statisk_upp100": "fragor/statisk_upp100.toml",
+      "statisk_runt500": "fragor/statisk_runt500.toml",
+      "statisk_upp500": "fragor/statisk_upp500.toml",
+      "statisk_runt1500": "fragor/statisk_runt1500.toml",
+      "statisk_upp1500": "fragor/statisk_upp1500.toml",
+      "dynamik_0": "fragor/dynamik_0.toml",
+      "dynamik_runt100": "fragor/dynamik_runt100.toml",
+      "dynamik_upp100": "fragor/dynamik_upp100.toml",
+      "dynamik_runt500": "fragor/dynamik_runt500.toml",
+      "dynamik_upp500": "fragor/dynamik_upp500.toml",
+      "dynamik_runt1500": "fragor/dynamik_runt1500.toml",
+      "dynamik_upp1500": "fragor/dynamik_upp1500.toml"
+    },
+    "tid_k1_s": 127.9,
+    "tid_totalt_s": 130.1
+  },
+  "fall": [
+    {
+      "fall": "statisk_0",
+      "matningar": [
+        {
+          "fall": "statisk_0",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 559.87,
+            "uppskattad_tid_s": 87.797,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 3511876,
+                "uppskattad_ram_mb": 559.87,
+                "uppskattad_tid_s": 87.797,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.27
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 21.8,
+            "cpu_s_barn": 15.3,
+            "vagg_per_cpu": 1.42,
+            "topp_rss_mb_vakt": 814.0,
+            "topp_rss_mb_sampling": 826.8,
+            "maxrss_mb_karna": 826.7,
+            "belastning_fore": [
+              4.5,
+              4.04,
+              3.14
+            ],
+            "belastning_efter": [
+              4.81,
+              4.15,
+              3.21
+            ],
+            "ledigt_minne_fore_mb": 6469,
+            "max_djup_fil": "resultat/statisk_0.tif",
+            "matvarden": {
+              "max_djup_m": 2.5021424293518066,
+              "lagrat_m3": 221340.36631942604,
+              "ut_m3": 74955.2070501272,
+              "volymfel_rel": 1.5873267859933237e-13,
+              "regn_mm": 84.36959999999999
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:20:02+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "statisk_0",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 559.87,
+            "uppskattad_tid_s": 87.797,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 3511876,
+                "uppskattad_ram_mb": 559.87,
+                "uppskattad_tid_s": 87.797,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 0.9
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 15.2,
+            "cpu_s_barn": 14.8,
+            "vagg_per_cpu": 1.03,
+            "topp_rss_mb_vakt": 827.0,
+            "topp_rss_mb_sampling": 827.0,
+            "maxrss_mb_karna": 826.9,
+            "belastning_fore": [
+              4.81,
+              4.15,
+              3.21
+            ],
+            "belastning_efter": [
+              4.18,
+              4.05,
+              3.19
+            ],
+            "ledigt_minne_fore_mb": 6654,
+            "max_djup_fil": "resultat/statisk_0.tif",
+            "matvarden": {
+              "max_djup_m": 2.5021424293518066,
+              "lagrat_m3": 221340.36631942604,
+              "ut_m3": 74955.2070501272,
+              "volymfel_rel": 1.5873267859933237e-13,
+              "regn_mm": 84.36959999999999
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:20:20+00:00",
+          "forsok": 2
+        }
+      ]
+    },
+    {
+      "fall": "statisk_runt100",
+      "matningar": [
+        {
+          "fall": "statisk_runt100",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 680.35,
+            "uppskattad_tid_s": 107.537,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 4301476,
+                "uppskattad_ram_mb": 680.35,
+                "uppskattad_tid_s": 107.537,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.09
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 19.2,
+            "cpu_s_barn": 18.6,
+            "vagg_per_cpu": 1.03,
+            "topp_rss_mb_vakt": 965.4,
+            "topp_rss_mb_sampling": 965.5,
+            "maxrss_mb_karna": 965.4,
+            "belastning_fore": [
+              4.01,
+              4.01,
+              3.18
+            ],
+            "belastning_efter": [
+              3.44,
+              3.88,
+              3.15
+            ],
+            "ledigt_minne_fore_mb": 6869,
+            "max_djup_fil": "resultat/statisk_runt100.tif",
+            "matvarden": {
+              "max_djup_m": 2.634019613265991,
+              "lagrat_m3": 238212.82893993345,
+              "ut_m3": 124700.98058962713,
+              "volymfel_rel": 1.105085486313188e-13,
+              "regn_mm": 84.36959999999999
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:20:41+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "statisk_upp100",
+      "matningar": [
+        {
+          "fall": "statisk_upp100",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 618.59,
+            "uppskattad_tid_s": 97.417,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 3896676,
+                "uppskattad_ram_mb": 618.59,
+                "uppskattad_tid_s": 97.417,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.15
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 17.8,
+            "cpu_s_barn": 17.3,
+            "vagg_per_cpu": 1.03,
+            "topp_rss_mb_vakt": 900.6,
+            "topp_rss_mb_sampling": 900.3,
+            "maxrss_mb_karna": 900.6,
+            "belastning_fore": [
+              3.44,
+              3.88,
+              3.15
+            ],
+            "belastning_efter": [
+              3.1,
+              3.78,
+              3.13
+            ],
+            "ledigt_minne_fore_mb": 6710,
+            "max_djup_fil": "resultat/statisk_upp100.tif",
+            "matvarden": {
+              "max_djup_m": 2.634019613265991,
+              "lagrat_m3": 234732.70769869915,
+              "ut_m3": 94028.28775089736,
+              "volymfel_rel": 1.2039508934759171e-14,
+              "regn_mm": 84.36959999999999
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:21:01+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "statisk_upp500",
+      "matningar": [
+        {
+          "fall": "statisk_upp500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 883.97,
+            "uppskattad_tid_s": 140.897,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 5635876,
+                "uppskattad_ram_mb": 883.97,
+                "uppskattad_tid_s": 140.897,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.11
+          },
+          "matt": {
+            "utfall": "celltak",
+            "fel": "LosarFel: Området omfattar 5635876 celler (25 rutor), vilket överstiger serverns minnesgräns på 4500000 celler (FLODEN_MAX_SANKGRAF_CELLER). Välj en mindre avgränsning eller kör på en maskin med mer RAM.",
+            "kortid_s": 2.4,
+            "cpu_s_barn": 2.3,
+            "vagg_per_cpu": 1.04,
+            "topp_rss_mb_vakt": null,
+            "topp_rss_mb_sampling": 334.9,
+            "maxrss_mb_karna": 340.1,
+            "belastning_fore": [
+              3.1,
+              3.78,
+              3.13
+            ],
+            "belastning_efter": [
+              3.01,
+              3.75,
+              3.13
+            ],
+            "ledigt_minne_fore_mb": 6545
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:21:06+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "statisk_upp500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 883.97,
+            "uppskattad_tid_s": 140.897,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 5635876,
+                "uppskattad_ram_mb": 883.97,
+                "uppskattad_tid_s": 140.897,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.05
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 24.5,
+            "cpu_s_barn": 23.8,
+            "vagg_per_cpu": 1.03,
+            "topp_rss_mb_vakt": 1230.9,
+            "topp_rss_mb_sampling": 1230.8,
+            "maxrss_mb_karna": 1230.8,
+            "belastning_fore": [
+              3.01,
+              3.75,
+              3.13
+            ],
+            "belastning_efter": [
+              2.67,
+              3.6,
+              3.09
+            ],
+            "ledigt_minne_fore_mb": 6517,
+            "max_djup_fil": "resultat/statisk_upp500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 378835.708063384,
+              "ut_m3": 96660.89570621985,
+              "volymfel_rel": 5.0189929402913936e-15,
+              "regn_mm": 84.36959999999999
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:21:33+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "statisk_runt500",
+      "matningar": [
+        {
+          "fall": "statisk_runt500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 1284.36,
+            "uppskattad_tid_s": 206.497,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 8259876,
+                "uppskattad_ram_mb": 1284.36,
+                "uppskattad_tid_s": 206.497,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.2
+          },
+          "matt": {
+            "utfall": "celltak",
+            "fel": "LosarFel: Området omfattar 8259876 celler (36 rutor), vilket överstiger serverns minnesgräns på 4500000 celler (FLODEN_MAX_SANKGRAF_CELLER). Välj en mindre avgränsning eller kör på en maskin med mer RAM.",
+            "kortid_s": 2.5,
+            "cpu_s_barn": 2.4,
+            "vagg_per_cpu": 1.04,
+            "topp_rss_mb_vakt": null,
+            "topp_rss_mb_sampling": 413.9,
+            "maxrss_mb_karna": 418.7,
+            "belastning_fore": [
+              2.67,
+              3.6,
+              3.09
+            ],
+            "belastning_efter": [
+              2.61,
+              3.58,
+              3.09
+            ],
+            "ledigt_minne_fore_mb": 6899
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:21:38+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "statisk_runt500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 1284.36,
+            "uppskattad_tid_s": 206.497,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 8259876,
+                "uppskattad_ram_mb": 1284.36,
+                "uppskattad_tid_s": 206.497,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.27
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 42.2,
+            "cpu_s_barn": 34.6,
+            "vagg_per_cpu": 1.22,
+            "topp_rss_mb_vakt": 1664.9,
+            "topp_rss_mb_sampling": 1664.9,
+            "maxrss_mb_karna": 1664.8,
+            "belastning_fore": [
+              2.61,
+              3.58,
+              3.09
+            ],
+            "belastning_efter": [
+              3.55,
+              3.65,
+              3.13
+            ],
+            "ledigt_minne_fore_mb": 6803,
+            "max_djup_fil": "resultat/statisk_runt500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 472986.73872104945,
+              "ut_m3": 223895.69544836288,
+              "volymfel_rel": 2.762198115528745e-13,
+              "regn_mm": 84.36959999999999
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:22:22+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "statisk_upp1500",
+      "matningar": [
+        {
+          "fall": "statisk_upp1500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 1761.04,
+            "uppskattad_tid_s": 284.597,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 11383876,
+                "uppskattad_ram_mb": 1761.04,
+                "uppskattad_tid_s": 284.597,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.33
+          },
+          "matt": {
+            "utfall": "celltak",
+            "fel": "LosarFel: Området omfattar 11383876 celler (49 rutor), vilket överstiger serverns minnesgräns på 4500000 celler (FLODEN_MAX_SANKGRAF_CELLER). Välj en mindre avgränsning eller kör på en maskin med mer RAM.",
+            "kortid_s": 3.6,
+            "cpu_s_barn": 3.2,
+            "vagg_per_cpu": 1.13,
+            "topp_rss_mb_vakt": null,
+            "topp_rss_mb_sampling": 526.1,
+            "maxrss_mb_karna": 530.9,
+            "belastning_fore": [
+              3.55,
+              3.65,
+              3.13
+            ],
+            "belastning_efter": [
+              3.5,
+              3.64,
+              3.13
+            ],
+            "ledigt_minne_fore_mb": 6552
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:22:29+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "statisk_upp1500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 1761.04,
+            "uppskattad_tid_s": 284.597,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 11383876,
+                "uppskattad_ram_mb": 1761.04,
+                "uppskattad_tid_s": 284.597,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.93
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 56.7,
+            "cpu_s_barn": 52.9,
+            "vagg_per_cpu": 1.07,
+            "topp_rss_mb_vakt": 2264.9,
+            "topp_rss_mb_sampling": 2286.9,
+            "maxrss_mb_karna": 2297.3,
+            "belastning_fore": [
+              3.38,
+              3.61,
+              3.13
+            ],
+            "belastning_efter": [
+              3.09,
+              3.5,
+              3.12
+            ],
+            "ledigt_minne_fore_mb": 6678,
+            "max_djup_fil": "resultat/statisk_upp1500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 815587.593107628,
+              "ut_m3": 144865.4714624649,
+              "volymfel_rel": 5.084707343641358e-13,
+              "regn_mm": 84.36959999999999
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:23:29+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "statisk_runt1500",
+      "matningar": [
+        {
+          "fall": "statisk_runt1500",
+          "skattning": {
+            "godkand": false,
+            "hinder": [
+              "statisk/bas: uppskattad topp-RAM 3648.9 MB (23755876 celler) överstiger gränsen 2200.0 MB.",
+              "statisk/bas: uppskattad körtid 593.9 s (23755876 celler) överstiger gränsen 300.0 s."
+            ],
+            "atgarder": [
+              "Minska fokusområdet (vatten_ruta_3011) eller kör via bakgrundsarbetare."
+            ],
+            "varningar": [],
+            "uppskattad_ram_mb": 3648.86,
+            "uppskattad_tid_s": 593.897,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 23755876,
+                "uppskattad_ram_mb": 3648.86,
+                "uppskattad_tid_s": 593.897,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 2.06
+          },
+          "matt": {
+            "utfall": "celltak",
+            "fel": "LosarFel: Området omfattar 23755876 celler (100 rutor), vilket överstiger serverns minnesgräns på 4500000 celler (FLODEN_MAX_SANKGRAF_CELLER). Välj en mindre avgränsning eller kör på en maskin med mer RAM.",
+            "kortid_s": 5.3,
+            "cpu_s_barn": 4.1,
+            "vagg_per_cpu": 1.3,
+            "topp_rss_mb_vakt": null,
+            "topp_rss_mb_sampling": 685.8,
+            "maxrss_mb_karna": 841.6,
+            "belastning_fore": [
+              3.0,
+              3.48,
+              3.11
+            ],
+            "belastning_efter": [
+              3.0,
+              3.47,
+              3.11
+            ],
+            "ledigt_minne_fore_mb": 6858
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:23:37+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "statisk_runt1500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 3648.86,
+            "uppskattad_tid_s": 593.897,
+            "jobb": [
+              {
+                "jobb": "statisk/bas",
+                "losare": "vatten.statisk_fyllning",
+                "uppskattat_celler": 23755876,
+                "uppskattad_ram_mb": 3648.86,
+                "uppskattad_tid_s": 593.897,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 2.85
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 117.5,
+            "cpu_s_barn": 103.5,
+            "vagg_per_cpu": 1.14,
+            "topp_rss_mb_vakt": 4163.4,
+            "topp_rss_mb_sampling": 4199.4,
+            "maxrss_mb_karna": 4262.7,
+            "belastning_fore": [
+              3.32,
+              3.53,
+              3.13
+            ],
+            "belastning_efter": [
+              2.52,
+              3.36,
+              3.13
+            ],
+            "ledigt_minne_fore_mb": 6552,
+            "max_djup_fil": "resultat/statisk_runt1500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 1633814.1200883763,
+              "ut_m3": 370459.6356832161,
+              "volymfel_rel": 9.818442188835899e-13,
+              "regn_mm": 84.36959999999999
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:25:39+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "dynamik_0",
+      "matningar": [
+        {
+          "fall": "dynamik_0",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 693.84,
+            "uppskattad_tid_s": 140.475,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 3511876,
+                "uppskattad_ram_mb": 693.84,
+                "uppskattad_tid_s": 140.475,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 0.98
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 23.4,
+            "cpu_s_barn": 22.5,
+            "vagg_per_cpu": 1.04,
+            "topp_rss_mb_vakt": 724.6,
+            "topp_rss_mb_sampling": 724.6,
+            "maxrss_mb_karna": 724.4,
+            "belastning_fore": [
+              2.48,
+              3.33,
+              3.12
+            ],
+            "belastning_efter": [
+              2.34,
+              3.25,
+              3.1
+            ],
+            "ledigt_minne_fore_mb": 7199,
+            "max_djup_fil": "resultat/dynamik_0.tif",
+            "matvarden": {
+              "max_djup_m": 2.5021424293518066,
+              "lagrat_m3": 221340.3663194931,
+              "ut_m3": 74955.20705010703,
+              "volymfel_rel": 5.893540047004922e-16,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:26:05+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "dynamik_runt100",
+      "matningar": [
+        {
+          "fall": "dynamik_runt100",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 844.44,
+            "uppskattad_tid_s": 172.059,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 4301476,
+                "uppskattad_ram_mb": 844.44,
+                "uppskattad_tid_s": 172.059,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.36
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 37.8,
+            "cpu_s_barn": 27.2,
+            "vagg_per_cpu": 1.39,
+            "topp_rss_mb_vakt": 813.4,
+            "topp_rss_mb_sampling": 813.5,
+            "maxrss_mb_karna": 813.3,
+            "belastning_fore": [
+              2.55,
+              3.28,
+              3.11
+            ],
+            "belastning_efter": [
+              4.34,
+              3.64,
+              3.24
+            ],
+            "ledigt_minne_fore_mb": 6841,
+            "max_djup_fil": "resultat/dynamik_runt100.tif",
+            "matvarden": {
+              "max_djup_m": 2.634019613265991,
+              "lagrat_m3": 238212.82894001168,
+              "ut_m3": 124700.9805895878,
+              "volymfel_rel": 1.202923243446869e-15,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:26:46+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "dynamik_upp100",
+      "matningar": [
+        {
+          "fall": "dynamik_upp100",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 767.23,
+            "uppskattad_tid_s": 155.867,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 3896676,
+                "uppskattad_ram_mb": 767.23,
+                "uppskattad_tid_s": 155.867,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.26
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 28.1,
+            "cpu_s_barn": 22.3,
+            "vagg_per_cpu": 1.26,
+            "topp_rss_mb_vakt": 762.9,
+            "topp_rss_mb_sampling": 762.9,
+            "maxrss_mb_karna": 762.8,
+            "belastning_fore": [
+              4.34,
+              3.64,
+              3.24
+            ],
+            "belastning_efter": [
+              4.45,
+              3.75,
+              3.29
+            ],
+            "ledigt_minne_fore_mb": 6892,
+            "max_djup_fil": "resultat/dynamik_upp100.tif",
+            "matvarden": {
+              "max_djup_m": 2.634019613265991,
+              "lagrat_m3": 234732.70769876346,
+              "ut_m3": 94028.28775083616,
+              "volymfel_rel": 8.85258009908764e-16,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:27:17+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "dynamik_upp500",
+      "matningar": [
+        {
+          "fall": "dynamik_upp500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 1098.96,
+            "uppskattad_tid_s": 225.435,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 5635876,
+                "uppskattad_ram_mb": 1098.96,
+                "uppskattad_tid_s": 225.435,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.07
+          },
+          "matt": {
+            "utfall": "celltak",
+            "fel": "LosarFel: Området omfattar 5635876 celler (25 rutor), vilket överstiger serverns minnesgräns på 4500000 celler (FLODEN_MAX_SANKGRAF_CELLER). Välj en mindre avgränsning eller kör på en maskin med mer RAM.",
+            "kortid_s": 2.7,
+            "cpu_s_barn": 2.4,
+            "vagg_per_cpu": 1.14,
+            "topp_rss_mb_vakt": null,
+            "topp_rss_mb_sampling": 332.5,
+            "maxrss_mb_karna": 337.1,
+            "belastning_fore": [
+              4.45,
+              3.75,
+              3.29
+            ],
+            "belastning_efter": [
+              4.5,
+              3.77,
+              3.3
+            ],
+            "ledigt_minne_fore_mb": 6721
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:27:22+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "dynamik_upp500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 1098.96,
+            "uppskattad_tid_s": 225.435,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 5635876,
+                "uppskattad_ram_mb": 1098.96,
+                "uppskattad_tid_s": 225.435,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.87
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 53.3,
+            "cpu_s_barn": 35.6,
+            "vagg_per_cpu": 1.5,
+            "topp_rss_mb_vakt": 1040.5,
+            "topp_rss_mb_sampling": 1040.6,
+            "maxrss_mb_karna": 1040.4,
+            "belastning_fore": [
+              4.54,
+              3.79,
+              3.3
+            ],
+            "belastning_efter": [
+              4.16,
+              3.84,
+              3.35
+            ],
+            "ledigt_minne_fore_mb": 6410,
+            "max_djup_fil": "resultat/dynamik_upp500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 378835.70806339994,
+              "ut_m3": 96660.89570620029,
+              "volymfel_rel": 7.344867717499625e-16,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:28:20+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "dynamik_upp500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 1098.96,
+            "uppskattad_tid_s": 225.435,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 5635876,
+                "uppskattad_ram_mb": 1098.96,
+                "uppskattad_tid_s": 225.435,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.58
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 48.1,
+            "cpu_s_barn": 37.7,
+            "vagg_per_cpu": 1.28,
+            "topp_rss_mb_vakt": 1057.4,
+            "topp_rss_mb_sampling": 1057.4,
+            "maxrss_mb_karna": 1057.2,
+            "belastning_fore": [
+              3.98,
+              3.81,
+              3.34
+            ],
+            "belastning_efter": [
+              3.45,
+              3.7,
+              3.33
+            ],
+            "ledigt_minne_fore_mb": 6991,
+            "max_djup_fil": "resultat/dynamik_upp500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 378835.70806339994,
+              "ut_m3": 96660.89570620029,
+              "volymfel_rel": 7.344867717499625e-16,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:29:11+00:00",
+          "forsok": 2
+        }
+      ]
+    },
+    {
+      "fall": "dynamik_runt500",
+      "matningar": [
+        {
+          "fall": "dynamik_runt500",
+          "skattning": {
+            "godkand": false,
+            "hinder": [
+              "dynamik/bas: uppskattad körtid 330.4 s (8259876 celler) överstiger gränsen 300.0 s."
+            ],
+            "atgarder": [
+              "Minska fokusområdet (vatten_ruta_3011) eller kör via bakgrundsarbetare."
+            ],
+            "varningar": [],
+            "uppskattad_ram_mb": 1599.45,
+            "uppskattad_tid_s": 330.395,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 8259876,
+                "uppskattad_ram_mb": 1599.45,
+                "uppskattad_tid_s": 330.395,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.38
+          },
+          "matt": {
+            "utfall": "celltak",
+            "fel": "LosarFel: Området omfattar 8259876 celler (36 rutor), vilket överstiger serverns minnesgräns på 4500000 celler (FLODEN_MAX_SANKGRAF_CELLER). Välj en mindre avgränsning eller kör på en maskin med mer RAM.",
+            "kortid_s": 3.4,
+            "cpu_s_barn": 3.3,
+            "vagg_per_cpu": 1.04,
+            "topp_rss_mb_vakt": null,
+            "topp_rss_mb_sampling": 411.3,
+            "maxrss_mb_karna": 416.3,
+            "belastning_fore": [
+              3.5,
+              3.7,
+              3.33
+            ],
+            "belastning_efter": [
+              3.38,
+              3.67,
+              3.32
+            ],
+            "ledigt_minne_fore_mb": 7022
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:29:18+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "dynamik_runt500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 1599.45,
+            "uppskattad_tid_s": 330.395,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 8259876,
+                "uppskattad_ram_mb": 1599.45,
+                "uppskattad_tid_s": 330.395,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.27
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 75.8,
+            "cpu_s_barn": 57.9,
+            "vagg_per_cpu": 1.31,
+            "topp_rss_mb_vakt": 1347.4,
+            "topp_rss_mb_sampling": 1347.4,
+            "maxrss_mb_karna": 1347.3,
+            "belastning_fore": [
+              3.38,
+              3.67,
+              3.32
+            ],
+            "belastning_efter": [
+              4.4,
+              3.89,
+              3.43
+            ],
+            "ledigt_minne_fore_mb": 7010,
+            "max_djup_fil": "resultat/dynamik_runt500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 472986.7387211074,
+              "ut_m3": 223895.69544849228,
+              "volymfel_rel": 8.352579726425052e-17,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:30:36+00:00",
+          "forsok": 1
+        }
+      ]
+    },
+    {
+      "fall": "dynamik_upp1500",
+      "matningar": [
+        {
+          "fall": "dynamik_upp1500",
+          "skattning": {
+            "godkand": false,
+            "hinder": [
+              "dynamik/bas: uppskattad körtid 455.4 s (11383876 celler) överstiger gränsen 300.0 s."
+            ],
+            "atgarder": [
+              "Minska fokusområdet (vatten_ruta_3011) eller kör via bakgrundsarbetare."
+            ],
+            "varningar": [],
+            "uppskattad_ram_mb": 2195.3,
+            "uppskattad_tid_s": 455.355,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 11383876,
+                "uppskattad_ram_mb": 2195.3,
+                "uppskattad_tid_s": 455.355,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 3.19
+          },
+          "matt": {
+            "utfall": "celltak",
+            "fel": "LosarFel: Området omfattar 11383876 celler (49 rutor), vilket överstiger serverns minnesgräns på 4500000 celler (FLODEN_MAX_SANKGRAF_CELLER). Välj en mindre avgränsning eller kör på en maskin med mer RAM.",
+            "kortid_s": 6.2,
+            "cpu_s_barn": 3.8,
+            "vagg_per_cpu": 1.66,
+            "topp_rss_mb_vakt": null,
+            "topp_rss_mb_sampling": 527.7,
+            "maxrss_mb_karna": 531.9,
+            "belastning_fore": [
+              4.45,
+              3.91,
+              3.43
+            ],
+            "belastning_efter": [
+              4.38,
+              3.91,
+              3.44
+            ],
+            "ledigt_minne_fore_mb": 6610
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:30:47+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "dynamik_upp1500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 2195.3,
+            "uppskattad_tid_s": 455.355,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 11383876,
+                "uppskattad_ram_mb": 2195.3,
+                "uppskattad_tid_s": 455.355,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 3.01
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 126.7,
+            "cpu_s_barn": 80.1,
+            "vagg_per_cpu": 1.58,
+            "topp_rss_mb_vakt": 1878.2,
+            "topp_rss_mb_sampling": 1858.2,
+            "maxrss_mb_karna": 1881.1,
+            "belastning_fore": [
+              4.43,
+              3.93,
+              3.45
+            ],
+            "belastning_efter": [
+              3.9,
+              3.92,
+              3.51
+            ],
+            "ledigt_minne_fore_mb": 6208,
+            "max_djup_fil": "resultat/dynamik_upp1500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 815587.5931070612,
+              "ut_m3": 144865.47146253742,
+              "volymfel_rel": 1.0908788103163874e-15,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:32:59+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "dynamik_upp1500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 2195.3,
+            "uppskattad_tid_s": 455.355,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 11383876,
+                "uppskattad_ram_mb": 2195.3,
+                "uppskattad_tid_s": 455.355,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 1.93
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 150.5,
+            "cpu_s_barn": 76.9,
+            "vagg_per_cpu": 1.96,
+            "topp_rss_mb_vakt": 1878.9,
+            "topp_rss_mb_sampling": 1874.4,
+            "maxrss_mb_karna": 1879.4,
+            "belastning_fore": [
+              3.99,
+              3.94,
+              3.52
+            ],
+            "belastning_efter": [
+              5.51,
+              4.37,
+              3.73
+            ],
+            "ledigt_minne_fore_mb": 6953,
+            "max_djup_fil": "resultat/dynamik_upp1500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 815587.5931070612,
+              "ut_m3": 144865.47146253742,
+              "volymfel_rel": 1.0908788103163874e-15,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:35:34+00:00",
+          "forsok": 2
+        }
+      ]
+    },
+    {
+      "fall": "dynamik_runt1500",
+      "matningar": [
+        {
+          "fall": "dynamik_runt1500",
+          "skattning": {
+            "godkand": false,
+            "hinder": [
+              "dynamik/bas: uppskattad topp-RAM 4555.1 MB (23755876 celler) överstiger gränsen 2200.0 MB.",
+              "dynamik/bas: uppskattad körtid 950.2 s (23755876 celler) överstiger gränsen 300.0 s."
+            ],
+            "atgarder": [
+              "Minska fokusområdet (vatten_ruta_3011) eller kör via bakgrundsarbetare."
+            ],
+            "varningar": [],
+            "uppskattad_ram_mb": 4555.07,
+            "uppskattad_tid_s": 950.235,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 23755876,
+                "uppskattad_ram_mb": 4555.07,
+                "uppskattad_tid_s": 950.235,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 4.62
+          },
+          "matt": {
+            "utfall": "celltak",
+            "fel": "LosarFel: Området omfattar 23755876 celler (100 rutor), vilket överstiger serverns minnesgräns på 4500000 celler (FLODEN_MAX_SANKGRAF_CELLER). Välj en mindre avgränsning eller kör på en maskin med mer RAM.",
+            "kortid_s": 11.8,
+            "cpu_s_barn": 5.1,
+            "vagg_per_cpu": 2.31,
+            "topp_rss_mb_vakt": null,
+            "topp_rss_mb_sampling": 818.3,
+            "maxrss_mb_karna": 840.8,
+            "belastning_fore": [
+              5.79,
+              4.44,
+              3.76
+            ],
+            "belastning_efter": [
+              5.82,
+              4.52,
+              3.8
+            ],
+            "ledigt_minne_fore_mb": 5844
+          },
+          "granser": {
+            "jobb_max_ram_mb": 2200.0,
+            "jobb_max_tid_s": 300.0,
+            "max_sankgraf_celler": "förval (4 500 000)"
+          },
+          "lage": "server",
+          "matdatum": "2026-12-04T21:35:53+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "dynamik_runt1500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 4555.07,
+            "uppskattad_tid_s": 950.235,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 23755876,
+                "uppskattad_ram_mb": 4555.07,
+                "uppskattad_tid_s": 950.235,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 4.54
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 272.2,
+            "cpu_s_barn": 153.6,
+            "vagg_per_cpu": 1.77,
+            "topp_rss_mb_vakt": 3330.2,
+            "topp_rss_mb_sampling": 3328.2,
+            "maxrss_mb_karna": 3333.6,
+            "belastning_fore": [
+              5.76,
+              4.53,
+              3.8
+            ],
+            "belastning_efter": [
+              4.38,
+              4.66,
+              4.07
+            ],
+            "ledigt_minne_fore_mb": 5640,
+            "max_djup_fil": "resultat/dynamik_runt1500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 1633814.1200870236,
+              "ut_m3": 370459.6356825736,
+              "volymfel_rel": 1.1616708694789424e-15,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:40:33+00:00",
+          "forsok": 1
+        },
+        {
+          "fall": "dynamik_runt1500",
+          "skattning": {
+            "godkand": true,
+            "hinder": [],
+            "atgarder": [],
+            "varningar": [],
+            "uppskattad_ram_mb": 4555.07,
+            "uppskattad_tid_s": 950.235,
+            "jobb": [
+              {
+                "jobb": "dynamik/bas",
+                "losare": "vatten.dynamik",
+                "uppskattat_celler": 23755876,
+                "uppskattad_ram_mb": 4555.07,
+                "uppskattad_tid_s": 950.235,
+                "ekologi_flackar": null
+              }
+            ],
+            "tid_for_skattning_s": 2.98
+          },
+          "matt": {
+            "utfall": "ok",
+            "fel": null,
+            "kortid_s": 205.0,
+            "cpu_s_barn": 155.5,
+            "vagg_per_cpu": 1.32,
+            "topp_rss_mb_vakt": 3285.2,
+            "topp_rss_mb_sampling": 3285.9,
+            "maxrss_mb_karna": 3288.2,
+            "belastning_fore": [
+              4.35,
+              4.65,
+              4.07
+            ],
+            "belastning_efter": [
+              3.23,
+              3.97,
+              3.92
+            ],
+            "ledigt_minne_fore_mb": 6490,
+            "max_djup_fil": "resultat/dynamik_runt1500.tif",
+            "matvarden": {
+              "max_djup_m": 2.7521378993988037,
+              "lagrat_m3": 1633814.1200870236,
+              "ut_m3": 370459.6356825736,
+              "volymfel_rel": 1.1616708694789424e-15,
+              "regn_mm": 84.36959999999998
+            }
+          },
+          "granser": {
+            "jobb_max_ram_mb": 5000.0,
+            "jobb_max_tid_s": 3600.0,
+            "max_sankgraf_celler": 200000000
+          },
+          "lage": "utan_grans",
+          "matdatum": "2026-12-04T21:44:03+00:00",
+          "forsok": 2
+        }
+      ]
+    }
+  ],
+  "jamforelse": {
+    "statisk": {
+      "0": {
+        "matt": {
+          "max_djup_m": 2.502,
+          "volym_m3": 221340.4,
+          "vat_yta_over_0_1m_m2": 323972,
+          "vat_yta_over_0_3m_m2": 253185,
+          "volym_karnan_m3": 210310.4,
+          "max_djup_karnan_m": 2.502,
+          "volym_norra_200m_m3": 16392.6,
+          "volym_vastra_200m_m3": 11596.1
+        }
+      },
+      "runt100": {
+        "matt": {
+          "max_djup_m": 2.634,
+          "volym_m3": 233999.5,
+          "vat_yta_over_0_1m_m2": 339083,
+          "vat_yta_over_0_3m_m2": 262597,
+          "volym_karnan_m3": 217410.6,
+          "max_djup_karnan_m": 2.634,
+          "volym_norra_200m_m3": 23016.2,
+          "volym_vastra_200m_m3": 15526.4
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.132,
+          "volym_m3": 12659.1,
+          "vat_yta_over_0_1m_m2": 15111,
+          "vat_yta_over_0_3m_m2": 9412,
+          "volym_karnan_m3": 7100.2,
+          "max_djup_karnan_m": 0.132,
+          "volym_norra_200m_m3": 6623.6,
+          "volym_vastra_200m_m3": 3930.3,
+          "volym_procent": 5.7,
+          "volym_karnan_procent": 3.4,
+          "celler_djupare_1cm": 105493,
+          "celler_djupare_10cm": 59324,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.557,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.163,
+            "skillnad_m": 0.363
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.634,
+            "skillnad_m": 0.132
+          },
+          {
+            "punkt": "sanka_47",
+            "e_m": 150324.5,
+            "n_m": 6575095.5,
+            "avstand_norra_kanten_m": 1778,
+            "avstand_vastra_kanten_m": 324,
+            "maxdjup_0_m": 1.058,
+            "maxdjup_m": 1.154,
+            "skillnad_m": 0.096
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 4
+      },
+      "upp100": {
+        "matt": {
+          "max_djup_m": 2.634,
+          "volym_m3": 231123.7,
+          "vat_yta_over_0_1m_m2": 336244,
+          "vat_yta_over_0_3m_m2": 260435,
+          "volym_karnan_m3": 215394.4,
+          "max_djup_karnan_m": 2.634,
+          "volym_norra_200m_m3": 23013.4,
+          "volym_vastra_200m_m3": 15526.4
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.132,
+          "volym_m3": 9783.3,
+          "vat_yta_over_0_1m_m2": 12272,
+          "vat_yta_over_0_3m_m2": 7250,
+          "volym_karnan_m3": 5084.0,
+          "max_djup_karnan_m": 0.132,
+          "volym_norra_200m_m3": 6620.8,
+          "volym_vastra_200m_m3": 3930.3,
+          "volym_procent": 4.4,
+          "volym_karnan_procent": 2.4,
+          "celler_djupare_1cm": 53530,
+          "celler_djupare_10cm": 47103,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.557,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.163,
+            "skillnad_m": 0.363
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.634,
+            "skillnad_m": 0.132
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "e_m": 150937.5,
+            "n_m": 6576748.5,
+            "avstand_norra_kanten_m": 125,
+            "avstand_vastra_kanten_m": 937,
+            "maxdjup_0_m": 0.0,
+            "maxdjup_m": 0.0,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 3
+      },
+      "upp500": {
+        "matt": {
+          "max_djup_m": 2.752,
+          "volym_m3": 250145.5,
+          "vat_yta_over_0_1m_m2": 376637,
+          "vat_yta_over_0_3m_m2": 286564,
+          "volym_karnan_m3": 220811.5,
+          "max_djup_karnan_m": 2.752,
+          "volym_norra_200m_m3": 26247.2,
+          "volym_vastra_200m_m3": 29607.7
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.25,
+          "volym_m3": 28805.1,
+          "vat_yta_over_0_1m_m2": 52665,
+          "vat_yta_over_0_3m_m2": 33379,
+          "volym_karnan_m3": 10501.1,
+          "max_djup_karnan_m": 0.25,
+          "volym_norra_200m_m3": 9854.6,
+          "volym_vastra_200m_m3": 18011.6,
+          "volym_procent": 13.0,
+          "volym_karnan_procent": 5.0,
+          "celler_djupare_1cm": 99755,
+          "celler_djupare_10cm": 87963,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.995,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.225,
+            "skillnad_m": 0.425
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.752,
+            "skillnad_m": 0.25
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "e_m": 150937.5,
+            "n_m": 6576748.5,
+            "avstand_norra_kanten_m": 125,
+            "avstand_vastra_kanten_m": 937,
+            "maxdjup_0_m": 0.0,
+            "maxdjup_m": 0.0,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 3
+      },
+      "runt500": {
+        "matt": {
+          "max_djup_m": 2.752,
+          "volym_m3": 253021.4,
+          "vat_yta_over_0_1m_m2": 379476,
+          "vat_yta_over_0_3m_m2": 288726,
+          "volym_karnan_m3": 222827.8,
+          "max_djup_karnan_m": 2.752,
+          "volym_norra_200m_m3": 26250.0,
+          "volym_vastra_200m_m3": 29607.7
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.25,
+          "volym_m3": 31681.0,
+          "vat_yta_over_0_1m_m2": 55504,
+          "vat_yta_over_0_3m_m2": 35541,
+          "volym_karnan_m3": 12517.4,
+          "max_djup_karnan_m": 0.25,
+          "volym_norra_200m_m3": 9857.4,
+          "volym_vastra_200m_m3": 18011.6,
+          "volym_procent": 14.3,
+          "volym_karnan_procent": 6.0,
+          "celler_djupare_1cm": 151718,
+          "celler_djupare_10cm": 100184,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.995,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.225,
+            "skillnad_m": 0.425
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.752,
+            "skillnad_m": 0.25
+          },
+          {
+            "punkt": "sanka_47",
+            "e_m": 150324.5,
+            "n_m": 6575095.5,
+            "avstand_norra_kanten_m": 1778,
+            "avstand_vastra_kanten_m": 324,
+            "maxdjup_0_m": 1.058,
+            "maxdjup_m": 1.154,
+            "skillnad_m": 0.096
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 4
+      },
+      "upp1500": {
+        "matt": {
+          "max_djup_m": 2.752,
+          "volym_m3": 250189.9,
+          "vat_yta_over_0_1m_m2": 376832,
+          "vat_yta_over_0_3m_m2": 286564,
+          "volym_karnan_m3": 220811.5,
+          "max_djup_karnan_m": 2.752,
+          "volym_norra_200m_m3": 26291.5,
+          "volym_vastra_200m_m3": 29607.7
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.25,
+          "volym_m3": 28849.5,
+          "vat_yta_over_0_1m_m2": 52860,
+          "vat_yta_over_0_3m_m2": 33379,
+          "volym_karnan_m3": 10501.1,
+          "max_djup_karnan_m": 0.25,
+          "volym_norra_200m_m3": 9898.9,
+          "volym_vastra_200m_m3": 18011.6,
+          "volym_procent": 13.0,
+          "volym_karnan_procent": 5.0,
+          "celler_djupare_1cm": 100080,
+          "celler_djupare_10cm": 88158,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.995,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.225,
+            "skillnad_m": 0.425
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.752,
+            "skillnad_m": 0.25
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "e_m": 150937.5,
+            "n_m": 6576748.5,
+            "avstand_norra_kanten_m": 125,
+            "avstand_vastra_kanten_m": 937,
+            "maxdjup_0_m": 0.0,
+            "maxdjup_m": 0.0,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 3
+      },
+      "runt1500": {
+        "matt": {
+          "max_djup_m": 2.752,
+          "volym_m3": 253065.7,
+          "vat_yta_over_0_1m_m2": 379671,
+          "vat_yta_over_0_3m_m2": 288726,
+          "volym_karnan_m3": 222827.8,
+          "max_djup_karnan_m": 2.752,
+          "volym_norra_200m_m3": 26294.4,
+          "volym_vastra_200m_m3": 29607.7
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.25,
+          "volym_m3": 31725.3,
+          "vat_yta_over_0_1m_m2": 55699,
+          "vat_yta_over_0_3m_m2": 35541,
+          "volym_karnan_m3": 12517.4,
+          "max_djup_karnan_m": 0.25,
+          "volym_norra_200m_m3": 9901.8,
+          "volym_vastra_200m_m3": 18011.6,
+          "volym_procent": 14.3,
+          "volym_karnan_procent": 6.0,
+          "celler_djupare_1cm": 152043,
+          "celler_djupare_10cm": 100379,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.995,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.225,
+            "skillnad_m": 0.425
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.752,
+            "skillnad_m": 0.25
+          },
+          {
+            "punkt": "sanka_47",
+            "e_m": 150324.5,
+            "n_m": 6575095.5,
+            "avstand_norra_kanten_m": 1778,
+            "avstand_vastra_kanten_m": 324,
+            "maxdjup_0_m": 1.058,
+            "maxdjup_m": 1.154,
+            "skillnad_m": 0.096
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 4
+      }
+    },
+    "dynamik": {
+      "0": {
+        "matt": {
+          "max_djup_m": 2.502,
+          "volym_m3": 221340.4,
+          "vat_yta_over_0_1m_m2": 323972,
+          "vat_yta_over_0_3m_m2": 253185,
+          "volym_karnan_m3": 210310.4,
+          "max_djup_karnan_m": 2.502,
+          "volym_norra_200m_m3": 16392.6,
+          "volym_vastra_200m_m3": 11596.1
+        }
+      },
+      "runt100": {
+        "matt": {
+          "max_djup_m": 2.634,
+          "volym_m3": 233999.5,
+          "vat_yta_over_0_1m_m2": 339083,
+          "vat_yta_over_0_3m_m2": 262597,
+          "volym_karnan_m3": 217410.6,
+          "max_djup_karnan_m": 2.634,
+          "volym_norra_200m_m3": 23016.2,
+          "volym_vastra_200m_m3": 15526.4
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.132,
+          "volym_m3": 12659.1,
+          "vat_yta_over_0_1m_m2": 15111,
+          "vat_yta_over_0_3m_m2": 9412,
+          "volym_karnan_m3": 7100.2,
+          "max_djup_karnan_m": 0.132,
+          "volym_norra_200m_m3": 6623.6,
+          "volym_vastra_200m_m3": 3930.3,
+          "volym_procent": 5.7,
+          "volym_karnan_procent": 3.4,
+          "celler_djupare_1cm": 105493,
+          "celler_djupare_10cm": 59324,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.557,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.163,
+            "skillnad_m": 0.363
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.634,
+            "skillnad_m": 0.132
+          },
+          {
+            "punkt": "sanka_47",
+            "e_m": 150324.5,
+            "n_m": 6575095.5,
+            "avstand_norra_kanten_m": 1778,
+            "avstand_vastra_kanten_m": 324,
+            "maxdjup_0_m": 1.058,
+            "maxdjup_m": 1.154,
+            "skillnad_m": 0.096
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 4
+      },
+      "upp100": {
+        "matt": {
+          "max_djup_m": 2.634,
+          "volym_m3": 231123.7,
+          "vat_yta_over_0_1m_m2": 336244,
+          "vat_yta_over_0_3m_m2": 260435,
+          "volym_karnan_m3": 215394.4,
+          "max_djup_karnan_m": 2.634,
+          "volym_norra_200m_m3": 23013.4,
+          "volym_vastra_200m_m3": 15526.4
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.132,
+          "volym_m3": 9783.3,
+          "vat_yta_over_0_1m_m2": 12272,
+          "vat_yta_over_0_3m_m2": 7250,
+          "volym_karnan_m3": 5084.0,
+          "max_djup_karnan_m": 0.132,
+          "volym_norra_200m_m3": 6620.8,
+          "volym_vastra_200m_m3": 3930.3,
+          "volym_procent": 4.4,
+          "volym_karnan_procent": 2.4,
+          "celler_djupare_1cm": 53530,
+          "celler_djupare_10cm": 47103,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.557,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.163,
+            "skillnad_m": 0.363
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.634,
+            "skillnad_m": 0.132
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "e_m": 150937.5,
+            "n_m": 6576748.5,
+            "avstand_norra_kanten_m": 125,
+            "avstand_vastra_kanten_m": 937,
+            "maxdjup_0_m": 0.0,
+            "maxdjup_m": 0.0,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 3
+      },
+      "upp500": {
+        "matt": {
+          "max_djup_m": 2.752,
+          "volym_m3": 250145.5,
+          "vat_yta_over_0_1m_m2": 376637,
+          "vat_yta_over_0_3m_m2": 286564,
+          "volym_karnan_m3": 220811.5,
+          "max_djup_karnan_m": 2.752,
+          "volym_norra_200m_m3": 26247.2,
+          "volym_vastra_200m_m3": 29607.7
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.25,
+          "volym_m3": 28805.1,
+          "vat_yta_over_0_1m_m2": 52665,
+          "vat_yta_over_0_3m_m2": 33379,
+          "volym_karnan_m3": 10501.1,
+          "max_djup_karnan_m": 0.25,
+          "volym_norra_200m_m3": 9854.6,
+          "volym_vastra_200m_m3": 18011.6,
+          "volym_procent": 13.0,
+          "volym_karnan_procent": 5.0,
+          "celler_djupare_1cm": 99755,
+          "celler_djupare_10cm": 87963,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.995,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.225,
+            "skillnad_m": 0.425
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.752,
+            "skillnad_m": 0.25
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "e_m": 150937.5,
+            "n_m": 6576748.5,
+            "avstand_norra_kanten_m": 125,
+            "avstand_vastra_kanten_m": 937,
+            "maxdjup_0_m": 0.0,
+            "maxdjup_m": 0.0,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 3
+      },
+      "runt500": {
+        "matt": {
+          "max_djup_m": 2.752,
+          "volym_m3": 253021.4,
+          "vat_yta_over_0_1m_m2": 379476,
+          "vat_yta_over_0_3m_m2": 288726,
+          "volym_karnan_m3": 222827.8,
+          "max_djup_karnan_m": 2.752,
+          "volym_norra_200m_m3": 26250.0,
+          "volym_vastra_200m_m3": 29607.7
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.25,
+          "volym_m3": 31681.0,
+          "vat_yta_over_0_1m_m2": 55504,
+          "vat_yta_over_0_3m_m2": 35541,
+          "volym_karnan_m3": 12517.4,
+          "max_djup_karnan_m": 0.25,
+          "volym_norra_200m_m3": 9857.4,
+          "volym_vastra_200m_m3": 18011.6,
+          "volym_procent": 14.3,
+          "volym_karnan_procent": 6.0,
+          "celler_djupare_1cm": 151718,
+          "celler_djupare_10cm": 100184,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.995,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.225,
+            "skillnad_m": 0.425
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.752,
+            "skillnad_m": 0.25
+          },
+          {
+            "punkt": "sanka_47",
+            "e_m": 150324.5,
+            "n_m": 6575095.5,
+            "avstand_norra_kanten_m": 1778,
+            "avstand_vastra_kanten_m": 324,
+            "maxdjup_0_m": 1.058,
+            "maxdjup_m": 1.154,
+            "skillnad_m": 0.096
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 4
+      },
+      "upp1500": {
+        "matt": {
+          "max_djup_m": 2.752,
+          "volym_m3": 250189.9,
+          "vat_yta_over_0_1m_m2": 376832,
+          "vat_yta_over_0_3m_m2": 286564,
+          "volym_karnan_m3": 220811.5,
+          "max_djup_karnan_m": 2.752,
+          "volym_norra_200m_m3": 26291.5,
+          "volym_vastra_200m_m3": 29607.7
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.25,
+          "volym_m3": 28849.5,
+          "vat_yta_over_0_1m_m2": 52860,
+          "vat_yta_over_0_3m_m2": 33379,
+          "volym_karnan_m3": 10501.1,
+          "max_djup_karnan_m": 0.25,
+          "volym_norra_200m_m3": 9898.9,
+          "volym_vastra_200m_m3": 18011.6,
+          "volym_procent": 13.0,
+          "volym_karnan_procent": 5.0,
+          "celler_djupare_1cm": 100080,
+          "celler_djupare_10cm": 88158,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.995,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.225,
+            "skillnad_m": 0.425
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.752,
+            "skillnad_m": 0.25
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "e_m": 150937.5,
+            "n_m": 6576748.5,
+            "avstand_norra_kanten_m": 125,
+            "avstand_vastra_kanten_m": 937,
+            "maxdjup_0_m": 0.0,
+            "maxdjup_m": 0.0,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 3
+      },
+      "runt1500": {
+        "matt": {
+          "max_djup_m": 2.752,
+          "volym_m3": 253065.7,
+          "vat_yta_over_0_1m_m2": 379671,
+          "vat_yta_over_0_3m_m2": 288726,
+          "volym_karnan_m3": 222827.8,
+          "max_djup_karnan_m": 2.752,
+          "volym_norra_200m_m3": 26294.4,
+          "volym_vastra_200m_m3": 29607.7
+        },
+        "skillnad_mot_0": {
+          "max_djup_m": 0.25,
+          "volym_m3": 31725.3,
+          "vat_yta_over_0_1m_m2": 55699,
+          "vat_yta_over_0_3m_m2": 35541,
+          "volym_karnan_m3": 12517.4,
+          "max_djup_karnan_m": 0.25,
+          "volym_norra_200m_m3": 9901.8,
+          "volym_vastra_200m_m3": 18011.6,
+          "volym_procent": 14.3,
+          "volym_karnan_procent": 6.0,
+          "celler_djupare_1cm": 152043,
+          "celler_djupare_10cm": 100379,
+          "celler_grundare_1cm": 0,
+          "storsta_okning_m": 0.995,
+          "storsta_minskning_m": 0.0
+        },
+        "kontrollpunkter_storst_andring": [
+          {
+            "punkt": "sanka_32",
+            "e_m": 150043.5,
+            "n_m": 6576796.5,
+            "avstand_norra_kanten_m": 77,
+            "avstand_vastra_kanten_m": 43,
+            "maxdjup_0_m": 1.12,
+            "maxdjup_m": 1.678,
+            "skillnad_m": 0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "e_m": 150026.5,
+            "n_m": 6576697.5,
+            "avstand_norra_kanten_m": 176,
+            "avstand_vastra_kanten_m": 26,
+            "maxdjup_0_m": 0.799,
+            "maxdjup_m": 1.225,
+            "skillnad_m": 0.425
+          },
+          {
+            "punkt": "sanka_28",
+            "e_m": 150202.5,
+            "n_m": 6576280.5,
+            "avstand_norra_kanten_m": 593,
+            "avstand_vastra_kanten_m": 202,
+            "maxdjup_0_m": 2.502,
+            "maxdjup_m": 2.752,
+            "skillnad_m": 0.25
+          },
+          {
+            "punkt": "sanka_47",
+            "e_m": 150324.5,
+            "n_m": 6575095.5,
+            "avstand_norra_kanten_m": 1778,
+            "avstand_vastra_kanten_m": 324,
+            "maxdjup_0_m": 1.058,
+            "maxdjup_m": 1.154,
+            "skillnad_m": 0.096
+          },
+          {
+            "punkt": "sanka_00",
+            "e_m": 151388.5,
+            "n_m": 6576689.5,
+            "avstand_norra_kanten_m": 184,
+            "avstand_vastra_kanten_m": 1388,
+            "maxdjup_0_m": 0.347,
+            "maxdjup_m": 0.347,
+            "skillnad_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "e_m": 151811.5,
+            "n_m": 6575340.5,
+            "avstand_norra_kanten_m": 1533,
+            "avstand_vastra_kanten_m": 1811,
+            "maxdjup_0_m": 0.173,
+            "maxdjup_m": 0.173,
+            "skillnad_m": 0.0
+          }
+        ],
+        "kontrollpunkter_andrade_over_1cm": 4
+      }
+    }
+  }
+}
