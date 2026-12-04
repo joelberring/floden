@@ -56,6 +56,11 @@ BARN_TRAD_ENV: dict[str, str] = {
 _CGROUP_V2_MEM_MAX = Path("/sys/fs/cgroup/memory.max")
 _CGROUP_V1_MEM_LIMIT = Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")
 _CGROUP_OBEGRANSAD_GRANS_BYTES = 1 << 50  # ~1 PB: filtrerar kernelns "unlimited"-sentineller
+_CGROUP_V2_MEM_EVENTS = Path("/sys/fs/cgroup/memory.events")
+
+FORALDER_PID_ENV = "FLODEN_FORALDER_PID"
+"""Serverns pid, satt i barnets miljö så att barnet märker när föräldern dör (T4)."""
+FORALDERVAKT_INTERVALL_S = 0.5
 
 
 class SubprocFel(RuntimeError):
@@ -83,6 +88,10 @@ class SubprocTimeoutFel(SubprocFel):
 
 class SubprocAvbrutenFel(SubprocFel):
     """Barnprocessen avbröts kontrollerat när servern stoppades."""
+
+
+class SubprocDodadFel(SubprocFel):
+    """Barnprocessen dödades utifrån (SIGKILL) utan att systemet registrerade minnesbrist (T5)."""
 
 
 @dataclass(frozen=True)
@@ -321,6 +330,26 @@ def cgroup_minne_grans_mb(
     return None
 
 
+def cgroup_oom_kill_antal(events_fil: Path | None = None) -> int | None:
+    """Antal OOM-dödade processer i den egna cgroupen (cgroup v2 `memory.events`, `oom_kill`).
+
+    Räknaren gäller hela cgroupen (i drift: containern) och ökar när kärnans minnesvakt dödar
+    en process där. None om räknaren inte går att läsa (cgroup v1, macOS)."""
+    fil = events_fil if events_fil is not None else _CGROUP_V2_MEM_EVENTS
+    try:
+        rader = fil.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for rad in rader:
+        delar = rad.split()
+        if len(delar) == 2 and delar[0] == "oom_kill":
+            try:
+                return int(delar[1])
+            except ValueError:
+                return None
+    return None
+
+
 def bygg_barnmiljo(extra_env: Mapping[str, str] | None = None) -> dict[str, str]:
     """Bygger ren miljö för K20-barnprocess med trådtak för BLAS/OpenMP (aldrig `RLIMIT_AS`)."""
     env = os.environ.copy()
@@ -499,8 +528,9 @@ def overvaka_barnprocess(
 
     * Överstiger faktisk fysisk RSS `max_ram_mb` avslutas barnprocessen rent med `SubprocMinneFel`.
     * Överstiger körtiden `max_tid_s` avslutas barnprocessen rent med `SubprocTimeoutFel`.
-    * Dödas barnprocessen av kärnans OOM-killer (`returncode == -9` eller `137`) kastas
-      `SubprocMinneFel` med begripligt svenskt felmeddelande.
+    * Dödas barnprocessen med SIGKILL (`returncode == -9` eller `137`) avgör cgroupens
+      `oom_kill`-räknare texten: ökade den kastas `SubprocMinneFel`, stod den still
+      `SubprocDodadFel`, och går den inte att läsa `SubprocMinneFel` med "troligen" (T5).
     * Anropas `hanterare.avbryt_alla()` avslutas barnprocessen rent utan zombie och
       `SubprocAvbrutenFel` kastas.
     """
@@ -515,6 +545,8 @@ def overvaka_barnprocess(
         raise SubprocAvbrutenFel("Körningen avbröts när servern stoppades.")
 
     barnmiljo = bygg_barnmiljo(extra_env)
+    barnmiljo[FORALDER_PID_ENV] = str(os.getpid())
+    oom_fore = cgroup_oom_kill_antal()
     t0 = time.monotonic()
     topp_rss_mb: float | None = None
     stderr_svans = ""
@@ -611,9 +643,32 @@ def overvaka_barnprocess(
         )
 
     if rc in (-9, 137, -int(signal.SIGKILL)):
+        # T5: SIGKILL är inte alltid minnesbrist. Kärnans minnesvakt räknas i cgroupens
+        # `oom_kill`; står den still har någon annan dödat processen.
+        oom_efter = cgroup_oom_kill_antal()
+        matt = (
+            f"senast uppmätt {topp_rss_mb:.0f} MB av gränsen {max_ram_mb:.0f} MB"
+            if topp_rss_mb is not None
+            else f"gränsen {max_ram_mb:.0f} MB"
+        )
+        if oom_fore is not None and oom_efter is not None and oom_efter > oom_fore:
+            raise SubprocMinneFel(
+                f"Beräkningen krävde mer minne än serverns gräns och stoppades av systemets "
+                f"minnesvakt (OOM, returkod {rc}; {matt}). "
+                "Välj en mindre avgränsning eller färre analyser.",
+                returkod=rc,
+            )
+        if oom_fore is not None and oom_efter is not None:
+            raise SubprocDodadFel(
+                f"Beräkningsprocessen dödades utifrån med SIGKILL (returkod {rc}) utan att "
+                f"systemet registrerade minnesbrist ({matt}). Körningen blev inte klar; "
+                "starta den igen.",
+                returkod=rc,
+            )
         raise SubprocMinneFel(
-            f"Beräkningen krävde mer minne än serverns gräns och stoppades av systemet "
-            f"(OOM, returkod {rc}). Välj en mindre avgränsning eller färre analyser.",
+            f"Beräkningsprocessen dödades med SIGKILL (returkod {rc}), troligen av minnesbrist "
+            f"({matt}); systemets OOM-räknare gick inte att läsa. "
+            "Välj en mindre avgränsning eller färre analyser.",
             returkod=rc,
         )
 
@@ -703,19 +758,25 @@ def _kor_spec_fil(spec_fil: Path) -> int:
     status_fil = Path(spec["status_fil"])
     tidsgrans_s = inre_tidsgrans_s(spec.get("max_tid_s"))
 
+    senast: dict[str, int] = {"klara": 0, "totalt": 0}
+
     def _skriv_status(
         status: str,
         *,
-        klara: int = 0,
-        totalt: int = 0,
+        klara: int | None = None,
+        totalt: int | None = None,
         aktuellt_jobb: str | None = None,
         fel_typ: str | None = None,
         fel_meddelande: str | None = None,
     ) -> None:
+        # K6: utan angivna tal gäller senast skrivna framsteg, så att en felpost behåller
+        # antalet jobb som redan ligger klara i cachen i stället för att visa 0.
+        senast["klara"] = int(klara) if klara is not None else senast["klara"]
+        senast["totalt"] = int(totalt) if totalt is not None else senast["totalt"]
         post: dict[str, Any] = {
             "status": status,
-            "klara": int(klara),
-            "totalt": int(totalt),
+            "klara": senast["klara"],
+            "totalt": senast["totalt"],
             "pid": os.getpid(),
             "uppdaterad": _nu_iso(),
         }
@@ -919,6 +980,42 @@ def _kor_vektor_spec_fil(spec_fil: Path) -> int:
         return 1
 
 
+def _starta_foraldervakt(intervall_s: float = FORALDERVAKT_INTERVALL_S) -> None:
+    """Körs i barnprocessen: avslutar barnet och dess processgrupp när servern dör (T4).
+
+    Barnet startas i en egen session (`start_new_session`) och följer därför inte med när
+    servern dödas hårt. En vakttråd jämför `os.getppid()` med serverns pid; ändras den har
+    servern dött och barnet (med eventuella barnbarn, t.ex. Rust-kärnor) dödas med SIGKILL."""
+    if os.name != "posix":
+        return
+    try:
+        forvantad = int(os.environ.get(FORALDER_PID_ENV, ""))
+    except ValueError:
+        forvantad = os.getppid()
+
+    def _avsluta() -> None:
+        with suppress(OSError):
+            sys.stderr.write(
+                f"Servern (pid {forvantad}) finns inte längre; beräkningsprocessen avslutas.\n"
+            )
+            sys.stderr.flush()
+        if os.getpgrp() == os.getpid():
+            with suppress(OSError):
+                os.killpg(os.getpid(), signal.SIGKILL)
+        os._exit(137)
+
+    if os.getppid() != forvantad:
+        _avsluta()
+
+    def _vakt() -> None:
+        while True:
+            time.sleep(intervall_s)
+            if os.getppid() != forvantad:
+                _avsluta()
+
+    threading.Thread(target=_vakt, name="floden-foraldervakt", daemon=True).start()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m webb.subproc_kor",
@@ -928,6 +1025,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     grupp.add_argument("--spec-fil", type=Path, help="JSON-fil med körspecifikation.")
     grupp.add_argument("--vektor-spec-fil", type=Path, help="JSON-fil med vektorspecifikation.")
     args = ap.parse_args(list(argv) if argv is not None else None)
+    _starta_foraldervakt()
     if args.vektor_spec_fil is not None:
         return _kor_vektor_spec_fil(args.vektor_spec_fil)
     return _kor_spec_fil(args.spec_fil)
@@ -944,6 +1042,7 @@ __all__ = [
     "STANDARD_JOBB_MAX_TID_S",
     "STANDARD_POLL_INTERVALL_S",
     "SubprocAvbrutenFel",
+    "SubprocDodadFel",
     "SubprocFel",
     "SubprocHanterare",
     "SubprocMinneFel",
@@ -953,6 +1052,7 @@ __all__ = [
     "befintlig_sokvag",
     "bygg_barnmiljo",
     "cgroup_minne_grans_mb",
+    "cgroup_oom_kill_antal",
     "disk_ledig_gb",
     "kor_fraga_i_barnprocess",
     "kor_vektor_i_barnprocess",

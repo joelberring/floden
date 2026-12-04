@@ -7,6 +7,9 @@
 #   2. Läser körande floden-containers avbildnings-ID/digest och hämtar målavbildning från ghcr.io.
 #   3. Är avbildningen oförändrad: avslutar 0 utan omstart.
 #   4. Vid ny avbildning:
+#      0) Väntar tills /api/halsa visar 0 pågående och 0 köade körningar (K2), högst
+#         FLODEN_VANTA_KORNINGAR_MAX_S (förval 900 s). Därefter uppdateras ändå, med en tydlig
+#         loggrad, så att en ständigt upptagen server inte svälter ut uppdateringar.
 #      a) Kör online-säker SQLite-backup (avbryter helt om backupen misslyckas).
 #      b) Taggar föregående avbildning som floden-rollback:senaste.
 #      c) Startar om enbart tjänsten floden (docker compose up -d --no-deps floden).
@@ -40,6 +43,11 @@ Miljövariabler (kan sättas i miljön eller via systemd EnvironmentFile=/srv/fl
   FLODEN_HALSA_TIMEOUT_S    Max väntetid på hälsokontroll i sekunder (förval: 30)
   FLODEN_HALSA_INTERVALL_S  Paus mellan hälsokontroller i sekunder (förval: 2)
   FLODEN_LASFIL             Låsfil för flock (förval: /tmp/floden-auto-uppdatera.lock)
+  FLODEN_VANTA_KORNINGAR_MAX_S
+                            Högsta väntan på pågående/köade körningar före omstart (förval: 900;
+                            0 = vänta inte)
+  FLODEN_VANTA_KORNINGAR_INTERVALL_S
+                            Paus mellan läsningar av kön i sekunder (förval: 10)
   FLODEN_S3_TYP             Om satt till "s3" skickas --s3 --s3-prefix backup/konto till backup
 EOF
 }
@@ -133,6 +141,18 @@ if [[ -z "$LASFIL" ]]; then
 fi
 LASFIL="${LASFIL:-/tmp/floden-auto-uppdatera.lock}"
 
+VANTA_MAX_S="${FLODEN_VANTA_KORNINGAR_MAX_S:-}"
+if [[ -z "$VANTA_MAX_S" ]]; then
+  VANTA_MAX_S="$(las_env_varde "$ENV_FIL" FLODEN_VANTA_KORNINGAR_MAX_S 2>/dev/null || true)"
+fi
+VANTA_MAX_S="${VANTA_MAX_S:-900}"
+
+VANTA_INTERVALL_S="${FLODEN_VANTA_KORNINGAR_INTERVALL_S:-}"
+if [[ -z "$VANTA_INTERVALL_S" ]]; then
+  VANTA_INTERVALL_S="$(las_env_varde "$ENV_FIL" FLODEN_VANTA_KORNINGAR_INTERVALL_S 2>/dev/null || true)"
+fi
+VANTA_INTERVALL_S="${VANTA_INTERVALL_S:-10}"
+
 S3_TYP="${FLODEN_S3_TYP:-}"
 if [[ -z "$S3_TYP" ]]; then
   S3_TYP="$(las_env_varde "$ENV_FIL" FLODEN_S3_TYP 2>/dev/null || true)"
@@ -148,6 +168,26 @@ if [[ ! "$HALSA_INTERVALL_S" =~ $re_nonneg_int ]]; then
   fel "FLODEN_HALSA_INTERVALL_S måste vara ett heltal >= 0 (fick: '$HALSA_INTERVALL_S')."
   exit 2
 fi
+if [[ ! "$VANTA_MAX_S" =~ $re_nonneg_int ]]; then
+  fel "FLODEN_VANTA_KORNINGAR_MAX_S måste vara ett heltal >= 0 (fick: '$VANTA_MAX_S')."
+  exit 2
+fi
+if [[ ! "$VANTA_INTERVALL_S" =~ $re_nonneg_int ]]; then
+  fel "FLODEN_VANTA_KORNINGAR_INTERVALL_S måste vara ett heltal >= 0 (fick: '$VANTA_INTERVALL_S')."
+  exit 2
+fi
+
+# Klocka i millisekunder. Bashs $SECONDS räknar hela sekunder, så en tidsgräns på 1 s kunde
+# löpa ut efter några millisekunder (orsaken till att testet med hälsoförsöken [1, 0] föll
+# ibland i CI). $EPOCHREALTIME finns från bash 5.0.
+nu_ms() {
+  if [[ -n "${EPOCHREALTIME:-}" ]]; then
+    local t="${EPOCHREALTIME/[.,]/}"
+    printf '%s\n' "$((10#$t / 1000))"
+  else
+    printf '%s\n' "$((SECONDS * 1000))"
+  fi
+}
 
 image_sista="${IMAGE_BAS##*/}"
 if [[ "$image_sista" == *:* ]]; then
@@ -219,6 +259,7 @@ fi
 
 if [[ "$TORRKOR" -eq 1 ]]; then
   logga "[torrkörning] Ny avbildning upptäckt: $GAMMAL_IMAGE_ID -> $NY_IMAGE_ID"
+  logga "[torrkörning] Skulle först vänta tills inga körningar pågår eller står i kö (högst ${VANTA_MAX_S}s)."
   logga "[torrkörning] Skulle köra backup: docker compose -f $COMPOSE_FIL exec -T floden ${BACKUP_CMD[*]}"
   logga "[torrkörning] Skulle tagga återställningsankare: docker tag $GAMMAL_IMAGE_ID $ROLLBACK_TAG"
   logga "[torrkörning] Skulle starta om: docker compose -f $COMPOSE_FIL up -d --no-deps floden"
@@ -234,26 +275,79 @@ kontrollera_halsa_en_gang() {
 
 vanta_pa_halsa() {
   local timeout_s="$1"
-  local start_s="$SECONDS"
-  local deadline_s=$((start_s + timeout_s))
+  local start_ms
+  start_ms="$(nu_ms)"
+  local deadline_ms=$((start_ms + timeout_s * 1000))
   local forsok=0
-  local kvar=0
+  local kvar_ms=0
   while true; do
     forsok=$((forsok + 1))
     if kontrollera_halsa_en_gang; then
-      logga "Hälsokontroll OK ($HALSA_URL) efter ${forsok} försök ($((SECONDS - start_s))s)."
+      logga "Hälsokontroll OK ($HALSA_URL) efter ${forsok} försök ($((($(nu_ms) - start_ms) / 1000))s)."
       return 0
     fi
-    kvar=$((deadline_s - SECONDS))
-    if (( kvar <= 0 )); then
+    kvar_ms=$((deadline_ms - $(nu_ms)))
+    if (( kvar_ms <= 0 )); then
       return 1
     fi
     if (( HALSA_INTERVALL_S == 0 )); then
       sleep 0.05
-    elif (( kvar < HALSA_INTERVALL_S )); then
-      sleep "$kvar"
+    elif (( kvar_ms < HALSA_INTERVALL_S * 1000 )); then
+      sleep "$((kvar_ms / 1000)).$(printf '%03d' $((kvar_ms % 1000)))"
     else
       sleep "$HALSA_INTERVALL_S"
+    fi
+  done
+}
+
+# Skriver "<pågående> <köade>" ur /api/halsa (fältet ko) inifrån containern.
+las_ko_en_gang() {
+  docker compose -f "$COMPOSE_FIL" exec -T floden \
+    python -c "import json, sys, urllib.request; d = json.loads(urllib.request.urlopen(sys.argv[1], timeout=5).read()); k = d.get('ko') or {}; print(int(k.get('pagaende', 0)), int(k.get('koade', 0)))" \
+    "$HALSA_URL" 2>/dev/null
+}
+
+# K2: vänta tills inga körningar pågår eller står i kö, högst VANTA_MAX_S sekunder.
+# Returnerar alltid 0: efter tidsgränsen (eller om kön inte går att läsa) fortsätter uppdateringen,
+# så att den inte skjuts upp för alltid.
+vanta_pa_ledig_ko() {
+  local start_ms
+  start_ms="$(nu_ms)"
+  local deadline_ms=$((start_ms + VANTA_MAX_S * 1000))
+  local nasta_logg_ms=0
+  local svar="" pagaende="" koade="" nu=0 vantat_s=0 kvar_ms=0
+  local re_tal='^[0-9]+$'
+  while true; do
+    if ! svar="$(las_ko_en_gang)"; then
+      logga "Kunde inte läsa kön ur $HALSA_URL; fortsätter uppdateringen utan att vänta."
+      return 0
+    fi
+    read -r pagaende koade <<<"$svar" || true
+    if [[ ! "$pagaende" =~ $re_tal || ! "$koade" =~ $re_tal ]]; then
+      logga "Oväntat svar om kön ur $HALSA_URL ('$svar'); fortsätter uppdateringen utan att vänta."
+      return 0
+    fi
+    nu="$(nu_ms)"
+    vantat_s=$(((nu - start_ms) / 1000))
+    if (( pagaende == 0 && koade == 0 )); then
+      logga "Inga pågående eller köade körningar (väntade ${vantat_s}s); uppdaterar."
+      return 0
+    fi
+    if (( nu >= deadline_ms )); then
+      logga "VARNING: Ger upp väntan efter ${vantat_s}s (FLODEN_VANTA_KORNINGAR_MAX_S=$VANTA_MAX_S): $pagaende pågående och $koade köade körningar avbryts av omstarten."
+      return 0
+    fi
+    if (( nu >= nasta_logg_ms )); then
+      logga "Väntar på körningar före omstart: $pagaende pågående, $koade köade (väntat ${vantat_s}s av högst ${VANTA_MAX_S}s) …"
+      nasta_logg_ms=$((nu + 60000))
+    fi
+    kvar_ms=$((deadline_ms - nu))
+    if (( VANTA_INTERVALL_S == 0 )); then
+      sleep 0.05
+    elif (( kvar_ms < VANTA_INTERVALL_S * 1000 )); then
+      sleep "$((kvar_ms / 1000)).$(printf '%03d' $((kvar_ms % 1000)))"
+    else
+      sleep "$VANTA_INTERVALL_S"
     fi
   done
 }
@@ -281,6 +375,11 @@ rulla_tillbaka() {
     return 1
   fi
 }
+
+# 0) K2: starta inte om mitt i körningar; vänta (högst VANTA_MAX_S) tills kön är tom.
+if (( VANTA_MAX_S > 0 )); then
+  vanta_pa_ledig_ko
+fi
 
 # a) Online-säker SQLite-backup före uppgradering (avbryt helt vid fel).
 logga "Skapar online-säker SQLite-backup före uppgradering ($GAMMAL_IMAGE_ID -> $NY_IMAGE_ID) …"

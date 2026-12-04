@@ -78,6 +78,16 @@ if len(args) >= 4 and args[0] == "compose" and args[1] == "-f":
             if rc != 0:
                 print("simulerat backup-fel", file=sys.stderr)
             sys.exit(rc)
+        if inuti[:2] == ["python", "-c"] and "pagaende" in inuti[2]:
+            # Falsk kö ur /api/halsa: lista av [pagaende, koade] eller null (oläsbar).
+            sekvens = state.get("ko_sekvens", [[0, 0]])
+            post = sekvens.pop(0) if len(sekvens) > 1 else sekvens[0]
+            state["ko_lasningar"] = int(state.get("ko_lasningar", 0)) + 1
+            spara()
+            if post is None:
+                sys.exit(1)
+            print(f"{{post[0]}} {{post[1]}}")
+            sys.exit(0)
         if inuti[:2] == ["python", "-c"]:
             running = state["running_image_id"]
             sekvens = state.get("health_by_image", {{}}).get(running, [1])
@@ -368,6 +378,10 @@ def test_ny_avbildning_backup_ok_och_halsa_ok_lyckas_med_s3(tmp_path: Path) -> N
         tmp_path,
         state,
         env_fil_innehall="FLODEN_TAG=main\nFLODEN_S3_TYP=s3\n",
+        # Första hälsoförsöket ska misslyckas och nästa lyckas. Med 1 s tidsgräns kunde en
+        # långsam CI-maskin hinna förbi gränsen efter första försöket; ett lyckat flöde väntar
+        # aldrig ut gränsen, så en generös gräns kostar ingen tid.
+        extra_env={"FLODEN_HALSA_TIMEOUT_S": "10"},
     )
     res = _kor_skript(miljo)
 
@@ -395,7 +409,7 @@ def test_ny_avbildning_backup_ok_och_halsa_ok_lyckas_med_s3(tmp_path: Path) -> N
     idx_backup = next(i for i, a in enumerate(docker_anrop) if "backup" in a)
     idx_tag = next(i for i, a in enumerate(docker_anrop) if a[:1] == ["tag"])
     idx_up = next(i for i, a in enumerate(docker_anrop) if "up" in a)
-    idx_halsa = next(i for i, a in enumerate(docker_anrop) if "python" in a)
+    idx_halsa = next(i for i, a in enumerate(docker_anrop) if "python" in a and i > idx_up)
     idx_prune = next(i for i, a in enumerate(docker_anrop) if a[:2] == ["image", "prune"])
     assert idx_backup < idx_tag < idx_up < idx_halsa < idx_prune
     assert docker_anrop[idx_prune] == ["image", "prune", "-f"]
@@ -666,3 +680,120 @@ def test_a16_prune_kors_aldrig_vid_rollback_eller_noop(tmp_path: Path) -> None:
     docker_rb = [a["args"] for a in _las_logg(logg_rb) if a["cmd"] == "docker"]
     assert not any(a[:2] == ["image", "prune"] for a in docker_rb)
 
+
+# ------------------------------------------------------------------ K2: vänta in körningar
+
+
+def _ny_avbildning_state(**extra: Any) -> dict[str, Any]:
+    state: dict[str, Any] = {
+        "container_id": "cid-floden-1",
+        "target_tag": "ghcr.io/joelberring/floden:main",
+        "running_image_id": "sha256:old_111",
+        "local_tags": {"ghcr.io/joelberring/floden:main": "sha256:old_111"},
+        "remote_tags": {
+            "ghcr.io/joelberring/floden:main": {
+                "id": "sha256:new_222",
+                "digest": "ghcr.io/joelberring/floden@sha256:dignew222",
+            }
+        },
+        "digests_by_id": {"sha256:old_111": "ghcr.io/joelberring/floden@sha256:digold111"},
+        "backup_rc": 0,
+        "health_by_image": {"sha256:old_111": [0], "sha256:new_222": [0]},
+    }
+    state.update(extra)
+    return state
+
+
+def _ar_kolasning(args: list[str]) -> bool:
+    return "exec" in args and "pagaende" in " ".join(args)
+
+
+def test_ny_avbildning_vantar_tills_inga_korningar_pagar_eller_star_i_ko(tmp_path: Path) -> None:
+    """K2: med pågående och köade körningar startas floden inte om förrän kön är tom.
+
+    Kön läses ur /api/halsa (`ko.pagaende`, `ko.koade`) inifrån containern. Backup, taggning och
+    omstart sker först efter läsningen som visar 0 pågående och 0 köade."""
+    state = _ny_avbildning_state(ko_sekvens=[[1, 2], [1, 1], [0, 1], [0, 0]])
+    _, state_fil, logg_fil, miljo = _bygg_mockmiljo(
+        tmp_path,
+        state,
+        extra_env={"FLODEN_VANTA_KORNINGAR_MAX_S": "60", "FLODEN_VANTA_KORNINGAR_INTERVALL_S": "0"},
+    )
+    res = _kor_skript(miljo)
+
+    assert res.returncode == 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+    slut = json.loads(state_fil.read_text(encoding="utf-8"))
+    assert slut["ko_lasningar"] == 4
+    assert slut["running_image_id"] == "sha256:new_222"
+    assert "Väntar på körningar före omstart: 1 pågående, 2 köade" in res.stdout
+    assert "Inga pågående eller köade körningar" in res.stdout
+
+    docker_anrop = [a["args"] for a in _las_logg(logg_fil) if a["cmd"] == "docker"]
+    ko_idx = [i for i, a in enumerate(docker_anrop) if _ar_kolasning(a)]
+    idx_backup = next(i for i, a in enumerate(docker_anrop) if "backup" in a)
+    idx_up = next(i for i, a in enumerate(docker_anrop) if "up" in a)
+    assert len(ko_idx) == 4
+    assert max(ko_idx) < idx_backup < idx_up
+
+
+def test_vantan_har_ovre_grans_och_uppdaterar_anda(tmp_path: Path) -> None:
+    """K2: kön töms aldrig. Efter FLODEN_VANTA_KORNINGAR_MAX_S ger skriptet upp väntan med en
+    tydlig loggrad och uppdaterar ändå, så att uppdateringar inte svälts ut för alltid."""
+    state = _ny_avbildning_state(ko_sekvens=[[1, 0]])
+    _, state_fil, _, miljo = _bygg_mockmiljo(
+        tmp_path,
+        state,
+        extra_env={"FLODEN_VANTA_KORNINGAR_MAX_S": "1", "FLODEN_VANTA_KORNINGAR_INTERVALL_S": "0"},
+    )
+    res = _kor_skript(miljo)
+
+    assert res.returncode == 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+    assert "Ger upp väntan" in res.stdout
+    assert "1 pågående och 0 köade" in res.stdout
+    slut = json.loads(state_fil.read_text(encoding="utf-8"))
+    assert slut["ko_lasningar"] >= 2
+    assert slut["running_image_id"] == "sha256:new_222"
+
+
+def test_olasbar_ko_hindrar_inte_uppdatering(tmp_path: Path) -> None:
+    """Svarar inte /api/halsa (t.ex. en hängd server) loggas det och uppdateringen fortsätter."""
+    state = _ny_avbildning_state(ko_sekvens=[None])
+    _, state_fil, _, miljo = _bygg_mockmiljo(tmp_path, state)
+    res = _kor_skript(miljo)
+
+    assert res.returncode == 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+    assert "Kunde inte läsa kön" in res.stdout
+    slut = json.loads(state_fil.read_text(encoding="utf-8"))
+    assert slut["running_image_id"] == "sha256:new_222"
+
+
+def test_oforandrad_avbildning_laser_inte_kon(tmp_path: Path) -> None:
+    """Utan ny avbildning ska skriptet inte fråga servern om kön (ingen onödig last)."""
+    state = _ny_avbildning_state(
+        local_tags={"ghcr.io/joelberring/floden:main": "sha256:new_222"},
+        running_image_id="sha256:new_222",
+        digests_by_id={"sha256:new_222": "ghcr.io/joelberring/floden@sha256:dignew222"},
+        ko_sekvens=[[1, 0]],
+    )
+    _, state_fil, _, miljo = _bygg_mockmiljo(tmp_path, state)
+    res = _kor_skript(miljo)
+    assert res.returncode == 0, res.stderr
+    assert "ko_lasningar" not in json.loads(state_fil.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("ogiltig", ["-1", "femton"])
+def test_ogiltig_vantetid_avvisas(tmp_path: Path, ogiltig: str) -> None:
+    state = _ny_avbildning_state()
+    _, _, _, miljo = _bygg_mockmiljo(
+        tmp_path, state, extra_env={"FLODEN_VANTA_KORNINGAR_MAX_S": ogiltig}
+    )
+    res = _kor_skript(miljo)
+    assert res.returncode == 2
+    assert "FLODEN_VANTA_KORNINGAR_MAX_S" in res.stderr
+
+
+def test_service_tidsgrans_rymmer_vantan() -> None:
+    """systemd får inte döda skriptet medan det väntar in körningar (förval 900 s)."""
+    service_text = SERVICE.read_text(encoding="utf-8")
+    rad = next(r for r in service_text.splitlines() if r.startswith("TimeoutStartSec="))
+    assert int(rad.split("=", 1)[1]) >= 900 + 300
