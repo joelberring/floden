@@ -38,7 +38,12 @@ test("V12: startaLageIdag tickar sekundräknaren medan POST pågår och städar 
         {
           mall: "vatten",
           status: { korning_id: "k-10ar-1", status: "klar", framsteg: { klara: 1, totalt: 1 } },
-          vyer: [],
+          // En vy: sedan W9 (paket 1.4) är en klar körning utan vyer ett fel, inte "Klart".
+          vyer: [{
+            id: "k-10ar-1:vatten", avsnitt: "vatten", rubrik: "Läget idag", korning_id: "k-10ar-1",
+            fore_lager: "vatten.djup", efter_lager: null, skillnad_lager: "vatten.djup", efter_namn: "Läget idag",
+            andring: "", mattnamn: "djup", lage_idag: true,
+          }],
         },
       ],
     }),
