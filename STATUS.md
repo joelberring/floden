@@ -38,7 +38,7 @@ Mätt (lokalt, Linux 2 kärnor, Python 3.13, bash 5.2):
 - Feltexten vid omstart ("avbröts när servern stoppades") sätts av `fragor.py` vid första inläsningen och skiljer inte
   en kontrollerad stopp från en hård omstart (OOM i huvudprocessen). Lämnat till paket 1.1 (rör inte `fragor.py` här).
 - Vektorlagrens väg (`fragor.py` ~2669) ger HTTP 409 för `SubprocDodadFel`; 503 vore rimligare. Också `fragor.py`.
-- Inprocess-läget (`FLODEN_EXEKUTOR=thread`) visar fortfarande 0/N vid fel (`_status`, `plan=None`); drift kör `process`.
+- Inprocess-läget (`FLODEN_EXEKUTOR=trad`) visar fortfarande 0/N vid fel (`_status`, `plan=None`); drift kör `process`.
 - `tests/webb/test_k3_k6_utkast_och_forhandsgranska.py:314` bygger demovärlden i repots `data/demo` (grov med
   `FLODEN_TIDSFAKTOR=4`). Ett röktest efter `tests/webb` i samma mapp faller då på dagsljus (`cellstorlek_m=1.0 …
   pixelstorlek 2.0`). CI kör röktestet i ett eget jobb och påverkas inte.
