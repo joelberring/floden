@@ -1,0 +1,76 @@
+{
+  "paket": "2.1 (åtgärdsplanen 2026-12-03)",
+  "beskrivning": "POST /api/analys/intervall och /svf-intervall (utan förslag, förvalda parametrar) i en barnprocess under serverns RSS- och tidsvakt.",
+  "datum": "2026-12-04T20:52:12+00:00",
+  "granser": {
+    "jobb_max_ram_mb": 2200.0,
+    "jobb_max_tid_s": 300.0
+  },
+  "maskin": {
+    "karnor": 2,
+    "python": "3.13.18",
+    "os": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
+    "delad_maskin": "Ja: andra agenter körde samtidigt (se belastning per post)."
+  },
+  "poster": [
+    {
+      "analys": "intervall",
+      "rutor": [
+        "mm_150000_6575000"
+      ],
+      "utfall": "ok",
+      "topp_rss_mb_vakt": 686.4,
+      "vaggtid_s": 20.5,
+      "cpu_s_barn": 18.0,
+      "belastning_efter": [
+        0.95,
+        0.44,
+        0.18
+      ],
+      "import_s": 0.81,
+      "rss_efter_import_mb": 202.2,
+      "las_modell_s": 14.49,
+      "celler": 3511876,
+      "rss_efter_modell_mb": 678.8,
+      "sammanfattning": {
+        "antal_korningar": 2,
+        "antal_bifurkationsgrenar": 0,
+        "kortid_s": 4.115553349999971,
+        "antal_noder": 173
+      },
+      "analys_s": 4.27,
+      "rss_efter_analys_mb": 686.3,
+      "maxrss_mb_sjalv": 686.0,
+      "omrade": "verklig_storlek"
+    },
+    {
+      "analys": "svf",
+      "rutor": [
+        "mm_150000_6575000"
+      ],
+      "utfall": "ok",
+      "topp_rss_mb_vakt": 2157.9,
+      "vaggtid_s": 59.5,
+      "cpu_s_barn": 58.4,
+      "belastning_efter": [
+        1.2,
+        0.6,
+        0.25
+      ],
+      "import_s": 0.77,
+      "rss_efter_import_mb": 203.4,
+      "las_modell_s": 12.23,
+      "celler": 3511876,
+      "rss_efter_modell_mb": 667.3,
+      "sammanfattning": {
+        "antal_riktningar": 16,
+        "antal_osakra_celler": 0,
+        "bredd_max": 0.08982013676517753
+      },
+      "analys_s": 45.66,
+      "rss_efter_analys_mb": 550.4,
+      "maxrss_mb_sjalv": 2157.6,
+      "omrade": "verklig_storlek"
+    }
+  ]
+}

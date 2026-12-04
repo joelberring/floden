@@ -214,13 +214,15 @@ def registrera_analysverktyg(
         if tillagg is not None:
             payload["tillagg"] = tillagg
         try:
-            svar = kor_gyf_analys(
-                tjanst.app.kartverktyg,
-                tjanst.app.projekt,
-                payload,
-                spara=bool(spara),
-                projekt_mapp=pm,
-            )
+            # En av serverns platser för tunga beräkningar, som i webben (åtgärdsplan 2.1).
+            with tjanst.app.fragor.tung_plats("GYF-analysen"):
+                svar = kor_gyf_analys(
+                    tjanst.app.kartverktyg,
+                    tjanst.app.projekt,
+                    payload,
+                    spara=bool(spara),
+                    projekt_mapp=pm,
+                )
         except FlodenWebbFel as exc:
             raise _webbfel_till_flodenfel(exc) from exc
         return {**svar, "sparad": bool(spara and pm is not None)}
@@ -283,14 +285,15 @@ def registrera_analysverktyg(
             if v is not None:
                 payload[k] = v
         try:
-            svar = kor_varmestress_analys(
-                tjanst.app.kartverktyg,
-                tjanst.app.projekt,
-                payload,
-                lager_cache=tjanst.app._varmestress_lager,  # noqa: SLF001
-                spara=bool(spara),
-                projekt_mapp=pm,
-            )
+            with tjanst.app.fragor.tung_plats("värmestressanalysen"):
+                svar = kor_varmestress_analys(
+                    tjanst.app.kartverktyg,
+                    tjanst.app.projekt,
+                    payload,
+                    lager_cache=tjanst.app._varmestress_lager,  # noqa: SLF001
+                    spara=bool(spara),
+                    projekt_mapp=pm,
+                )
         except FlodenWebbFel as exc:
             raise _webbfel_till_flodenfel(exc) from exc
         return {**svar, "sparad": bool(spara and pm is not None)}

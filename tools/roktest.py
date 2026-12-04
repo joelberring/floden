@@ -112,17 +112,6 @@ FORVANTADE_FEL: Mapping[str, Forvantat] = {
         "Sol vid klockslag på ritat förslag: jämförelsen vägrar skuggmask.npy (L1, etapp 3.1)",
         r"JamforFel: Jämförelse stöder bara GeoTIFF, 'skuggmask' är skuggmask\.npy\.",
     ),
-    "ekologi-samtidigt": Forvantat(
-        "T6",
-        "Två samtidiga POST /api/analys/ekologi med samma kropp krockar: FileNotFoundError på "
-        "spec-filen (etapp 2.1)",
-        r"T6-krock: anrop \d gav HTTP 500 med FileNotFoundError för spec-filen \(\.subproc_spec_",
-    ),
-    "ekologi-i-kon": Forvantat(
-        "T6b",
-        "Synkrona POST /api/analys/ekologi syns inte som pågående i /api/halsa (del av T6, etapp 2.1)",
-        r"T6b: /api/halsa visade pagaende=0 under hela ekologianropet",
-    ),
 }
 """Steg-id -> känt fel. Krymp listan när ett fel är rättat (skriptet varnar när ett går igenom)."""
 

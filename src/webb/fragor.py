@@ -31,9 +31,10 @@ import secrets
 import shutil
 import tempfile
 import threading
+import time
 import urllib.parse
-from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections import defaultdict, deque
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -204,6 +205,101 @@ def las_min_ledig_disk_mb(varde: float | None = None) -> float:
     )
 
 
+STANDARD_MAX_SAMTIDIGA_BERAKNINGAR = 4
+"""Förval för `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` (samma som i `webb.asgi`)."""
+STANDARD_TUNG_PLATS_VANTA_S = 60.0
+"""Längsta väntan på en plats för ett synkront anrop innan det får 503 med `Retry-After`. Väntan
+plus jobbets tidsgräns (300 s) håller sig under webbklientens tidsgräns för ett analysanrop
+(7 min), så att anropet behåller sin form (åtgärdsplan 2.1); klienten försöker igen vid 503."""
+
+
+def las_max_samtidiga_berakningar(varde: int | None = None) -> int:
+    """Antal platser för tunga beräkningar: argument > `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` > 4.
+
+    Samma variabel och regler som HTTP-taket i `webb.asgi` (åtgärdsplan 2.1)."""
+    if varde is not None:
+        if isinstance(varde, bool) or int(varde) <= 0:
+            raise ValueError("max_samtidiga_berakningar måste vara > 0.")
+        return int(varde)
+    raw = os.environ.get("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR")
+    if raw is None or not raw.strip():
+        return STANDARD_MAX_SAMTIDIGA_BERAKNINGAR
+    try:
+        antal = int(raw.strip())
+    except ValueError as exc:
+        raise ValueError(
+            f"Ogiltigt värde i FLODEN_MAX_SAMTIDIGA_BERAKNINGAR={raw!r}: ange ett positivt heltal."
+        ) from exc
+    if antal <= 0:
+        raise ValueError(
+            f"Ogiltigt värde i FLODEN_MAX_SAMTIDIGA_BERAKNINGAR={raw!r}: måste vara > 0."
+        )
+    return antal
+
+
+class TungaPlatser:
+    """Platser för tunga beräkningar, delade av kön och alla synkrona vägar (åtgärdsplan 2.1).
+
+    Platserna delas ut i tur och ordning (FIFO), så att kön och synkrona anrop inte tränger undan
+    varandra. En tråd som redan har en plats får ingen ny (inget dödläge när en tung väg anropar en
+    annan)."""
+
+    def __init__(self, antal: int) -> None:
+        if antal <= 0:
+            raise ValueError("antal platser måste vara > 0.")
+        self.antal = int(antal)
+        self._cv = threading.Condition()
+        self._upptagna = 0
+        self._vantande: deque[object] = deque()
+        self._lokal = threading.local()
+
+    def har_plats(self) -> bool:
+        return int(getattr(self._lokal, "djup", 0)) > 0
+
+    def satt_antal(self, antal: int) -> None:
+        with self._cv:
+            self.antal = max(1, int(antal))
+            self._cv.notify_all()
+
+    def ta(self, vanta_s: float | None) -> bool:
+        """Tar en plats; väntar högst `vanta_s` sekunder (`None` = utan gräns)."""
+        djup = int(getattr(self._lokal, "djup", 0))
+        if djup > 0:
+            self._lokal.djup = djup + 1
+            return True
+        biljett = object()
+        slut = None if vanta_s is None else time.monotonic() + max(0.0, vanta_s)
+        with self._cv:
+            self._vantande.append(biljett)
+            try:
+                while not (self._vantande[0] is biljett and self._upptagna < self.antal):
+                    if slut is None:
+                        self._cv.wait()
+                        continue
+                    kvar = slut - time.monotonic()
+                    if kvar <= 0.0:
+                        return False
+                    self._cv.wait(kvar)
+                self._vantande.popleft()
+                self._upptagna += 1
+            finally:
+                if biljett in self._vantande:
+                    self._vantande.remove(biljett)
+                self._cv.notify_all()
+        self._lokal.djup = 1
+        return True
+
+    def slapp(self) -> None:
+        djup = int(getattr(self._lokal, "djup", 0))
+        if djup <= 0:
+            return
+        self._lokal.djup = djup - 1
+        if djup == 1:
+            with self._cv:
+                self._upptagna -= 1
+                self._cv.notify_all()
+
+
 class KoFullFel(FlodenWebbFel):
     """Körningskön är full (eller servern stänger ner) — motsvarar HTTP 503 med `Retry-After`."""
 
@@ -345,6 +441,7 @@ class FragaTjanst:
         jobb_max_tid_s: float | None = None,
         min_ledig_disk_mb: float | None = None,
         jobbko_rot: Path | None = None,
+        max_samtidiga_berakningar: int | None = None,
     ) -> None:
         if max_ko < 0:
             raise ValueError("max_ko måste vara >= 0.")
@@ -384,6 +481,13 @@ class FragaTjanst:
         self._mapp_stampel = -1
         self._subproc = SubprocHanterare()
         self._exekutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floden-kor")
+        self.platser = TungaPlatser(las_max_samtidiga_berakningar(max_samtidiga_berakningar))
+        """Platser för tunga beräkningar: kön, synkrona körningar och analyser i anropet (2.1)."""
+        self._synk_vantande = 0
+        self._synk_pagaende = 0
+        self.tung_plats_vanta_s: float | None = None
+        """Hur länge ett synkront anrop väntar på en plats innan det får 503 (`None` = det minsta
+        av `STANDARD_TUNG_PLATS_VANTA_S` och jobbets tidsgräns)."""
 
     KOR_MARGINAL_S = 120.0
     """Marginal utöver jobbgränsen innan en körning som en annan process äger och som står
@@ -392,14 +496,59 @@ class FragaTjanst:
     def _uppdatera_ko_snapshot(self) -> None:
         """Byter ut den oföränderliga kö-ögonblicksbilden (anropas under `self._lock`)."""
         self._ko_snapshot = {
-            "koade": len(self._ko_ordning),
-            "pagaende": len(self._aktiva_korningar),
+            "koade": len(self._ko_ordning) + self._synk_vantande,
+            "pagaende": len(self._aktiva_korningar) + self._synk_pagaende,
             "max_ko": self.max_ko,
         }
 
     def ko_status(self) -> dict[str, int]:
-        """Låsfri ögonblicksbild av körkön för `GET /api/halsa`."""
+        """Låsfri ögonblicksbild av körkön för `GET /api/halsa`. Synkrona körningar och analyser
+        som räknas i anropet ingår: `pagaende` när de har en plats, `koade` medan de väntar."""
         return dict(self._ko_snapshot)
+
+    @contextlib.contextmanager
+    def tung_plats(self, vad: str) -> Iterator[None]:
+        """En plats för en tung beräkning i anropets tråd (åtgärdsplan 2.1, W5, L8, K8).
+
+        Väntar i tur och ordning med kön och andra synkrona anrop. Får anropet ingen plats inom
+        `tung_plats_vanta_s` (förval 60 s, högst jobbets tidsgräns) kastas `KoFullFel` (HTTP 503 med
+        `Retry-After`). Har tråden redan en plats räknas den inte igen."""
+        if self.platser.har_plats():
+            yield
+            return
+        with self._lock:
+            if self._stangd:
+                raise KoFullFel(
+                    "Servern håller på att stängas ner och tar inte emot nya beräkningar."
+                )
+            self._synk_vantande += 1
+            self._uppdatera_ko_snapshot()
+        vanta_s = self.tung_plats_vanta_s
+        if vanta_s is None:
+            vanta_s = min(STANDARD_TUNG_PLATS_VANTA_S, self._effektiv_jobb_max_tid_s())
+        fick = False
+        try:
+            fick = self.platser.ta(vanta_s)
+        finally:
+            with self._lock:
+                self._synk_vantande -= 1
+                if fick:
+                    self._synk_pagaende += 1
+                self._uppdatera_ko_snapshot()
+        if not fick:
+            raise KoFullFel(
+                f"Servern räknar redan så många tunga beräkningar som den har plats för "
+                f"({self.platser.antal} åt gången), och {vad} fick ingen plats inom "
+                f"{vanta_s:.0f} s. Försök igen om en stund.",
+                retry_after_s=10,
+            )
+        try:
+            yield
+        finally:
+            self.platser.slapp()
+            with self._lock:
+                self._synk_pagaende -= 1
+                self._uppdatera_ko_snapshot()
 
     def _las_for_nyckel(self, nyckel: str) -> threading.RLock:
         """Finkornigt lås per nyckel (t.ex. körning eller enskilt vektorlager)."""
@@ -422,6 +571,7 @@ class FragaTjanst:
             self._stangd = True
         # Avbryt pågående barnprocesser FÖRE `shutdown(wait=True)` så arbetstråden inte hänger.
         self._subproc.avbryt_alla()
+        self.platser.satt_antal(max(self.platser.antal, 1 << 20))  # ingen väntar på en plats
         self._exekutor.shutdown(wait=vanta, cancel_futures=True)
         with self._lock:
             kvar = list(self._ko_ordning)
@@ -1204,37 +1354,59 @@ class FragaTjanst:
         plan = self._planera(fraga)
         plan_nyckel = _plan_nyckel(plan)
         _kontrollera_id(korning_id, "körnings-id")
-        with self._lock:
-            gammal = self._korningar.get(korning_id)
-            if (
-                gammal is not None
-                and gammal.status == "klar"
-                and gammal.plan_nyckel == plan_nyckel
-                and (gammal.utmapp / "sammanstallning.json").is_file()
-            ):
-                return self._status(gammal), True
-            self._kontrollera_diskutrymme()
-            mapp = self.korningsmapp / korning_id
-            if mapp.exists():
-                shutil.rmtree(mapp)
-            k = Korning(
-                korning_id=korning_id,
-                ref=ref,
-                fraga_id=fraga.fraga_id,
-                fraga_fil=self._visa(fil),
-                mapp=mapp,
-                jobb_totalt=len(plan.jobb),
-                plan_nyckel=plan_nyckel,
-                plan=plan,
-                projekt_id=projekt_id,
+        # Ett anrop i taget per körnings-id: ett likadant anrop väntar och får sedan den första
+        # körningens resultat, i stället för att radera mappen medan den räknar (2.1, T6).
+        id_las = self._las_for_nyckel(f"synkron:{korning_id}")
+        vanta_s = self._effektiv_jobb_max_tid_s() + STANDARD_TUNG_PLATS_VANTA_S
+        if not id_las.acquire(timeout=vanta_s):
+            raise KoFullFel(
+                f"En likadan beräkning ({korning_id}) pågår redan och blev inte klar inom "
+                f"{vanta_s:.0f} s. Försök igen om en stund.",
+                retry_after_s=10,
             )
-            self._ta_agarlas(k)
-            self._korningar[korning_id] = k
-            self._skriv_status(k)
         try:
-            self._kor(k, fraga, plan)
+            with self._lock:
+                gammal = self._korningar.get(korning_id)
+                if (
+                    gammal is not None
+                    and gammal.status == "klar"
+                    and gammal.plan_nyckel == plan_nyckel
+                    and (gammal.utmapp / "sammanstallning.json").is_file()
+                ):
+                    return self._status(gammal), True
+            with self.tung_plats(f"körningen {korning_id}"):
+                with self._lock:
+                    self._kontrollera_diskutrymme()
+                    k = Korning(
+                        korning_id=korning_id,
+                        ref=ref,
+                        fraga_id=fraga.fraga_id,
+                        fraga_fil=self._visa(fil),
+                        mapp=self.korningsmapp / korning_id,
+                        jobb_totalt=len(plan.jobb),
+                        plan_nyckel=plan_nyckel,
+                        plan=plan,
+                        projekt_id=projekt_id,
+                    )
+                    # Ägarlåset först (409 om en annan process räknar samma id), sedan töms
+                    # mappen utom låsfilen: en levande körnings filer raderas aldrig.
+                    k.mapp.mkdir(parents=True, exist_ok=True)
+                    self._ta_agarlas(k)
+                    for gammal_fil in list(k.mapp.iterdir()):
+                        if gammal_fil.name == AGARLAS:
+                            continue
+                        if gammal_fil.is_dir() and not gammal_fil.is_symlink():
+                            shutil.rmtree(gammal_fil)
+                        else:
+                            gammal_fil.unlink(missing_ok=True)
+                    self._korningar[korning_id] = k
+                    self._skriv_status(k)
+                try:
+                    self._kor(k, fraga, plan)
+                finally:
+                    self._slapp_agarlas(korning_id)
         finally:
-            self._slapp_agarlas(korning_id)
+            id_las.release()
         if k.status != "klar":
             raise FlodenWebbFel(f"Körningen {korning_id} misslyckades: {k.fel}", status_kod=500)
         return self._status(k), False
@@ -1267,6 +1439,14 @@ class FragaTjanst:
         return self._kor_synkront_fraga(ref, fil, fraga, korning_id, projekt_id)
 
     def _kor_fran_ko(self, k: Korning, fraga: KorbarFraga, plan: Plan) -> None:
+        # Körningen står kvar som köad tills den har fått en av de tunga platserna (2.1).
+        self.platser.ta(None)
+        try:
+            self._kor_fran_ko_med_plats(k, fraga, plan)
+        finally:
+            self.platser.slapp()
+
+    def _kor_fran_ko_med_plats(self, k: Korning, fraga: KorbarFraga, plan: Plan) -> None:
         with self._lock:
             if k.korning_id in self._ko_ordning:
                 self._ko_ordning.remove(k.korning_id)

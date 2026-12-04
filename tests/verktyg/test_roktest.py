@@ -108,14 +108,15 @@ def test_klassa_kant_fel_med_annan_felbild_ar_underkant() -> None:
 
 
 def test_klassa_kant_fel_som_gar_igenom_ger_varning() -> None:
-    utfall, anm = klassa("ekologi-samtidigt", True, "båda 200")
+    utfall, anm = klassa("forslag-sol-klockslag", True, "klar")
     assert utfall == OVANTAT_GODKANT and anm is not None and "VARNING" in anm
 
 
 def test_forvantade_fel_pekar_pa_steg_som_finns() -> None:
     ids = {s.id for s in STEG}
     assert set(FORVANTADE_FEL) <= ids
-    assert {f.fynd for f in FORVANTADE_FEL.values()} == {"T1", "T6", "T6b"}
+    # T6 och T6b är rättade i åtgärdsplan 2.1 och är vanliga steg igen.
+    assert {f.fynd for f in FORVANTADE_FEL.values()} == {"T1"}
 
 
 def test_lasande_steg_kommer_forst_och_skriver_inte() -> None:
@@ -173,9 +174,9 @@ def _kor(steg_fn: Any, steg_id: str, klient: FalskKlient) -> str:
     return klassa(steg_id, ok, besked)[0]
 
 
-def test_t6_krock_ar_forvantat_fel() -> None:
+def test_t6_krock_ar_underkant_efter_2_1() -> None:
     k = FalskKlient([_T6_500, _OK])
-    assert _kor(steg_ekologi_samtidigt, "ekologi-samtidigt", k) == FORVANTAT
+    assert _kor(steg_ekologi_samtidigt, "ekologi-samtidigt", k) == UNDERKANT
 
 
 def test_t6_annat_5xx_ar_underkant_aven_med_krock() -> None:
@@ -190,17 +191,17 @@ def test_t6_inget_svar_ar_underkant() -> None:
     assert _kor(steg_ekologi_samtidigt, "ekologi-samtidigt", k) == UNDERKANT
 
 
-def test_t6_utan_krock_pa_alla_forsok_ger_varning_inte_rott() -> None:
+def test_t6_utan_krock_pa_alla_forsok_ar_godkant() -> None:
     k = FalskKlient([_OK] * (2 * roktest.EKOLOGI_KROCKFORSOK))
-    assert _kor(steg_ekologi_samtidigt, "ekologi-samtidigt", k) == OVANTAT_GODKANT
+    assert _kor(steg_ekologi_samtidigt, "ekologi-samtidigt", k) == GODKANT
     assert k.svar == []
 
 
-def test_t6b_pagaende_noll_ar_forvantat_och_annat_fel_underkant() -> None:
+def test_t6b_pagaende_noll_och_annat_fel_ar_underkant() -> None:
     def kon(k: FalskKlient) -> str:
         return _kor(steg_ekologi_i_kon, "ekologi-i-kon", k)
 
-    assert kon(FalskKlient([_OK], pagaende=0)) == FORVANTAT
-    assert kon(FalskKlient([_OK], pagaende=1)) == OVANTAT_GODKANT
+    assert kon(FalskKlient([_OK], pagaende=0)) == UNDERKANT
+    assert kon(FalskKlient([_OK], pagaende=1)) == GODKANT
     assert kon(FalskKlient([_ZERO], pagaende=0)) == UNDERKANT
     assert kon(FalskKlient(["timed out"])) == UNDERKANT
