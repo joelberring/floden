@@ -11,6 +11,7 @@ import type { ProjektVy } from "../types.ts";
 import { lagerVal, type LagerVal } from "./analyslager.ts";
 import { formateraMknIntervall, tal, type MknIntervallSvar, type Tal } from "./nyckeltal.ts";
 import { talListaHtml } from "./panelhtml.ts";
+import { analysVantarHtml } from "./analysvantan.ts";
 
 export const LUFT_AMNE = "luft" as const;
 export const LUFT_FLIK_NAMN = "Luft";
@@ -153,6 +154,7 @@ export interface LuftTomIndata {
   skissResultat?: LuftSkissAnalysSvar | null;
   laddar?: boolean;
   fel?: string | null;
+  vantText?: string | null;
 }
 
 export interface SmhiVindrosSektorData {
@@ -289,6 +291,8 @@ export interface LuftSteg2PanelIndata {
   antalVaglankar?: number;
   laddar?: boolean;
   fel?: string | null;
+  /** "Väntar på ledig plats …" medan servern svarar 503 (W8). */
+  vantText?: string | null;
   harMall?: boolean;
   rapportHref?: string | null;
 }
@@ -471,9 +475,10 @@ export function luftSkissResultatHtml(
   resultat: LuftSkissAnalysSvar | null | undefined,
   laddar = false,
   fel: string | null = null,
+  vantText: string | null = null,
 ): string {
   if (laddar) {
-    return `<p class="flode-liten flode-dampad" role="status">Beräknar skissutsläpp och halter …</p>`;
+    return analysVantarHtml("Beräknar skissutsläpp och halter …", vantText, "ar-luft-skiss-avbryt");
   }
   if (fel) {
     return `<p class="flode-liten flode-fel" role="alert">${esc(fel)}</p>`;
@@ -563,7 +568,7 @@ export function luftSteg2PanelHtml(indata: LuftSteg2PanelIndata): string {
     arTal(indata.antalVaglankar) && indata.antalVaglankar > 0
       ? `<p class="flode-liten flode-dampad">Valda väglänkar: <strong>${esc(formatera(indata.antalVaglankar, 0))}</strong></p>`
       : `<p class="flode-liten flode-dampad">Välj minst en väglänk med ÅDT för att köra skissberäkningen.</p>`;
-  const resultatHtml = luftSkissResultatHtml(indata.skissResultat, indata.laddar, indata.fel);
+  const resultatHtml = luftSkissResultatHtml(indata.skissResultat, indata.laddar, indata.fel, indata.vantText ?? null);
 
   return `
     <section class="ar-doman-kort ar-luft-steg2-panel" id="ar-luft-steg2-panel" aria-label="Vind och Luft">
@@ -592,6 +597,7 @@ export function luftTomPanelHtml(indata: LuftTomIndata = {}): string {
       skissResultat: indata.skissResultat ?? null,
       laddar: indata.laddar ?? false,
       fel: indata.fel ?? null,
+      vantText: indata.vantText ?? null,
       harMall: indata.harMall,
       rapportHref: indata.rapportHref,
     });

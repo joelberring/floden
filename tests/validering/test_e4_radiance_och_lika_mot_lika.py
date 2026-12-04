@@ -690,6 +690,7 @@ def test_skyfall_a13_och_tredelad_referensuppdelning(tmp_path: Path) -> None:
     assert "0 spikar" in md_text
 
 
+# Prövar A13:s gamla gränser (2026-11-29); ersatta 2026-12-04 i docs/BESLUT.md, talen här är oförändrade.
 def test_validering_md_innehaller_a13_granser_och_a12_tvahandsprincip() -> None:
     """Verifierar att docs/VALIDERING.md dokumenterar Joels godkända A13-gränser och A12-tvåhandsprincip."""
     text = VALIDERING_MD.read_text(encoding="utf-8")

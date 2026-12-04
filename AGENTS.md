@@ -35,6 +35,17 @@ För att undvika cirkelbevis där kod, tester och granskning kommer från samma 
 - **Förbud mot procentbetyg:** Sammanfattande procentbetyg som *"GODKÄND (100 %)"* är förbjudna. Redovisa
   i stället uppmätta värden mot förhandsbestämda gränser (`A13`) samt avvikelser, saknade data och begränsningar.
 
+## Frysning av bredden (Joel 2026-12-04)
+
+Floden ska förfinas, inte breddas (mål och gränser i `docs/BESLUT.md`). Tills etapp 0–3 och spår P i åtgärdsplanen är klara:
+
+- Lägg inte till nya ämnen, moduler eller lösare.
+- Surrogatmodulen (`src/surrogat/`) lämnas som den är och kopplas inte in.
+- GPU-vägarna för buller och luft i Colab och Metal vilar.
+- Ingen ny härdning mot extrema indata.
+- Ekologi, buller, luft, UTCI och GYF får buggrättningar men ingen ny funktion.
+- Undantag: snabbskiss i webbläsaren för sol/dagsljus och skyfall (spår B) och beräkningsarbetare vid behov (spår C).
+
 ## Data och säkerhet
 
 - **Inga personuppgifter** i repo, loggar eller prompter. Samrådsyttranden, köpeskillingar och liknande används inte.
