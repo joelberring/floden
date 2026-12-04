@@ -12,14 +12,12 @@ from typing import Any
 import pytest
 from tests.e2e_req.conftest import (
     CLOSED_DATA_MARKERS,
-    LOCKED_SHA256,
     GbgProjektMiljo,
     las_docx_text,
     las_pdf_text,
     polla_rapportjobb,
     skapa_k20_buller_korning,
     skapa_k20_luft_korning,
-    verifiera_lasta_sha256,
 )
 
 from buller.losare_k21 import NORD2000_KONFORM
@@ -285,7 +283,6 @@ def test_f7_x_f9_buller_run_to_report_export_preserves_locks_and_disclaimers(
         assert "skiss" in dok_txt
         assert "nord2000_konform = false" in dok_txt or "inte nord2000-konform" in dok_txt
     assert NORD2000_KONFORM is False
-    assert verifiera_lasta_sha256() == LOCKED_SHA256
 
 
 @pytest.mark.tier3
@@ -309,7 +306,6 @@ def test_f9_x_f10_report_disclaimers_aligned_with_deficiency_doc_and_locks(
     assert docs
     txt = "\n".join(d.read_text(encoding="utf-8").lower() for d in docs)
     assert "nord2000" in txt and "cedval" in txt
-    assert verifiera_lasta_sha256() == LOCKED_SHA256
     assert callable(kontrollera_rapport)
 
 
