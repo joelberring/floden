@@ -2,6 +2,17 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Paket 0.2 – Mätfall i verklig storlek (skyfall, sol, VSC, ekologi)
+Gjort: `bench/verklig_storlek/generera.py` bygger ett påhittat område med fast frö: en K1 v2-ruta på 1 874 × 1 874 m med 1 m-celler (3 511 876 celler), terräng med relief och 60 sänkor, 356 hus (6–42 m) och ett NMD-likt klassraster med 150 habitatfläckar för `barrskog-nacka`. Frågorna har Stockholms förval för läget idag, ett ämne per körning. `bench/verklig_storlek/matning.py` kör varje ämne med tom cache genom `kor_fraga_i_barnprocess` med gränserna ur `docker-compose.prod.yml` (2 200 MB, 300 s), läser förhandsgranskningen för samma plan och sparar skattat och uppmätt i `bench/verklig_storlek/matning.json` (med maskinuppgifter). Genererad data ligger i `.gitignore`. Ingen beräkningskod är ändrad.
+Mätt (2 kärnor, 8 GB, commit `e06659c`, maskinen delad med två andra agenter, belastning 1,9–2,8):
+- skyfall: skattat 87,8 s/559,9 MB, godkänd; uppmätt 21,1 s, 855,5 MB, ok.
+- sol (180 riktningar, 2 datum): skattat 1 053,6 s/2 596,2 MB, nekad; uppmätt: **tidsgränsen 300 s** (984,7 MB vid avbrottet). Utan tidsgräns: 514,9 s (CPU 508,9 s), 1 672,9 MB, ok.
+- VSC: skattat 499,5 s/238,4 MB, nekad; uppmätt 11,5 s, 378,2 MB, ok.
+- ekologi: skattat 31,8 s/44,2 MB, nekad (150 fläckar > 120); uppmätt: `LosarFel` efter 2,0 s (fläckgränsen). Med `max_flackar = 500`: 19,9 s, 452,1 MB, ok.
+- `ruff check bench/verklig_storlek`: inga fel. `ruff check bench` ger ett fel som fanns före paketet (UP038 i `bench/buller/helkedja.py:106`), inte rört.
+Öppet: en mätning per ämne, ingen median; inte mätt på servern. Före/efter i samma körning och SVF är inte mätta (`--amnen svf` finns).
+Nästa: paket 4.1 kalibrerar skattningarna mot `matning.json`.
+
 ## 2026-12-04 – R1–R5 – Sammanslagning på main, förslagsintervall, buller/luft GPU & skissrapporter, Göteborgsexempel, floden.berring.se & Tier 5-härdning
 Gjort: Slutfört samtliga fem huvudkrav R1–R5 samt efterföljande kravdriven E2E-svit och Tier 5 adversariell täckningshärdning lokalt på `main` (`main@2e6d52ea`, aldrig pushat till `origin/main` och `0` raderade fjärrgrenar; `data/mcp/metodstatus.toml` fortsatt `16/16 skiss`, `NORD2000_KONFORM = False`, `Nord2000Karna.nord2000_konform = False`, `docs/DATAKONTRAKT.md` och `docs/BESLUT.md` helt orörda, samt `data/lokal/surrogat_pilot_guldheden/` fortsatt otrackad/exkluderad):
 - **R1 — Sammanslagning, worktree-rensning & valideringsunderlag (`05e53d9`, `11ef74d`, `faf8e76`, `bbdd74e`, `f3d2cdf`):** Committat `feat/surrogat-grundmodul` (`3ef736b`, `25` filer) och slagit ihop alla fem verifierade grenar med `--no-ff` på `main`: `feat/klimat-utci-fix` (12h dygnsmedel & kontinuerlig UTCI-gradient), `feat/validering-dagsljus-a13` (`f583f5e`, skarp `oconv`/`rtrace`-validering på `3×3` Haga med `komplett_a13_uppfylld = true`), `feat/validering-skyfall-a13` (`2ff1d26`, åtgärdad NMD-grönyteinbränning och vattenmask för Lindholmen, `5/6` MIKE 21 geometrimatchade punkter inom `±0,05 m`), `feat/validering-mellanskikt` (`994f458`, `docs/validering/gyf-granskningsunderlag.md`, `tools/validera_utci_solweig.py`, `tools/validera_ekologi_ref.py`, `docs/validering/intervall-forslag-notat.md`) samt `feat/surrogat-grundmodul`. Tagit bort samtliga fyra temporära worktrees (`/Users/joelberring/code/floden-wt-*`) med `webb/node_modules` intakt och byggt alla fyra Rust-kärnor (`sankgraf_karna`, `buller_karna`, `tvad_karna`, `lasclip`).
