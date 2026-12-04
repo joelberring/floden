@@ -64,6 +64,8 @@ export interface KorningLage {
   startadMs: number;
   /** Sant när körningen gäller läget idag (inget förslag). */
   lage?: boolean;
+  /** Väntan slutade utan svar (Avbryt, tidsgräns, servern svarade inte): Fortsätt vänta kan ta upp den igen. */
+  kanFortsatta?: boolean;
 }
 
 export interface FlodeTillstand {

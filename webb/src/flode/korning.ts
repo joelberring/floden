@@ -15,6 +15,17 @@ import type { ProjektVy } from "../types.ts";
 import { regnSignaturFranKorningar, tillForlustParam, tillRegnParam } from "./regnval.ts";
 import { solSignaturFranKorningar, tillSolParam } from "./solval.ts";
 import { aktuellForlust, type FlodeTillstand } from "./tillstand.ts";
+import {
+  arTillfalligtFel,
+  AVBRUTEN_TEXT,
+  efterFel,
+  efterSvar,
+  harStannat,
+  nyVakt,
+  STANDARD_STILLA_GRANS_MS,
+  stillaText,
+  type Vakt,
+} from "./vantan.ts";
 
 export interface KorningApi {
   korScenario: (
@@ -42,6 +53,10 @@ export interface KorningApi {
   lageIdagStatus: (projekt: string) => Promise<{ korningar: KorningPost[] }>;
   /** Valfri poll-intervall i ms (främst för deterministiska tester; standard 1200 ms). */
   intervallMs?: number;
+  /** Hur länge statusen får stå helt still innan väntan avslutas med ett besked (för tester; standard 7 min). */
+  stillaGransMs?: number;
+  /** Misslyckade statusanrop i rad innan klienten ger upp (för tester; standard i `vantan.ts`). */
+  maxFelIRad?: number;
 }
 
 export interface AktivKorningFilter {
@@ -62,6 +77,15 @@ const aktivaFilter = new Map<string, AktivKorningFilter>();
 const pagaendeKoll = new Set<string>();
 const klaraAvsnittPerProjekt = new Map<string, string[]>();
 const senasteRitSlug = new Map<string, string>();
+/** Felräkning, väntetid och senaste ändring per projekt (W1, W4). */
+const vakter = new Map<string, Vakt>();
+/** Vilka körningar väntan gällde när den slutade utan svar, så att Fortsätt vänta kan ta upp samma igen. */
+const avbrutnaFilter = new Map<string, AktivKorningFilter>();
+
+function sparaForFortsatt(projekt: string): void {
+  const f = aktivaFilter.get(projekt);
+  if (f) avbrutnaFilter.set(projekt, f);
+}
 
 const MALL_ETIKETT: Record<string, string> = {
   vatten: "Skyfall",
@@ -264,6 +288,9 @@ export function tillampaKlaraKorningar(
     if (v?.avsnitt) uppdateradeAvsnitt.add(v.avsnitt);
   }
   for (const k of klara) {
+    // Utan nya vyer behålls ämnets tidigare vyer (W9): en klar körning vars resultat inte gick att läsa
+    // får inte tömma kartan.
+    if (!Array.isArray(k.vyer) || k.vyer.length === 0) continue;
     const avs = normaliseraMall(k.mall);
     if (avs === "vatten" || avs === "dagsljus" || avs === "ekologi" || avs === "luft") {
       uppdateradeAvsnitt.add(avs);
@@ -306,6 +333,7 @@ export async function startaKorning(
   senasteRitSlug.set(t.projekt, sc.slug);
   stoppa(t.projekt);
   aktivaFilter.delete(t.projekt);
+  avbrutnaFilter.delete(t.projekt);
   klaraAvsnittPerProjekt.set(t.projekt, []);
   t.korning = { slug: sc.slug, text: "Beräknar … (0 s)", klar: false, fel: null, startadMs };
   signalera();
@@ -338,13 +366,7 @@ export async function startaKorning(
     stoppaStartTimer(t.projekt);
   }
   aktivaFilter.set(t.projekt, extraktStartatFilter(svar, analyser));
-  stoppa(t.projekt);
-  const intervall = typeof kApi.intervallMs === "number" && kApi.intervallMs > 0 ? kApi.intervallMs : 1200;
-  timers.set(
-    t.projekt,
-    setInterval(() => void kolla(t, kApi), intervall),
-  );
-  await kolla(t, kApi);
+  await borjaFolja(t, kApi);
 }
 
 /** Startar körningen av läget idag (projektets befintliga läge, bara före) för de valda analyserna. */
@@ -358,6 +380,7 @@ export async function startaLageIdag(
   const startadMs = Date.now();
   stoppa(t.projekt);
   aktivaFilter.delete(t.projekt);
+  avbrutnaFilter.delete(t.projekt);
   klaraAvsnittPerProjekt.set(t.projekt, []);
   t.korning = { slug: "", text: `Beräknar nuläge … (${formatera(0, 0)} s)`, klar: false, fel: null, startadMs, lage: true };
   signalera();
@@ -389,13 +412,114 @@ export async function startaLageIdag(
     stoppaStartTimer(t.projekt);
   }
   aktivaFilter.set(t.projekt, extraktStartatFilter(svar, analyser));
+  await borjaFolja(t, kApi);
+}
+
+function intervallFor(api: KorningApi): number {
+  return typeof api.intervallMs === "number" && api.intervallMs > 0 ? api.intervallMs : 1200;
+}
+
+/** Börjar fråga servern om läget för `t.korning` (som redan är satt) med en ny vakt. */
+async function borjaFolja(t: FlodeTillstand, kApi: KorningApi): Promise<void> {
   stoppa(t.projekt);
-  const intervall = typeof kApi.intervallMs === "number" && kApi.intervallMs > 0 ? kApi.intervallMs : 1200;
+  vakter.set(t.projekt, nyVakt(Date.now()));
   timers.set(
     t.projekt,
-    setInterval(() => void kolla(t, kApi), intervall),
+    setInterval(() => void kolla(t, kApi), intervallFor(kApi)),
   );
   await kolla(t, kApi);
+}
+
+/**
+ * Avbryt (W1): slutar fråga servern och låser upp knapparna. Beräkningen på servern stoppas inte
+ * (det finns ingen väg för det i API:t); beskedet säger det, och Fortsätt vänta tar upp den igen.
+ */
+export function avbrytVantan(t: FlodeTillstand): void {
+  const k = t.korning;
+  if (k && !k.klar) sparaForFortsatt(t.projekt);
+  stoppa(t.projekt);
+  aktivaFilter.delete(t.projekt);
+  vakter.delete(t.projekt);
+  if (!k || k.klar) return;
+  klaraAvsnittPerProjekt.set(t.projekt, []);
+  t.korning = { ...k, klar: true, text: "", fel: AVBRUTEN_TEXT, kanFortsatta: true };
+  signalera();
+}
+
+/**
+ * Fortsätt vänta: följer samma körningar igen som när väntan slutade (Avbryt, tidsgräns eller för
+ * många fel). Blev de klara under tiden visas resultatet direkt. Utan sparad väntan som återupptagen
+ * väntan efter omladdning (`aterupptaKorning`). Ger sant om en väntan togs upp.
+ */
+export async function fortsattVanta(t: FlodeTillstand, api?: KorningApi): Promise<boolean> {
+  const k = t.korning;
+  const f = avbrutnaFilter.get(t.projekt);
+  if (!k || !k.klar || !k.kanFortsatta || !f) return aterupptaKorning(t, api);
+  const kApi = api ?? (await standardApi());
+  avbrutnaFilter.delete(t.projekt);
+  aktivaFilter.set(t.projekt, f);
+  klaraAvsnittPerProjekt.set(t.projekt, []);
+  t.korning = { slug: k.slug, lage: k.lage, startadMs: k.startadMs, klar: false, fel: null, text: k.lage ? "Beräknar nuläge …" : "Beräknar …" };
+  signalera();
+  await borjaFolja(t, kApi);
+  return true;
+}
+
+function serverStartMs(post: KorningPost): number | null {
+  const s = post.status.start ?? post.status.skapad;
+  if (typeof s !== "string") return null;
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) && ms <= Date.now() ? ms : null;
+}
+
+/**
+ * Efter en omladdning eller Fortsätt vänta (W10): finns en pågående beräkning för läget idag eller för
+ * projektets förslag hos servern börjar klienten följa den igen. Startar aldrig en ny beräkning.
+ * Ger sant om en väntan togs upp.
+ */
+export async function aterupptaKorning(t: FlodeTillstand, api?: KorningApi): Promise<boolean> {
+  if (arPagaende(t)) return true;
+  const kApi = api ?? (await standardApi());
+  const kandidater: { lage: boolean; slug: string; hamta: () => Promise<{ korningar: KorningPost[] }> }[] = [
+    { lage: true, slug: "", hamta: () => kApi.lageIdagStatus(t.projekt) },
+  ];
+  const sc = t.scenario;
+  if (sc) kandidater.push({ lage: false, slug: sc.slug, hamta: () => kApi.scenarioStatus(t.projekt, sc.slug) });
+  for (const kand of kandidater) {
+    let poster: KorningPost[];
+    try {
+      poster = (await kand.hamta())?.korningar ?? [];
+    } catch {
+      continue;
+    }
+    if (arPagaende(t)) return true;
+    const pagaende = poster.filter((p) => p?.status && arPagaendeStatus(p.status.status));
+    if (pagaende.length === 0) continue;
+    const korningIds = new Set(pagaende.map(explicitKorningId).filter((x): x is string => x !== null));
+    const mallar = new Set(pagaende.map((p) => normaliseraMall(p.mall)).filter((x): x is string => x !== null));
+    const starter = pagaende.map(serverStartMs).filter((x): x is number => x !== null);
+    const startadMs = starter.length > 0 ? Math.min(...starter) : Date.now();
+    avbrutnaFilter.delete(t.projekt);
+    aktivaFilter.set(t.projekt, { korningIds, mallar, analyser: [] });
+    klaraAvsnittPerProjekt.set(t.projekt, []);
+    const prefix = kand.lage ? "Beräknar nuläge …" : "Beräknar …";
+    t.korning = { slug: kand.slug, text: prefix, klar: false, fel: null, startadMs, lage: kand.lage };
+    signalera();
+    await borjaFolja(t, kApi);
+    return true;
+  }
+  return false;
+}
+
+function statusSignatur(poster: readonly KorningPost[]): string {
+  return poster
+    .map((p) => {
+      const st = p.status ?? { status: "" };
+      const fr = st.framsteg as { klara?: unknown } | undefined;
+      return `${explicitKorningId(p) ?? p.mall}:${String(st.status)}:${String(fr?.klara ?? "")}:${String(st.ko_plats ?? "")}`;
+    })
+    .sort()
+    .join("|");
 }
 
 async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
@@ -405,6 +529,8 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
     return;
   }
   if (pagaendeKoll.has(t.projekt)) return;
+  const vakt = vakter.get(t.projekt) ?? nyVakt(Date.now());
+  if (Date.now() < vakt.nastaForsokMs) return;
   pagaendeKoll.add(t.projekt);
   const filter = aktivaFilter.get(t.projekt);
   let signaleraEfter = false;
@@ -413,13 +539,34 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
     if (t.korning !== k || k.klar) return;
     const relevanta = filtreraStartadeKorningar(st.korningar, filter);
     const pagaende = relevanta.filter((x) => arPagaendeStatus(x.status?.status));
-    const felade = relevanta.filter((x) => x.status?.status === "fel");
-    const klara = relevanta.filter((x) => x.status?.status === "klar");
+    // En klar beräkning utan vyer har inget att visa (resultatet gick inte att läsa): ett fel, inte "Klart" (W9).
+    const klaraUtanVyer = relevanta.filter(
+      (x) => x.status?.status === "klar" && !(Array.isArray(x.vyer) && x.vyer.length > 0),
+    );
+    const felade = [
+      ...relevanta.filter((x) => x.status?.status === "fel"),
+      ...klaraUtanVyer.map((x) => ({
+        ...x,
+        status: { ...x.status, fel_forklaring: "beräkningen blev klar men servern skickade inget resultat att visa. Försök igen; kvarstår det, kontakta den som driftar Floden." },
+      })),
+    ];
+    const klara = relevanta.filter((x) => x.status?.status === "klar" && !klaraUtanVyer.includes(x));
+    const nuVakt = efterSvar(vakt, statusSignatur(relevanta), Date.now());
+    vakter.set(t.projekt, nuVakt);
     const vantarPaFler =
       relevanta.length === 0 ||
       Boolean(filter && filter.korningIds.size > 0 && relevanta.length < filter.korningIds.size);
     const s = Math.max(0, Math.round((Date.now() - k.startadMs) / 1000));
-    if (pagaende.length > 0 || vantarPaFler) {
+    const gransMs = typeof api.stillaGransMs === "number" && api.stillaGransMs > 0 ? api.stillaGransMs : STANDARD_STILLA_GRANS_MS;
+    if ((pagaende.length > 0 || vantarPaFler) && harStannat(nuVakt, Date.now(), gransMs)) {
+      // Tidsgräns (W1): statusen har stått helt still. Sluta vänta och lås upp knapparna.
+      sparaForFortsatt(t.projekt);
+      stoppa(t.projekt);
+      aktivaFilter.delete(t.projekt);
+      vakter.delete(t.projekt);
+      klaraAvsnittPerProjekt.set(t.projekt, []);
+      t.korning = { ...k, klar: true, text: "", fel: stillaText(gransMs), kanFortsatta: true };
+    } else if (pagaende.length > 0 || vantarPaFler) {
       const fr = relevanta
         .map((x) => x.status.framsteg as { klara: number; totalt: number } | undefined)
         .filter((x): x is { klara: number; totalt: number } => Boolean(x));
@@ -460,10 +607,19 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
     signaleraEfter = true;
   } catch (e) {
     if (t.korning === k && !k.klar) {
-      stoppa(t.projekt);
-      aktivaFilter.delete(t.projekt);
-      klaraAvsnittPerProjekt.set(t.projekt, []);
-      t.korning = { ...k, klar: true, text: "", fel: e instanceof Error ? e.message : String(e) };
+      // Ett misslyckat statusanrop avslutar inte väntan om felet kan gå över (W4).
+      const { vakt: ny, beslut } = efterFel(vakt, e, Date.now(), { basMs: intervallFor(api), maxFelIRad: api.maxFelIRad });
+      if (beslut.slag === "forsok_igen") {
+        vakter.set(t.projekt, ny);
+        t.korning = { ...k, text: beslut.text };
+      } else {
+        if (arTillfalligtFel(e)) sparaForFortsatt(t.projekt);
+        stoppa(t.projekt);
+        aktivaFilter.delete(t.projekt);
+        vakter.delete(t.projekt);
+        klaraAvsnittPerProjekt.set(t.projekt, []);
+        t.korning = { ...k, klar: true, text: "", fel: beslut.text, ...(arTillfalligtFel(e) ? { kanFortsatta: true } : {}) };
+      }
       signaleraEfter = true;
     }
   } finally {

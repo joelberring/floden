@@ -560,3 +560,55 @@ export function korKnapparBlockHtml(indata: {
       : "";
   return { knappar, allaKnapp };
 }
+
+/**
+ * Statusraden under kör-knapparna (W1): förloppet med Avbryt under väntan, felet som fel, och
+ * Fortsätt vänta när väntan slutade utan svar från servern.
+ */
+export function korStatusHtml(indata: {
+  pagar: boolean;
+  text: string;
+  /** Text efter förloppet (valt regn). */
+  tillagg: string | null;
+  fel: string | null;
+  kanFortsatta: boolean;
+  varning: string | null;
+}): string {
+  if (indata.pagar) {
+    return `<p class="flode-liten" role="status" aria-live="polite">${esc(indata.text || "Beräknar …")}${indata.tillagg ? ` · ${esc(indata.tillagg)}` : ""}</p>`
+      + `<button type="button" class="flode-knapp diskret" id="ar-kor-avbryt" title="Slutar vänta här. Beräkningen på servern stoppas inte.">Avbryt</button>`;
+  }
+  if (indata.fel) {
+    const fortsatt = indata.kanFortsatta
+      ? `<button type="button" class="flode-knapp diskret" id="ar-kor-fortsatt">Fortsätt vänta</button>`
+      : "";
+    return `<p class="flode-fel flode-liten" role="alert">${esc(indata.fel)}</p>${fortsatt}`;
+  }
+  return indata.varning ? `<p class="flode-liten flode-dampad">${esc(indata.varning)}</p>` : "";
+}
+
+/**
+ * Panelen när ämnet saknar visat resultat (W9): under en beräkning förloppet, efter ett misslyckat
+ * resultatanrop felet med Försök igen, och först annars texten att inget är beräknat än.
+ */
+export function utanResultatHtml(indata: {
+  amne: string;
+  amnesnamn: string;
+  pagar: boolean;
+  korningText: string;
+  resultatFel: string | null;
+  nulageKnapp: string;
+  solBlock: string;
+}): string {
+  const { amnesnamn, pagar, korningText, resultatFel, nulageKnapp, solBlock } = indata;
+  if (pagar) {
+    return `${solBlock}<h1 class="flode-h" id="ar-rubrik">Beräknar …</h1><p class="flode-dampad" role="status">${esc(korningText)}</p>`;
+  }
+  if (resultatFel) {
+    return `${solBlock}<h1 class="flode-h" id="ar-rubrik">${esc(amnesnamn)} – nuläge</h1>
+           <div class="flode-ruta varning" role="alert"><p><strong>Resultatet för ${esc(amnesnamn.toLowerCase())} gick inte att hämta</strong></p><p>${esc(resultatFel)}</p>
+           <div class="flode-handlingar"><button type="button" class="flode-knapp svart" id="ar-resultat-igen">Försök igen</button></div></div>`;
+  }
+  return `${solBlock}<h1 class="flode-h" id="ar-rubrik">${esc(amnesnamn)} – nuläge</h1>
+           <p class="flode-dampad">Inga beräknade resultat för ${esc(amnesnamn.toLowerCase())} ännu. Tryck <strong>${esc(nulageKnapp)}</strong> ovan för att räkna ut projektets befintliga läge, eller byt till <strong>Redigera förslag</strong> för att rita ändringar.</p>`;
+}

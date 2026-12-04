@@ -7,6 +7,7 @@
  */
 import { hamtaRapportJobb, lasJson, startaRapportJobb } from "../api.ts";
 import { esc } from "../sidor.ts";
+import { formatera } from "../tal.ts";
 import { felBeskedHtml, kopplaLaddaOm, sidFel } from "./felhandling.ts";
 import { kontoLage } from "../konto.ts";
 import type {
@@ -35,6 +36,7 @@ import {
 import type { FlodeFraga } from "./status.ts";
 import { sparaTillstand, tillstandFor } from "./tillstand.ts";
 import { troskelRapportVarde } from "./troskelval.ts";
+import { efterFel, efterSvar, harStannat, nyVakt, type Vakt } from "./vantan.ts";
 
 export interface RapportDel {
   text: string;
@@ -385,13 +387,35 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
       if (!avslutad) ritaSkapa();
     }
   };
+  // Uppföljningen tål tillfälliga fel och har en tidsgräns (W15, samma regler som beräkningarna i vantan.ts).
+  let vakt: Vakt = nyVakt(Date.now());
+  let foljer = false;
+  const RAPPORT_STILLA_GRANS_MS = 10 * 60_000;
   const folj = async (): Promise<void> => {
-    if (!jobb || avslutad) return;
+    if (!jobb || avslutad || foljer || Date.now() < vakt.nastaForsokMs) return;
+    foljer = true;
     try {
       jobb = await hamtaRapportJobb(jobb.status_url);
     } catch (e) {
+      const { vakt: ny, beslut } = efterFel(vakt, e, Date.now(), { basMs: 1500 });
+      vakt = ny;
+      if (beslut.slag === "forsok_igen") {
+        jobbFel = beslut.text;
+      } else {
+        stoppaTimer();
+        jobbFel = `${beslut.text.replace("Beräkningen", "Rapporten")} Ladda om sidan om en stund för att se om den blev klar.`;
+        jobb = null;
+      }
+      ritaSkapa();
+      return;
+    } finally {
+      foljer = false;
+    }
+    jobbFel = null;
+    vakt = efterSvar(vakt, `${jobb.status}|${jobb.steg_nr}|${jobb.steg ?? ""}|${jobb.text}`, Date.now());
+    if (arPagaende(jobb) && harStannat(vakt, Date.now(), RAPPORT_STILLA_GRANS_MS)) {
       stoppaTimer();
-      jobbFel = e instanceof Error ? e.message : String(e);
+      jobbFel = `Rapporten har inte kommit vidare på ${formatera(RAPPORT_STILLA_GRANS_MS / 60_000, 0)} min och kan ha fastnat på servern. Ladda om sidan senare för att se om den blev klar, eller skapa den igen.`;
       jobb = null;
       ritaSkapa();
       return;
@@ -435,6 +459,7 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
     }
     ritaSkapa();
     stoppaTimer();
+    vakt = nyVakt(Date.now());
     timer = window.setInterval(() => void folj(), 1500);
   };
   rot.addEventListener(
