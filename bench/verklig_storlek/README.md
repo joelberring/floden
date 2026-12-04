@@ -1,0 +1,81 @@
+# Mätfall i verklig storlek (paket 0.2)
+
+Ett påhittat område med samma cellantal som serverns nekade sol- och VSC-jobb (3 511 876 celler) och
+med fler än 120 ekologiska habitatfläckar, som i serverns verkliga projekt. Det är ett fast mätfall för
+skyfall, sol, VSC och ekologi: samma frö ger samma område och samma frågor. Skattningarna kalibreras mot
+det i paket 4.1.
+
+```
+PYTHONPATH=src python bench/verklig_storlek/generera.py   # ca 10 s, skriver bench/verklig_storlek/data/ (inte i git)
+PYTHONPATH=src python bench/verklig_storlek/matning.py    # skyfall, sol, vsc, ekologi; skriver matning.json
+PYTHONPATH=src python bench/verklig_storlek/matning.py --amnen ekologi_max500 svf   # valfria extra
+PYTHONPATH=src python bench/verklig_storlek/matning.py --amnen sol --tidsgrans-s 3000   # utan serverns tidsgräns
+```
+
+Bygg `rust/sankgraf_karna` först (`cargo build --release --locked --manifest-path rust/sankgraf_karna/Cargo.toml`),
+som i avbildningen.
+
+## Området (`generera.py`)
+
+- En K1 v2-ruta, 1 874 × 1 874 m, 1 m-celler (3 511 876 celler), i EPSG:3011. Allt är påhittat.
+- Terräng med relief: lutning, sju kullar, mjukt brus och 60 sänkor (0,3–2 m). Marken ligger mellan
+  10,3 och 33,9 m (RH 2000).
+- 12 × 12 gator (12 m breda) och 121 kvarter som delas i halvor: 71 bebyggda halvor med 356 hus
+  (6–42 m höga), 150 barrskogshalvor och 21 ädellövshalvor med träd.
+- Ett NMD-likt klassraster (10 m, NMD-koder 42, 51, 53, 111, 116). Nätverket `barrskog-nacka` får
+  150 habitatfläckar, räknade med ekologipaketets egen funktion.
+- Frågorna har de förval som ett Stockholmsprojekt får idag (`data/kommuner/stockholm.toml` via
+  `kommuner.projekt`): sol med 180 riktningar, två datum, 10 min, 1 m-celler, `hojd_max_m` 60 och
+  `h_min_grader` 5; VSC med fasadsteg 6 m och våningshöjd 3 m; skyfall som statisk fyllning med
+  Stockholmsregn 2024 (100 år, 360 min, klimatfaktor 1,4, 84,4 mm) och takvatten; ekologi med
+  `barrskog-nacka`. Varje fråga gäller bara läget idag (scenariot `bas`), ett ämne per körning, som när
+  man kör "läget idag" i webben.
+
+## Hur det mäts (`matning.py`)
+
+- Varje ämne körs i en egen mellanprocess, med tom cache, genom serverns väg
+  `webb.subproc_kor.kor_fraga_i_barnprocess`. Jobbgränserna läses ur `docker-compose.prod.yml`:
+  2 200 MB (`FLODEN_JOBB_MAX_RAM_MB`) och 300 s (`FLODEN_JOBB_MAX_TID_S`). Containerns `mem_limit`
+  (3g) gäller inte här.
+- Skattat är serverns förhandsgranskning (`karna.korplan.planera` och `forhandsgranska` med samma
+  gränser). Körningen görs alltid, även när förhandsgranskningen nekar.
+- Toppminne: serverns RSS-vakt (bara vid lyckad körning), egen sampling av samma mått var 0,1 s och
+  kärnans `ru_maxrss`. Tabellen visar `ru_maxrss` (MB = 2^20 byte).
+- Tid: väggklocka för hela barnprocessen. Barnprocessens CPU-tid sparas också, eftersom maskinen var delad.
+
+## Resultat 2026-12-04
+
+Maskin: 2 kärnor (Intel Xeon 2,1 GHz), 8 024 MB RAM, ingen swap, Python 3.13.18, numpy 2.1.3, commit
+`e06659c`. Servern (CX23) kör Python 3.12. **Maskinen delades med två andra agenter**
+(belastningen var 1,9–2,8 under mätningen, se `matning.json`). Ämnena kördes ett i taget.
+
+| Ämne | Skattat (förhandsgranskningen) | Uppmätt tid | Uppmätt toppminne | Utfall |
+|---|---|---|---|---|
+| skyfall (statisk fyllning) | 87,8 s, 559,9 MB, godkänd | 21,1 s (CPU 14,9 s) | 855,5 MB | ok |
+| sol (soltimmar, 180 riktningar, 2 datum) | 1 053,6 s, 2 596,2 MB, **nekad** (tid och RAM) | 300,1 s (CPU 248,8 s) | 984,7 MB vid avbrottet | **tidsgränsen 300 s** |
+| VSC (fasad) | 499,5 s, 238,4 MB, **nekad** (tid) | 11,5 s (CPU 11,3 s) | 378,2 MB | ok |
+| ekologi (konnektivitet, `barrskog-nacka`) | 31,8 s, 44,2 MB, 150 fläckar, **nekad** (fläckgränsen 120) | 2,0 s | 445,7 MB | **fel**: `LosarFel`, 150 habitatfläckar över `max_flackar=120` |
+
+Extra körningar (inte förval, för kalibreringen i paket 4.1):
+
+| Körning | Skattat | Uppmätt tid | Uppmätt toppminne | Utfall |
+|---|---|---|---|---|
+| ekologi med `max_flackar = 500` | 31,8 s, 44,2 MB, godkänd | 19,9 s (CPU 19,5 s) | 452,1 MB | ok |
+| sol med tidsgränsen 3 000 s (RAM-gränsen 2 200 MB kvar) | 1 053,6 s, 2 596,2 MB, nekad (RAM) | 514,9 s (CPU 508,9 s) | 1 672,9 MB | ok |
+
+Vad tabellen visar:
+
+- **Sol ryms inte i 300 s** med standardinställningarna, inte ens för bara läget idag och inte ens när
+  barnprocessen fick nästan en hel kärna (CPU 508,9 s av 514,9 s). Minnet ryms (1 673 MB mot 2 200 MB).
+  Skattningen är 2,0 gånger för hög i tid och 1,6 gånger för hög i minne.
+- **VSC nekas fast det tar 11,5 s.** Skattningen är 43 gånger för hög i tid och 1,6 gånger för låg i
+  minne (238 mot 378 MB).
+- **Skyfall** godkänns och går igenom. Skattningen är 4,2 gånger för hög i tid och 1,5 gånger för låg i minne.
+- **Ekologi** stoppas av fläckgränsen 120. Med gränsen höjd tar det 20 s. Tidsskattningen är 1,6 gånger
+  för hög, men minnesskattningen är 10 gånger för låg (44 mot 452 MB).
+- Minnet för de lätta ämnena (378–452 MB) är till största delen barnprocessens baslinje efter importerna.
+  Förhandsgranskningen räknar med 24 MB (`_BAS_RAM_MB`, fynd K3).
+
+Begränsningar: mätt en gång per ämne (ingen median), på en delad maskin och inte på servern. Terrängen och
+husen är påhittade. Sol för ett ritat förslag (före och efter i samma körning) och SVF är inte mätta
+(`--amnen svf` finns).
