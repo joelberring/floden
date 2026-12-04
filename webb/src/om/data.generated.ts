@@ -344,7 +344,7 @@ export const OM: OmData = {
       ],
       "nyckeltal": [],
       "begransningar": [
-        "Under utveckling: kärnan är inte Nord2000-konform och rapportläget är spärrat.",
+        "Under utveckling: kärnan är inte Nord2000-konform. Skissrapporter är öppna med tvingande brasklapp.",
         "Buller finns inte i användarflödet i webben, bara som kommandorad och modul.",
         "Testfallens facit ligger i en lokal källmapp och finns inte i det publika repot.",
         "Årsmedel, kurvig väg och skog är bara delvis klara; se kända avvikelser i Matematik och forskning."
@@ -888,7 +888,7 @@ export const OM: OmData = {
     },
     {
       "rubrik": "Buller enligt Nord2000",
-      "text": "Kärnan är inte Nord2000-konform och rapportläget är spärrat. SoundPLAN listar Nord2000 för väg, järnväg och industri.",
+      "text": "Kärnan är inte Nord2000-konform; skissrapporter är öppna med tvingande brasklapp. SoundPLAN listar Nord2000 för väg, järnväg och industri.",
       "kalla": {
         "text": "docs/MATEMATIK.md",
         "href": "https://github.com/joelberring/floden/blob/main/docs/MATEMATIK.md"

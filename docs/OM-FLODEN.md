@@ -157,7 +157,7 @@ Uppdaterad 2026-11-25. Floden är en öppen modell som räknar skyfall, dagsljus
 
 **Begränsningar**
 
-- Under utveckling: kärnan är inte Nord2000-konform och rapportläget är spärrat.
+- Under utveckling: kärnan är inte Nord2000-konform. Skissrapporter är öppna med tvingande brasklapp.
 - Buller finns inte i användarflödet i webben, bara som kommandorad och modul.
 - Testfallens facit ligger i en lokal källmapp och finns inte i det publika repot.
 - Årsmedel, kurvig väg och skog är bara delvis klara; se kända avvikelser i Matematik och forskning.
@@ -361,6 +361,6 @@ Det finns ingen jämförande mätning av samma fall i Floden och i något av de 
 - **Validering mot oberoende data och etablerade verktyg.** Jämförelsen med Scalgo och SMHI väntar (T09b), Nord2000 klarar bara en del av testfallen och ingen metod är klassad som rapportmetod av en människa. (källa: [`PLAN.md`](https://github.com/joelberring/floden/blob/main/PLAN.md))
 - **Certifiering och branschacceptans.** Ingen certifiering och inget godkännande av myndighet eller bransch finns. Floden är ett skissverktyg och kartor och rapporter märks så. (källa: [`data/mcp/metodstatus.toml`](https://github.com/joelberring/floden/blob/main/data/mcp/metodstatus.toml))
 - **Fullständig 2D-hydraulik med ledningsnät.** Floden har 2D lokal tröghet och hybrid, men 2D är inte ett steg i webbflödet och ledningsnät i 1D är inte kopplat. Enligt tillverkaren beskriver InfoWorks ICM integrerad 1D- och 2D-modellering av avloppssystem, ytvatten, vattendrag och översvämningsområden, vilket Floden inte har. (källa: [`PLAN.md`](https://github.com/joelberring/floden/blob/main/PLAN.md))
-- **Buller enligt Nord2000.** Kärnan är inte Nord2000-konform och rapportläget är spärrat. SoundPLAN listar Nord2000 för väg, järnväg och industri. (källa: [`docs/MATEMATIK.md`](https://github.com/joelberring/floden/blob/main/docs/MATEMATIK.md))
+- **Buller enligt Nord2000.** Kärnan är inte Nord2000-konform; skissrapporter är öppna med tvingande brasklapp. SoundPLAN listar Nord2000 för väg, järnväg och industri. (källa: [`docs/MATEMATIK.md`](https://github.com/joelberring/floden/blob/main/docs/MATEMATIK.md))
 - **Dagsljusfaktor i rum och en Radiance-referens.** Floden räknar himmelsandel, soltimmar och VSC på fasad. Dagsljusfaktor i typrum och reflekterat ljus finns inte än. (källa: [`PLAN.md`](https://github.com/joelberring/floden/blob/main/PLAN.md))
 - **Riktiga data i drift.** Det mesta är provat mot syntetiska data. Körning mot riktiga Lantmäteri- och kommundata på servern och mätning av tid och minne per ruta väntar. (källa: [`PLAN.md`](https://github.com/joelberring/floden/blob/main/PLAN.md))

@@ -71,7 +71,7 @@ anmarkning = "Monotont känslighetsintervall (PM10) ur en given extern timserie 
 ["buller.nord2000"]
 status = "skiss"
 underlag = ["tests/buller/nord2000/", "tests/buller/test_helkedja.py", "tests/buller/test_losare_k21.py", "docs/buller/KONTRAKT.md", "docs/buller/logg/P-S2.md"]
-anmarkning = "Ej konform med Nord2000 (nord2000_konform = False); rapportläget är spärrat. Se kända avvikelser i docs/MATEMATIK.md."
+anmarkning = "Ej konform med Nord2000 (nord2000_konform = False). Skissrapporter är öppna med tvingande brasklapp (Joels beslut 2026-12-04, docs/BESLUT.md). Se kända avvikelser i docs/MATEMATIK.md."
 
 ["geometri.lutning"]
 status = "skiss"
