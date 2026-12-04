@@ -97,3 +97,11 @@ Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskninga
   - Stängs av på servern med `FLODEN_AI_RESONEMANG=0`.
 - [ ] **Övriga parkerade val (inga åtgärder före klartecken):**
   - Dagsljus fas 5 (dagsljusfaktor i typrum + reflekterat ljus), eventuellt nytt K-kontrakt för UTCI/$T_{\text{mrt}}$, OAuth mot Claude-appen (parkerat 2026-11-23), och tidpunkt för skarp mappning av Hägersten-Älvsjö (`S7`) / hela Stockholm (`S8`) efter `B2`.
+
+---
+
+## 6. Snabbskiss i webbläsaren (`docs/SNABBSKISS-PLAN.md`)
+
+- [ ] **Kontrakt K51 `floden-snabbskiss-dagsljus/v1`** (planens punkt 6.1): ett API som lämnar ut lösarens ytmodell och solbana för ett scenario i ett öppet projekt. Utan det byggs inte etapp 2–3.
+- [ ] **Höjddata i webbläsaren för stängda projekt** (planens punkt 3): 3D-vyn (`/api/3d/...`) och kartans byggnader lämnar redan ut terräng och takhöjder till konton med projektroll. Gäller beslutet 2026-12-04 bara höjdraster för beräkning, eller ska de vägarna också spärras?
+- [ ] **Förhandsvisning eller sparad skiss** (planens punkt 6.2): sparas en snabbskiss behövs `berakningsplats` och `verifierad_f64` i K0.

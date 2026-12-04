@@ -10,6 +10,7 @@
 import type { Teckenforklaring, Utbredning } from "../fragor-typer.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
+import { analysVantarHtml, korAnalys } from "./analysvantan.ts";
 
 export type GyfProfilId = "stockholm" | "goteborg" | "malmo";
 
@@ -409,6 +410,8 @@ export interface GyfPanelTillstand {
   fel: string | null;
   svar: GyfAnalysSvar | null;
   scenario: string | null;
+  /** "Väntar på ledig plats …" medan servern svarar 503 (W8). */
+  vantText?: string | null;
 }
 
 export interface VarmestressPanelTillstand {
@@ -423,6 +426,8 @@ export interface VarmestressPanelTillstand {
   dygnsTimme?: VarmestressDygnsTimme | null;
   aktivtLage?: string;
   platsensVader?: PlatsensVaderUtciInfo | null;
+  /** "Väntar på ledig plats …" medan servern svarar 503 (W8). */
+  vantText?: string | null;
 }
 
 const arTal = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -600,7 +605,7 @@ export function gyfPanelHtml(t: GyfPanelTillstand): string {
 
   let kropp = `<p class="flode-liten flode-dampad">Välj kommunprofil och beräkna grönytefaktor direkt mot projektets K1-markslag${t.scenario ? ` och förslaget <strong>${esc(t.scenario)}</strong>` : ""}.</p>`;
   if (t.laddar) {
-    kropp = `<p class="flode-liten flode-dampad" role="status">Beräknar grönytefaktor …</p>`;
+    kropp = analysVantarHtml("Beräknar grönytefaktor …", t.vantText, "ar-gyf-avbryt");
   } else if (t.fel) {
     kropp = `<p class="flode-liten flode-fel" role="alert">${esc(t.fel)}</p>`;
   } else if (s && aktiv) {
@@ -684,7 +689,7 @@ export function varmestressPanelHtml(t: VarmestressPanelTillstand): string {
 
   let kropp = `<p class="flode-liten flode-dampad">Välj ett väderförval ovan för att beräkna 6-riktnings T<sub>mrt</sub> och UTCI ur projektets K1 v2-geometri (verklig SVF och skugga)${t.scenario ? ` för nuläge och förslag <strong>${esc(t.scenario)}</strong>` : ""}.</p>`;
   if (t.laddar) {
-    kropp = `<p class="flode-liten flode-dampad" role="status">Beräknar SVF, skugga, T<sub>mrt</sub> och UTCI …</p>`;
+    kropp = analysVantarHtml("Beräknar SVF, skugga, T<sub>mrt</sub> och UTCI …", t.vantText, "ar-vs-avbryt");
   } else if (t.fel) {
     kropp = `<p class="flode-liten flode-fel" role="alert">${esc(t.fel)}</p>`;
   } else if (s) {
@@ -1004,6 +1009,10 @@ export function kopplaGyfUtciPaneler(
   let aktivDoman: string | null = opts.hamtaAktivDoman ? opts.hamtaAktivDoman() : null;
   let gyfSeq = 0;
   let vsSeq = 0;
+  // Avbryt och tidsgräns för de synkrona anropen (paket 2.3); ett nytt anrop avbryter det förra.
+  let gyfAvbryt: AbortController | null = null;
+  let vsAvbryt: AbortController | null = null;
+  opts.signal.addEventListener("abort", () => { gyfAvbryt?.abort(); vsAvbryt?.abort(); }, { once: true });
 
   const rita = (): void => {
     vsState.aktivtLage = opts.hamtaLage();
@@ -1058,13 +1067,22 @@ export function kopplaGyfUtciPaneler(
     gyfState.scenario = opts.hamtaScenario();
     gyfState.laddar = true;
     gyfState.fel = null;
+    gyfState.vantText = null;
     rita();
     meddelaStatus();
+    gyfAvbryt?.abort();
+    const ctrl = (gyfAvbryt = new AbortController());
     try {
       const { lasJson } = await import("../api.ts");
-      const svar = await lasJson<GyfAnalysSvar>(
-        gyfAnalysUrl(opts.projekt, gyfState.profil, gyfState.scenario),
-      );
+      const { profil, scenario } = gyfState;
+      const svar = await korAnalys((signal) => lasJson<GyfAnalysSvar>(gyfAnalysUrl(opts.projekt, profil, scenario), { signal }), {
+        signal: ctrl.signal,
+        vidVantan: (text) => {
+          if (nr !== gyfSeq) return;
+          gyfState.vantText = text;
+          rita();
+        },
+      });
       if (nr !== gyfSeq) return;
       gyfState.svar = svar;
       gyfState.fel = null;
@@ -1074,6 +1092,7 @@ export function kopplaGyfUtciPaneler(
     } finally {
       if (nr === gyfSeq) {
         gyfState.laddar = false;
+        gyfState.vantText = null;
         rita();
         meddelaStatus();
       }
@@ -1099,18 +1118,24 @@ export function kopplaGyfUtciPaneler(
     vsState.scenario = opts.hamtaScenario();
     vsState.laddar = true;
     vsState.fel = null;
+    vsState.vantText = null;
     rita();
     meddelaStatus();
+    vsAvbryt?.abort();
+    const ctrl = (vsAvbryt = new AbortController());
     try {
       const { lasJson } = await import("../api.ts");
-      const svar = await lasJson<VarmestressAnalysSvar>(
-        varmestressAnalysUrl(
-          opts.projekt,
-          vsState.param,
-          vsState.scenario,
-          vsState.forval,
-          vsState.kontrast,
-        ),
+      const { param, scenario, forval, kontrast } = vsState;
+      const svar = await korAnalys(
+        (signal) => lasJson<VarmestressAnalysSvar>(varmestressAnalysUrl(opts.projekt, param, scenario, forval, kontrast), { signal }),
+        {
+          signal: ctrl.signal,
+          vidVantan: (text) => {
+            if (nr !== vsSeq) return;
+            vsState.vantText = text;
+            rita();
+          },
+        },
       );
       if (nr !== vsSeq) return;
       vsState.svar = svar;
@@ -1126,6 +1151,7 @@ export function kopplaGyfUtciPaneler(
     } finally {
       if (nr === vsSeq) {
         vsState.laddar = false;
+        vsState.vantText = null;
         rita();
         meddelaStatus();
       }
@@ -1152,11 +1178,19 @@ export function kopplaGyfUtciPaneler(
     "click",
     (h) => {
       const m = (h.target as Element).closest<HTMLElement>(
-        "#ar-gyf-kor,#ar-vs-kor,[data-vs-lager],[data-vs-forval],[data-vs-kontrast],[data-vs-timme]",
+        "#ar-gyf-kor,#ar-vs-kor,#ar-gyf-avbryt,#ar-vs-avbryt,[data-vs-lager],[data-vs-forval],[data-vs-kontrast],[data-vs-timme]",
       );
       if (!m) return;
       if (m.id === "ar-gyf-kor") {
         void korGyf();
+        return;
+      }
+      if (m.id === "ar-gyf-avbryt") {
+        gyfAvbryt?.abort();
+        return;
+      }
+      if (m.id === "ar-vs-avbryt") {
+        vsAvbryt?.abort();
         return;
       }
       if (m.id === "ar-vs-kor") {

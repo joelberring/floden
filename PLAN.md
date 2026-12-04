@@ -3,6 +3,14 @@
 Milstolparna byggs i ordning. Inom en milstolpe kan uppdrag med uppfyllda beroenden köras parallellt av olika agenter.
 Status: `redo` · `pågår` · `klar` · `blockerad` · `väntar` (väntar på något utanför projektet).
 
+## Åtgärdsplan efter kodgenomlysningen 2026-12-03
+
+| Etapp | PR:er | Status |
+| --- | --- | --- |
+| Etapp 0 (utgångsläge, röktest, beslut) | `#255–#258` | **klar** |
+| Etapp 1 (körningarnas livscykel, väntan i webben, drift) | `#259–#261` | **klar** |
+| Etapp 2 (tunga vägar genom kön, webben: ett ekologianrop åt gången och nya försök vid 503 m.m.) | paket 2.3 (webben, W5/W8) i egen PR | **pågår** |
+
 ## Lägesbild 2026-12-04 (efter R1–R5 på `main@2e6d52ea`)
 
 Sammanställd 2026-12-04 efter slutförda leveranser R1–R5, kravdriven E2E-svit (`tests/e2e_req`, `155` tester) och Tier 5 adversariell täckningshärdning (`NO_REMAINING_GAPS`, `5 120 passed, 45 skipped, 0 failed` på `main@2e6d52ea`, lokalt på `main` utan push):
@@ -391,7 +399,7 @@ Storage, månadsbudgetar och demo först. Se `docs/DRIFT.md`.
 | S8 Stockholm | Hela Stockholm som geografi | S7 | väntar |
 | S5k Kö, arbetare och kostnadsbok | Jobbkö med pull över HTTPS (O-Tids `geo-server.ts`), klass `liten`; kostnadsbok, månadstak per klass, uppskattning och godkännande per körning, larm 50/80/100 %, daglig avstämning mot leverantören (var S5 före "geografi först", 2026-11-23) | S4 | pågår: start/radering hos Hetzner och budget (tak 10 €/mån, dataklass-spärr) **kod klar, ej inkopplad, ej körd skarpt** (`src/drift/arbetarserver.py`, `docs/DRIFT.md` *Arbetare vid behov*, 2026-12-04); kvar: kön över HTTPS med presignerade URL:er, inkoppling i serverns kö (efter etapp 2.1), daglig avstämning |
 | S6d Demoläge | Färdigräknade exempel, besökare läser och gör lätta skisser, tunga körningar bara för superadmin (var S6) | S5k | väntar |
-| S7b Benchmarksvit | `floden benchmark`: fasta fall (skyfall, dagsljus, luft, buller), tid (median), minne (RSS och tracemalloc) och avvikelse mot facit, format `floden-benchmark/v1` (K37), jämförelse `--jamfor`; GPU-prov i webbläsaren `#/prov/webgpu` (superadmin) mot serverns f64-facit (`docs/benchmark/README.md`, `docs/WEBGPU-ARKITEKTUR.md` 5) | D1 | klar för servern (baslinje i delad container, `docs/benchmark/2026-11-23-container.json`); GPU-provet kördes på Joels Mac 2026-11-23 (`docs/benchmark/2026-11-23-mac-webgpu.json`: dagsljus ≈ 79 ×, vatten 2D ≈ 25 ×; SVF-fältet 0,0126 över toleransen 0,01) |
+| S7b Benchmarksvit | `floden benchmark`: fasta fall (skyfall, dagsljus, luft, buller), tid (median), minne (RSS och tracemalloc) och avvikelse mot facit, format `floden-benchmark/v1` (K37), jämförelse `--jamfor`; GPU-prov i webbläsaren `#/prov/webgpu` (superadmin) mot serverns f64-facit (`docs/benchmark/README.md`, `docs/WEBGPU-ARKITEKTUR.md` 5) | D1 | klar för servern (baslinje i delad container, `docs/benchmark/2026-11-23-container.json`); GPU-provet kördes på Joels Mac 2026-11-23 (`docs/benchmark/2026-11-23-mac-webgpu.json`: dagsljus ≈ 79 ×, vatten 2D ≈ 25 ×; SVF-fältet 0,0126 över toleransen 0,01; orsaken utredd 2026-12-04: diagonala riktningar och grafikkortets `sin`/`cos`, se `docs/SNABBSKISS-PLAN.md`). Snabbskiss i webbläsaren: plan klar, bygget väntar på Joels beslut om K51 (`docs/VANTAR-PA-JOEL.md` avsnitt 6) |
 | S9 GPU | Klass `gpu` hos Verda (L40S), L-b-mätning, vindbibliotek för ett kvarter med höga hus | S5k, L-b | väntar (Joel: konto och budget) |
 | S10 Kvoter | Kvot per konto och organisation (förval 0), inbjudan med kvot; först därefter delning | S5k, S6d | väntar |
 
