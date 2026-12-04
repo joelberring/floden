@@ -2,6 +2,27 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Snabbskiss i webbläsaren, steg A – Plan och orsaken till SVF-avvikelsen
+Gjort: `docs/SNABBSKISS-PLAN.md` (indata, storlek, spärr för öppna data, reservväg, märkning, serverändringar,
+kontrakt och etapper för att köra `WebGpuDagsljusMotor` på riktiga projekt). Joels beslut 2026-12-04 införd överst i
+`docs/BESLUT.md`; tre öppna beslut i `docs/VANTAR-PA-JOEL.md` avsnitt 6. `bench/webgpu_svf/kanslighet.py` emulerar
+skuggarens stegning i f32 på CPU. Steg B (inkoppling i webben) är **inte** byggt: inget befintligt API lämnar ut
+lösarens ytmodell för demokvarteret, så det kräver ett nytt API och kontrakt (K51), som Joel ska besluta om.
+Mätt (`PYTHONPATH=src python bench/webgpu_svf/kanslighet.py`, provfallet `dagsljus-kvarter300`, K = 64):
+- Skuggarens algoritm i exakt f32 mot serverns f64-facit: största SVF-fel 3,6e-7 (0 celler > 0,01).
+- Brus 1e-5 på riktningsvektorn: största fel 0,016, 162 celler > 0,01; brus 4,9e-4 (WGSL:s gräns för `sin`/`cos`):
+  0,016, 220 celler. Med diagonalsnäpp: 1,8e-6 (0 celler) resp. 0,012 (2 celler).
+- Störning riktning för riktning (±1e-4 i ex eller ey, tillfälligt skript ur samma funktioner, inte incheckat): 45°, 135°, 225° och 315° står för 98–115 celler > 0,005 var; övriga
+  riktningar högst 2 celler. Orsaken till 0,0126 är alltså hörnträffar i diagonalerna när grafikkortets `sin`/`cos`
+  skiljer |ex| och |ey| åt, inte f32-avrundning, antal riktningar eller kantbehandling. Slutsatsen om Macens
+  grafikkort är dragen ur mönstret, inte mätt på det.
+- Ingen kod i `src/` eller `webb/` ändrad. Dokumenttesterna (`tests/e2e_req/test_tier1_features.py`, `test_tier2_boundaries.py`,
+  `tests/floden/test_e6_cli_och_ordning.py`, `tests/rapport/test_k7_webbflode_namnare_och_sk05.py`) har samma 22 fel före och
+  efter ändringen i den här miljön (bl.a. saknad `webb/node_modules` och `dist`); `tests/benchmark/test_shaderport.py` och
+  `tests/test_wgsl_referens.py` gröna; `ruff`, `ruff format` och `mypy` rena för skriptet.
+Öppet: K51-beslutet; höjddata för stängda projekt når redan webbläsaren via 3D-vyn och kartans byggnader (planens
+punkt 3); åtgärden för SVF (riktningar som buffert) är föreslagen, inte gjord.
+Nästa: etapp 1 i planen (bara `webb/src/gpu` och provsidan) kan göras utan beslut; etapp 2–3 efter K51.
 ## 2026-12-04 – Etapp 2, paket 2.3 – Webben: ett ekologianrop åt gången, nya försök vid 503, tidsgräns och Avbryt för analysanropen (W5, W8)
 Gjort: bara klienten (`webb/src`). Ny modul `flode/analysvantan.ts` som återanvänder reglerna i `flode/vantan.ts`
 (`efterFel`: växande väntetid 2 s, dubblas, högst 20 s, 6 försök; tidsgränsen 7 min = `STANDARD_STILLA_GRANS_MS`).
