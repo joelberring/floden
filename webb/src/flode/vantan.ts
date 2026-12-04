@@ -2,8 +2,8 @@
  * Regler för att vänta på något som servern gör (en beräkning eller ett rapportjobb): ren logik utan
  * DOM eller tidtagare, så att den kan testas (`vantan.test.ts`). Åtgärdsplanen paket 1.4 (W1, W4, W15).
  *
- * - Ett tillfälligt fel i statusanropet (ingen kontakt, 408, 429, 502, 503, 504, svar som inte är JSON)
- *   avslutar inte väntan: nästa försök görs efter en växande väntetid, och först efter `maxFelIRad`
+ * - Ett tillfälligt fel i statusanropet (`ApiFel` med status 0 = ingen kontakt, eller 408, 429, 502,
+ *   503, 504; `lasJson` ger även svar som inte är JSON som `ApiFel` med HTTP-status) avslutar inte väntan: nästa försök görs efter en växande väntetid, och först efter `maxFelIRad`
  *   fel i rad ger klienten upp. Övriga fel (till exempel 404 eller 403) är slutgiltiga.
  * - Står statusen helt still (samma status, samma framsteg, samma köplats) längre än gränsen räknas
  *   väntan som stillastående. Servern avbryter en barnprocess efter 300 s (`FLODEN_JOBB_MAX_TID_S`),
@@ -21,11 +21,14 @@ export const STANDARD_STILLA_GRANS_MS = 7 * 60_000;
 
 const TILLFALLIGA_STATUS = new Set([0, 408, 429, 502, 503, 504]);
 
-/** Sant för fel som kan gå över av sig själva (nätet, proxyn, en server som startar om). */
+/**
+ * Sant bara för fel som kan gå över av sig själva: `ApiFel` med status 0 (ingen kontakt; `lasJson` gör
+ * om nätfel till det) eller 408, 429, 502, 503, 504 (proxyn, en server som startar om, en full kö).
+ * Allt annat, även `TypeError` (ett programmeringsfel i klienten), är slutgiltigt och visas direkt.
+ */
 export function arTillfalligtFel(e: unknown): boolean {
   if (e instanceof OinloggadFel) return false;
-  if (e instanceof ApiFel) return TILLFALLIGA_STATUS.has(e.status);
-  return e instanceof TypeError;
+  return e instanceof ApiFel && TILLFALLIGA_STATUS.has(e.status);
 }
 
 export interface Vakt {
@@ -96,8 +99,11 @@ export function efterFel(
 export function stillaText(gransMs: number): string {
   const min = gransMs / 60_000;
   const tid = min >= 1 ? `${formatera(Math.round(min), 0)} min` : `${formatera(Math.round(gransMs / 1000), 0)} s`;
-  return `Beräkningen har inte kommit vidare på ${tid} och kan ha fastnat på servern. Tryck Fortsätt vänta, eller räkna igen; kvarstår det, kontakta den som driftar Floden.`;
+  return `Beräkningen har inte kommit vidare på ${tid} och kan ha fastnat på servern. Räkna igen eller ladda om sidan senare; kvarstår det, kontakta den som driftar Floden.`;
 }
 
+/** Synlig text vid Avbryt-knappen: väntan slutar, beräkningen gör det inte. */
+export const AVBRYT_NOT = "Avbryt slutar bara vänta här; beräkningen fortsätter på servern.";
+
 export const AVBRUTEN_TEXT =
-  "Du slutade vänta på beräkningen. Den kan fortfarande pågå på servern; tryck Fortsätt vänta eller ladda om sidan senare för att se resultatet.";
+  "Du slutade vänta på beräkningen. Den kan fortfarande pågå på servern; ladda om sidan senare för att se resultatet.";

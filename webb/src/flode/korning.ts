@@ -10,6 +10,7 @@ import type {
   SkyfallMetod,
   SolParam,
 } from "../karta/kartapi.ts";
+import { ApiFel } from "../apifel.ts";
 import { formatera } from "../tal.ts";
 import type { ProjektVy } from "../types.ts";
 import { regnSignaturFranKorningar, tillForlustParam, tillRegnParam } from "./regnval.ts";
@@ -486,11 +487,34 @@ export async function aterupptaKorning(t: FlodeTillstand, api?: KorningApi): Pro
   const sc = t.scenario;
   if (sc) kandidater.push({ lage: false, slug: sc.slug, hamta: () => kApi.scenarioStatus(t.projekt, sc.slug) });
   for (const kand of kandidater) {
-    let poster: KorningPost[];
-    try {
-      poster = (await kand.hamta())?.korningar ?? [];
-    } catch {
-      continue;
+    // Ett tillfälligt fel ger nytt försök enligt samma regler som väntan; ger klienten upp syns ett
+    // besked med Fortsätt vänta (granskningen av #259). 404 betyder att det inte finns något att följa.
+    let poster: KorningPost[] | null = null;
+    let vakt = nyVakt(Date.now());
+    const fore = t.korning;
+    while (poster === null) {
+      try {
+        poster = (await kand.hamta())?.korningar ?? [];
+      } catch (e) {
+        if (e instanceof ApiFel && e.status === 404) {
+          poster = [];
+          break;
+        }
+        const { vakt: ny, beslut } = efterFel(vakt, e, Date.now(), { basMs: intervallFor(kApi), maxFelIRad: kApi.maxFelIRad });
+        vakt = ny;
+        if (t.korning !== fore) return arPagaende(t);
+        if (beslut.slag === "ge_upp") {
+          t.korning = {
+            slug: kand.slug, lage: kand.lage, startadMs: Date.now(), klar: true, text: "",
+            fel: `Floden kunde inte fråga servern om pågående beräkningar. ${beslut.text}`,
+            ...(arTillfalligtFel(e) ? { kanFortsatta: true } : {}),
+          };
+          signalera();
+          return false;
+        }
+        await new Promise((r) => setTimeout(r, Math.max(0, ny.nastaForsokMs - Date.now())));
+        if (t.korning !== fore) return arPagaende(t);
+      }
     }
     if (arPagaende(t)) return true;
     const pagaende = poster.filter((p) => p?.status && arPagaendeStatus(p.status.status));
@@ -509,6 +533,24 @@ export async function aterupptaKorning(t: FlodeTillstand, api?: KorningApi): Pro
     return true;
   }
   return false;
+}
+
+/**
+ * En klar körning utan vyer: `las_fel` när resultatet inte gick att hämta, `inget_kartlager` när
+ * körningen lyckades men saknar ett primärt (skillnads)lager. Servern (`status`, `status_lage_idag` i
+ * `src/webb/kartverktyg.py`) sätter `varningar` först efter att resultatet lästs; sväljer den ett fel
+ * i läsningen saknas fältet. Ett uttryckligt `fel_vyer` (text) räknas också som läsfel.
+ */
+export function klarUtanVyerSlag(post: KorningPost): "las_fel" | "inget_kartlager" {
+  const fv = (post as { fel_vyer?: unknown }).fel_vyer;
+  if (typeof fv === "string" && fv.trim()) return "las_fel";
+  return Array.isArray(post.varningar) ? "inget_kartlager" : "las_fel";
+}
+
+function lasFelText(post: KorningPost): string {
+  const fv = (post as { fel_vyer?: unknown }).fel_vyer;
+  const orsak = typeof fv === "string" && fv.trim() ? ` (${fv.trim()})` : "";
+  return `beräkningen blev klar men resultatet gick inte att hämta${orsak}. Försök igen; kvarstår det, kontakta den som driftar Floden.`;
 }
 
 function statusSignatur(poster: readonly KorningPost[]): string {
@@ -543,13 +585,17 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
     const klaraUtanVyer = relevanta.filter(
       (x) => x.status?.status === "klar" && !(Array.isArray(x.vyer) && x.vyer.length > 0),
     );
+    // Två fall (granskningen av #259): resultatet gick inte att hämta är ett fel; en körning som
+    // lyckades men saknar kartlager (t.ex. ögonblicksskugga, bara skuggmask.npy) är det inte.
+    const lasFel = klaraUtanVyer.filter((x) => klarUtanVyerSlag(x) === "las_fel");
+    const utanKartlager = klaraUtanVyer.filter((x) => !lasFel.includes(x));
     const felade = [
       ...relevanta.filter((x) => x.status?.status === "fel"),
-      ...klaraUtanVyer.map((x) => ({
-        ...x,
-        status: { ...x.status, fel_forklaring: "beräkningen blev klar men servern skickade inget resultat att visa. Försök igen; kvarstår det, kontakta den som driftar Floden." },
-      })),
+      ...lasFel.map((x) => ({ ...x, status: { ...x.status, fel_forklaring: lasFelText(x) } })),
     ];
+    const besked = utanKartlager.length > 0
+      ? `${[...new Set(utanKartlager.map((x) => mallEtikett(x.mall)))].join(", ")} blev klar men gav inget kartlager att visa.`
+      : null;
     const klara = relevanta.filter((x) => x.status?.status === "klar" && !klaraUtanVyer.includes(x));
     const nuVakt = efterSvar(vakt, statusSignatur(relevanta), Date.now());
     vakter.set(t.projekt, nuVakt);
@@ -597,11 +643,12 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
           klar: true,
           text: `Delvis klart på ${formatera(s, 0)} s.`,
           fel: formateraDelFel(felade, klara),
+          besked,
         };
       } else if (felade.length > 0) {
-        t.korning = { ...k, klar: true, text: "", fel: formateraDelFel(felade, []) };
+        t.korning = { ...k, klar: true, text: "", fel: formateraDelFel(felade, []), besked };
       } else {
-        t.korning = { ...k, klar: true, fel: null, text: `Klart på ${formatera(s, 0)} s.` };
+        t.korning = { ...k, klar: true, fel: null, text: `Klart på ${formatera(s, 0)} s.`, besked };
       }
     }
     signaleraEfter = true;

@@ -66,6 +66,8 @@ export interface KorningLage {
   lage?: boolean;
   /** Väntan slutade utan svar (Avbryt, tidsgräns, servern svarade inte): Fortsätt vänta kan ta upp den igen. */
   kanFortsatta?: boolean;
+  /** Upplysning efter en klar körning som inte är ett fel (t.ex. "gav inget kartlager att visa"). */
+  besked?: string | null;
 }
 
 export interface FlodeTillstand {

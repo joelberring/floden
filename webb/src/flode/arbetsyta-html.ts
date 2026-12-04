@@ -8,6 +8,7 @@ import { KOMMANDON, tangentEtikett, type Kommando, type Tangentkarta } from "../
 import { ARBETSLAGEN, type ArbetsLage } from "../kartforklaring.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
+import { AVBRYT_NOT } from "./vantan.ts";
 import { GRANSER, gransPos, type LagerVal, type VektorSlag } from "./analyslager.ts";
 import {
   EKOLOGI_UTAN_NMD_TEXT,
@@ -573,10 +574,13 @@ export function korStatusHtml(indata: {
   fel: string | null;
   kanFortsatta: boolean;
   varning: string | null;
+  /** Upplysning efter en klar körning som inte är ett fel (t.ex. inget kartlager att visa). */
+  besked?: string | null;
 }): string {
   if (indata.pagar) {
     return `<p class="flode-liten" role="status" aria-live="polite">${esc(indata.text || "Beräknar …")}${indata.tillagg ? ` · ${esc(indata.tillagg)}` : ""}</p>`
-      + `<button type="button" class="flode-knapp diskret" id="ar-kor-avbryt" title="Slutar vänta här. Beräkningen på servern stoppas inte.">Avbryt</button>`;
+      + `<button type="button" class="flode-knapp diskret" id="ar-kor-avbryt">Avbryt</button>`
+      + `<p class="flode-liten flode-dampad">${esc(AVBRYT_NOT)}</p>`;
   }
   if (indata.fel) {
     const fortsatt = indata.kanFortsatta
@@ -584,7 +588,8 @@ export function korStatusHtml(indata: {
       : "";
     return `<p class="flode-fel flode-liten" role="alert">${esc(indata.fel)}</p>${fortsatt}`;
   }
-  return indata.varning ? `<p class="flode-liten flode-dampad">${esc(indata.varning)}</p>` : "";
+  const besked = indata.besked ? `<p class="flode-liten" role="status">${esc(indata.besked)}</p>` : "";
+  return besked + (indata.varning ? `<p class="flode-liten flode-dampad">${esc(indata.varning)}</p>` : "");
 }
 
 /**

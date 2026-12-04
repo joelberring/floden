@@ -71,6 +71,7 @@ import {
   type GyfUtciKontroller, type VarmestressLagerRef,
 } from "./gyf-utci.ts";
 import { BasLager, byggnaderMedForslag, skapaKarta } from "./kartdel.ts";
+import { laddaVyResultat } from "./resultatladdning.ts";
 import { arPagaende, aterupptaKorning, avbrytVantan, fortsattVanta, senasteKlaraAvsnitt, startaKorning, startaLageIdag, vidKorning } from "./korning.ts";
 import { LUFT_AMNE, luftLagerVal, luftNyckeltal, type EmissionsKallaVal, type LuftSkissAnalysSvar } from "./luftflik.ts";
 import { formateraDjupCm, MatVerktyg } from "./matverktyg.ts";
@@ -429,7 +430,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     });
     const status = korStatusHtml({
       pagar, text: t.korning?.text ?? "", tillagg: valtRegn, fel: t.korning?.fel ?? null,
-      kanFortsatta: Boolean(t.korning?.kanFortsatta), varning: aktivVarning,
+      kanFortsatta: Boolean(t.korning?.kanFortsatta), varning: aktivVarning, besked: t.korning?.besked ?? null,
     });
     const omfangInfo = (info as (ProjektInfo & { berakningsomfang?: BerakningsomfangInfo | null }) | null)?.berakningsomfang ?? null;
     const omfangHtml = korAmne === "vatten" ? berakningsomfangHtml(omfangInfo) : "";
@@ -998,22 +999,20 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     ekologiLaddar = false;
     const ekoNr = ++ekologiSeq;
     if (ny) {
-      try {
-        const res = cache.get(ny.korning_id) ?? (await hamtaResultat(ny.korning_id));
-        cache.set(ny.korning_id, res);
-        const m = amne === "ekologi" || amne === LUFT_AMNE || amne === "mikroklimat" || amne === "buller" || kalla === "lage" || ny.lage_idag
-          ? null
-          : await lasJson<MarkSvar>(`/api/korningar/${encodeURIComponent(ny.korning_id)}/marksiffror?lager=${encodeURIComponent(ny.skillnad_lager)}`).catch(() => null);
-        if (nr !== seq || avslutad) return;
-        r = res;
-        vy = tillampaVal() ?? ny;
-        mark = m;
-      } catch (e) {
-        if (nr !== seq) return;
-        r = undefined;
-        // Felet visas som fel med Försök igen, inte som "Inga beräknade resultat" (W9).
-        resultatFel = e instanceof Error ? e.message : String(e);
-      }
+      // Felet visas som fel med Försök igen, inte som "Inga beräknade resultat" (W9).
+      const ut = await laddaVyResultat<ResultatSvar, MarkSvar>(ny, {
+        cache,
+        hamtaResultat,
+        hamtaMark: () =>
+          amne === "ekologi" || amne === LUFT_AMNE || amne === "mikroklimat" || amne === "buller" || kalla === "lage" || ny.lage_idag
+            ? null
+            : lasJson<MarkSvar>(`/api/korningar/${encodeURIComponent(ny.korning_id)}/marksiffror?lager=${encodeURIComponent(ny.skillnad_lager)}`),
+      });
+      if (nr !== seq || avslutad) return;
+      r = ut.r;
+      mark = ut.mark;
+      resultatFel = ut.fel;
+      if (r) vy = tillampaVal() ?? ny;
     }
     if ((lage === "efter" || lage === "skillnad" || lage === "svep") && !harEfter()) lage = "nulage";
     if (amne === "ekologi" && harEkologiUnderlag(info)) ekologiLaddar = true;

@@ -7,6 +7,7 @@
  */
 import { formatera } from "../tal.ts";
 import { flodeAdress } from "./adress.ts";
+import { AVBRYT_NOT } from "./vantan.ts";
 
 export type KorHinder = "forslag" | "fragor" | "avtappning" | null;
 
@@ -64,5 +65,10 @@ export function korradHtml(i: KorIn, projekt: string, esc: (s: string) => string
     hinder === "forslag" && !i.pagar
       ? `<a class="flode-knapp svart stor" id="fr-rita" href="${esc(flodeAdress(projekt, "forslag"))}">Rita ett förslag</a><button type="button" class="flode-knapp stor" id="fr-lage"${i.antalBerakningar === 0 || i.avtappningFel ? " disabled" : ""}>Räkna läget idag</button><a class="flode-knapp stor" id="fr-befintligt" href="${esc(flodeAdress(projekt, "resultat"))}">Visa projektets befintliga resultat</a>`
       : `<button type="button" class="flode-knapp svart stor" id="fr-kor" aria-describedby="fr-kor-not"${i.pagar || hinder ? " disabled" : ""}>${i.pagar ? "Beräknar …" : "Kör beräkningarna"}</button>`;
-  return `<p class="flode-liten flode-dampad" id="fr-kor-not" role="status" aria-live="polite">${text}</p><div class="flode-handlingar">${knappar}</div>`;
+  // Avbryt under väntan (paket 1.4): slutar vänta, inte beräkningen; det står i synlig text.
+  const avbryt = i.pagar
+    ? `<button type="button" class="flode-knapp stor" id="fr-avbryt">Avbryt</button>`
+    : "";
+  const avbrytNot = i.pagar ? ` ${esc(AVBRYT_NOT)}` : "";
+  return `<p class="flode-liten flode-dampad" id="fr-kor-not" role="status" aria-live="polite">${text}${avbrytNot}</p><div class="flode-handlingar">${knappar}${avbryt}</div>`;
 }

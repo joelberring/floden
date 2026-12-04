@@ -7,7 +7,6 @@
  */
 import { hamtaRapportJobb, lasJson, startaRapportJobb } from "../api.ts";
 import { esc } from "../sidor.ts";
-import { formatera } from "../tal.ts";
 import { felBeskedHtml, kopplaLaddaOm, sidFel } from "./felhandling.ts";
 import { kontoLage } from "../konto.ts";
 import type {
@@ -36,7 +35,7 @@ import {
 import type { FlodeFraga } from "./status.ts";
 import { sparaTillstand, tillstandFor } from "./tillstand.ts";
 import { troskelRapportVarde } from "./troskelval.ts";
-import { efterFel, efterSvar, harStannat, nyVakt, type Vakt } from "./vantan.ts";
+import { skapaRapportFoljare } from "./rapportfoljning.ts";
 
 export interface RapportDel {
   text: string;
@@ -387,45 +386,29 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
       if (!avslutad) ritaSkapa();
     }
   };
-  // Uppföljningen tål tillfälliga fel och har en tidsgräns (W15, samma regler som beräkningarna i vantan.ts).
-  let vakt: Vakt = nyVakt(Date.now());
-  let foljer = false;
-  const RAPPORT_STILLA_GRANS_MS = 10 * 60_000;
+  // Uppföljningen tål tillfälliga fel och har en tidsgräns (W15, regler i rapportfoljning.ts).
+  const foljare = skapaRapportFoljare(hamtaRapportJobb);
   const folj = async (): Promise<void> => {
-    if (!jobb || avslutad || foljer || Date.now() < vakt.nastaForsokMs) return;
-    foljer = true;
-    try {
-      jobb = await hamtaRapportJobb(jobb.status_url);
-    } catch (e) {
-      const { vakt: ny, beslut } = efterFel(vakt, e, Date.now(), { basMs: 1500 });
-      vakt = ny;
-      if (beslut.slag === "forsok_igen") {
-        jobbFel = beslut.text;
-      } else {
-        stoppaTimer();
-        jobbFel = `${beslut.text.replace("Beräkningen", "Rapporten")} Ladda om sidan om en stund för att se om den blev klar.`;
-        jobb = null;
-      }
-      ritaSkapa();
-      return;
-    } finally {
-      foljer = false;
-    }
-    jobbFel = null;
-    vakt = efterSvar(vakt, `${jobb.status}|${jobb.steg_nr}|${jobb.steg ?? ""}|${jobb.text}`, Date.now());
-    if (arPagaende(jobb) && harStannat(vakt, Date.now(), RAPPORT_STILLA_GRANS_MS)) {
+    if (!jobb || avslutad) return;
+    const ut = await foljare.steg(jobb);
+    // `!jobb`: Avbryt medan anropet pågick.
+    if (!ut || avslutad || !jobb) return;
+    jobb = ut.jobb;
+    jobbFel = ut.fel;
+    if (ut.slut) {
       stoppaTimer();
-      jobbFel = `Rapporten har inte kommit vidare på ${formatera(RAPPORT_STILLA_GRANS_MS / 60_000, 0)} min och kan ha fastnat på servern. Ladda om sidan senare för att se om den blev klar, eller skapa den igen.`;
-      jobb = null;
-      ritaSkapa();
-      return;
-    }
-    if (!arPagaende(jobb)) {
-      stoppaTimer();
-      if (jobb.rapport_id) await efterJobb();
+      if (jobb?.rapport_id && !arPagaende(jobb)) await efterJobb();
       else ritaSkapa();
       return;
     }
+    ritaSkapa();
+  };
+  /** Avbryt: slutar följa jobbet här; rapporten skapas ändå på servern. */
+  const avbrytJobb = (): void => {
+    if (!arPagaende(jobb)) return;
+    stoppaTimer();
+    jobb = null;
+    jobbFel = "Du slutade vänta på rapporten. Den kan fortfarande skapas på servern; ladda om sidan senare för att se den i listan.";
     ritaSkapa();
   };
   const startaJobb = async (): Promise<void> => {
@@ -459,14 +442,18 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
     }
     ritaSkapa();
     stoppaTimer();
-    vakt = nyVakt(Date.now());
+    foljare.borja();
     timer = window.setInterval(() => void folj(), 1500);
   };
   rot.addEventListener(
     "click",
     (h) => {
-      const m = (h.target as Element).closest<HTMLElement>("[data-rp-amne],[data-rp-skede],[data-rp-luft-lage],#rp-skapa-knapp");
+      const m = (h.target as Element).closest<HTMLElement>("[data-rp-amne],[data-rp-skede],[data-rp-luft-lage],#rp-skapa-knapp,#rp-avbryt");
       if (!m) return;
+      if (m.id === "rp-avbryt") {
+        avbrytJobb();
+        return;
+      }
       if (m.dataset.rpAmne) {
         valtAmne = m.dataset.rpAmne;
         jobbFel = null;

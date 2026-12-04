@@ -9,7 +9,7 @@ import { hamtaProjektInfo, planeraLageIdag, planeraScenario, type ProjektInfo } 
 import { esc } from "../sidor.ts";
 import { flodeAdress } from "./adress.ts";
 import { webGpuSkissStatus } from "../gpu/webgpuMotor.ts";
-import { arPagaende, startaKorning, startaLageIdag, vidKorning } from "./korning.ts";
+import { arPagaende, avbrytVantan, startaKorning, startaLageIdag, vidKorning } from "./korning.ts";
 import { felBeskedHtml, kopplaLaddaOm, sidFel } from "./felhandling.ts";
 import { kontoLage } from "../konto.ts";
 import { korradHtml, uppskattadTidText, utanForslagRuta } from "./korlage.ts";
@@ -206,7 +206,7 @@ export function visaFragor(rot: HTMLElement, projekt: string): Avslutbar {
   };
 
   lyssna(rot, "click", (h) => {
-    const m = (h.target as Element).closest<HTMLElement>("[data-amne],[data-skede],#fr-kor,#fr-lage");
+    const m = (h.target as Element).closest<HTMLElement>("[data-amne],[data-skede],#fr-kor,#fr-lage,#fr-avbryt");
     if (!m) return;
     if (m.dataset.amne) {
       amne = m.dataset.amne;
@@ -216,6 +216,8 @@ export function visaFragor(rot: HTMLElement, projekt: string): Avslutbar {
       t.bestallning.skede = m.dataset.skede as Skede;
       sparaTillstand(t);
       ritaBestallning();
+    } else if (m.id === "fr-avbryt") {
+      avbrytVantan(t);
     } else if (m.id === "fr-lage" && info) {
       void startaLageIdag(t, analyserFor(info, valdaPoster()).map((a) => a.id));
     } else if (m.id === "fr-kor" && info) {

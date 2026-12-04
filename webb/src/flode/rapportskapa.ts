@@ -519,6 +519,9 @@ export function aiValHtml(ai: RapportAiMojlighet | null | undefined, vald: boole
     </fieldset>`;
 }
 
+/** Synlig text vid Avbryt i rapportväntan. */
+export const AVBRYT_RAPPORT_NOT = "Avbryt slutar bara vänta här; rapporten fortsätter på servern.";
+
 export function skapaPanelHtml(i: SkapaPanelIn): string {
   const amne = i.amnen.find((a) => a.id === i.valt);
   const pagar = arPagaende(i.jobb);
@@ -548,6 +551,7 @@ export function skapaPanelHtml(i: SkapaPanelIn): string {
     ? `<div class="flode-forlopp" role="status" aria-live="polite">
         <progress max="100" value="${framsteg(i.jobb)}" aria-label="Förlopp"></progress>
         <p class="${i.jobb.status === "fel" ? "flode-fel" : "flode-liten"}"${i.jobb.status === "fel" ? ' role="alert"' : ""}>${esc(jobbText(i.jobb))}</p>
+        ${pagar ? `<button type="button" class="flode-knapp diskret" id="rp-avbryt">Avbryt</button><p class="flode-liten flode-dampad">${esc(AVBRYT_RAPPORT_NOT)}</p>` : ""}
         ${
           i.jobb.lankar
             ? `<div class="flode-export"><a class="flode-knapp" href="${esc(i.jobb.lankar.pdf)}" download>PDF</a><a class="flode-knapp" href="${esc(i.jobb.lankar.word)}" download>Word</a>${

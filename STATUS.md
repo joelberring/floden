@@ -28,8 +28,29 @@ upplåsta, Fortsätt vänta visar resultatet. (5) Resultatanropet ger 503: panel
 att hämta" med Försök igen, som visar resultatet. (6) Statusen tvingad till `kor` 0 av 9: besked efter 424 s ("har inte
 kommit vidare på 7 min"), knapparna upplåsta. `tools/roktest.py`: 15 godkända, 0 underkända, 3 förväntade fel (T1, T6,
 T6b), 157,8 s.
-Öppet: rapportjobbets tidsgräns och tillfälliga fel (W15) är bara enhetstestade (regler) och kontrollerade i källtexten,
-inte provade i webbläsare. Steg 3 (`#/p/<id>/fragor`) visar besked och fel men har ingen Avbryt-knapp. Tidsgränsen räknar
+Granskning (PR #259, rättat i samma gren): (1) `aterupptaKorning` försöker igen vid tillfälliga fel med samma regler
+och visar ett besked med Fortsätt vänta när den ger upp (404 = inget att följa). (2) Klar körning utan vyer skiljs i två
+fall (`klarUtanVyerSlag`): saknas `varningar` i statusposten (servern svalde ett fel när resultatet lästes, `status` och
+`status_lage_idag` i `src/webb/kartverktyg.py`) eller finns ett `fel_vyer` är det ett fel ("resultatet gick inte att
+hämta"); annars lyckades körningen men har inget primärt (skillnads)lager, och statusraden säger "<ämne> blev klar men gav
+inget kartlager att visa" utan fel. Prövat per fall: dagsljus ögonblicksskugga i läget idag (riktig server: bara
+`skuggmask.npy`), dagsljus, ekologi och skyfall i förslag, ekologi i läget idag, luft. (3) Beteendetester: resultatladdningen
+(`flode/resultatladdning.ts`), att Avbryt stoppar tidtagarna direkt, rapportjobbets uppföljning med falsk klient
+(`flode/rapportfoljning.ts`: tillfälligt fel, ge upp, tidsgräns, klart). (4) `arTillfalligtFel`: bara `ApiFel` med status 0,
+408, 429, 502, 503, 504; `TypeError` är slutgiltigt. (5) Avbryt säger i synlig text att beräkningen (rapporten) fortsätter
+på servern; Avbryt finns nu också i steg 3 och i rapportväntan.
+Mätt (granskningen): `flode/vantan-granskning.test.ts` 18 tester, 17 föll på koden före rättningen (Avbryt-testet för
+tidtagarna är ett mutationsskydd). Mutationsprov, varje mutation fälls: M1 återupptagen väntan sväljer fel (2 föll), M2
+klar utan vyer alltid fel (6), M3 resultatfelet tilldelas inte (1), M4 `stoppa()` borttagen i `avbrytVantan` (1), M5
+rapportens tillfälliga fel avslutar (1), M6 rapporten utan tidsgräns (1), M7 `TypeError` tillfälligt (1), M8 Avbryt-texten
+bara i `title` (1); kopplingen `resultatFel = ut.fel` i arbetsytan borttagen fälls av källtextkontrollen i `vantan.test.ts`.
+`npm test` 605 av 605, typkontroll 0 fel, build klart, `tools/roktest.py` 15 godkända, 0 underkända, 3 förväntade fel,
+112,8 s. Webbläsare (lokal server): ögonblicksskugga i läget idag ger beskedet utan felrad; steg 3 och rapporten visar
+Avbryt med texten, och efter Avbryt är knapparna aktiva.
+Öppet: rapportjobbets tidsgräns och tillfälliga fel (W15) är testade med falsk klient, inte med en riktig omstart.
+Utanför paketet (etapp 2.3/3.5): ekologi, GYF, UTCI och luftskiss väntar på synkrona anrop utan tidsgräns och utan
+Avbryt. Skillnaden läsfel/inget kartlager vilar på att servern sätter `varningar` efter läsningen; ett uttryckligt fält
+(`fel_vyer`) i servern vore säkrare (paket 1.1–1.3). Tidsgränsen räknar
 från när klienten började följa; efter en omladdning börjar den om. Gränserna (7 min, 6 försök) är valda mot serverns
 `FLODEN_JOBB_MAX_TID_S=300`, inte mätta mot verklig drift.
 Nästa: när paket 1.1 är inne: prova en körning som servern markerar `fel` ("tappades") i webbläsaren.

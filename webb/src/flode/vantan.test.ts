@@ -334,7 +334,7 @@ test("W9: ett misslyckat resultatanrop visas som fel med Försök igen, inte som
   const tom = f!({ amne: "vatten", amnesnamn: "Skyfall", pagar: false, korningText: "", resultatFel: null, nulageKnapp: "Räkna", solBlock: "" });
   assert.match(tom, /Inga beräknade resultat för skyfall ännu/);
   // Arbetsytan sparar felet i stället för att svälja det.
-  assert.match(ARBETSYTA_KALLTEXT, /resultatFel = /);
+  assert.match(ARBETSYTA_KALLTEXT, /resultatFel = ut\.fel;/, "arbetsytan kopplar felet från laddaVyResultat till panelen");
   assert.doesNotMatch(ARBETSYTA_KALLTEXT, /\} catch \{\s*if \(nr !== seq\) return;\s*r = undefined;\s*\}/);
 });
 
@@ -360,9 +360,8 @@ test("W15: rapportjobbets uppföljning tål tillfälliga fel och har en tidsgrä
   assert.equal(ok.felIRad, 0);
   assert.equal(vantan.harStannat(vantan.efterSvar(ok, "kor|1", 9000), 9000, 5000), true);
   assert.equal(vantan.harStannat(vantan.efterSvar(ok, "kor|2", 9000), 9000, 5000), false);
-  // rapport.ts använder reglerna: ett fel i statusanropet nollar inte jobbet direkt.
-  assert.match(RAPPORT_KALLTEXT, /efterFel\(/);
-  assert.match(RAPPORT_KALLTEXT, /harStannat\(/);
+  // rapport.ts följer jobbet med samma regler (beteendet prövas i vantan-granskning.test.ts).
+  assert.match(RAPPORT_KALLTEXT, /skapaRapportFoljare\(/);
 });
 
 test("W1/W4: Fortsätt vänta följer samma beräkning igen och visar resultatet om den blev klar under tiden", async () => {
