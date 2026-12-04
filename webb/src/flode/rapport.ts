@@ -35,6 +35,7 @@ import {
 import type { FlodeFraga } from "./status.ts";
 import { sparaTillstand, tillstandFor } from "./tillstand.ts";
 import { troskelRapportVarde } from "./troskelval.ts";
+import { skapaRapportFoljare } from "./rapportfoljning.ts";
 
 export interface RapportDel {
   text: string;
@@ -385,23 +386,29 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
       if (!avslutad) ritaSkapa();
     }
   };
+  // Uppföljningen tål tillfälliga fel och har en tidsgräns (W15, regler i rapportfoljning.ts).
+  const foljare = skapaRapportFoljare(hamtaRapportJobb);
   const folj = async (): Promise<void> => {
     if (!jobb || avslutad) return;
-    try {
-      jobb = await hamtaRapportJobb(jobb.status_url);
-    } catch (e) {
+    const ut = await foljare.steg(jobb);
+    // `!jobb`: Avbryt medan anropet pågick.
+    if (!ut || avslutad || !jobb) return;
+    jobb = ut.jobb;
+    jobbFel = ut.fel;
+    if (ut.slut) {
       stoppaTimer();
-      jobbFel = e instanceof Error ? e.message : String(e);
-      jobb = null;
-      ritaSkapa();
-      return;
-    }
-    if (!arPagaende(jobb)) {
-      stoppaTimer();
-      if (jobb.rapport_id) await efterJobb();
+      if (jobb?.rapport_id && !arPagaende(jobb)) await efterJobb();
       else ritaSkapa();
       return;
     }
+    ritaSkapa();
+  };
+  /** Avbryt: slutar följa jobbet här; rapporten skapas ändå på servern. */
+  const avbrytJobb = (): void => {
+    if (!arPagaende(jobb)) return;
+    stoppaTimer();
+    jobb = null;
+    jobbFel = "Du slutade vänta på rapporten. Den kan fortfarande skapas på servern; ladda om sidan senare för att se den i listan.";
     ritaSkapa();
   };
   const startaJobb = async (): Promise<void> => {
@@ -435,13 +442,18 @@ export function visaRapport(rot: HTMLElement, projekt: string): Avslutbar {
     }
     ritaSkapa();
     stoppaTimer();
+    foljare.borja();
     timer = window.setInterval(() => void folj(), 1500);
   };
   rot.addEventListener(
     "click",
     (h) => {
-      const m = (h.target as Element).closest<HTMLElement>("[data-rp-amne],[data-rp-skede],[data-rp-luft-lage],#rp-skapa-knapp");
+      const m = (h.target as Element).closest<HTMLElement>("[data-rp-amne],[data-rp-skede],[data-rp-luft-lage],#rp-skapa-knapp,#rp-avbryt");
       if (!m) return;
+      if (m.id === "rp-avbryt") {
+        avbrytJobb();
+        return;
+      }
       if (m.dataset.rpAmne) {
         valtAmne = m.dataset.rpAmne;
         jobbFel = null;

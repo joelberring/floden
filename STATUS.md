@@ -35,6 +35,113 @@ bygger demon i repots `data/demo` (liten demo); kördes röktestet efter det fö
 Med en ren `data/demo` är röktestet grönt. Förslagens pekare
 (`kartverktyg.py`, scenariofilen) har samma mönster som W3 men ingår inte i 1.3. Jobbkö-exekutorn får ingen kopia.
 Nästa: oberoende granskning; paket 1.4 (webben) och 1.5 (driften) görs av andra agenter.
+## 2026-12-04 – Etapp 1, paket 1.5 – Uppdateringen väntar in körningar, barnet dör med servern, rätt feltext och framsteg
+Gjort:
+- K2: `deploy/floden-auto-uppdatera.sh` läser `ko.pagaende`/`ko.koade` ur `/api/halsa` inifrån containern vid ny
+  avbildning och startar inte om förrän båda är 0. Väntar högst `FLODEN_VANTA_KORNINGAR_MAX_S` (förval 900 s), loggar
+  `Väntar på körningar före omstart …` en gång i minuten, och uppdaterar därefter ändå med `VARNING: Ger upp väntan …`
+  (svälter inte ut). Oläsbar kö loggas och uppdateringen fortsätter. Servicen `TimeoutStartSec=300 → 1500`; timern
+  oförändrad. Tidsgränserna räknas i ms (`$EPOCHREALTIME`) i stället för `$SECONDS`.
+- Ostadiga testet `test_ny_avbildning_backup_ok_och_halsa_ok_lyckas_med_s3`: orsaken var `$SECONDS` (hela sekunder).
+  Med `FLODEN_HALSA_TIMEOUT_S=1` kunde gränsen löpa ut efter första misslyckade hälsoförsöket om sekundräknaren slog
+  om under det, så skriptet rullade tillbaka i stället för att försöka igen. Rättat i skriptet (ms-klocka) och testet
+  (gräns 10 s; ett lyckat flöde väntar aldrig ut den).
+- T4: `webb.subproc_kor.main` startar en föräldervakt (tråd, 0,5 s). Servern sätter `FLODEN_FORALDER_PID`; när
+  `os.getppid()` ändras dödas barnets processgrupp (inkl. Rust-barnbarn) med SIGKILL.
+- T5: SIGKILL av barnet klassas med cgroup v2 `memory.events` `oom_kill` före/efter: ökning → `SubprocMinneFel`
+  (OOM), ingen ökning → ny `SubprocDodadFel` ("dödades utifrån med SIGKILL … utan att systemet registrerade
+  minnesbrist … starta den igen"), oläsbar räknare → `SubprocMinneFel` "Beräkningen krävde troligen mer minne än
+  serverns gräns … orsaken är inte bekräftad". Den texten påstår inte mer än vi vet och behåller den användarvända
+  formuleringen (som `tests/e2e/test_v10_server_stabilitet.py` och felförklaringen letar efter; testet är oförändrat).
+  Texten har senast uppmätt RSS och gränsen. Klarspråk `DODAD_TEXT` i `felforklaring.py`.
+- K6: felposten i `framsteg.json` behåller senast skrivna `klara`/`totalt` i stället för 0.
+- Det gamla testet `test_oom_sigkill_och_137_ger_tydligt_minnesfel` krävde att varje SIGKILL är OOM (T5). Det simulerar
+  nu en ökad `oom_kill`.
+- Backupen före uppgradering körs under `timeout` (`FLODEN_BACKUP_TIMEOUT_S`, förval 300 s; 900 + 300 ryms i
+  `TimeoutStartSec=1500`). Tidsgränsen hanteras som misslyckad backup: ingen taggning, ingen omstart, slutkod 1.
+- `docs/DRIFT.md`: steg 1 i uppdateringsflödet, backupens tidsgräns, att en körande avbildning utan `ko` i hälsosvaret
+  ger ingen väntan, och kommandona Joel kör på servern.
+Mätt (lokalt, Linux 2 kärnor, Python 3.13, bash 5.2):
+- Före ändringen (nya test på `ae2f2ce`): 6 av 8 i `tests/webb/test_subproc_livslangd.py` föll: barnet levde kvar
+  efter SIGKILL av föräldern; `kill -9` gav "mer minne än serverns gräns … (OOM, returkod -9)"; körning som föll efter
+  2 klara jobb visade `{klara: 0, totalt: 2}`. 6 av 6 nya timertest föll (ingen läsning av kön).
+- Efter: 8/8 och 23/23 nya/ändrade. Barnet borta 0,04–0,25 s efter att föräldern dödats (3 försök).
+- Ostadiga testet: 2 av 40 föll före; 0 av 40 med bara skripträttningen (gräns kvar på 1 s); 0 av 60 med båda.
+- `ruff check src tests tools`, `mypy src` (452 filer): rena. `tests/drift`: 61 passed, 1 skipped. `tests/webb`
+  (`FLODEN_TIDSFAKTOR=4`): 876 passed, 2 skipped, 30 min 38 s.
+- `tools/roktest.py` (kall start): 15 godkända, 0 underkända, förväntade fel T1, T6, T6b, 165,9 s, toppminne 655 MB.
+- Efter granskningsrundan (backupens tidsgräns, "troligen"-texten, sammanslagning med `main` @ `2fd2b9e`): de 5 nya
+  backuptesterna föll före och går igenom efter. Hängande backup stoppas efter 1 s i testet. `ruff`, `mypy` rena.
+  `tests/drift` + subproc-testerna + `tests/e2e/test_v10_server_stabilitet.py`: 89 passed, 1 skipped, 1 failed. Det
+  som faller, `test_e2e_timeout_kill_processgrupp_och_zombiefri_stang` ("Barnbarn … lever"), faller lika på
+  `origin/main` här: hjälpen räknar en zombie som levande, och sandlådans PID 1 skördar inte föräldralösa barnbarn.
+  Det beror på miljön, inte på grenen. Röktest (ren `data/demo`): 15 godkända, 0 underkända, T1, T6, T6b, 167,4 s,
+  673 MB.
+Öppet:
+- Kön i `/api/halsa` visar inte synkrona analysanrop (T6, etapp 2.1) eller rapportjobb; dessa kan fortfarande avbrytas
+  av en uppdatering. Mellan sista läsningen av kön och omstarten (backupens tid) kan en ny körning hinna starta.
+- Feltexten vid omstart ("avbröts när servern stoppades") sätts av `fragor.py` vid första inläsningen och skiljer inte
+  en kontrollerad stopp från en hård omstart (OOM i huvudprocessen). Lämnat till paket 1.1 (rör inte `fragor.py` här).
+- Vektorlagrens väg (`fragor.py` ~2669) ger HTTP 409 för `SubprocDodadFel`; 503 vore rimligare. Också `fragor.py`.
+- Inprocess-läget (`FLODEN_EXEKUTOR=trad`) visar fortfarande 0/N vid fel (`_status`, `plan=None`); drift kör `process`.
+- `tests/webb/test_k3_k6_utkast_och_forhandsgranska.py:314` bygger demovärlden i repots `data/demo` (grov med
+  `FLODEN_TIDSFAKTOR=4`). Ett röktest efter `tests/webb` i samma mapp faller då på dagsljus (`cellstorlek_m=1.0 …
+  pixelstorlek 2.0`). CI kör röktestet i ett eget jobb och påverkas inte.
+Nästa: Joel installerar skriptet och servicen på servern (kommandona i `docs/DRIFT.md`, "Installera ändringen från
+åtgärdsplan 1.5").
+
+## 2026-12-04 – Etapp 1, paket 1.4 – Webben: väntan på en beräkning (tidsgräns, Avbryt, tillfälliga fel, omladdning, fel som fel)
+Gjort: bara klienten (`webb/src`). Ny ren modul `flode/vantan.ts` (regler för att vänta på servern). `flode/korning.ts`:
+ett tillfälligt fel i statusanropet (ingen kontakt, 408, 429, 502, 503, 504, svar som inte är JSON) avslutar inte
+väntan; nästa försök efter växande väntetid (1,2 s, dubblas, högst 20 s), först efter 6 fel i rad ges upp med besked
+att beräkningen kan pågå; 404/403 m.fl. är slutgiltiga som förut (W4). Tidsgräns: står statusen helt still (samma
+status, framsteg och köplats) i 7 min avslutas väntan med besked och knapparna låses upp (W1). `avbrytVantan` (knappen
+Avbryt; stoppar bara väntan, servern har ingen avbrytväg) och `fortsattVanta` (knappen Fortsätt vänta: följer samma
+körningar igen). `aterupptaKorning`: arbetsytan följer en pågående nuläges- eller förslagsberäkning igen efter omladdning,
+med tiden räknad från serverns `start` (W10). En klar körning utan vyer tömmer inte längre ämnets vyer och visas som fel
+i stället för "Klart" (W9). Arbetsytan visar ett misslyckat resultatanrop som fel med Försök igen i stället för "Inga
+beräknade resultat" (`utanResultatHtml`, W9); statusraden i `korStatusHtml`. `api.ts`: svar som inte är JSON blir
+`ApiFel` med HTTP-status (meddelandet oförändrat). `flode/rapport.ts`: rapportjobbets uppföljning har samma regler och en
+tidsgräns på 10 min utan ändring (W15). Fungerar mot dagens server och mot status `fel` med besked (paket 1.1), som redan
+visades. `v12-vektor-och-klocka.test.ts`: den påhittade klara körningen har nu en vy (klar utan vyer är ett fel sedan W9).
+Inga kontrakt, inget i `src/` eller `deploy/`.
+Mätt: `flode/vantan.test.ts` (15 tester). Mot koden före ändringen: 12 föll, 2 gick igenom (404 slutgiltigt och
+framsteg som liv, regressionsskydd); testet för Fortsätt vänta lades till efteråt. Efter: `npm test` 587 av 587,
+`npm run typecheck` 0 fel, `npm run build` klart. Webbläsarprov (Playwright, headless Chrome, `floden demo` +
+`floden webb` lokalt): (1) Sol & dagsljus nuläge startad, sidan omladdad efter 6 s; efter omladdningen syns "Beräknar …
+4 av 9 delar klara (21 s)" med Avbryt, och resultatet visas när beräkningen blir klar. (2) Statusanrop 3–5 ger 502 med
+HTML: "Servern svarar inte just nu. Försöker igen (1 av 6) …", sedan klart utan fel. (3) Alla statusanrop ger 503: klienten
+ger upp efter 44 s och 7 anrop med Fortsätt vänta; Fortsätt vänta visar resultatet. (4) Avbryt: besked, knapparna
+upplåsta, Fortsätt vänta visar resultatet. (5) Resultatanropet ger 503: panelen säger "Resultatet för skyfall gick inte
+att hämta" med Försök igen, som visar resultatet. (6) Statusen tvingad till `kor` 0 av 9: besked efter 424 s ("har inte
+kommit vidare på 7 min"), knapparna upplåsta. `tools/roktest.py`: 15 godkända, 0 underkända, 3 förväntade fel (T1, T6,
+T6b), 157,8 s.
+Granskning (PR #259, rättat i samma gren): (1) `aterupptaKorning` försöker igen vid tillfälliga fel med samma regler
+och visar ett besked med Fortsätt vänta när den ger upp (404 = inget att följa). (2) Klar körning utan vyer skiljs i två
+fall (`klarUtanVyerSlag`): saknas `varningar` i statusposten (servern svalde ett fel när resultatet lästes, `status` och
+`status_lage_idag` i `src/webb/kartverktyg.py`) eller finns ett `fel_vyer` är det ett fel ("resultatet gick inte att
+hämta"); annars lyckades körningen men har inget primärt (skillnads)lager, och statusraden säger "<ämne> blev klar men gav
+inget kartlager att visa" utan fel. Prövat per fall: dagsljus ögonblicksskugga i läget idag (riktig server: bara
+`skuggmask.npy`), dagsljus, ekologi och skyfall i förslag, ekologi i läget idag, luft. (3) Beteendetester: resultatladdningen
+(`flode/resultatladdning.ts`), att Avbryt stoppar tidtagarna direkt, rapportjobbets uppföljning med falsk klient
+(`flode/rapportfoljning.ts`: tillfälligt fel, ge upp, tidsgräns, klart). (4) `arTillfalligtFel`: bara `ApiFel` med status 0,
+408, 429, 502, 503, 504; `TypeError` är slutgiltigt. (5) Avbryt säger i synlig text att beräkningen (rapporten) fortsätter
+på servern; Avbryt finns nu också i steg 3 och i rapportväntan.
+Mätt (granskningen): `flode/vantan-granskning.test.ts` 18 tester, 17 föll på koden före rättningen (Avbryt-testet för
+tidtagarna är ett mutationsskydd). Mutationsprov, varje mutation fälls: M1 återupptagen väntan sväljer fel (2 föll), M2
+klar utan vyer alltid fel (6), M3 resultatfelet tilldelas inte (1), M4 `stoppa()` borttagen i `avbrytVantan` (1), M5
+rapportens tillfälliga fel avslutar (1), M6 rapporten utan tidsgräns (1), M7 `TypeError` tillfälligt (1), M8 Avbryt-texten
+bara i `title` (1); kopplingen `resultatFel = ut.fel` i arbetsytan borttagen fälls av källtextkontrollen i `vantan.test.ts`.
+`npm test` 605 av 605, typkontroll 0 fel, build klart, `tools/roktest.py` 15 godkända, 0 underkända, 3 förväntade fel,
+112,8 s. Webbläsare (lokal server): ögonblicksskugga i läget idag ger beskedet utan felrad; steg 3 och rapporten visar
+Avbryt med texten, och efter Avbryt är knapparna aktiva.
+Öppet: rapportjobbets tidsgräns och tillfälliga fel (W15) är testade med falsk klient, inte med en riktig omstart.
+Utanför paketet (etapp 2.3/3.5): ekologi, GYF, UTCI och luftskiss väntar på synkrona anrop utan tidsgräns och utan
+Avbryt. Skillnaden läsfel/inget kartlager vilar på att servern sätter `varningar` efter läsningen; ett uttryckligt fält
+(`fel_vyer`) i servern vore säkrare (paket 1.1–1.3). Tidsgränsen räknar
+från när klienten började följa; efter en omladdning börjar den om. Gränserna (7 min, 6 försök) är valda mot serverns
+`FLODEN_JOBB_MAX_TID_S=300`, inte mätta mot verklig drift.
+Nästa: när paket 1.1 är inne: prova en körning som servern markerar `fel` ("tappades") i webbläsaren.
 
 ## 2026-12-04 – Etapp 0, paket 0.1 – Röktestet som skript (`tools/roktest.py`) och CI-jobb (`roktest`)
 Gjort: `tools/roktest.py` startar servern som `deploy/start.sh` (demovärlden vid behov, sedan `floden webb --ingen-bygg

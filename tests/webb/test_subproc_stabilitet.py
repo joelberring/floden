@@ -214,8 +214,13 @@ def test_rss_vakt_dodar_minneshungrig_barnprocess_och_webbprocessen_lever_vidare
         app.stang()
 
 
-def test_oom_sigkill_och_137_ger_tydligt_minnesfel() -> None:
-    """Om kernel OOM-dödar barnprocessen (`-9` eller `137`) kastas `SubprocMinneFel` på svenska."""
+def test_oom_sigkill_och_137_ger_tydligt_minnesfel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Om kernel OOM-dödar barnprocessen (`-9` eller `137`) kastas `SubprocMinneFel` på svenska.
+
+    Kärnans OOM syns som en ökning av cgroupens `oom_kill` (simuleras här); en SIGKILL utan
+    ökning är inte minnesbrist (T5, se `test_subproc_livslangd.py`)."""
+    raknare = iter(range(100))
+    monkeypatch.setattr(subproc_kor, "cgroup_oom_kill_antal", lambda: next(raknare))
     with pytest.raises(SubprocMinneFel) as exc_kill:
         overvaka_barnprocess(
             [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"],
