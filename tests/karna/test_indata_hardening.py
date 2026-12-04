@@ -263,3 +263,220 @@ def test_lapp_kontrakt_normalisera_lutning_och_hojdyta_hardning() -> None:
                 "hojdytor": 123,
             }
         )
+
+
+def test_challenger6_koordinater_och_experiment_och_dynamik_hardning() -> None:
+    import numpy as np
+
+    from dynamik.intervall import kor_monoton_intervallanalys
+    from dynamik.nodmodell import DynamikFel, DynamikResultat, EntrePunkt, utvardera_entreer
+    from dynamik.risk import berakna_kumulativ_oversvamningsrisk
+    from gemensamt.koordinater import (
+        KoordinatFel,
+        skapa_transformator,
+        skapa_transformator_till_3011,
+        transformera,
+    )
+    from lapp.experiment import (
+        DikeAtgard,
+        ExperimentAtgarder,
+        ExperimentFel,
+        GrundmodellRattning,
+        HojdRattning,
+        MarkJusteringAtgard,
+        OppnaPassage,
+        tillampa_experiment,
+        tillampa_grundmodell_rattning,
+    )
+    from lapp.fore_efter import _utvardera_projekt_entreer
+    from lapp.tillampa import LappTillampning, RegistreradEntre
+    from sankgraf.hierarki import bygg_sankgraf
+    from testsvit.k1_io import GeoTransformInfo
+
+    # Gap 2 unit: koordinater
+    for bad_epsg in (999999, 0, -1, True):
+        with pytest.raises(KoordinatFel):
+            skapa_transformator_till_3011(bad_epsg)  # type: ignore[arg-type]
+        with pytest.raises(KoordinatFel):
+            skapa_transformator(bad_epsg, 3011)  # type: ignore[arg-type]
+        with pytest.raises(KoordinatFel):
+            transformera(1.0, 2.0, bad_epsg)  # type: ignore[arg-type]
+
+    # Gap 3 unit: lapp.experiment
+    for bad_val in (10**400, np.bool_(True), True, "1.5", b"1.5", float("inf"), float("nan")):
+        with pytest.raises(ExperimentFel):
+            DikeAtgard(
+                atgard_id="d1",
+                linje=((150001.0, 6576001.0), (150005.0, 6576001.0)),
+                djup_m=bad_val,  # type: ignore[arg-type]
+            )
+        with pytest.raises(ExperimentFel):
+            HojdRattning(
+                rattning_id="h1",
+                polygon=((150001.0, 6576001.0), (150005.0, 6576001.0), (150001.0, 6576005.0)),
+                delta_z_m=bad_val,  # type: ignore[arg-type]
+            )
+
+    geo = GeoTransformInfo(
+        bredd=10,
+        hojd=10,
+        x_min=150000.0,
+        y_max=6576010.0,
+        pixelstorlek_x=1.0,
+        pixelstorlek_y=1.0,
+        epsg=3011,
+        dtype="float32",
+    )
+    mark_z = np.full((10, 10), 10.0, dtype=np.float32)
+    osak_z = np.full((10, 10), 0.05, dtype=np.float32)
+    markslag = np.full((10, 10), 4, dtype=np.uint8)
+
+    for poly_bad in (
+        ((-1e308, -1e308), (1e308, -1e308), (1e308, 1e308)),
+        ((-1e200, -1e200), (1e200, -1e200), (1e200, 1e200)),
+    ):
+        with pytest.raises(ExperimentFel):
+            tillampa_grundmodell_rattning(
+                mark_z,
+                osak_z,
+                markslag,
+                geo,
+                GrundmodellRattning(
+                    hojd_rattningar=(
+                        HojdRattning(rattning_id="r_ovf", polygon=poly_bad, delta_z_m=0.1),
+                    )
+                ),
+            )
+        with pytest.raises(ExperimentFel):
+            tillampa_experiment(
+                mark_z,
+                osak_z,
+                markslag,
+                geo,
+                ExperimentAtgarder(
+                    mark_justeringar=(
+                        MarkJusteringAtgard(atgard_id="m_ovf", polygon=poly_bad, delta_z_m=0.1),
+                    )
+                ),
+            )
+
+    for linje_bad in (
+        ((150002.0, 6576002.0), (1e308, 1e308)),
+        ((150002.0, 6576002.0), (1e200, 1e200)),
+    ):
+        with pytest.raises(ExperimentFel):
+            tillampa_grundmodell_rattning(
+                mark_z,
+                osak_z,
+                markslag,
+                geo,
+                GrundmodellRattning(
+                    passager=(OppnaPassage(passage_id="p_ovf", typ="bro", linje=linje_bad),)
+                ),
+            )
+        with pytest.raises(ExperimentFel):
+            tillampa_experiment(
+                mark_z,
+                osak_z,
+                markslag,
+                geo,
+                ExperimentAtgarder(
+                    diken=(DikeAtgard(atgard_id="d_ovf", linje=linje_bad, djup_m=0.4),)
+                ),
+            )
+
+    # Legitimt utanför-rutnät-klippning + lång ändlig linje i _supercover_celler fungerar utan hängning
+    res_ok = tillampa_experiment(
+        mark_z,
+        osak_z,
+        markslag,
+        geo,
+        ExperimentAtgarder(
+            mark_justeringar=(
+                MarkJusteringAtgard(
+                    atgard_id="m_out",
+                    polygon=((150200.0, 6576200.0), (150210.0, 6576200.0), (150200.0, 6576210.0)),
+                    delta_z_m=0.2,
+                ),
+            ),
+            diken=(
+                DikeAtgard(
+                    atgard_id="d_long",
+                    linje=((150002.0, 6576002.0), (150002.0 + 1e9, 6576002.0)),
+                    djup_m=0.3,
+                ),
+            ),
+        ),
+    )
+    assert res_ok.antal_andrade_celler > 0
+
+    # Gap 4 & 5 unit: dynamik.nodmodell, dynamik.intervall, dynamik.risk, lapp.fore_efter
+    graf = bygg_sankgraf(mark_z, osak_z, markslag, geo)
+    tom_dyn = DynamikResultat(
+        tider_s=(0.0, 60.0),
+        noder={},
+        max_djup_m=np.zeros((10, 10), dtype=np.float32),
+        tid_till_0_1m_s=np.full((10, 10), np.nan, dtype=np.float32),
+        tid_till_0_2m_s=np.full((10, 10), np.nan, dtype=np.float32),
+        overfallsordning=[],
+        in_m3=0.0,
+        lagrat_m3=0.0,
+        ut_m3=0.0,
+        volymfel_rel=0.0,
+        kortid_s=0.0,
+        metod="handelsestyrd",
+    )
+    bad_entre = EntrePunkt(entre_id="e_1e308", e_m=1e308, n_m=1e308, gransdjup_m=0.1)
+    with pytest.raises(DynamikFel):
+        utvardera_entreer(tom_dyn, graf, [bad_entre])
+    with pytest.raises(DynamikFel):
+        kor_monoton_intervallanalys(
+            graf,
+            (0.0, 600.0),
+            (20.0, 20.0),
+            entreer=[bad_entre],
+        )
+    with pytest.raises(DynamikFel):
+        kor_monoton_intervallanalys(
+            graf,
+            (0.0, 600.0),
+            (20.0, 20.0),
+            klimatfaktor_intervall=(10**400, 1.2),  # type: ignore[arg-type]
+        )
+    with pytest.raises(DynamikFel):
+        berakna_kumulativ_oversvamningsrisk(
+            graf,
+            entreer=[bad_entre],
+        )
+    with pytest.raises(DynamikFel):
+        berakna_kumulativ_oversvamningsrisk(
+            graf,
+            gransdjup_m=10**400,  # type: ignore[arg-type]
+        )
+
+    till = LappTillampning(
+        lapp_id="lp",
+        bas_recept_sha256="a" * 64,
+        nytt_recept_sha256="b" * 64,
+        recept_data={},
+        mark_z=mark_z,
+        osakerhet_z=osak_z,
+        markslag=markslag,
+        geo=geo,
+        andrad_mask=np.zeros((10, 10), dtype=bool),
+        projekt_mask=np.zeros((10, 10), dtype=bool),
+        bas_brytlinjer=(),
+        kantstens_brytlinjer=(),
+        oppningar=(),
+        registrerade_entreer=(
+            RegistreradEntre(
+                byggnad_id="b_1e308",
+                entre_punkt=(1e308, 1e308),
+                entre_rh2000=10.5,
+                gransdjup_m=0.1,
+            ),
+        ),
+        magasin_botten_rh2000={},
+    )
+    with pytest.raises(LappFel):
+        _utvardera_projekt_entreer(till, graf, tom_dyn)

@@ -197,9 +197,12 @@ class KumulativRiskResultat:
 
 def _validera_positivt_tal(varde: float, namn: str) -> float:
     """Validerar att `varde` är ett ändligt tal strikt större än 0 (ej bool)."""
-    if isinstance(varde, bool) or not isinstance(varde, int | float):
+    if isinstance(varde, bool | np.bool_ | str | bytes):
         raise DynamikFel(f"{namn} måste vara ett tal, fick {varde!r}.")
-    val = float(varde)
+    try:
+        val = float(varde)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise DynamikFel(f"{namn} måste vara ett tal, fick {varde!r}.") from exc
     if not math.isfinite(val) or val <= 0.0:
         raise DynamikFel(f"{namn} måste vara ändligt och > 0, fick {val}.")
     return val
@@ -207,9 +210,12 @@ def _validera_positivt_tal(varde: float, namn: str) -> float:
 
 def _validera_icke_negativt_tal(varde: float, namn: str) -> float:
     """Validerar att `varde` är ett ändligt tal >= 0 (ej bool)."""
-    if isinstance(varde, bool) or not isinstance(varde, int | float):
+    if isinstance(varde, bool | np.bool_ | str | bytes):
         raise DynamikFel(f"{namn} måste vara ett tal, fick {varde!r}.")
-    val = float(varde)
+    try:
+        val = float(varde)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise DynamikFel(f"{namn} måste vara ett tal, fick {varde!r}.") from exc
     if not math.isfinite(val) or val < 0.0:
         raise DynamikFel(f"{namn} måste vara ändligt och >= 0, fick {val}.")
     return val
@@ -262,8 +268,19 @@ def _validera_entre_index(
         if entre.gransdjup_m <= 0.0:
             raise DynamikFel(f"Entré '{entre.entre_id}' måste ha gransdjup_m > 0.")
 
-        kol = math.floor((entre.e_m - geo.x_min) / geo.pixelstorlek_x)
-        rad = math.floor((geo.y_max - entre.n_m) / geo.pixelstorlek_y)
+        kol_f = (entre.e_m - geo.x_min) / geo.pixelstorlek_x
+        rad_f = (geo.y_max - entre.n_m) / geo.pixelstorlek_y
+        if not (
+            math.isfinite(kol_f)
+            and math.isfinite(rad_f)
+            and 0.0 <= rad_f < float(geo.hojd)
+            and 0.0 <= kol_f < float(geo.bredd)
+        ):
+            raise DynamikFel(
+                f"Entré '{entre.entre_id}' ({entre.e_m}, {entre.n_m}) ligger utanför rutnätet."
+            )
+        kol = math.floor(kol_f)
+        rad = math.floor(rad_f)
         if not (0 <= rad < geo.hojd and 0 <= kol < geo.bredd):
             raise DynamikFel(
                 f"Entré '{entre.entre_id}' ({entre.e_m}, {entre.n_m}) ligger utanför rutnätet."

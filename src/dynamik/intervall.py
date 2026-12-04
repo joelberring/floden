@@ -85,7 +85,12 @@ class IntervallResultat:
 
 
 def _validera_intervall(namn: str, iv: tuple[float, float]) -> tuple[float, float]:
-    lo, hi = float(iv[0]), float(iv[1])
+    if any(isinstance(v, bool | np.bool_ | str | bytes) for v in iv):
+        raise DynamikFel(f"{namn} måste bestå av ändliga tal, fick {iv}.")
+    try:
+        lo, hi = float(iv[0]), float(iv[1])
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise DynamikFel(f"{namn} måste bestå av ändliga tal, fick {iv}.") from exc
     if not (math.isfinite(lo) and math.isfinite(hi)):
         raise DynamikFel(f"{namn} måste bestå av ändliga tal, fick {iv}.")
     if lo < 0.0 or hi < 0.0:
@@ -285,13 +290,24 @@ def kor_monoton_intervallanalys(
         per_korning = [utvardera_entreer(r, graf, entreer) for r in alla_korningar]
         for idx, e in enumerate(entreer):
             djup_vals = [float(pk[idx].max_djup_m) for pk in per_korning]
-            kol = int(math.floor((e.e_m - graf.geo.x_min) / graf.geo.pixelstorlek_x))
-            rad = int(math.floor((graf.geo.y_max - e.n_m) / graf.geo.pixelstorlek_y))
+            kol_f = (e.e_m - graf.geo.x_min) / graf.geo.pixelstorlek_x
+            rad_f = (graf.geo.y_max - e.n_m) / graf.geo.pixelstorlek_y
             monoton = True
-            if 0 <= rad < graf.cell_till_nod.shape[0] and 0 <= kol < graf.cell_till_nod.shape[1]:
-                cell_nid = int(graf.cell_till_nod[rad, kol])
-                if cell_nid in noder_ut:
-                    monoton = noder_ut[cell_nid].monoton_garanterad
+            if (
+                math.isfinite(kol_f)
+                and math.isfinite(rad_f)
+                and 0.0 <= rad_f < float(graf.cell_till_nod.shape[0])
+                and 0.0 <= kol_f < float(graf.cell_till_nod.shape[1])
+            ):
+                kol = int(math.floor(kol_f))
+                rad = int(math.floor(rad_f))
+                if (
+                    0 <= rad < graf.cell_till_nod.shape[0]
+                    and 0 <= kol < graf.cell_till_nod.shape[1]
+                ):
+                    cell_nid = int(graf.cell_till_nod[rad, kol])
+                    if cell_nid in noder_ut:
+                        monoton = noder_ut[cell_nid].monoton_garanterad
             entreer_ut.append(
                 EntreIntervall(
                     entre_id=e.entre_id,

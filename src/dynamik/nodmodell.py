@@ -585,8 +585,19 @@ def utvardera_entreer(
         if entre.gransdjup_m <= 0.0:
             raise DynamikFel(f"Entré '{entre.entre_id}' måste ha gransdjup_m > 0.")
 
-        kol = math.floor((entre.e_m - geo.x_min) / geo.pixelstorlek_x)
-        rad = math.floor((geo.y_max - entre.n_m) / geo.pixelstorlek_y)
+        kol_f = (entre.e_m - geo.x_min) / geo.pixelstorlek_x
+        rad_f = (geo.y_max - entre.n_m) / geo.pixelstorlek_y
+        if not (
+            math.isfinite(kol_f)
+            and math.isfinite(rad_f)
+            and 0.0 <= rad_f < float(geo.hojd)
+            and 0.0 <= kol_f < float(geo.bredd)
+        ):
+            raise DynamikFel(
+                f"Entré '{entre.entre_id}' ({entre.e_m}, {entre.n_m}) ligger utanför rutnätet."
+            )
+        kol = math.floor(kol_f)
+        rad = math.floor(rad_f)
         if not (0 <= rad < geo.hojd and 0 <= kol < geo.bredd):
             raise DynamikFel(
                 f"Entré '{entre.entre_id}' ({entre.e_m}, {entre.n_m}) ligger utanför rutnätet."

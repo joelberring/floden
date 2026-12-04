@@ -108,8 +108,23 @@ def _utvardera_projekt_entreer(
     ut: list[ProjektEntreUtvardering] = []
     for entre in tillampning.registrerade_entreer:
         e_m, n_m = entre.entre_punkt
-        kol = math.floor((e_m - geo.x_min) / geo.pixelstorlek_x)
-        rad = math.floor((geo.y_max - n_m) / geo.pixelstorlek_y)
+        if not (math.isfinite(e_m) and math.isfinite(n_m)):
+            raise LappFel(
+                f"Byggnadsentré '{entre.byggnad_id}' har icke-ändliga koordinater ({e_m}, {n_m})."
+            )
+        kol_f = (e_m - geo.x_min) / geo.pixelstorlek_x
+        rad_f = (geo.y_max - n_m) / geo.pixelstorlek_y
+        if not (
+            math.isfinite(kol_f)
+            and math.isfinite(rad_f)
+            and 0.0 <= rad_f < float(geo.hojd)
+            and 0.0 <= kol_f < float(geo.bredd)
+        ):
+            raise LappFel(
+                f"Byggnadsentré '{entre.byggnad_id}' ({e_m}, {n_m}) ligger utanför rutnätet."
+            )
+        kol = math.floor(kol_f)
+        rad = math.floor(rad_f)
         if not (0 <= rad < geo.hojd and 0 <= kol < geo.bredd):
             raise LappFel(
                 f"Byggnadsentré '{entre.byggnad_id}' ({e_m}, {n_m}) ligger utanför rutnätet."

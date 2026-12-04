@@ -41,12 +41,18 @@ import numpy as np
 import pyogrio
 from numpy.typing import NDArray
 from pyproj import CRS, Transformer
+from pyproj.exceptions import CRSError
 from shapely.geometry import LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.geometry.polygon import orient as orientera_polygon
 from shapely.ops import transform as shapely_transform
 
-from gemensamt.koordinater import EPSG_INTERN, HOJDSYSTEM, skapa_transformator_till_3011
+from gemensamt.koordinater import (
+    EPSG_INTERN,
+    HOJDSYSTEM,
+    KoordinatFel,
+    skapa_transformator_till_3011,
+)
 
 CRS_EPSG_3011 = f"EPSG:{EPSG_INTERN}"
 K50_KONTRAKT = "floden-ritlager/v1"
@@ -656,7 +662,10 @@ def exportera_k50_till_gpkg(
     intern_crs = CRS.from_epsg(EPSG_INTERN)
     reproj_transformer: Transformer | None = None
     if mal_crs != intern_crs:
-        reproj_transformer = Transformer.from_crs(intern_crs, mal_crs, always_xy=True)
+        try:
+            reproj_transformer = Transformer.from_crs(intern_crs, mal_crs, always_xy=True)
+        except CRSError as exc:
+            raise CadBimFel(f"Ogiltig mål-CRS '{crs}' vid GeoPackage-export: {exc}") from exc
 
     def _till_mal(g: BaseGeometry) -> BaseGeometry:
         if reproj_transformer is None:
@@ -790,7 +799,12 @@ def importera_gpkg_till_k50(
 
         transformer: Transformer | None = None
         if kalla_crs != intern_crs:
-            transformer = Transformer.from_crs(kalla_crs, intern_crs, always_xy=True)
+            try:
+                transformer = Transformer.from_crs(kalla_crs, intern_crs, always_xy=True)
+            except CRSError as exc:
+                raise CadBimFel(
+                    f"Ogiltig CRS '{etikett}' i GeoPackage-lagret '{lagernamn}': {exc}"
+                ) from exc
 
         kolumner = {str(k) for k in gdf.columns if k != gdf.geometry.name}
         raw_geoms = [g for g in gdf.geometry if g is not None and not g.is_empty]
@@ -1085,7 +1099,10 @@ def importera_dxf_till_k50(
     """
     _validera_epsg_kod(kalla_epsg, "kalla_epsg")
     par = _las_dxf_par(sokvag_eller_text)
-    transf_2d = skapa_transformator_till_3011(kalla_epsg)
+    try:
+        transf_2d = skapa_transformator_till_3011(kalla_epsg)
+    except KoordinatFel as exc:
+        raise CadBimFel(f"Ogiltig käll-CRS (EPSG:{kalla_epsg}): {exc}") from exc
 
     # 1. Extrahera $INSUNITS från HEADER (om den finns) samt alla entiteter i ENTITIES
     insunits: int | None = None
@@ -2719,7 +2736,10 @@ def importera_ifc_byggnader(
     entiteter = _parsa_step_entiteter(ifc_text)
     varningar: list[str] = []
     skala_m, enhet_namn = _bestam_ifc_langdskala(entiteter, varningar)
-    transf_2d = skapa_transformator_till_3011(kalla_epsg)
+    try:
+        transf_2d = skapa_transformator_till_3011(kalla_epsg)
+    except KoordinatFel as exc:
+        raise CadBimFel(f"Ogiltig käll-CRS (EPSG:{kalla_epsg}): {exc}") from exc
 
     byggnader: list[K50Byggnad] = []
     ostodda: dict[str, int] = {}

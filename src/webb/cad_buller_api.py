@@ -41,7 +41,12 @@ from shapely.geometry.polygon import orient as orientera_polygon
 from shapely.ops import unary_union
 
 from buller.losare_k21 import BullerK21Fel
-from gemensamt.koordinater import EPSG_INTERN, HOJDSYSTEM, skapa_transformator_till_3011
+from gemensamt.koordinater import (
+    EPSG_INTERN,
+    HOJDSYSTEM,
+    KoordinatFel,
+    skapa_transformator_till_3011,
+)
 from lapp.cad_bim import (
     CRS_EPSG_3011,
     CadBimFel,
@@ -257,7 +262,7 @@ def _tolka_valfritt_epsg(raw: Any, namn: str = "kalla_epsg") -> int | None:
             ) from exc
     else:
         raise FlodenWebbFel(f"Ogiltig EPSG-kod för '{namn}'.", status_kod=400)
-    if kod <= 0:
+    if kod <= 0 or kod > 2_147_483_647:
         raise FlodenWebbFel(f"Ogiltig EPSG-kod för '{namn}': {kod}.", status_kod=400)
     return kod
 
@@ -435,7 +440,10 @@ def _importera_landxml_till_k50(
     except LappFel as exc:
         raise CadBimFel(str(exc)) from exc
 
-    transf = skapa_transformator_till_3011(eff_epsg)
+    try:
+        transf = skapa_transformator_till_3011(eff_epsg)
+    except KoordinatFel as exc:
+        raise CadBimFel(f"Ogiltig käll-CRS (EPSG:{eff_epsg}): {exc}") from exc
 
     def _p_3011(e_m: float, n_m: float, z_m: float) -> tuple[float, float, float]:
         if eff_epsg != EPSG_INTERN:
@@ -730,7 +738,7 @@ def importera_cad_fil(
                     koordinat_ordning=koordinat_ordning,
                 )
                 varningar = list(modell.varningar)
-        except (CadBimFel, LappFel, ValueError, OSError) as exc:
+        except (CadBimFel, KoordinatFel, LappFel, ValueError, OSError) as exc:
             raise FlodenWebbFel(
                 f"CAD/BIM-import av '{ren_filnamn}' misslyckades: {exc}",
                 status_kod=400,

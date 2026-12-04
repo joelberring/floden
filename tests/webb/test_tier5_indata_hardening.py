@@ -1914,3 +1914,290 @@ def test_reviewer10_finding1_och_2_ritlager_mark_lutning_alla_endpoints(
         },
     )
     assert st_bb == 400, (st_bb, sv_bb)
+
+
+# --- Challenger 6 (Tier 5 Iteration 12) Gaps 1–5 + syskon ---
+
+
+def test_challenger6_gap1_rapportjobb_avvisar_icke_itererbar_bestallning(
+    tmp_path: Path, demo: Any
+) -> None:
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor],
+        cachemapp=demo.rot / "cache",
+        korningsmapp=demo.rot / "korningar",
+        kartverktygsmapp=tmp_path / "kartverktyg",
+        rapportmapp=tmp_path / "rapporter",
+    )
+    app.fragor.demomapp = demo.varld
+    csv_24 = "tid,lokal_ug_m3\n" + "\n".join(f"{i},5.0" for i in range(24)) + "\n"
+    luft = {"serie_fore_csv": csv_24, "bakgrund_ug_m3": 10.0}
+
+    bad_payloads: list[dict[str, Any]] = [
+        {"amne": "luft", "luft": luft, "bestallning": {"amnen": 123}},
+        {"amne": "luft", "luft": luft, "bestallning": {"fragor": 123}},
+        {"amne": "luft", "fragor": ["LU-01"], "luft": luft, "bestallning": {"fragor": 123}},
+        {"amne": "luft", "luft": luft, "bestallning": {"villkor": 123}},
+        {"amne": "luft", "luft": luft, "bestallning": 123},
+        {"amne": "luft", "luft": luft, "bestallning": []},
+        {"amne": "luft", "luft": luft, "bestallning": False},
+        {"amne": "luft", "luft": luft, "bestallning": {"amnen": "luft"}},
+        {"amne": "luft", "luft": luft, "bestallning": {"fragor": "LU-01"}},
+        {"amne": "luft", "luft": luft, "bestallning": {"villkor": {"a": 1}}},
+        {"amne": "luft", "luft": luft, "bestallning": {"amnen": [123]}},
+        {"amne": "luft", "luft": luft, "bestallning": {"syfte": 123}},
+        {"amne": "luft", "luft": luft, "bestallning": {"skede": 123}},
+        {"amne": "luft", "luft": luft, "bestallning": {"mottagare_roll": 123}},
+        {"amne": "luft", "luft": luft, "bestallning": {"bara_med_underlag": "ja"}},
+    ]
+    for body in bad_payloads:
+        st, sv = _post(app, "/api/projekt/demokvarteret/rapporter", body)
+        assert st == 400, (body, st, sv)
+        assert isinstance(sv.get("fel"), str) and sv["fel"]
+
+
+def test_challenger6_gap2_cad_importera_och_exportera_avvisar_ogiltig_epsg(
+    tmp_path: Path, demo: Any
+) -> None:
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor],
+        cachemapp=demo.rot / "cache",
+        korningsmapp=demo.rot / "korningar",
+        kartverktygsmapp=tmp_path / "kartverktyg",
+    )
+    app.fragor.demomapp = demo.varld
+
+    lxml_utan_crs = (
+        '<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">'
+        '<Surfaces><Surface name="S"><Definition surfType="TIN">'
+        '<Pnts><P id="1">0 0 1</P><P id="2">10 0 1</P><P id="3">0 10 1</P></Pnts>'
+        "<Faces><F>1 2 3</F></Faces></Definition></Surface></Surfaces></LandXML>"
+    )
+    lxml_med_999999 = (
+        '<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">'
+        "<CoordinateSystem epsgCode='999999'/>"
+        '<Surfaces><Surface name="S"><Definition surfType="TIN">'
+        '<Pnts><P id="1">0 0 1</P><P id="2">10 0 1</P><P id="3">0 10 1</P></Pnts>'
+        "<Faces><F>1 2 3</F></Faces></Definition></Surface></Surfaces></LandXML>"
+    )
+    dxf_ok = (
+        "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nmark\n10\n0\n20\n0\n30\n0\n"
+        "11\n10\n21\n0\n31\n0\n0\nENDSEC\n0\nEOF\n"
+    )
+    ifc_ok = (
+        "ISO-10303-21;\nHEADER;\n"
+        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');\n"
+        "FILE_NAME('test.ifc','2026-01-01T00:00:00',('a'),('b'),'x','y','z');\n"
+        "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
+    )
+
+    bad_cad_payloads: list[dict[str, Any]] = [
+        {"filnamn": "a.xml", "innehall_text": lxml_utan_crs, "kalla_epsg": 999999},
+        {"filnamn": "b.xml", "innehall_text": lxml_med_999999},
+        {"filnamn": "c.dxf", "innehall_text": dxf_ok, "kalla_epsg": 999999},
+        {"filnamn": "d.ifc", "innehall_text": ifc_ok, "kalla_epsg": 999999},
+        {"filnamn": "e.xml", "innehall_text": lxml_utan_crs, "kalla_epsg": 10**400},
+        {"filnamn": "f.dxf", "innehall_text": dxf_ok, "kalla_epsg": True},
+        {"filnamn": "g.ifc", "innehall_text": ifc_ok, "kalla_epsg": "EPSG:999999"},
+    ]
+    for body in bad_cad_payloads:
+        st, sv = _post(app, "/api/projekt/demokvarteret/cad/importera", body)
+        assert st == 400, (body["filnamn"], st, sv)
+        assert isinstance(sv.get("fel"), str) and sv["fel"]
+
+    st_exp, _, raw_exp = app.hantera_forfragan(
+        "GET", "/api/projekt/demokvarteret/cad/exportera?format=gpkg&crs=EPSG:999999", b""
+    )
+    sv_exp = _strict_json_loads(raw_exp)
+    assert st_exp == 400, (st_exp, sv_exp)
+    assert isinstance(sv_exp.get("fel"), str) and sv_exp["fel"]
+
+
+def test_challenger6_gap3_kor_experiment_och_rattning_overflow(tmp_path: Path) -> None:
+    app = _skapa_app(tmp_path)
+    bad_payloads: list[dict[str, Any]] = [
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "grundmodell_rattning": {
+                "hojd_rattningar": [
+                    {
+                        "rattning_id": "r1",
+                        "polygon": [[150002, 6576002], [150004, 6576002], [150003, 6576004]],
+                        "delta_z_m": 10**400,
+                    }
+                ]
+            },
+        },
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "experiment": {
+                "diken": [
+                    {
+                        "atgard_id": "d1",
+                        "linje": [[150002, 6576002], [150004, 6576002]],
+                        "djup_m": 10**400,
+                    }
+                ]
+            },
+        },
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "grundmodell_rattning": {
+                "hojd_rattningar": [
+                    {
+                        "rattning_id": "r2",
+                        "polygon": [[-1e308, -1e308], [1e308, -1e308], [1e308, 1e308]],
+                        "delta_z_m": 0.1,
+                    }
+                ]
+            },
+        },
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "experiment": {
+                "mark_justeringar": [
+                    {
+                        "atgard_id": "m1",
+                        "polygon": [[-1e308, -1e308], [1e308, -1e308], [1e308, 1e308]],
+                        "delta_z_m": 0.1,
+                    }
+                ]
+            },
+        },
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "grundmodell_rattning": {
+                "passager": [
+                    {
+                        "passage_id": "p1",
+                        "typ": "bro",
+                        "linje": [[150002, 6576002], [1e308, 1e308]],
+                    }
+                ]
+            },
+        },
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "experiment": {
+                "vallar": [
+                    {
+                        "atgard_id": "v1",
+                        "linje": [[150002, 6576002], [1e308, 1e308]],
+                    }
+                ]
+            },
+        },
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "experiment": {
+                "gator": [
+                    {
+                        "atgard_id": "g1",
+                        "linje": [[150002, 6576002], [1e308, 1e308]],
+                        "delta_z_m": -0.1,
+                    }
+                ]
+            },
+        },
+    ]
+    for body in bad_payloads:
+        st, sv = _post(app, "/api/kor", body)
+        assert st == 400, (body, st, sv)
+        assert isinstance(sv.get("fel"), str) and sv["fel"]
+
+    # Legitim åtgärd helt utanför rutnätet klipps rent utan 500
+    st_ok, sv_ok = _post(
+        app,
+        "/api/kor",
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "experiment": {
+                "mark_justeringar": [
+                    {
+                        "atgard_id": "m_out",
+                        "polygon": [[150500, 6576500], [150510, 6576500], [150500, 6576510]],
+                        "delta_z_m": 0.2,
+                    }
+                ]
+            },
+        },
+    )
+    assert st_ok == 200, (st_ok, sv_ok)
+
+
+def test_challenger6_gap4_och_gap5_entre_1e308_avvisas_med_400(tmp_path: Path) -> None:
+    app = _skapa_app(tmp_path)
+
+    # Gap 4.1: POST /api/analys/intervall med entreer på 1e308
+    st_iv, sv_iv = _post(
+        app,
+        "/api/analys/intervall",
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "entreer": [{"entre_id": "e1", "e_m": 1e308, "n_m": 1e308, "gransdjup_m": 0.1}],
+        },
+    )
+    assert st_iv == 400, (st_iv, sv_iv)
+    assert isinstance(sv_iv.get("fel"), str) and sv_iv["fel"]
+
+    # Gap 4.2: POST /api/kor med giltig lapp och grann_entreer på 1e308
+    tomt_poly = [[150002, 6576002], [150018, 6576002], [150018, 6576018], [150002, 6576018]]
+    bygg_poly = [[150005, 6576005], [150010, 6576005], [150010, 6576010], [150005, 6576010]]
+    valid_lapp = {
+        "tomt_polygon": tomt_poly,
+        "byggnader": [
+            {
+                "byggnad_id": "b1",
+                "polygon": bygg_poly,
+                "entre_rh2000": 10.5,
+                "entre_punkt": [150005.0, 6576004.5],
+            }
+        ],
+    }
+    st_gr, sv_gr = _post(
+        app,
+        "/api/kor",
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "lapp": valid_lapp,
+            "grann_entreer": [{"entre_id": "g1", "e_m": 1e308, "n_m": 1e308, "gransdjup_m": 0.1}],
+        },
+    )
+    assert st_gr == 400, (st_gr, sv_gr)
+    assert isinstance(sv_gr.get("fel"), str) and sv_gr["fel"]
+
+    # Gap 5: POST /api/kor med lapp.byggnader[].entre_punkt = [1e308, 1e308]
+    bad_lapp = {
+        "tomt_polygon": tomt_poly,
+        "byggnader": [
+            {
+                "byggnad_id": "b1",
+                "polygon": bygg_poly,
+                "entre_rh2000": 10.5,
+                "entre_punkt": [1e308, 1e308],
+            }
+        ],
+    }
+    st_pr, sv_pr = _post(
+        app,
+        "/api/kor",
+        {"omrade_id": "A1_enkel_sanka", "lapp": bad_lapp},
+    )
+    assert st_pr == 400, (st_pr, sv_pr)
+    assert isinstance(sv_pr.get("fel"), str) and sv_pr["fel"]
+
+    # Syskon: POST /api/risk med entreer på 1e308
+    st_rk, sv_rk = _post(
+        app,
+        "/api/risk",
+        {
+            "omrade_id": "A1_enkel_sanka",
+            "entreer": [{"entre_id": "r1", "e_m": 1e308, "n_m": 1e308, "gransdjup_m": 0.1}],
+        },
+    )
+    assert st_rk == 400, (st_rk, sv_rk)
+    assert isinstance(sv_rk.get("fel"), str) and sv_rk["fel"]

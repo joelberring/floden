@@ -43,9 +43,12 @@ def _validera_andlig(
     minst: float | None = None,
     strikt_storre: float | None = None,
 ) -> float:
-    if isinstance(varde, bool) or not isinstance(varde, int | float):
+    if isinstance(varde, bool | np.bool_ | str | bytes):
         raise ExperimentFel(f"Fältet '{faltnamn}' måste vara ett tal, fick {varde!r}.")
-    tal = float(varde)
+    try:
+        tal = float(varde)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ExperimentFel(f"Fältet '{faltnamn}' måste vara ett tal, fick {varde!r}.") from exc
     if not math.isfinite(tal):
         raise ExperimentFel(f"Fältet '{faltnamn}' måste vara ändligt, fick {varde!r}.")
     if minst is not None and tal < minst:
@@ -825,10 +828,22 @@ def _polygon_mask(
     if e_max < geo.x_min or e_min > geo.x_max or n_max < geo.y_min or n_min > geo.y_max:
         return np.asarray(mask, dtype=np.bool_)
 
-    kol0 = max(0, math.floor((e_min - geo.x_min) / dx))
-    kol1 = min(bredd, math.ceil((e_max - geo.x_min) / dx) + 1)
-    rad0 = max(0, math.floor((geo.y_max - n_max) / dy))
-    rad1 = min(hojd, math.ceil((geo.y_max - n_min) / dy) + 1)
+    kol0_f = (e_min - geo.x_min) / dx
+    kol1_f = (e_max - geo.x_min) / dx
+    rad0_f = (geo.y_max - n_max) / dy
+    rad1_f = (geo.y_max - n_min) / dy
+    if not (
+        math.isfinite(kol0_f)
+        and math.isfinite(kol1_f)
+        and math.isfinite(rad0_f)
+        and math.isfinite(rad1_f)
+    ):
+        raise ExperimentFel("Polygonens koordinater ger icke-ändliga rutnätsindex.")
+
+    kol0 = 0 if kol0_f <= 0.0 else min(bredd, math.floor(kol0_f))
+    kol1 = bredd if kol1_f >= float(bredd - 1) else max(0, math.ceil(kol1_f) + 1)
+    rad0 = 0 if rad0_f <= 0.0 else min(hojd, math.floor(rad0_f))
+    rad1 = hojd if rad1_f >= float(hojd - 1) else max(0, math.ceil(rad1_f) + 1)
     if kol1 <= kol0 or rad1 <= rad0:
         return np.asarray(mask, dtype=np.bool_)
 
@@ -853,6 +868,8 @@ def _polygon_mask(
         de = e1 - e0
         dn = n1 - n0
         l2 = de * de + dn * dn
+        if not (math.isfinite(de) and math.isfinite(dn) and math.isfinite(l2)):
+            raise ExperimentFel("Polygonens kanter ger icke-ändlig geometrisk längd.")
         if l2 > 0.0:
             t = np.clip(((sub_e - e0) * de + (sub_n - n0) * dn) / l2, 0.0, 1.0)
             dist = np.hypot(sub_e - (e0 + t * de), sub_n - (n0 + t * dn))
@@ -875,14 +892,65 @@ def _sampla_markhojd(
     e_m: float,
     n_m: float,
 ) -> float:
-    kol = min(geo.bredd - 1, max(0, math.floor((e_m - geo.x_min) / float(geo.pixelstorlek_x))))
-    rad = min(geo.hojd - 1, max(0, math.floor((geo.y_max - n_m) / float(geo.pixelstorlek_y))))
+    kol_f = (e_m - geo.x_min) / float(geo.pixelstorlek_x)
+    rad_f = (geo.y_max - n_m) / float(geo.pixelstorlek_y)
+    if not (math.isfinite(kol_f) and math.isfinite(rad_f)):
+        raise ExperimentFel(
+            f"Kunde inte sampla markhöjd vid ({e_m}, {n_m}): ogiltig koordinat för rutnätet."
+        )
+    kol = (
+        0
+        if kol_f <= 0.0
+        else (geo.bredd - 1 if kol_f >= float(geo.bredd - 1) else math.floor(kol_f))
+    )
+    rad = (
+        0
+        if rad_f <= 0.0
+        else (geo.hojd - 1 if rad_f >= float(geo.hojd - 1) else math.floor(rad_f))
+    )
     val = float(mark_z[rad, kol])
     if not math.isfinite(val):
         raise ExperimentFel(
             f"Kunde inte sampla markhöjd vid ({e_m}, {n_m}): cell ({rad}, {kol}) är inte ändlig."
         )
     return val
+
+
+def _klipp_segment_liang_barsky(
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    min_x: float,
+    min_y: float,
+    max_x: float,
+    max_y: float,
+) -> tuple[float, float, float, float] | None:
+    dx = x1 - x0
+    dy = y1 - y0
+    t0, t1 = 0.0, 1.0
+    for p, q in (
+        (-dx, x0 - min_x),
+        (dx, max_x - x0),
+        (-dy, y0 - min_y),
+        (dy, max_y - y0),
+    ):
+        if p == 0.0:
+            if q < 0.0:
+                return None
+        else:
+            r = q / p
+            if p < 0.0:
+                if r > t1:
+                    return None
+                if r > t0:
+                    t0 = r
+            else:
+                if r < t0:
+                    return None
+                if r < t1:
+                    t1 = r
+    return (x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy)
 
 
 def _supercover_celler(
@@ -899,6 +967,28 @@ def _supercover_celler(
     y0 = (geo.y_max - n0) / dy_m
     x1 = (e1 - geo.x_min) / dx_m
     y1 = (geo.y_max - n1) / dy_m
+    if not (
+        math.isfinite(x0)
+        and math.isfinite(y0)
+        and math.isfinite(x1)
+        and math.isfinite(y1)
+        and math.isfinite(x1 - x0)
+        and math.isfinite(y1 - y0)
+    ):
+        raise ExperimentFel("Linjekoordinaterna ger icke-ändliga cellindex.")
+
+    if (
+        min(x0, x1) < -1.0
+        or max(x0, x1) > float(geo.bredd)
+        or min(y0, y1) < -1.0
+        or max(y0, y1) > float(geo.hojd)
+    ):
+        klippt = _klipp_segment_liang_barsky(
+            x0, y0, x1, y1, -1.0, -1.0, float(geo.bredd), float(geo.hojd)
+        )
+        if klippt is None:
+            return []
+        x0, y0, x1, y1 = klippt
 
     kol = math.floor(x0)
     rad = math.floor(y0)
@@ -964,8 +1054,15 @@ def _supercover_celler(
 def _polylinje_langder(linje: tuple[tuple[float, float], ...]) -> tuple[list[float], float]:
     cum: list[float] = [0.0]
     for idx in range(len(linje) - 1):
-        seg = math.hypot(linje[idx + 1][0] - linje[idx][0], linje[idx + 1][1] - linje[idx][1])
-        cum.append(cum[-1] + seg)
+        de = linje[idx + 1][0] - linje[idx][0]
+        dn = linje[idx + 1][1] - linje[idx][1]
+        if not (math.isfinite(de) and math.isfinite(dn)):
+            raise ExperimentFel("Linjekoordinaterna ger icke-ändlig segmentlängd.")
+        seg = math.hypot(de, dn)
+        ny_cum = cum[-1] + seg
+        if not (math.isfinite(seg) and math.isfinite(ny_cum)):
+            raise ExperimentFel("Linjekoordinaterna ger icke-ändlig total längd.")
+        cum.append(ny_cum)
     return cum, cum[-1]
 
 
@@ -980,16 +1077,35 @@ def _subgrid_bbox(
     e_max = max(xs) + padding_m
     n_min = min(ys) - padding_m
     n_max = max(ys) + padding_m
+    if not (
+        math.isfinite(e_min)
+        and math.isfinite(e_max)
+        and math.isfinite(n_min)
+        and math.isfinite(n_max)
+    ):
+        raise ExperimentFel("Linjens utbredning med marginal är inte ändlig.")
 
     if e_max < geo.x_min or e_min > geo.x_max or n_max < geo.y_min or n_min > geo.y_max:
         return None
 
     dx = float(geo.pixelstorlek_x)
     dy = float(geo.pixelstorlek_y)
-    kol0 = max(0, math.floor((e_min - geo.x_min) / dx) - 1)
-    kol1 = min(geo.bredd, math.ceil((e_max - geo.x_min) / dx) + 1)
-    rad0 = max(0, math.floor((geo.y_max - n_max) / dy) - 1)
-    rad1 = min(geo.hojd, math.ceil((geo.y_max - n_min) / dy) + 1)
+    kol0_f = (e_min - geo.x_min) / dx
+    kol1_f = (e_max - geo.x_min) / dx
+    rad0_f = (geo.y_max - n_max) / dy
+    rad1_f = (geo.y_max - n_min) / dy
+    if not (
+        math.isfinite(kol0_f)
+        and math.isfinite(kol1_f)
+        and math.isfinite(rad0_f)
+        and math.isfinite(rad1_f)
+    ):
+        raise ExperimentFel("Linjens koordinater ger icke-ändliga rutnätsindex.")
+
+    kol0 = 0 if kol0_f <= 1.0 else min(geo.bredd, math.floor(kol0_f) - 1)
+    kol1 = geo.bredd if kol1_f >= float(geo.bredd - 1) else max(0, math.ceil(kol1_f) + 1)
+    rad0 = 0 if rad0_f <= 1.0 else min(geo.hojd, math.floor(rad0_f) - 1)
+    rad1 = geo.hojd if rad1_f >= float(geo.hojd - 1) else max(0, math.ceil(rad1_f) + 1)
     if kol1 <= kol0 or rad1 <= rad0:
         return None
     return rad0, rad1, kol0, kol1
@@ -1024,6 +1140,8 @@ def _projicera_pa_polylinje(
         de = e1 - e0
         dn = n1 - n0
         l2 = de * de + dn * dn
+        if not (math.isfinite(de) and math.isfinite(dn) and math.isfinite(l2)):
+            raise ExperimentFel("Linjekoordinaterna ger icke-ändlig geometrisk längd.")
         seg_len = math.sqrt(l2)
 
         if l2 <= 1e-18:
@@ -1214,8 +1332,12 @@ def _sampla_proj_z(
 ) -> NDArray[np.float64]:
     dx = float(geo.pixelstorlek_x)
     dy = float(geo.pixelstorlek_y)
-    kol = np.clip(np.floor((proj_e - geo.x_min) / dx).astype(np.intp), 0, geo.bredd - 1)
-    rad = np.clip(np.floor((geo.y_max - proj_n) / dy).astype(np.intp), 0, geo.hojd - 1)
+    kol_f = np.floor((proj_e - geo.x_min) / dx)
+    rad_f = np.floor((geo.y_max - proj_n) / dy)
+    if not (np.all(np.isfinite(kol_f)) and np.all(np.isfinite(rad_f))):
+        raise ExperimentFel("Projicerade koordinater ger icke-ändliga cellindex.")
+    kol = np.clip(kol_f, 0, geo.bredd - 1).astype(np.intp)
+    rad = np.clip(rad_f, 0, geo.hojd - 1).astype(np.intp)
     return np.asarray(bas_z[rad, kol], dtype=np.float64)
 
 

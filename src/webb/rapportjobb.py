@@ -24,7 +24,7 @@ import os
 import re
 import threading
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields as dataclass_fields
 from datetime import UTC, datetime
@@ -412,6 +412,19 @@ def _skriv_atomiskt(fil: Path, text: str) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _tolka_bestallning_str_lista(varde: Any, faltnamn: str) -> list[str]:
+    if (
+        isinstance(varde, str | bytes | Mapping)
+        or not isinstance(varde, Sequence)
+        or not all(isinstance(x, str) for x in varde)
+    ):
+        raise FlodenWebbFel(
+            f"bestallning.{faltnamn} ska vara en lista med textsträngar.",
+            status_kod=400,
+        )
+    return list(varde)
 
 
 class RapportJobbTjanst:
@@ -962,13 +975,49 @@ class RapportJobbTjanst:
                 valda_runs = list(valda_karta.values())
                 kids = list(dict.fromkeys(str(v["korning_id"]) for v in valda_runs))
 
-        b = d.get("bestallning") or {}
-        if not isinstance(b, dict) or set(b) - _BEST_FALT:
+        b_ra = d.get("bestallning")
+        if b_ra is None:
+            b: dict[str, Any] = {}
+        elif not isinstance(b_ra, Mapping) or set(b_ra) - _BEST_FALT:
             raise FlodenWebbFel(
                 f"bestallning: tillåtna fält är {', '.join(sorted(_BEST_FALT - {'projekt'}))}.", status_kod=400
             )
+        else:
+            b = dict(b_ra)
         if b.get("projekt", projekt) != projekt:
             raise FlodenWebbFel("bestallning.projekt ska vara projektet i adressen.", status_kod=400)
+
+        b_fragor_ra = b.get("fragor")
+        b_fragor = (
+            _tolka_bestallning_str_lista(b_fragor_ra, "fragor")
+            if b_fragor_ra is not None
+            else []
+        )
+        b_villkor_ra = b.get("villkor")
+        b_villkor = (
+            _tolka_bestallning_str_lista(b_villkor_ra, "villkor")
+            if b_villkor_ra is not None
+            else []
+        )
+        b_amnen_ra = b.get("amnen")
+        b_amnen_val = (
+            _tolka_bestallning_str_lista(b_amnen_ra, "amnen")
+            if b_amnen_ra is not None
+            else None
+        )
+        b_syfte_ra = b.get("syfte")
+        if b_syfte_ra is not None and not isinstance(b_syfte_ra, str):
+            raise FlodenWebbFel("bestallning.syfte ska vara text.", status_kod=400)
+        b_skede_ra = b.get("skede")
+        if b_skede_ra is not None and not isinstance(b_skede_ra, str):
+            raise FlodenWebbFel("bestallning.skede ska vara text.", status_kod=400)
+        b_roll_ra = b.get("mottagare_roll")
+        if b_roll_ra is not None and not isinstance(b_roll_ra, str):
+            raise FlodenWebbFel("bestallning.mottagare_roll ska vara text.", status_kod=400)
+        b_bara_ra = b.get("bara_med_underlag")
+        if b_bara_ra is not None and not isinstance(b_bara_ra, bool):
+            raise FlodenWebbFel("bestallning.bara_med_underlag ska vara true eller false.", status_kod=400)
+
         fragor_in = d.get("fragor")
         if fragor_in is not None:
             if (
@@ -977,9 +1026,9 @@ class RapportJobbTjanst:
                 or not all(isinstance(f, str) and len(f) <= 20 for f in fragor_in)
             ):
                 raise FlodenWebbFel("fragor ska vara en lista med fråge-id ur frågekatalogen (till exempel SK-03).", status_kod=400)
-            if b.get("fragor") and list(b["fragor"]) != fragor_in:
+            if b_fragor and b_fragor != fragor_in:
                 raise FlodenWebbFel("Ange frågorna antingen i fragor eller i bestallning.fragor, inte olika i båda.", status_kod=400)
-            b = {**b, "fragor": fragor_in}
+            b_fragor = list(fragor_in)
 
         if amne == "samlad":
             if valda_amnen:
@@ -1003,14 +1052,14 @@ class RapportJobbTjanst:
 
         try:
             best = self.rt.bestallning_skapa(
-                syfte=str(b.get("syfte") or STANDARD_SYFTE),
-                amnen=list(b.get("amnen") or default_best_amnen),
+                syfte=b_syfte_ra or STANDARD_SYFTE,
+                amnen=b_amnen_val if b_amnen_val is not None else default_best_amnen,
                 projekt=projekt,
-                skede=str(b.get("skede", "skiss")),
-                mottagare_roll=str(b.get("mottagare_roll", "planhandlaggare")),
-                fragor=list(b.get("fragor") or ()),
-                villkor=list(b.get("villkor") or ()),
-                bara_med_underlag=bool(b.get("bara_med_underlag", amne == "dagsljus")),
+                skede=b_skede_ra if b_skede_ra is not None else "skiss",
+                mottagare_roll=b_roll_ra if b_roll_ra is not None else "planhandlaggare",
+                fragor=b_fragor,
+                villkor=b_villkor,
+                bara_med_underlag=b_bara_ra if b_bara_ra is not None else (amne == "dagsljus"),
                 scenario=b.get("scenario"),
             )
         except (BestallningFel, RapportFel) as exc:

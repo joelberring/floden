@@ -82,12 +82,18 @@ def _identitetstransformation(x: Any, y: Any) -> tuple[Any, Any]:
 def _cachad_pyproj_transformer(fran_epsg: int, till_epsg: int) -> Any:
     try:
         from pyproj import Transformer
+        from pyproj.exceptions import CRSError
     except ImportError as exc:
         raise KoordinatFel(
             "Paketet 'pyproj' krävs för koordinattransformation från "
             f"EPSG:{fran_epsg} till EPSG:{till_epsg}."
         ) from exc
-    return Transformer.from_crs(f"EPSG:{fran_epsg}", f"EPSG:{till_epsg}", always_xy=True)
+    try:
+        return Transformer.from_crs(f"EPSG:{fran_epsg}", f"EPSG:{till_epsg}", always_xy=True)
+    except CRSError as exc:
+        raise KoordinatFel(
+            f"Ogiltigt koordinatsystem (EPSG:{fran_epsg} -> EPSG:{till_epsg}): {exc}"
+        ) from exc
 
 
 def skapa_transformator(
