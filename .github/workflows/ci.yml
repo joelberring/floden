@@ -407,11 +407,62 @@ jobs:
           FLODEN_TEST_E2E_SEQ: "1"
         run: python -m pytest -q tests/e2e
 
+  # Paket 0.1: röktest mot HTTP med driftens miljö (docker-compose.prod.yml: exekutor process, 2 200 MB,
+  # 300 s). Kända fel (T1, T6) är "förväntat fel" i tools/roktest.py och gör inte jobbet rött; allt annat gör det.
+  roktest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [bygg-rust]
+
+    steps:
+      - name: Hämta kod
+        uses: actions/checkout@v4
+
+      - name: Hämta byggda Rust-binärer
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-binarer
+          path: .
+
+      - name: Gör Rust-binärer körbara
+        run: >-
+          chmod +x
+          tools/lasclip/target/release/lasclip
+          rust/tvad_karna/target/release/tvad_karna
+          rust/sankgraf_karna/target/release/sankgraf_karna
+          rust/buller_karna/target/release/buller_karna
+
+      - name: Installera Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: pyproject.toml
+
+      - name: Installera paket och utvecklingsverktyg
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Röktest (bygger demovärlden, startar servern som deploy/start.sh och kör stegen)
+        run: python tools/roktest.py --json roktest.json --logg roktest-server.log
+
+      - name: Spara utfall och serverlogg
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: roktest
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            roktest.json
+            roktest-server.log
+
   # Sammanfattande statusjobb med samma id som tidigare för smidigt branch-skydd.
   kvalitet-och-tester:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [lint-och-typer, bygg-rust, tester-utan-rust, vatten-och-rust, e2e-svit]
+    needs: [lint-och-typer, bygg-rust, tester-utan-rust, vatten-och-rust, e2e-svit, roktest]
     if: always()
 
     steps:
@@ -421,7 +472,8 @@ jobs:
              [ "${{ needs.bygg-rust.result }}" != "success" ] || \
              [ "${{ needs.tester-utan-rust.result }}" != "success" ] || \
              [ "${{ needs.vatten-och-rust.result }}" != "success" ] || \
-             [ "${{ needs.e2e-svit.result }}" != "success" ]; then
+             [ "${{ needs.e2e-svit.result }}" != "success" ] || \
+             [ "${{ needs.roktest.result }}" != "success" ]; then
             echo "Ett eller flera CI-jobb misslyckades." >&2
             exit 1
           fi

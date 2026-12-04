@@ -473,6 +473,25 @@ FLODEN_DOMAIN=localhost FLODEN_TILLAT_UTAN_INLOGGNING=1 docker compose -f docker
 # https://localhost (Caddys lokala certifikat)
 ```
 
+## Röktest (`tools/roktest.py`, CI-jobbet `roktest`)
+
+Startar servern som `deploy/start.sh` (demovärlden vid behov, sedan `floden webb --ingen-bygg --server asgi
+--host 0.0.0.0 --konfig config.toml`) med förvalen ur `docker-compose.prod.yml` (tjänsten `floden`; enda
+tillägget är `FLODEN_TILLAT_UTAN_INLOGGNING=1`) och kör demokvarteret via HTTP: läget idag, ritat förslag med
+alla solinställningar, rapporter med Word och PDF, och två samtidiga ekologianrop. Varje steg skrivs som
+GODKÄNT, UNDERKÄNT eller FÖRVÄNTAT FEL (kända fynd i `FORVANTADE_FEL`, t.ex. T1 och T6), med tid och
+toppminne (servern med barnprocesser). Felkod 1 bara vid oväntat fel; ett känt fel som börjar gå igenom ger
+en varning så att listan krymps. Behållarens `mem_limit` (3g) tillämpas inte utanför Docker.
+
+```bash
+PYTHONPATH=src python tools/roktest.py --json roktest.json           # egen server, alla steg
+python tools/roktest.py --bas-url https://floden.berring.se \
+  --huvud "Cookie: <sessionskaka>"                                    # efter deploy: bara läsande steg
+```
+
+Mot `--bas-url` körs skrivande steg (beräkningar, förslag, rapporter) bara med `--tillat-korningar`; med
+inloggning på krävs då också CSRF-huvudet (`docs/KONTO.md`).
+
 ## Lagring, cachestädning och backup (S4)
 
 Koden och systemd-enheterna för S4 finns på `main`, medan skarp driftsättning av Hetzner Object Storage-bucket och timers på `floden.berring.se` görs av Joel. Bara `data/konto/konto.sqlite` går inte att räkna om (beslut 2026-11-22).

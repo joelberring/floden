@@ -2,6 +2,40 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Etapp 0, paket 0.1 – Röktestet som skript (`tools/roktest.py`) och CI-jobb (`roktest`)
+Gjort: `tools/roktest.py` startar servern som `deploy/start.sh` (demovärlden vid behov, sedan `floden webb --ingen-bygg
+--server asgi --host 0.0.0.0 --konfig config.toml`) med förvalen ur `docker-compose.prod.yml` (tjänsten `floden`, läses ur
+filen: `FLODEN_EXEKUTOR=process`, `FLODEN_JOBB_MAX_RAM_MB=2200`, `FLODEN_JOBB_MAX_TID_S=300`,
+`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2` m.fl.; enda tillägg `FLODEN_TILLAT_UTAN_INLOGGNING=1`) och kör 17 steg via HTTP:
+4 läsande (hälsa, projekt/frågor, läget idag-status, rapportlista), (a) läget idag skyfall+sol+ekologi, (b) rita nytt hus
+och kör förslaget med förvald sol, datum+tidsfönster, sammanhängande, VSC och klockslag, samt klockslag för läget idag,
+(c) fyra rapporter med kontroll och nedladdad PDF/Word, (d) två samtidiga `POST /api/analys/ekologi` med `/api/halsa`
+bevakad. Kända fel i `FORVANTADE_FEL` (T1, T6) med felbild (regex); faller de på annat sätt blir de UNDERKÄNT, går de
+igenom blir det en varning. `--bas-url` kör mot en igångvarande server, bara läsande steg utan `--tillat-korningar`.
+CI-jobbet `roktest` (efter `bygg-rust`, ingår i `kvalitet-och-tester`), utfall och serverlogg som artefakt. Enhetstester
+i `tests/verktyg/test_roktest.py` (9 st). Avsnitt i `docs/DRIFT.md`. Ingen beräkningskod ändrad.
+Mätt (lokalt, Linux-VM 2 kärnor/8 GB, Python 3.13, Rust-binärer byggda, `e06659c` + detta paket; kall start utan
+`data/cache`, `data/demo`, `data/lokal`):
+- `floden demo` 73,1 s; servern svarar efter 2,0 s, 250 MB RSS i vila.
+- GODKÄNT: halsa 0,0 s; projekt 0,3 s; lage-idag-status 0,0 s; rapporter-lista 2,4 s; lage-idag 4,8 s (510 MB);
+  forslag-rita 0,1 s; forslag-forval 6,3 s (520 MB); forslag-sol-datum 26,1 s (659 MB); forslag-sol-sammanhangande 30,8 s
+  (538 MB); forslag-sol-vsc 6,8 s (524 MB); lage-idag-sol-klockslag 4,4 s (527 MB); rapport-skyfall-forslag 19,4 s;
+  rapport-dagsljus-forslag 37,5 s; rapport-ekologi-forslag 8,2 s; rapport-skyfall-lage-idag 7,2 s (alla fyra: kontroll
+  godkänd, PDF 7–9 sidor, DOCX öppnas).
+- FÖRVÄNTAT FEL: forslag-sol-klockslag (T1) 12,5 s: `JamforFel: Jämförelse stöder bara GeoTIFF, 'skuggmask' är
+  skuggmask.npy.`; ekologi-samtidigt (T6) 3,2 s: anrop 1 HTTP 500 (`FileNotFoundError … .subproc_spec_….json`), anrop 2
+  HTTP 200, `/api/halsa` pagaende 0 hela tiden.
+- Totalt 245,4 s (4 min 6 s inkl. demo), felkod 0; toppminne server + barn 764 MB, största barnprocess 359 MB. Varm
+  omkörning: 176,9 s, samma utfall (T6 reproducerades båda gångerna).
+- `--bas-url` mot lokal server: 4 läsande godkända, 13 hoppade, felkod 0; ett oväntat fel (`--steg forslag-forval` utan
+  ritat förslag) ger felkod 1.
+- `ruff check tools tests`: 0 fel; `mypy --strict tools/roktest.py`: 0 fel (tools ingår inte i CI:s `mypy src`).
+Öppet: CI-jobbets tid och utfall på GitHub-runnern är inte mätta här. T6 är en kapplöpning; om krocken inte inträffar
+faller steget ändå på `pagaende=0` (samma fynd). `mem_limit` 3g tillämpas inte utanför Docker (toppminnet skrivs ut).
+`tests/drift/test_auto_uppdatera.py::test_ny_avbildning_backup_ok_och_halsa_ok_lyckas_med_s3` föll en gång i en
+samkörning med andra drift-/webbtester men gick igenom 2 av 2 gånger ensam (ingen koppling till detta paket).
+Nästa: krymp `FORVANTADE_FEL` när etapp 3.1 (T1) och 2.1 (T6) är klara; paket 0.2 (skalfall) kan läggas som eget steg.
+
 ## 2026-12-04 – R1–R5 – Sammanslagning på main, förslagsintervall, buller/luft GPU & skissrapporter, Göteborgsexempel, floden.berring.se & Tier 5-härdning
 Gjort: Slutfört samtliga fem huvudkrav R1–R5 samt efterföljande kravdriven E2E-svit och Tier 5 adversariell täckningshärdning lokalt på `main` (`main@2e6d52ea`, aldrig pushat till `origin/main` och `0` raderade fjärrgrenar; `data/mcp/metodstatus.toml` fortsatt `16/16 skiss`, `NORD2000_KONFORM = False`, `Nord2000Karna.nord2000_konform = False`, `docs/DATAKONTRAKT.md` och `docs/BESLUT.md` helt orörda, samt `data/lokal/surrogat_pilot_guldheden/` fortsatt otrackad/exkluderad):
 - **R1 — Sammanslagning, worktree-rensning & valideringsunderlag (`05e53d9`, `11ef74d`, `faf8e76`, `bbdd74e`, `f3d2cdf`):** Committat `feat/surrogat-grundmodul` (`3ef736b`, `25` filer) och slagit ihop alla fem verifierade grenar med `--no-ff` på `main`: `feat/klimat-utci-fix` (12h dygnsmedel & kontinuerlig UTCI-gradient), `feat/validering-dagsljus-a13` (`f583f5e`, skarp `oconv`/`rtrace`-validering på `3×3` Haga med `komplett_a13_uppfylld = true`), `feat/validering-skyfall-a13` (`2ff1d26`, åtgärdad NMD-grönyteinbränning och vattenmask för Lindholmen, `5/6` MIKE 21 geometrimatchade punkter inom `±0,05 m`), `feat/validering-mellanskikt` (`994f458`, `docs/validering/gyf-granskningsunderlag.md`, `tools/validera_utci_solweig.py`, `tools/validera_ekologi_ref.py`, `docs/validering/intervall-forslag-notat.md`) samt `feat/surrogat-grundmodul`. Tagit bort samtliga fyra temporära worktrees (`/Users/joelberring/code/floden-wt-*`) med `webb/node_modules` intakt och byggt alla fyra Rust-kärnor (`sankgraf_karna`, `buller_karna`, `tvad_karna`, `lasclip`).
