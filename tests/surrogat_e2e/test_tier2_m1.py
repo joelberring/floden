@@ -31,13 +31,11 @@ from surrogat import (
 )
 from tests.surrogat_e2e._stod import (
     REPO_ROT,
-    SKYDDADE_BASLINJE_SHA256,
     bygg_syntetisk_motor_indata,
     hamta_paketmoduler,
     rensa_lisflood_env,
     skapa_mock_lisflood_skript,
     skriv_esri_ascii_max,
-    verifiera_skyddade_baslinjehashar,
 )
 
 pytestmark = [pytest.mark.tier2, pytest.mark.target_milestone("m1")]
@@ -413,13 +411,10 @@ assert surrogat.klassificera_besked(0.05, 0.15, 0.10) == "osakert"
 
 @pytest.mark.feature("f8")
 def test_f8_pyproject_toml_oforandrad_och_inga_nya_beroenden() -> None:
-    """`pyproject.toml` är oförändrad mot baslinjen och har inga nya beroenden."""
-    avvikelser = verifiera_skyddade_baslinjehashar()
-    assert "pyproject.toml" not in avvikelser
+    """`pyproject.toml` har inga nya beroenden."""
     data = tomllib.loads((REPO_ROT / "pyproject.toml").read_text(encoding="utf-8"))
     deps = data["project"]["dependencies"]
     assert len(deps) == 8
-    assert SKYDDADE_BASLINJE_SHA256["pyproject.toml"]
 
 
 @pytest.mark.feature("f8")

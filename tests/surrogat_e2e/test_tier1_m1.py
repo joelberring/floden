@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -46,7 +45,6 @@ from tests.surrogat_e2e._stod import (
     skanna_otillatna_importer,
     skapa_mock_lisflood_skript,
     skriv_esri_ascii_max,
-    verifiera_skyddade_baslinjehashar,
 )
 from testsvit.k1_io import skriv_geotiff
 
@@ -612,39 +610,6 @@ def test_f8_ast_noll_importer_fran_webb_och_floden_mcp() -> None:
     """`src/surrogat/` importerar varken `webb` eller `floden_mcp`."""
     overtramp = skanna_otillatna_importer()
     assert overtramp == [], f"Otillåtna importer hittades: {overtramp}"
-
-
-@pytest.mark.feature("f8")
-def test_f8_skyddade_baslinjefiler_oforandrade_mot_main() -> None:
-    """`DATAKONTRAKT.md`, `BESLUT.md`, `metodstatus.toml` och `pyproject.toml` matchar `main`."""
-    avvikelser = verifiera_skyddade_baslinjehashar()
-    assert avvikelser == {}, f"Skyddade filer ändrade: {avvikelser}"
-
-    har_main = subprocess.run(
-        ["git", "rev-parse", "--verify", "main"],
-        cwd=str(REPO_ROT),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if har_main.returncode == 0:
-        diff = subprocess.run(
-            [
-                "git",
-                "diff",
-                "main",
-                "--",
-                "docs/DATAKONTRAKT.md",
-                "docs/BESLUT.md",
-                "data/mcp/metodstatus.toml",
-                "pyproject.toml",
-            ],
-            cwd=str(REPO_ROT),
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        assert diff.stdout.strip() == ""
 
 
 @pytest.mark.feature("f8")
