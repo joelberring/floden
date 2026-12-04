@@ -9,6 +9,7 @@ import { ARBETSLAGEN, type ArbetsLage } from "../kartforklaring.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
 import { AVBRYT_NOT } from "./vantan.ts";
+import { analysVantarHtml } from "./analysvantan.ts";
 import { GRANSER, gransPos, type LagerVal, type VektorSlag } from "./analyslager.ts";
 import {
   EKOLOGI_UTAN_NMD_TEXT,
@@ -272,6 +273,7 @@ export function luftUtanVyHtml(indata: {
   antalValda: number;
   luftSkissLaddar: boolean;
   luftSkissFel: string | null;
+  luftSkissVantText?: string | null;
   harMall: boolean;
   rapportHref: string;
 }): string {
@@ -286,6 +288,7 @@ export function luftUtanVyHtml(indata: {
       antalVaglankar: indata.antalValda,
       laddar: indata.luftSkissLaddar,
       fel: indata.luftSkissFel,
+      vantText: indata.luftSkissVantText ?? null,
       harMall: indata.harMall,
       rapportHref: indata.rapportHref,
     });
@@ -298,6 +301,7 @@ export function luftUtanVyHtml(indata: {
     skissResultat: indata.luftSkissSvar,
     laddar: indata.luftSkissLaddar,
     fel: indata.luftSkissFel,
+    vantText: indata.luftSkissVantText ?? null,
   });
 }
 
@@ -315,6 +319,7 @@ export function luftMedVyHtml(indata: {
   antalValda: number;
   luftSkissLaddar: boolean;
   luftSkissFel: string | null;
+  luftSkissVantText?: string | null;
   harMall: boolean;
   rapportHref: string;
 }): string {
@@ -327,6 +332,7 @@ export function luftMedVyHtml(indata: {
           antalVaglankar: indata.antalValda,
           laddar: indata.luftSkissLaddar,
           fel: indata.luftSkissFel,
+          vantText: indata.luftSkissVantText ?? null,
           harMall: indata.harMall,
           rapportHref: indata.rapportHref,
         })
@@ -348,6 +354,8 @@ export function ekologiUtanVyHtml(indata: {
   ekologi: EkologiMedLager | null;
   ekologiFel: string | null;
   ekologiLaddar: boolean;
+  /** "Väntar på ledig plats …" medan servern svarar 503 (W8). */
+  ekologiVantText?: string | null;
   underlag: Underlag;
   ekoLagerHtml: string;
   dpcHtml: string;
@@ -393,7 +401,7 @@ export function ekologiUtanVyHtml(indata: {
   }
   if (indata.ekologiLaddar) {
     return `${natverkValDirekt}<div class="ar-doman-huvud"><h1 class="flode-h" id="ar-rubrik">Ekologi · Konnektivitet</h1><span class="ar-skiss-badge">SKISS</span></div>
-            <p class="flode-liten flode-dampad" id="ar-eko-laddar" role="status">Beräknar ekologisk konnektivitet (ECA, PC, dPC och strömtäthet) … Skrivbordskontroll och GYF nedan kan användas direkt.</p>`;
+            ${analysVantarHtml("Beräknar ekologisk konnektivitet (ECA, PC, dPC och strömtäthet) … Skrivbordskontroll och GYF nedan kan användas direkt.", indata.ekologiVantText, "ar-eko-avbryt", "ar-eko-laddar")}`;
   }
   return null;
 }

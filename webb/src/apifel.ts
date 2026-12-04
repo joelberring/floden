@@ -7,12 +7,17 @@ export class OinloggadFel extends Error {
   }
 }
 
-/** Fel från API:t med HTTP-status (0 = ingen kontakt med servern). Meddelandet är serverns svenska text. */
+/**
+ * Fel från API:t med HTTP-status (0 = ingen kontakt med servern). Meddelandet är serverns svenska text.
+ * `vantaMs` är serverns `Retry-After` i ms (vid 503), annars null.
+ */
 export class ApiFel extends Error {
   readonly status: number;
-  constructor(meddelande: string, status: number) {
+  readonly vantaMs: number | null;
+  constructor(meddelande: string, status: number, vantaMs: number | null = null) {
     super(meddelande);
     this.name = "ApiFel";
     this.status = status;
+    this.vantaMs = vantaMs;
   }
 }
