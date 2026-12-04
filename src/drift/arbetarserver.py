@@ -66,6 +66,8 @@ ETIKETT_PRIS: Final[str] = "floden-pris-mikroeur"
 OPPNA_DATAKLASSER: Final[frozenset[str]] = frozenset({"oppet", "oppen"})
 LEVANDE_STATUSAR: Final[tuple[str, ...]] = ("startar", "aktiv")
 _STARTAR_TIDSGRANS_S: Final[float] = 900.0
+_NYSS_RADERAD_S: Final[float] = 600.0
+"""Hetzner raderar asynkront; en server vi just raderat kan synas i listan en stund till."""
 
 _ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9\-]{0,40}$")
 _AVBILDNING_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@\-]{0,200}$")
@@ -88,6 +90,10 @@ class PrisOkantFel(ArbetarserverFel):
 
 class MolnFel(ArbetarserverFel):
     """Fel från molnleverantörens API (tvättat från token)."""
+
+    def __init__(self, meddelande: str, *, status_kod: int | None = None) -> None:
+        super().__init__(meddelande)
+        self.status_kod = status_kod
 
 
 # --------------------------------------------------------------------------------------------
@@ -223,6 +229,7 @@ class ArbetarserverKonfig:
     uppstart_s: float = 300.0
     standard_jobbtid_s: float = 1800.0
     forsta_jobb_s: float = 900.0
+    sparr_s: float = 24 * 3600.0
     avstangning_marginal_s: float = 900.0
 
     @property
@@ -254,6 +261,7 @@ class ArbetarserverKonfig:
             "jobbtyper": list(self.jobbtyper),
             "krav_godkannande": self.krav_godkannande,
             "forsta_jobb_min": round(self.forsta_jobb_s / 60.0, 2),
+            "sparr_timmar": round(self.sparr_s / 3600.0, 3),
         }
 
 
@@ -314,6 +322,7 @@ def las_arbetarserver_konfig(miljo: Mapping[str, str] | None = None) -> Arbetars
         jobbtyper=jobbtyper if jobbtyper else ("2d", "lbm", "batch"),
         krav_godkannande=_env_bool(env, "FLODEN_ARBETARE_KRAV_GODKANNANDE", True),
         forsta_jobb_s=60.0 * _env_tal(env, "FLODEN_ARBETARE_FORSTA_JOBB_MIN", 15.0, minst=1.0),
+        sparr_s=3600.0 * _env_tal(env, "FLODEN_ARBETARE_SPARR_TIMMAR", 24.0, minst=0.1),
     )
 
 
@@ -515,7 +524,8 @@ class HetznerKlient:
                 tvatta(
                     f"Hetzner svarade {exc.code} på {metod} {sokvag}: {kod} {meddelande}",
                     self.__token,
-                )
+                ),
+                status_kod=int(exc.code),
             ) from None
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
             orsak = getattr(exc, "reason", exc)
@@ -573,7 +583,12 @@ class HetznerKlient:
         return _tolka_server(svar.get("server"))
 
     def radera_server(self, server_id: int) -> None:
-        self._anropa("DELETE", f"/servers/{int(server_id)}")
+        try:
+            self._anropa("DELETE", f"/servers/{int(server_id)}")
+        except MolnFel as exc:
+            if exc.status_kod == 404:  # redan raderad: målet är nått
+                return
+            raise
 
 
 # --------------------------------------------------------------------------------------------
@@ -770,22 +785,29 @@ class ArbetarRegister:
             )
             return cur.rowcount == 1
 
-    def sparr(self, klass: str) -> tuple[float, str] | None:
-        """Spärr mot nya starter (t.ex. arbetare som inte hämtade något jobb), eller `None`."""
+    def sparr(self, klass: str, nu: float) -> tuple[float, str, float] | None:
+        """Gällande spärr mot nya starter: (satt, orsak, släpper), eller `None` (även utgången)."""
         with self.ko._lasning() as conn:
             r = conn.execute(
-                "SELECT satt_utc, orsak FROM arbetarsparr WHERE klass = ?", (klass,)
+                "SELECT satt_utc, orsak, slapper_utc FROM arbetarsparr WHERE klass = ?", (klass,)
             ).fetchone()
-        return None if r is None else (float(r[0]), str(r[1]))
+        if r is None or float(r[2]) <= nu:
+            return None
+        return float(r[0]), str(r[1]), float(r[2])
 
-    def satt_sparr(self, klass: str, orsak: str, nu: float) -> None:
+    def satt_sparr(self, klass: str, orsak: str, nu: float, slapper_utc: float) -> None:
+        """Sätter spärren (en utgången spärr ersätts; en gällande lämnas orörd)."""
         with self.ko._transaktion() as conn:
             conn.execute(
                 """
-                INSERT INTO arbetarsparr (klass, satt_utc, orsak) VALUES (?, ?, ?)
-                ON CONFLICT (klass) DO NOTHING
+                INSERT INTO arbetarsparr (klass, satt_utc, slapper_utc, orsak) VALUES (?, ?, ?, ?)
+                ON CONFLICT (klass) DO UPDATE SET
+                    satt_utc = excluded.satt_utc,
+                    slapper_utc = excluded.slapper_utc,
+                    orsak = excluded.orsak
+                WHERE arbetarsparr.slapper_utc <= excluded.satt_utc
                 """,
-                (klass, nu, orsak[:300]),
+                (klass, nu, slapper_utc, orsak[:300]),
             )
 
     def aterstall_sparr(self, klass: str, nu: float) -> bool:
@@ -982,7 +1004,8 @@ class Lage:
     utlosta_larm: frozenset[str]
     starter_senaste_timmen: int
     godkannande: tuple[str, int] | None
-    sparr: tuple[float, str] | None
+    sparr: tuple[float, str, float] | None
+    nyss_raderade: Mapping[str, float]
     pris: Pris | None
     pris_fel: str | None
     token_finns: bool
@@ -1128,6 +1151,11 @@ def planera(lage: Lage, konfig: ArbetarserverKonfig) -> Plan:
     for s in vara:
         rad = levande.get(s.namn)
         if rad is None:
+            raderad = lage.nyss_raderade.get(s.namn)
+            if raderad is not None and nu - raderad < _NYSS_RADERAD_S:
+                # Raderad av oss nyss; Hetzner har inte hunnit ta bort den ur listan. Inget nytt
+                # DELETE (och inget falskt larm), men den blockerar fortfarande en ny start.
+                continue
             atgarder.append(
                 Atgard(typ="radera", namn=s.namn, orsak="föräldralös (ingen levande registerrad)",
                        server_id=s.server_id)
@@ -1139,10 +1167,13 @@ def planera(lage: Lage, konfig: ArbetarserverKonfig) -> Plan:
         alder = nu - s.skapad_utc
         if alder >= konfig.max_livslangd_s:
             orsak: str | None = "högsta livslängd nådd"
-        elif aktivitet is None and pagaende == 0 and alder >= konfig.forsta_jobb_s:
+        elif vantande and aktivitet is None and pagaende == 0 and alder >= konfig.forsta_jobb_s:
+            # Bara när arbetarjobb fortfarande väntar: annars har någon annan (t.ex. en lokal
+            # arbetare) tagit dem och tomgångsregeln nedan raderar servern utan spärr.
             orsak = (
-                f"inget jobb hämtat på {round(alder / 60.0, 1)} min; nya starter spärras tills "
-                "spärren återställs"
+                f"inget jobb hämtat på {round(alder / 60.0, 1)} min trots väntande jobb; nya "
+                f"starter spärras i {round(konfig.sparr_s / 3600.0, 1)} h eller tills spärren "
+                "återställs"
             )
             ny_sparr = True
             atgarder.append(Atgard(typ="sparr", namn=s.namn, orsak=orsak))
@@ -1291,7 +1322,13 @@ def samla_lage(
         utlosta_larm=frozenset(register.utlosta_larm(manad, BUDGET_NYCKEL)),
         starter_senaste_timmen=register.starter_sedan(konfig.klass, tid - 3600.0),
         godkannande=register.giltigt_godkannande(konfig.klass, tid),
-        sparr=register.sparr(konfig.klass),
+        sparr=register.sparr(konfig.klass, tid),
+        nyss_raderade={
+            r.namn: r.avslutad_utc
+            for r in register.lista(klass=konfig.klass)
+            if r.status == "raderad" and r.avslutad_utc is not None
+            and tid - r.avslutad_utc < _NYSS_RADERAD_S
+        },
         pris=pris,
         pris_fel=pris_fel,
         token_finns=token_finns,
@@ -1386,7 +1423,7 @@ def utfor(
             elif a.typ == "markera":
                 register.avsluta(a.namn, a.status or "raderad", a.orsak, nu)
             elif a.typ == "sparr":
-                register.satt_sparr(konfig.klass, a.orsak, nu)
+                register.satt_sparr(konfig.klass, a.orsak, nu, nu + konfig.sparr_s)
                 register.logga_handelse(konfig.klass, "sparr", a.namn, a.orsak, nu)
                 _logg.warning("Arbetare vid behov spärrad: %s (%s).", a.orsak, a.namn)
             elif a.typ == "radera":
@@ -1523,7 +1560,7 @@ def status(
     manad = _manad(tid)
     bokfort = ko.serverkostnad_manad_mikroeur(manad)
     pct, nivaer = _larmniva(bokfort, konfig.budget_mikroeur)
-    sparr = register.sparr(konfig.klass)
+    sparr = register.sparr(konfig.klass, tid)
     return {
         "konfig": konfig.till_dict(),
         "token_satt": las_token() is not None,
@@ -1537,7 +1574,11 @@ def status(
             "galler": "alla arbetare tillsammans",
             "utlosta_larm": sorted(register.utlosta_larm(manad, BUDGET_NYCKEL)),
         },
-        "sparr": None if sparr is None else {"satt_utc": _iso(sparr[0]), "orsak": sparr[1]},
+        "sparr": (
+            None
+            if sparr is None
+            else {"satt_utc": _iso(sparr[0]), "orsak": sparr[1], "slapper_utc": _iso(sparr[2])}
+        ),
         "senaste_handelser": register.senaste_handelser(konfig.klass, 20),
     }
 

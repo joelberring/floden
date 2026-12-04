@@ -71,6 +71,8 @@ class FalskKlient:
         self.pris = pris
         self.ignorera_etiketter = ignorera_etiketter
         self.radera_fel: set[int] = set()
+        self.fordrojd_radering = False
+        self._raderas: dict[int, MolnServer] = {}
         self.servrar: dict[int, MolnServer] = {}
         self.anrop: list[tuple[str, Any]] = []
         self.user_data: list[str] = []
@@ -84,6 +86,14 @@ class FalskKlient:
 
     def lista_servrar(self, etiketter: Mapping[str, str]) -> list[MolnServer]:
         self.anrop.append(("lista", dict(etiketter)))
+        if self._raderas:
+            # Hetzner raderar asynkront: servern syns ett listanrop till efter DELETE.
+            synliga = list(self._raderas.values())
+            self._raderas.clear()
+            return synliga + [
+                s for s in self.servrar.values()
+                if all(s.etiketter.get(k) == v for k, v in etiketter.items())
+            ]
         if self.ignorera_etiketter:
             return list(self.servrar.values())
         return [
@@ -103,7 +113,11 @@ class FalskKlient:
         self.anrop.append(("radera", server_id))
         if server_id in self.radera_fel:
             raise MolnFel("Hetzner svarade 503 på DELETE: unavailable")
-        del self.servrar[server_id]
+        if server_id not in self.servrar:
+            raise MolnFel("Hetzner svarade 404 på DELETE: not_found", status_kod=404)
+        server = self.servrar.pop(server_id)
+        if self.fordrojd_radering:
+            self._raderas[server_id] = server
 
     def typer(self, typ: str) -> list[Any]:
         return [a for t, a in self.anrop if t == typ]
@@ -857,16 +871,16 @@ def test_p5_sparren_raknar_inte_en_arbetare_som_hamtat_jobb(tmp_path: Path) -> N
     klocka.t += 30 * 60
     _varv(KONFIG, ko, klient, klocka)
     assert klient.typer("radera") == []
-    assert ArbetarRegister(ko).sparr("liten") is None
+    assert ArbetarRegister(ko).sparr("liten", klocka.t) is None
 
 
 def test_p5_cli_aterstaller_sparren(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     ko_rot = tmp_path / "drift"
     ko = JobbKo(ko_rot / "jobbko.sqlite")
-    ArbetarRegister(ko).satt_sparr("liten", "test", T0)
+    ArbetarRegister(ko).satt_sparr("liten", "test", T0, T0 + 3600)
     assert main(["drift", "arbetarserver", "aterstall-sparr", "--ko-rot", str(ko_rot)]) == 0
     assert "hävd" in capsys.readouterr().out
-    assert ArbetarRegister(ko).sparr("liten") is None
+    assert ArbetarRegister(ko).sparr("liten", T0) is None
 
 
 @pytest.mark.parametrize(
@@ -902,3 +916,113 @@ def test_p6_okant_varde_ger_fel_och_true_spaerrar(
     with pytest.raises(ArbetareFel):
         kor_arbetare(ko, arbetare_id="a-1", enhet="cpu", exekverare=exekverare, en_gang=True,
                      installera_signaler=False, arbetsrot=tmp_path / "arb")
+
+
+# --- omgranskningen 2026-12-04: spärren får inte sättas i onödan -------------------------------
+
+
+def test_p7a_lokal_arbetare_tog_jobbet_ger_tomgang_inte_sparr(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    klocka.t += 5 * 60
+    assert ko.hamta_nasta("lokal-1", 99_999) is not None  # en lokal arbetare tar jobbet
+    klocka.t += 15 * 60  # timern låg nere
+
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert [a.typ for a in res.plan.atgarder if a.typ != "bokfor"] == ["radera"]
+    assert "tomgång" in next(a.orsak for a in res.plan.atgarder if a.typ == "radera")
+    assert ArbetarRegister(ko).sparr("liten", klocka.t) is None
+
+
+def test_p7b_sparren_loper_ut_av_sig_sjalv(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    klocka.t += 16 * 60
+    _varv(KONFIG, ko, klient, klocka)  # inget hämtat trots väntande jobb: spärr
+    satt = klocka.t
+    st = status(KONFIG, ko, nu=klocka.t)
+    assert st["sparr"] is not None
+    assert st["sparr"]["slapper_utc"] == _iso_test(satt + 24 * 3600)
+
+    klocka.t = satt + 24 * 3600 - 60
+    _varv(KONFIG, ko, klient, klocka)
+    assert len(klient.typer("skapa")) == 1
+    klocka.t = satt + 24 * 3600 + 60
+    _varv(KONFIG, ko, klient, klocka)
+    assert len(klient.typer("skapa")) == 2
+    assert status(KONFIG, ko, nu=klocka.t)["sparr"] is None
+
+
+def _iso_test(t: float) -> str:
+    from datetime import UTC, datetime
+
+    return datetime.fromtimestamp(t, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_p7c_lokal_arbetare_med_langt_jobb_och_fler_vantande_ger_sparr(tmp_path: Path) -> None:
+    """Beslutat beteende: väntar jobb men molnservern hämtar inget på 15 min är något fel
+    (t.ex. för långsam start eller trasig kö) och spärren sätts, även om en lokal arbetare har
+    ett eget långt jobb."""
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    assert ko.hamta_nasta("lokal-1", 99_999) is not None  # lokalt, långt jobb
+    klocka.t += 16 * 60
+
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert [a.typ for a in res.plan.atgarder if a.typ != "bokfor"] == ["sparr", "radera"]
+    assert ArbetarRegister(ko).sparr("liten", klocka.t) is not None
+
+
+def test_p7d_just_raderad_server_i_listan_ger_inget_falskt_larm(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    klient.fordrojd_radering = True
+    jobb = _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    namn = klient.typer("skapa")[0]
+    assert ko.hamta_nasta(namn, 99_999) is not None
+    ko.slutfor(jobb.jobb_id, namn, 0.0)
+    klocka.t += 11 * 60
+    _varv(KONFIG, ko, klient, klocka)  # tomgång: raderas
+    assert len(klient.typer("radera")) == 1
+    _jobb(ko)
+
+    klocka.t += 120
+    res = _varv(KONFIG, ko, klient, klocka)  # servern syns i listan ett varv till
+
+    assert res.fel == []
+    assert len(klient.typer("radera")) == 1
+    assert klient.typer("skapa") == [namn]  # ingen ny start medan den gamla syns
+    handelser = status(KONFIG, ko, nu=klocka.t)["senaste_handelser"]
+    assert not any(h["typ"] == "radering_misslyckad" for h in handelser)
+
+    klocka.t += 120
+    _varv(KONFIG, ko, klient, klocka)
+    assert len(klient.typer("skapa")) == 2
+
+
+def test_p7d_hetzner_404_pa_delete_ar_redan_raderad() -> None:
+    class Http404(FalskHetznerHttp):
+        def __call__(self, beg: urllib.request.Request, timeout: float) -> _Svar:
+            if beg.get_method() == "DELETE":
+                kropp = json.dumps({"error": {"code": "not_found", "message": "not found"}})
+                raise urllib.error.HTTPError(
+                    beg.full_url, 404, "Not Found", None,  # type: ignore[arg-type]
+                    io.BytesIO(kropp.encode()),
+                )
+            return super().__call__(beg, timeout)
+
+    HetznerKlient(HEMLIG, oppnare=Http404(Klocka())).radera_server(4711)  # inget fel

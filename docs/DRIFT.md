@@ -819,10 +819,12 @@ listanropet, så en server utan någon av etiketterna bokförs och raderas aldri
 2. larmar en gång per månad och nivå vid 50, 80 och 100 % av taket (loggrad på nivå WARNING och en händelse som
    `status` visar);
 3. raderar en server som är föräldralös (märkt men utan levande rad i registret), har nått högsta livslängd
-   (förval 3 h), **inte har hämtat ett enda jobb inom 15 min** (`FLODEN_ARBETARE_FORSTA_JOBB_MIN`; då sätts även en
-   spärr, se nedan), har gått tomgång (förval 10 min utan pågående eller väntande jobb), eller när taket är nått
+   (förval 3 h), **inte har hämtat ett enda jobb inom 15 min trots att arbetarjobb väntar**
+   (`FLODEN_ARBETARE_FORSTA_JOBB_MIN`; då sätts även en spärr, se nedan), har gått tomgång (förval 10 min utan pågående eller väntande jobb), eller när taket är nått
    eller funktionen avstängd och inget jobb pågår. En misslyckad radering försöks igen varje varv och syns som
-   händelse `radering_misslyckad` i `status`;
+   händelse `radering_misslyckad` i `status`. Hetzner raderar asynkront: en server som Floden just raderat kan
+   synas i listan en stund till; den raderas inte igen och ger inget larm under 10 min (den hindrar dock en ny
+   start så länge den syns), och svaret 404 på en radering räknas som redan raderad;
 4. startar en server när ett arbetarjobb väntar: ett jobb i kön med typ `2d`, `lbm` eller `batch`,
    `"klass": "liten"` i nyttolasten och **bara öppna data** (`"dataklass": "oppet"`; saknad eller annan
    dataklass, eller `stangd_baskarta`, spärrar). Ingen start görs så länge **någon** märkt server finns kvar i
@@ -831,8 +833,13 @@ listanropet, så en server utan någon av etiketterna bokförs och raderas aldri
    plus körningens värsta fall (högsta livslängd plus en timme) överskrider taket, om taket är nått, om spärren är
    satt, eller (förval) om körningen inte är godkänd.
 
-**Spärren efter en arbetare som inte hämtar jobb:** har en server levt 15 min utan att hämta något jobb raderas
-den, en händelse `sparr` loggas och inga nya starter görs förrän någon uttryckligen häver spärren:
+**Spärren efter en arbetare som inte hämtar jobb:** har en server levt 15 min utan att hämta något jobb **medan
+arbetarjobb fortfarande väntar** raderas den, en händelse `sparr` loggas och inga nya starter görs på 24 h
+(`FLODEN_ARBETARE_SPARR_TIMMAR`); `status` visar när spärren släpper. Har jobben i stället tagits av någon annan
+(t.ex. en lokal arbetare) sätts ingen spärr: servern raderas som vid tomgång. Fallet där en lokal arbetare har ett
+eget långt jobb medan fler jobb väntar och molnservern ändå inte hämtat något på 15 min ger spärr: något är fel
+(trasig kö, eller en start som tar längre än 15 min). Tar uppstarten (nedladdning av avbildningen) mer än 15 min
+ska `FLODEN_ARBETARE_FORSTA_JOBB_MIN` höjas. Spärren kan hävas direkt:
 
 ```bash
 docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm floden-arbetarserver \
@@ -889,7 +896,7 @@ stoppas automatiskt.
    ```
 
    Övriga variabler med förval: `FLODEN_ARBETARE_TOMGANG_MIN=10`, `FLODEN_ARBETARE_MAX_TIMMAR=3`,
-   `FLODEN_ARBETARE_FORSTA_JOBB_MIN=15`, `FLODEN_ARBETARE_MAX_STARTER_PER_TIMME=3`,
+   `FLODEN_ARBETARE_FORSTA_JOBB_MIN=15`, `FLODEN_ARBETARE_SPARR_TIMMAR=24`, `FLODEN_ARBETARE_MAX_STARTER_PER_TIMME=3`,
    `FLODEN_ARBETARE_JOBBTYPER=2d,lbm,batch`, `FLODEN_ARBETARE_KLASS=liten`, `FLODEN_ARBETARE_IPV4=1`,
    `FLODEN_ARBETARE_INSTANS=prod`. Bara containern `floden-arbetarserver` (profilen `arbetarserver` i
    `docker-compose.prod.yml`) får tokenen; webbservern ser den inte.
@@ -925,8 +932,8 @@ stoppas automatiskt.
    ```
 
 **Obs:** så länge kön över HTTPS saknas (se nedan) kan en startad arbetare inte hämta jobb från basservern. Den
-raderas då efter 15 min av spärren ovan (kostnad en påbörjad timme) och inga fler starter görs förrän spärren
-hävs. Slå därför inte på `FLODEN_ARBETARE_AKTIV=1` skarpt förrän det steget är klart.
+raderas då efter 15 min av spärren ovan (kostnad en påbörjad timme) och inga fler starter görs på 24 h, alltså
+högst en påbörjad timme per dygn (cirka 1 euro per månad med CX43). Slå därför inte på `FLODEN_ARBETARE_AKTIV=1` skarpt förrän det steget är klart.
 
 **Rollback:** jobbköns databas har schema v2 efter första körningen med den här koden. En äldre kodversion vägrar
 öppna en databas som är nyare än den själv ("Jobbköns databas (v2) är nyare än koden (v1)"), så vid återgång till

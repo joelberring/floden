@@ -154,6 +154,7 @@ CREATE TABLE arbetarlarm (
 CREATE TABLE arbetarsparr (
   klass TEXT PRIMARY KEY,
   satt_utc REAL NOT NULL,
+  slapper_utc REAL NOT NULL,
   orsak TEXT NOT NULL
 );
 

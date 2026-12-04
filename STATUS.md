@@ -45,6 +45,15 @@ föll på `c09da8b` och går igenom nu (`tests/drift/test_arbetarserver.py`, `te
 6. `FLODEN_MOLNARBETARE` tolkas robust (`true`, `ja`, `on` …); okänt värde ger fel. **Spärren måste flyttas till
    basservern, per arbetartoken, när kön över HTTPS byggs.**
 7. `docs/DRIFT.md`: alla tre etiketterna, SSH-nyckel för att slippa mejlat rotlösenord, rollback efter schema v2.
+Omgranskning (samma dag): spärren "inget jobb hämtat" kunde sättas utan fel (en lokal arbetare tog jobbet och
+timern låg nere 15 min gav `sparr` och stoppade alla starter). Rättat med tester som föll på `8c12e00`
+(`test_p7a`–`test_p7d`): (a) spärren sätts bara om arbetarjobb fortfarande väntar, annars raderar tomgångsregeln
+servern utan spärr; (b) spärren släpper själv efter `FLODEN_ARBETARE_SPARR_TIMMAR` (förval 24 h) och `status` visar
+när; `aterstall-sparr` finns kvar; (c) beslutat och testat: lokal arbetare med långt jobb, fler jobb väntar och
+molnservern hämtar inget på 15 min ger spärr (trasig kö eller för långsam start; höj
+`FLODEN_ARBETARE_FORSTA_JOBB_MIN` om uppstarten tar längre); (d) en server som just raderats men syns i Hetzners
+lista ett varv till raderas inte igen och ger inget falskt `radering_misslyckad` (10 min), och 404 på DELETE
+räknas som redan raderad. `test_arbetarserver.py` 54 godkända i 10 varv av 10.
 
 ## 2026-12-04 – Etapp 1, paket 1.1–1.3 – Körningarnas livscykel (K1, K4, W1, W3, W11)
 Gjort (tre commits, en PR, gren `e1-1-livscykel`):

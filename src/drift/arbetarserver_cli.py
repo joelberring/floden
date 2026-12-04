@@ -120,7 +120,9 @@ def _mansklig(d: dict[str, Any]) -> str:
         )
     sparr = d.get("sparr")
     if sparr:
-        rader.append(f"SPÄRR sedan {sparr['satt_utc']}: {sparr['orsak']}.")
+        rader.append(
+            f"SPÄRR sedan {sparr['satt_utc']} (släpper {sparr['slapper_utc']}): {sparr['orsak']}."
+        )
     for h in (d.get("senaste_handelser") or [])[:5]:
         rader.append(f"Händelse {h['utc']}: {h['typ']} {h['namn']}: {h['text']}")
     if d.get("start_nekad"):
