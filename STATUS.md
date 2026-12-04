@@ -35,6 +35,22 @@ bygger demon i repots `data/demo` (liten demo); kördes röktestet efter det fö
 Med en ren `data/demo` är röktestet grönt. Förslagens pekare
 (`kartverktyg.py`, scenariofilen) har samma mönster som W3 men ingår inte i 1.3. Jobbkö-exekutorn får ingen kopia.
 Nästa: oberoende granskning; paket 1.4 (webben) och 1.5 (driften) görs av andra agenter.
+Rättat efter oberoende granskning (PR #261, godkänd med anmärkningar):
+- `_ta_agarlas`: bara `EWOULDBLOCK`/`EAGAIN` från `flock` betyder att en annan process äger körningen (409). Andra
+  fel (t.ex. `ENOLCK`, filsystem utan flock) gav tidigare 409 och en mapp utan `korning.json`; nu startar körningen
+  utan ägarlås, med en varning en gång. En annan process som inte kan pröva låset faller tillbaka på tidsgränsen och
+  dömer inte körningen till `fel`. Nytt test `test_filsystem_utan_flock_startar_och_doms_inte_till_fel` föll på
+  grenen (409 "ägs redan av en annan process").
+- Nytt test `test_levande_korning_i_annan_process_ateranvands_inte`: faller ("assert True is False") om villkoret
+  om eget ägande i `_hitta_pagande` stryks, går igenom med det.
+- Kontraktet: Joels beslut 2026-12-04, nytt additivt stycke under U5a i `docs/DATAKONTRAKT.md` (`senast_klara` i
+  `lage-idag.json`; två poster per mall i `GET .../lage-idag/status`, senaste först, sedan senast klara). Ordningen
+  prövas i `test_e1_3_senast_klara.py`. `docs/BESLUT.md` är orörd.
+- `origin/main` (#259, #260) är ihopslagen; krock bara i `STATUS.md` (union). Testet där ägaren dödas med SIGKILL
+  stämmer fortfarande: ägaren dödas innan barnprocessen startat, och låsfilens fd ärvs inte av barnet.
+- Mätt efter: e1-testerna 11/11 och `test_subproc_livslangd.py` gröna; hela `tests/webb` 887 godkända, 2 överhoppade,
+  0 fel (1 590 s); röktestet med ren `data/demo` 15 godkända, 0 underkända, förväntade fel T1, T6b, T6, felkod 0
+  (172,9 s, toppminne 754 MB); `ruff` och `mypy src` 0 fel.
 ## 2026-12-04 – Etapp 1, paket 1.5 – Uppdateringen väntar in körningar, barnet dör med servern, rätt feltext och framsteg
 Gjort:
 - K2: `deploy/floden-auto-uppdatera.sh` läser `ko.pagaende`/`ko.koade` ur `/api/halsa` inifrån containern vid ny
