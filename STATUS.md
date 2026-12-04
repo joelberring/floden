@@ -17,12 +17,17 @@ Gjort:
   `os.getppid()` ändras dödas barnets processgrupp (inkl. Rust-barnbarn) med SIGKILL.
 - T5: SIGKILL av barnet klassas med cgroup v2 `memory.events` `oom_kill` före/efter: ökning → `SubprocMinneFel`
   (OOM), ingen ökning → ny `SubprocDodadFel` ("dödades utifrån med SIGKILL … utan att systemet registrerade
-  minnesbrist … starta den igen"), oläsbar räknare → `SubprocMinneFel` med "troligen". Texten har senast uppmätt RSS
-  och gränsen. Klarspråk `DODAD_TEXT` i `felforklaring.py`.
+  minnesbrist … starta den igen"), oläsbar räknare → `SubprocMinneFel` "Beräkningen krävde troligen mer minne än
+  serverns gräns … orsaken är inte bekräftad". Den texten påstår inte mer än vi vet och behåller den användarvända
+  formuleringen (som `tests/e2e/test_v10_server_stabilitet.py` och felförklaringen letar efter; testet är oförändrat).
+  Texten har senast uppmätt RSS och gränsen. Klarspråk `DODAD_TEXT` i `felforklaring.py`.
 - K6: felposten i `framsteg.json` behåller senast skrivna `klara`/`totalt` i stället för 0.
 - Det gamla testet `test_oom_sigkill_och_137_ger_tydligt_minnesfel` krävde att varje SIGKILL är OOM (T5). Det simulerar
   nu en ökad `oom_kill`.
-- `docs/DRIFT.md`: steg 1 i uppdateringsflödet och kommandona Joel kör på servern.
+- Backupen före uppgradering körs under `timeout` (`FLODEN_BACKUP_TIMEOUT_S`, förval 300 s; 900 + 300 ryms i
+  `TimeoutStartSec=1500`). Tidsgränsen hanteras som misslyckad backup: ingen taggning, ingen omstart, slutkod 1.
+- `docs/DRIFT.md`: steg 1 i uppdateringsflödet, backupens tidsgräns, att en körande avbildning utan `ko` i hälsosvaret
+  ger ingen väntan, och kommandona Joel kör på servern.
 Mätt (lokalt, Linux 2 kärnor, Python 3.13, bash 5.2):
 - Före ändringen (nya test på `ae2f2ce`): 6 av 8 i `tests/webb/test_subproc_livslangd.py` föll: barnet levde kvar
   efter SIGKILL av föräldern; `kill -9` gav "mer minne än serverns gräns … (OOM, returkod -9)"; körning som föll efter
@@ -32,6 +37,13 @@ Mätt (lokalt, Linux 2 kärnor, Python 3.13, bash 5.2):
 - `ruff check src tests tools`, `mypy src` (452 filer): rena. `tests/drift`: 61 passed, 1 skipped. `tests/webb`
   (`FLODEN_TIDSFAKTOR=4`): 876 passed, 2 skipped, 30 min 38 s.
 - `tools/roktest.py` (kall start): 15 godkända, 0 underkända, förväntade fel T1, T6, T6b, 165,9 s, toppminne 655 MB.
+- Efter granskningsrundan (backupens tidsgräns, "troligen"-texten, sammanslagning med `main` @ `2fd2b9e`): de 5 nya
+  backuptesterna föll före och går igenom efter. Hängande backup stoppas efter 1 s i testet. `ruff`, `mypy` rena.
+  `tests/drift` + subproc-testerna + `tests/e2e/test_v10_server_stabilitet.py`: 89 passed, 1 skipped, 1 failed. Det
+  som faller, `test_e2e_timeout_kill_processgrupp_och_zombiefri_stang` ("Barnbarn … lever"), faller lika på
+  `origin/main` här: hjälpen räknar en zombie som levande, och sandlådans PID 1 skördar inte föräldralösa barnbarn.
+  Det beror på miljön, inte på grenen. Röktest (ren `data/demo`): 15 godkända, 0 underkända, T1, T6, T6b, 167,4 s,
+  673 MB.
 Öppet:
 - Kön i `/api/halsa` visar inte synkrona analysanrop (T6, etapp 2.1) eller rapportjobb; dessa kan fortfarande avbrytas
   av en uppdatering. Mellan sista läsningen av kön och omstarten (backupens tid) kan en ny körning hinna starta.
