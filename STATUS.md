@@ -2,6 +2,39 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Snabbskiss i webbläsaren, etapp 1 – Riktningar som buffert, pass, provet i verklig storlek
+Gjort (gren `wgpu-etapp1`, bara `webb/src/gpu`, `webb/src/prov`, skuggartesterna i Python och dokumentation):
+- `dagsljus_horisont.wgsl` anropar ingen trigonometrisk funktion: riktningsvektorer och tan(solhöjd) räknas i f64 i
+  den nya `webb/src/gpu/dagsljusLayout.ts` (som serverns `_komponenter`, nollning under 1e-12) och skickas som
+  buffertar (ny bindning 5; `SolPunkt` = hojd_rad, ex, ey, tan_hojd). SVF-termen är 1 / (1 + tan² h).
+- `Params` är 48 byte: `z_max` för exakt tidig avbrytning (strålen slutar när (z_max − z0) / (t · cell) ≤ hittills
+  största lutning), `rad_start`/`rad_antal` för pass. `planeraPass` delar fältet i block av rader (högst 2e9 strålsteg
+  per pass, räknat utan tidig avbrytning); ett inskickat kommando per block, `onSubmittedWorkDone` emellan.
+- Kontroller: fältet mot **enhetens** buffertgräns (WebGPU:s förval 128 MiB när gränsen inte redovisas; `ryms()` på
+  provsidan begränsas nu också av förvalet), tidsgräns mellan passen (förval 180 s), förlorad enhet (`device.lost`)
+  och slut på grafikminne (felomfånget `out-of-memory`), alla med svenska fel; buffertarna frigörs alltid.
+- `dagsljusReferens`: skuggarens algoritm i f64 på processorn (stickprov och tester). `gpuGemensam.ts`: gränssnitt,
+  flaggor och `medFelkontroll` utan WGSL-import, så att motorns delar testas med `node --test`.
+- Provsidan: knappen *Kör verklig storlek*: påhittat område 1 874 × 1 874 m byggt i klienten (`verkligStorlek.ts`),
+  sökavstånd 686 celler, 64 riktningar, solbanan från provfallet `dagsljus-kvarter300`; visar tid (första och upp till
+  två tidtagna), pass, buffertar, enhetens gränser och avvikelse i 256 celler mot `dagsljusReferens`. Inget nytt API.
+Mätt (på processorn; inget är mätt på grafikkort här):
+- Skuggarens stegning i f32 med riktningar från processorn mot serverns f64-facit (`dagsljus-kvarter300`, K = 64):
+  största SVF-fel 3,5e-7, medel 4,6e-8. Nytt test `test_svf_tal_grafikkortets_trigonometrifel_pa_kvarter300` föll på
+  den gamla skuggaren (största fel 0,0156 vid trigonometrifel 1e-5) och går igenom nu; likaså
+  `test_skuggaren_anropar_ingen_trigonometri` och de två första testerna i `dagsljusLayout.test.ts`.
+- Låtsasenhet som kör skuggarens logik pass för pass: samma fält som referensen i alla 1 020 celler (SVF < 1e-6,
+  soltimmar lika). Tidig avbrytning ändrar inte resultatet (samma lutning i alla prövade celler och riktningar).
+- Verklig storlek i Node 22 (delad molnmaskin): området byggs på 0,29 s; referensen för 256 celler tar 0,59 s;
+  SVF-riktningarna för stickprovet tar 0,18 s med tidig avbrytning mot 0,50 s utan (samma resultat). Passplanen ger
+  375 pass för 1 874 × 1 874 och 2 pass för provfallet 300 × 300.
+- `cd webb && npm ci && npm test`: 617 av 617; `npm run build` (typkontroll och bygge) grönt. Python:
+  `tests/benchmark/test_shaderport.py` och `tests/test_wgsl_referens.py` 12 av 12; `ruff check` och `ruff format`
+  rena. `tests/e2e_req/test_tier2_boundaries.py` har samma fyra fel som före ändringen (miljön).
+Öppet: tid och fel på riktiga grafikkort (Joels Mac och jobbdatorn) via provsidan; passbudgeten 2e9 är en skattning.
+Webbläsarens egen gräns för en lång körning är inte prövad. Etapp 2–5 väntar på Joels beslut (K51 m.m.).
+Nästa: Joel kör *Kör dagsljus* och *Kör verklig storlek* på `#/prov/webgpu` och laddar ned JSON.
+
 ## 2026-12-04 – Snabbskiss i webbläsaren, steg A – Plan och orsaken till SVF-avvikelsen
 Gjort: `docs/SNABBSKISS-PLAN.md` (indata, storlek, spärr för öppna data, reservväg, märkning, serverändringar,
 kontrakt och etapper för att köra `WebGpuDagsljusMotor` på riktiga projekt). Joels beslut 2026-12-04 införd överst i

@@ -96,11 +96,14 @@ def test_wgsl_lbm_d3q19_konstanter_och_f32_jamvikt_matchar_python() -> None:
 
 
 def test_webgpu_typescript_motor_kontrakt() -> None:
-    """webgpuMotor.ts ska matcha dagsljus_horisont.wgsl, märka klient_webgpu_f32 och städa VRAM."""
-    motor_fil = SHADER_MAPP.parent / "webgpuMotor.ts"
-    assert motor_fil.is_file()
-    kod = motor_fil.read_text(encoding="utf-8")
-    assert 'berakna_svf_och_soltimmar' in kod
+    """webgpuMotor.ts (med dagsljusLayout.ts och gpuGemensam.ts) ska matcha dagsljus_horisont.wgsl,
+    märka klient_webgpu_f32 och städa VRAM."""
+    filer = [
+        SHADER_MAPP.parent / n for n in ("webgpuMotor.ts", "dagsljusLayout.ts", "gpuGemensam.ts")
+    ]
+    assert all(f.is_file() for f in filer)
+    kod = "\n".join(f.read_text(encoding="utf-8") for f in filer)
+    assert "berakna_svf_och_soltimmar" in kod
     assert '"klient_webgpu_f32"' in kod
     assert "finally {" in kod and ".destroy()" in kod
 
