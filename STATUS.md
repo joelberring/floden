@@ -1399,3 +1399,9 @@ Gjort: PDF-exporten (`skissexport.py`) har nya inbäddade typsnitt: Newsreader (
 Mätt: `pytest tests/rapport tests/webb/test_rapport*.py` 232 av 232, ruff och mypy rena. Skyfallsunderlaget: 11 sidor, bilaga 1 på sida 8 (som på main).
 Beslut som behöver Joel: riktlinjens smala brödtextspalt (106 mm, 11 pt) gör skissunderlaget tre sidor längre än kravet "högst sju sidor före bilagorna" (`test_skissrapport.py`). Brödtexten går därför i full bredd i 9,8 pt; spalten är förberedd i `_TEXTSPALT_MM`. Rapporter skapade före ändringen underkänns i kontrollen ("ritas inte likadant") och behöver skapas om.
 Nästa: Joel väljer mellan smal spalt (och längre underlag) och nuvarande täthet.
+
+## 2026-12-04 – åtgärdsplanen etapp 0: utgångsläge (0.3) och bullerbeslutet (0.5) (samordnaren)
+
+- **0.3 Utgångsläge.** Hela testsviten i CI på `main` @ `e06659c` (körning 2026-12-04 08:41 UTC), alla jobb gröna. Godkända / överhoppade per jobb: rapport-och-mcp 464 / 0; webb 868 / 2; buller 1 115 / 61; kommuner 112 / 0; luft-dagsljus-ekologi 445 / 4; surrogat 171 / 2; karna-och-ovrigt 873 / 2; vatten-och-rust 674 / 1 och 1 136 / 40; e2e-svit 207 / 9; webbklienten 572 / 0. Inga fel.
+- **0.5 Bullerbeslutet.** Joels beslut 2026-12-04 (skissrapporter för buller och 3D-luft är öppna, med tvingande brasklapp; metoden är skiss och inte Nord2000-konform) är inskrivet i `docs/BESLUT.md`. Anmärkningen för `buller.nord2000` i `data/mcp/metodstatus.toml` och två rader i `data/om/floden.toml` sa "rapportläget är spärrat" och är rättade; `docs/OM-FLODEN.md` och `webb/src/om/data.generated.ts` är omgenererade.
+- Inte rättat: `docs/buller/k21.md` och `docs/VANTAR-PA-JOEL.md` säger fortfarande `rapport_sparrad = True` (etapp 7, städning).
