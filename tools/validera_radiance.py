@@ -64,6 +64,7 @@ from karna.paverkan import dagsljus_paverkansradie_m
 from markmodell.byggnadsregister import ByggnadsPost, Ring
 from sankgraf.typer import MARKSLAG_BYGGNAD
 
+# Ersatt som gällande gräns 2026-12-04, se docs/BESLUT.md ("Mål och gränser"); talen här är oförändrade.
 # Joels förhandsbestämda godkännandegränser (A13, godkända 2026-11-29, docs/VALIDERING.md).
 # Får inte ändras av agenter för att få ett test eller en körning att gå igenom.
 A13_DAGSLJUS_GRANSER: dict[str, Any] = {

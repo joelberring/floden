@@ -55,6 +55,12 @@ samtidiga beräkningar …" i ekologipanelen. UTCI med 503 och `Retry-After: 30`
   `Retry-After` 2–5 s, inte mätta i drift. Städningen när panelen eller arbetsytan lämnas är kontrollerad i källtexten,
   inte i webbläsare.
 Nästa: oberoende granskning; prova mot servern när etapp 2.1 låter GET-analyserna gå genom samma grind.
+## 2026-12-04 – Åtgärdsplanen paket 0.6 – mål, gränser och frysning av bredden (agent e0-6-granser)
+
+Gjort: (1) `docs/BESLUT.md`: ny rad "Mål och gränser: förfina, inte bredda" (Joels beslut 2026-12-04) som ersätter `A13` (gränser för snabbhet, kraft och precision i tidiga skeden). `A13` bor i `docs/VALIDERING.md`, inte som rad i BESLUT.md; där står en markering "Ersatt 2026-12-04" och de gamla tabellerna är orörda. (2) Frysning av bredden: rad i `docs/BESLUT.md` och nytt avsnitt i `AGENTS.md` (undantag spår B och C). (3) Hänvisningar i kommentarer (inga tal ändrade) i `tools/validera_radiance.py`, `tools/jamfor_smhi_skyfall.py` och `tests/validering/test_e4_radiance_och_lika_mot_lika.py`.
+Mätt: bara dokument och kommentarer; resultat och kontrakt oförändrade. ruff och tester som läser BESLUT.md/AGENTS.md/VALIDERING.md körda, se PR.
+Öppet: tester och verktyg prövar fortfarande A13:s gamla gränser (±0,05 m, median ≤ 0,05 m; VSC MAE ≤ 1,5, p95 ≤ 3,5, |bias| ≤ 1,0; direktsol p95 ≤ 0,50 h): `tests/validering/test_e4_radiance_och_lika_mot_lika.py`, `tests/verktyg/test_jamfor_smhi_skyfall.py` (`--krav-godkand`, MIKE 21-delen), `tests/e2e/test_e2e_rapport_trafik_validering.py`, `tools/validera_radiance.py`, `tools/jamfor_smhi_skyfall.py`, granskningspaketets JSON och README. Samordnaren tar med Joel hur de byts.
+Nästa: nya gränser i verktyg och tester genom eget beslut.
 
 ## 2026-12-04 – Etapp 1, paket 1.1–1.3 – Körningarnas livscykel (K1, K4, W1, W3, W11)
 Gjort (tre commits, en PR, gren `e1-1-livscykel`):
