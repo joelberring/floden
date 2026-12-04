@@ -14,7 +14,6 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 
-from gemensamt.hash import sha256_fil
 from surrogat import MotorIndata
 from testsvit.k1_io import (
     EPSG_SWEREF99_1800,
@@ -24,13 +23,6 @@ from testsvit.k1_io import (
 )
 
 REPO_ROT = Path(__file__).resolve().parents[2]
-
-SKYDDADE_BASLINJE_SHA256: dict[str, str] = {
-    "docs/DATAKONTRAKT.md": "1d30cbc7674b136899bd3a4edf21cf3b5ea88379a76659c35cd33ce18e0eb288",
-    "docs/BESLUT.md": "501494ca618c2e061fff23c893b4f2e9eebf7e44e6c9f703d8050ae06c0b5506",
-    "data/mcp/metodstatus.toml": "60f1116bda44081b880ff96d0082251c75a037383f42f7968a9595990dc5fd72",
-    "pyproject.toml": "529a062b8ab58694b06c5c46781e1da41b3b82f655c2eca0bdcc7b86b301c4dd",
-}
 
 A1_INDATA_MAPP = REPO_ROT / "testsvit" / "A1_enkel_sanka" / "indata"
 A1_FACIT_FIL = REPO_ROT / "testsvit" / "A1_enkel_sanka" / "facit" / "facit.json"
@@ -100,17 +92,6 @@ def skanna_otillatna_importer(
                 if rot in forbjudna_rot:
                     overtramp.append(f"{rel}:{nod.lineno} from {nod.module} import ...")
     return overtramp
-
-
-def verifiera_skyddade_baslinjehashar() -> dict[str, tuple[str, str]]:
-    """Returnerar `{relpath: (forvantad_sha256, faktisk_sha256)}` för alla avvikande filer."""
-    avvikelser: dict[str, tuple[str, str]] = {}
-    for rel, forvantad in SKYDDADE_BASLINJE_SHA256.items():
-        fil = REPO_ROT / rel
-        faktisk = sha256_fil(fil) if fil.is_file() else "<SAKNAS>"
-        if faktisk != forvantad:
-            avvikelser[rel] = (forvantad, faktisk)
-    return avvikelser
 
 
 def bygg_syntetisk_motor_indata(

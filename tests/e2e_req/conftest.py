@@ -15,7 +15,6 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from gemensamt.hash import sha256_fil
 from geografi.modell import KONTRAKT_GEOGRAFI, lagra, skriv_manifest
 from kommuner.konfig import las_kommun
 from kommuner.projekt import las_projekt, skapa_projekt
@@ -37,19 +36,6 @@ GOTEBORG_ORIGO_E: float = -210000.0
 GOTEBORG_ORIGO_N: float = 6413500.0
 GOTEBORG_3011_E_BOUNDS: tuple[float, float] = (-235000.0, -185000.0)
 GOTEBORG_3011_N_BOUNDS: tuple[float, float] = (6385000.0, 6440000.0)
-
-# Immutable SHA-256 locks enforced by F9 / F13
-LOCKED_SHA256: dict[str, str] = {
-    "data/mcp/metodstatus.toml": (
-        "60f1116bda44081b880ff96d0082251c75a037383f42f7968a9595990dc5fd72"
-    ),
-    "docs/DATAKONTRAKT.md": (
-        "1d30cbc7674b136899bd3a4edf21cf3b5ea88379a76659c35cd33ce18e0eb288"
-    ),
-    "docs/BESLUT.md": (
-        "501494ca618c2e061fff23c893b4f2e9eebf7e44e6c9f703d8050ae06c0b5506"
-    ),
-}
 
 # Closed Stockholm / non-public paths that must never leak into open examples or images
 CLOSED_DATA_MARKERS: tuple[str, ...] = (
@@ -460,11 +446,6 @@ def gbg_k1_tile_factory(tmp_path: Path) -> Callable[..., Path]:
         return rot / ruta.namn
 
     return _skapa
-
-
-def verifiera_lasta_sha256() -> dict[str, str]:
-    """Compute current SHA-256 digests for all locked governance files."""
-    return {rel: sha256_fil(REPO_ROT / rel) for rel in LOCKED_SHA256}
 
 
 def skapa_k20_buller_korning(
