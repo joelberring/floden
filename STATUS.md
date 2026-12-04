@@ -2,6 +2,40 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Etapp 1, paket 1.1–1.3 – Körningarnas livscykel (K1, K4, W1, W3, W11)
+Gjort (tre commits, en PR, gren `e1-1-livscykel`):
+- **1.1 (K1, W1, W11):** processen som köar eller kör en körning håller ett `flock` på `korningar/<id>/.agare.las`
+  tills slutstatus är skriven. En körning som den egna instansen inte äger läses om ur `korning.json` när filen
+  ändrats; står den som `ko`/`kor` utan att någon håller låset blir den `fel` ("ingen serverprocess kör den
+  längre"). Disken läses om under låset först, så en körning som hann bli klar blir `klar`. Första inläsningen
+  fäller inte längre en körning som en levande process (t.ex. den gamla under en utrullning) räknar. Tidsgräns:
+  en körning som en annan process äger och som står som `kor` längre än jobbgränsen + 120 s blir `fel`; blir den
+  klar på disk senare gäller disken. `_hitta_pagande` återanvänder bara körningar som den egna instansen äger.
+  Kartverktygets statusvägar visar en oläsbar körning som `fel` i stället för att hoppa över den (W11).
+- **1.2 (K4):** frågefilen kopieras till `korningar/<id>/fraga.<suffix>` när körningen skapas; exekutorn `process`
+  ger barnprocessen kopian (relativa sökvägar läses mot originalets mapp), och barnprocessen faller med
+  `FragaAndradFel` om planens nyckel inte är den beställda (ändrad fråga eller indata).
+- **1.3 (W3):** `lage-idag.json` får det interna fältet `senast_klara` per mall. Statusvägen lägger till den senast
+  klara körningen som en extra post så länge den nya inte är klar; klientens `klaraVyerFran` visar då det gamla
+  nuläget efter omladdning. När den nya är klar finns bara den.
+Mätt (lokalt, Linux-VM, Python 3.13, `FLODEN_TIDSFAKTOR=4`):
+- Nya tester föll på `main` @ `ae2f2ce` och går igenom efter rättningen: `test_e1_1_status_fran_disk.py` 6/6 föll
+  (bl.a. "assert 'kor' == 'klar'" efter att den andra processen gjort körningen klar, och "assert 'kor' == 'fel'"
+  efter SIGKILL av ägaren); `test_e1_2_fragan_last.py` 2/2 föll (A räknade 50 mm i stället för beställda 100 mm;
+  ändrad markmodell räknades utan besked); `test_e1_3_senast_klara.py` 1/1 föll (inga klara vyer efter en
+  misslyckad ny körning). Den andra processen i 1.1 är en verklig OS-process med exekutorn `process`.
+- Röktestet (`tools/roktest.py`) efter varje paket: 15 godkända, 0 underkända, förväntade fel T1, T6b, T6
+  (samma som etapp 0), felkod 0. Efter 1.3: 194,5 s, toppminne 657 MB.
+- `ruff check src tests tools` 0 fel; `mypy src` 0 fel. `tests/webb` (hela, efter 1.3): 877 godkända, 2 överhoppade, 0 fel på 1 596 s (utgångsläget i CI: 868 / 2; +9 nya).
+Öppet: `test_subproc_stabilitet.py::test_timeout_dodar_hangande_barnprocess_och_frigor_koplats` föll en gång av
+tre under last (status `fel` skrivs innan `pagaende` räknas ned, en kapplöpning som finns på `main`); 5/5 ensam.
+`tests/e2e/test_v10_server_stabilitet.py::test_e2e_timeout_kill_processgrupp_och_zombiefri_stang` faller i den här
+miljön även på `main` (barnbarnet lever). `test_k3_k6_utkast_och_forhandsgranska.py::test_m2_mcp_…`
+bygger demon i repots `data/demo` (liten demo); kördes röktestet efter det föll det på dagsljus (pixelstorlek 2,0).
+Med en ren `data/demo` är röktestet grönt. Förslagens pekare
+(`kartverktyg.py`, scenariofilen) har samma mönster som W3 men ingår inte i 1.3. Jobbkö-exekutorn får ingen kopia.
+Nästa: oberoende granskning; paket 1.4 (webben) och 1.5 (driften) görs av andra agenter.
+
 ## 2026-12-04 – Etapp 0, paket 0.1 – Röktestet som skript (`tools/roktest.py`) och CI-jobb (`roktest`)
 Gjort: `tools/roktest.py` startar servern som `deploy/start.sh` (demovärlden vid behov, sedan `floden webb --ingen-bygg
 --server asgi --host 0.0.0.0 --konfig config.toml`) med förvalen ur `docker-compose.prod.yml` (tjänsten `floden`, läses ur
