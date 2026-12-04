@@ -12,12 +12,13 @@
     "numpy": "2.1.3",
     "commit": "e06659c23abb0839228eeab415d895166345fb06",
     "andrade_filer_utanfor_bench": [],
-    "sankgraf_karna": "/home/claude/wt-e0-2-matfall/rust/sankgraf_karna/target/release/sankgraf_karna",
+    "sankgraf_karna": "rust/sankgraf_karna/target/release/sankgraf_karna",
     "delad_maskin": "Ja: maskinen delas med två andra agenter. Ämnena kördes ett i taget, men andra processer kan ha tagit CPU under mätningen (se belastning per ämne)."
   },
   "granser": {
     "jobb_max_ram_mb": 2200.0,
-    "jobb_max_tid_s": 3000.0,
+    "jobb_max_tid_s": 300.0,
+    "anmarkning_tid": "Driftens gräns. Poster med suffixet '@<s>s' kördes med annan tidsgräns, se postens egna 'granser'.",
     "container_mem_limit": "3g",
     "kalla": "docker-compose.prod.yml (förval)",
     "anmarkning": "Containerns mem_limit tillämpas inte här; bara RSS-vakten och tidsgränsen."

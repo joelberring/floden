@@ -76,6 +76,13 @@ Vad tabellen visar:
 - Minnet för de lätta ämnena (378–452 MB) är till största delen barnprocessens baslinje efter importerna.
   Förhandsgranskningen räknar med 24 MB (`_BAS_RAM_MB`, fynd K3).
 
+Mätningen är kall: varje körning startar en ny barnprocess med tom cache (också tom horisontcache), och
+det finns ingen förberäknad `horisont/` bredvid `k1/`. Sol räknar horisonten bara för de riktningar som
+solen passerar, 91 av 180 här (två datum, 10 min, utan refraktion, som förvalet; med refraktion blir det
+93). En server med förberäknad horisont kan därför gå fortare. Genomlysningens tidigare mätning, cirka
+135 s per soljobb på samma cellantal, är inte förklarad. Skillnaden kan bero på ett datum mot två, terrängen,
+husen eller maskinen. Den ska mätas om på servern i etapp 4.
+
 Begränsningar: mätt en gång per ämne (ingen median), på en delad maskin och inte på servern. Terrängen och
 husen är påhittade. Sol för ett ritat förslag (före och efter i samma körning) och SVF är inte mätta
 (`--amnen svf` finns).

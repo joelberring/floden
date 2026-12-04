@@ -89,7 +89,12 @@ def maskin() -> dict[str, Any]:
     from sankgraf.rust_brygga import hitta_sankgraf_karna
 
     try:
-        sankgraf = str(hitta_sankgraf_karna())
+        hittad = hitta_sankgraf_karna().resolve()
+        sankgraf = (
+            hittad.relative_to(REPO.resolve()).as_posix()
+            if hittad.is_relative_to(REPO.resolve())
+            else str(hittad)
+        )
     except Exception as exc:  # noqa: BLE001 - redovisas, inte fel
         sankgraf = f"saknas ({exc})"
     return {
@@ -320,7 +325,11 @@ def main(argv: list[str] | None = None) -> int:
         "maskin": maskin(),
         "granser": {
             "jobb_max_ram_mb": ram_mb,
-            "jobb_max_tid_s": tid_s,
+            "jobb_max_tid_s": granser["FLODEN_JOBB_MAX_TID_S"],
+            "anmarkning_tid": (
+                "Driftens gräns. Poster med suffixet '@<s>s' kördes med annan tidsgräns, "
+                "se postens egna 'granser'."
+            ),
             "container_mem_limit": granser.get("mem_limit"),
             "kalla": "docker-compose.prod.yml (förval)",
             "anmarkning": (
