@@ -157,6 +157,33 @@ def test_goteborg_exempel_indata_k1_nmd_och_trafik(slug: str) -> None:
     assert len(trafik["segment"]) >= 3
 
 
+def _verifiera_exporterade_rapporter(rap_rot: Path) -> None:
+    """Verifierar PDF/DOCX/JSON/Markdown-rapporter samt obligatoriska metodbrasklappar."""
+    assert (rap_rot / "markdown" / "buller_md" / "rapport.md").is_file()
+    assert (rap_rot / "markdown" / "luft_md" / "rapport.md").is_file()
+
+    for amne in ("buller", "luft", "samlad"):
+        amne_mapp = rap_rot / amne
+        rap = _las_json(amne_mapp / "rapport.json")
+        assert rap["rapportkontroll"]["godkand"] is True
+
+        pdf_fil = amne_mapp / f"{amne}_skissrapport.pdf"
+        docx_fil = amne_mapp / f"{amne}_skissrapport.docx"
+        assert pdf_fil.is_file() and pdf_fil.stat().st_size > 1000
+        assert docx_fil.is_file() and docx_fil.stat().st_size > 1000
+
+        pdf_txt = "\n".join(p.extract_text() or "" for p in pypdf.PdfReader(str(pdf_fil)).pages)
+        docx_obj = docx.Document(str(docx_fil))
+        docx_txt = "\n".join(par.text for par in docx_obj.paragraphs)
+
+        for text in (pdf_txt, docx_txt):
+            assert "skiss" in text.lower()
+            if amne in ("buller", "samlad"):
+                assert "nord2000" in text.lower()
+            if amne in ("luft", "samlad"):
+                assert "cedval" in text.lower()
+
+
 @pytest.mark.tier1
 @pytest.mark.feature("f11")
 @pytest.mark.target_milestone("m4")
@@ -165,6 +192,11 @@ def test_goteborg_exempel_alla_domaner_och_manifest(slug: str) -> None:
     """Verifierar sparade körresultat, run.json-manifest och surrogat-parquet för alla domäner."""
     proj = EXEMPEL_ROT / slug
     res_rot = proj / "resultat"
+    if not res_rot.is_dir():
+        pytest.skip(
+            f"{res_rot} saknas i ren git-utcheckning (resultat/ är gitignorerad); "
+            "kör kor.py lokalt eller via isolerad omkörning."
+        )
     sam = _las_json(proj / "sammanfattning.json")
 
     assert sam["kontrakt"] == "floden-exempel-sammanfattning/v1"
@@ -230,29 +262,12 @@ def test_goteborg_exempel_alla_domaner_och_manifest(slug: str) -> None:
 def test_goteborg_exempel_exporterade_rapporter_med_brasklappar(slug: str) -> None:
     """Verifierar PDF/DOCX/JSON/Markdown-rapporter samt obligatoriska metodbrasklappar."""
     rap_rot = EXEMPEL_ROT / slug / "resultat" / "rapport"
-    assert (rap_rot / "markdown" / "buller_md" / "rapport.md").is_file()
-    assert (rap_rot / "markdown" / "luft_md" / "rapport.md").is_file()
-
-    for amne in ("buller", "luft", "samlad"):
-        amne_mapp = rap_rot / amne
-        rap = _las_json(amne_mapp / "rapport.json")
-        assert rap["rapportkontroll"]["godkand"] is True
-
-        pdf_fil = amne_mapp / f"{amne}_skissrapport.pdf"
-        docx_fil = amne_mapp / f"{amne}_skissrapport.docx"
-        assert pdf_fil.is_file() and pdf_fil.stat().st_size > 1000
-        assert docx_fil.is_file() and docx_fil.stat().st_size > 1000
-
-        pdf_txt = "\n".join(p.extract_text() or "" for p in pypdf.PdfReader(str(pdf_fil)).pages)
-        docx_obj = docx.Document(str(docx_fil))
-        docx_txt = "\n".join(par.text for par in docx_obj.paragraphs)
-
-        for text in (pdf_txt, docx_txt):
-            assert "skiss" in text.lower()
-            if amne in ("buller", "samlad"):
-                assert "nord2000" in text.lower()
-            if amne in ("luft", "samlad"):
-                assert "cedval" in text.lower()
+    if not rap_rot.is_dir():
+        pytest.skip(
+            f"{rap_rot} saknas i ren git-utcheckning (resultat/ är gitignorerad); "
+            "verifieras färskt i test_goteborg_exempel_cli_help_och_isolerad_omkorning."
+        )
+    _verifiera_exporterade_rapporter(rap_rot)
 
 
 @pytest.mark.tier1
@@ -305,7 +320,7 @@ def test_goteborg_exempel_cli_help_och_isolerad_omkorning(tmp_path: Path) -> Non
         ref_sam["domaner"]["gyf"]["fore"],
         abs=1e-3,
     )
-    assert (ut / "rapport" / "samlad" / "samlad_skissrapport.pdf").is_file()
+    _verifiera_exporterade_rapporter(ut / "rapport")
     for rf in sorted(ut.rglob("run.json")):
         man = RunManifest.fran_dict(_las_json(rf))
         for u in man.utdata:

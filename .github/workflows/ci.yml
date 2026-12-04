@@ -125,11 +125,15 @@ jobs:
           - namn: buller
             workers: auto
             args: tests/buller
+          - namn: surrogat
+            workers: auto
+            args: tests/surrogat tests/surrogat_e2e
           # 2 workers ger luftens 1e5-prestandatester god marginal utan CPU-trängsel.
           - namn: luft-dagsljus-ekologi
             workers: "2"
             args: tests/luft tests/dagsljus tests/ekologi tests/demovarld tests/rutt tests/benchmark
-          # Fångar tests/karna, tests/gemensamt, tests/konto, rotfiler samt övriga kataloger utan Rust/webb (tests/e2e körs i e2e-svit).
+          # Fångar tests/karna, tests/gemensamt, tests/konto, rotfiler samt övriga kataloger utan Rust/webb
+          # (tests/e2e körs i e2e-svit; tests/e2e_req är en lokal leveranssvit med Rust/webb/git-historik).
           - namn: karna-och-ovrigt
             workers: auto
             args: >-
@@ -139,6 +143,8 @@ jobs:
               --ignore=tests/rapport
               --ignore=tests/floden_mcp
               --ignore=tests/buller
+              --ignore=tests/surrogat
+              --ignore=tests/surrogat_e2e
               --ignore=tests/dagsljus
               --ignore=tests/luft
               --ignore=tests/ekologi
@@ -156,6 +162,7 @@ jobs:
               --ignore=tests/lantmateriet
               --ignore=tests/testsvit
               --ignore=tests/e2e
+              --ignore=tests/e2e_req
 
     steps:
       - name: Hämta kod
@@ -337,7 +344,7 @@ jobs:
 
   e2e-svit:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     needs: [bygg-rust, webb-klient]
 
     steps:

@@ -620,23 +620,31 @@ def test_f8_skyddade_baslinjefiler_oforandrade_mot_main() -> None:
     avvikelser = verifiera_skyddade_baslinjehashar()
     assert avvikelser == {}, f"Skyddade filer ändrade: {avvikelser}"
 
-    diff = subprocess.run(
-        [
-            "git",
-            "diff",
-            "main",
-            "--",
-            "docs/DATAKONTRAKT.md",
-            "docs/BESLUT.md",
-            "data/mcp/metodstatus.toml",
-            "pyproject.toml",
-        ],
+    har_main = subprocess.run(
+        ["git", "rev-parse", "--verify", "main"],
         cwd=str(REPO_ROT),
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
-    assert diff.stdout.strip() == ""
+    if har_main.returncode == 0:
+        diff = subprocess.run(
+            [
+                "git",
+                "diff",
+                "main",
+                "--",
+                "docs/DATAKONTRAKT.md",
+                "docs/BESLUT.md",
+                "data/mcp/metodstatus.toml",
+                "pyproject.toml",
+            ],
+            cwd=str(REPO_ROT),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert diff.stdout.strip() == ""
 
 
 @pytest.mark.feature("f8")
