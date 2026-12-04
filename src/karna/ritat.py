@@ -165,9 +165,15 @@ def kontrollera_hojd(hojd: Any, vad: str) -> float:
 
 def kontrollera_ring(ring: Sequence[Sequence[float]], vad: str) -> Polygon:
     """Giltig yttre ring: tre hörn eller fler, ingen självkorsning, rimlig yta."""
+    if isinstance(ring, Mapping | str | bytes):
+        raise RitatFel(f"{vad}: ett hörn har ogiltiga koordinater.")
     try:
-        pts = [(float(p[0]), float(p[1])) for p in ring]
-    except (TypeError, ValueError, OverflowError, IndexError) as exc:
+        pts: list[tuple[float, float]] = []
+        for p in ring:
+            if isinstance(p, Mapping | str | bytes):
+                raise RitatFel(f"{vad}: ett hörn har ogiltiga koordinater.")
+            pts.append((float(p[0]), float(p[1])))
+    except (TypeError, ValueError, OverflowError, IndexError, KeyError) as exc:
         raise RitatFel(f"{vad}: ett hörn har ogiltiga koordinater.") from exc
     if len(pts) > 1 and pts[0] == pts[-1]:
         pts = pts[:-1]
@@ -262,9 +268,11 @@ def kontrollera_andringar(
     hus: list[dict[str, Any]] = []
     varningar: list[str] = []
     for a in andringar:
+        if not isinstance(a, Mapping):
+            raise RitatFel("En ändring har fel form.")
         typ = a.get("typ")
         aid = str(a.get("andring_id", ""))
-        if typ not in RITAD_TYPER:
+        if not isinstance(typ, str) or typ not in RITAD_TYPER:
             raise RitatFel(
                 f"Ändringen '{aid}' är av typen '{typ}', som kartverktyget inte ritar. "
                 f"Tillåtna: {', '.join(sorted(RITAD_TYPER))}."
@@ -329,7 +337,7 @@ def kontrollera_andringar(
                 from karna.scenario import Andring
 
                 markhojd_till_hojdyta(Andring("markhojd", aid, g, e))
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise RitatFel(f"{namn}: {exc}") from exc
             if not yta_union.intersects(poly):
                 raise RitatFel(f"{namn} ligger utanför projektets område.")

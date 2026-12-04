@@ -314,7 +314,7 @@ def ladda_forslag_andringar(
     for d in ra_andringar:
         try:
             a = Andring.fran_dict(d)
-        except (ScenarioFel, KeyError, TypeError, ValueError) as exc:
+        except (ScenarioFel, KeyError, TypeError, ValueError, OverflowError) as exc:
             raise FlodenWebbFel(f"Ogiltig K9-ändring: {exc}", status_kod=400) from exc
         if a.andring_id in sedda_id:
             raise FlodenWebbFel(f"Dubbelt andring_id '{a.andring_id}' i förslaget.", status_kod=400)

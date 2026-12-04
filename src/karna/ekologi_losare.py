@@ -115,20 +115,33 @@ def las_markslagskonfig(sokvag: str | Path = STANDARD_MARKSLAGSKONFIG) -> Marksl
 
 def _tal(p: Mapping[str, Any], namn: str, standard: float, *, over: float) -> float:
     v = p.get(namn, standard)
-    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(float(v)):
+    if isinstance(v, bool) or not isinstance(v, int | float):
         raise LosarFel(f"Parametern '{namn}' måste vara ett ändligt tal, fick {v!r}.")
-    if float(v) <= over:
+    try:
+        fv = float(v)
+    except OverflowError as exc:
+        raise LosarFel(f"Parametern '{namn}' måste vara ett ändligt tal, fick {v!r}.") from exc
+    if not math.isfinite(fv):
+        raise LosarFel(f"Parametern '{namn}' måste vara ett ändligt tal, fick {v!r}.")
+    if fv <= over:
         raise LosarFel(f"Parametern '{namn}' måste vara > {over}, fick {v}.")
-    return float(v)
+    return fv
 
 
 def _heltal(p: Mapping[str, Any], namn: str, standard: int, *, minst: int) -> int:
     v = p.get(namn, standard)
-    if isinstance(v, bool) or not isinstance(v, int | float) or float(v) != int(v):
+    if isinstance(v, bool) or not isinstance(v, int | float):
         raise LosarFel(f"Parametern '{namn}' måste vara ett heltal, fick {v!r}.")
-    if int(v) < minst:
+    try:
+        fv = float(v)
+    except OverflowError as exc:
+        raise LosarFel(f"Parametern '{namn}' måste vara ett heltal, fick {v!r}.") from exc
+    if not math.isfinite(fv) or fv != int(fv):
+        raise LosarFel(f"Parametern '{namn}' måste vara ett heltal, fick {v!r}.")
+    iv = int(fv)
+    if iv < minst:
         raise LosarFel(f"Parametern '{namn}' måste vara >= {minst}, fick {v}.")
-    return int(v)
+    return iv
 
 
 def _kretspar_redovisning(res: Any, cell_m: float) -> tuple[dict[str, Any], str | None]:
@@ -167,7 +180,10 @@ def _intervall(p: Mapping[str, Any], namn: str) -> list[float] | None:
         or any(isinstance(x, bool) or not isinstance(x, int | float) for x in v)
     ):
         raise LosarFel(f"Parametern '{namn}' måste vara [min, max], fick {v!r}.")
-    lo, hi = float(v[0]), float(v[1])
+    try:
+        lo, hi = float(v[0]), float(v[1])
+    except OverflowError as exc:
+        raise LosarFel(f"Parametern '{namn}' måste uppfylla 0 < min <= max, fick {v!r}.") from exc
     if not (math.isfinite(lo) and math.isfinite(hi) and 0.0 < lo <= hi):
         raise LosarFel(f"Parametern '{namn}' måste uppfylla 0 < min <= max, fick {v!r}.")
     return [lo, hi]
@@ -203,7 +219,7 @@ class Konnektivitet(Analyslosare):
         natverk = parametrar.get("natverk")
         if profil is not None and natverk is not None:
             raise LosarFel(f"{self.namn}: ange bara en av parametrarna 'natverk' och 'artprofil'.")
-        if profil is not None and profil not in STANDARD_ARTPROFILER:
+        if profil is not None and (not isinstance(profil, str) or profil not in STANDARD_ARTPROFILER):
             raise LosarFel(
                 f"{self.namn}: okänd artprofil {profil!r}. Giltiga: "
                 f"{', '.join(sorted(STANDARD_ARTPROFILER))} (eller indata 'artprofil', K44)."
@@ -214,8 +230,10 @@ class Konnektivitet(Analyslosare):
         if natverk is not None:
             from ekologi import EkologiFel, natverk_sha256
 
+            if not isinstance(natverk, str) or not natverk.strip():
+                raise LosarFel(f"{self.namn}: 'natverk' måste vara en text (nätverks-id).")
             try:
-                n = hamta_natverk(str(natverk))
+                n = hamta_natverk(natverk)
                 natverk_hash = natverk_sha256(n.natverk_id)
             except EkologiFel as exc:
                 raise LosarFel(f"{self.namn}: {exc}") from exc

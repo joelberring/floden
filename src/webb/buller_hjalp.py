@@ -341,7 +341,7 @@ def _materialisera_efter_scenario(
     for a in andringar:
         try:
             k9_andringar.append(Andring.fran_dict(a))
-        except (ScenarioFel, KeyError, TypeError, ValueError, IndexError) as exc:
+        except (ScenarioFel, KeyError, TypeError, ValueError, IndexError, OverflowError) as exc:
             raise FlodenWebbFel(
                 f"Ogiltig K9-ändring för bulleranalys: {exc}", status_kod=400
             ) from exc

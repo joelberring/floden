@@ -1771,8 +1771,11 @@ class KartverktygTjanst:
                 eg = dict(eg_ra)
             else:
                 raise _fel("Egenskaper i ändring måste vara ett JSON-objekt.", 400)
+            typ = a.get("typ")
+            if not isinstance(typ, str):
+                raise _fel("Typ i ändring måste vara en text.", 400)
             d: dict[str, Any] = {
-                "typ": a.get("typ"),
+                "typ": typ,
                 "andring_id": str(a.get("andring_id", "")).strip(),
                 "geometri": a.get("geometri"),
                 "egenskaper": eg,

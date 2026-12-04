@@ -27,7 +27,12 @@ class LappFel(Exception):
 
 
 def _validera_andlig(varde: float, namn: str, *, minst: float | None = None) -> float:
-    tal = float(varde)
+    if isinstance(varde, bool):
+        raise LappFel(f"Fältet '{namn}' måste vara ett ändligt tal, fick {varde!r}.")
+    try:
+        tal = float(varde)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise LappFel(f"Fältet '{namn}' måste vara ändligt, fick {varde!r}.") from exc
     if not math.isfinite(tal):
         raise LappFel(f"Fältet '{namn}' måste vara ändligt, fick {varde!r}.")
     if minst is not None and tal < minst:
@@ -130,7 +135,7 @@ class LappOperation:
     volym_m3: str | None = None
 
     def __post_init__(self) -> None:
-        if self.typ not in GILTIGA_OPERATIONSTYPER:
+        if not isinstance(self.typ, str) or self.typ not in GILTIGA_OPERATIONSTYPER:
             tillatna = ", ".join(sorted(GILTIGA_OPERATIONSTYPER))
             raise LappFel(f"Ogiltig operationstyp '{self.typ}'. Giltiga: {tillatna}.")
         if not isinstance(self.lager, str) or not self.lager.strip():
@@ -282,6 +287,11 @@ class HojdYta:
         osak = _validera_andlig(self.osakerhet_m, "osakerhet_m", minst=0.0)
         object.__setattr__(self, "osakerhet_m", osak)
 
+        if not isinstance(self.koordinat_ordning, str):
+            raise LappFel(
+                f"Ogiltig koordinat_ordning '{self.koordinat_ordning}'. "
+                f"Giltiga: {sorted(GILTIGA_KOORDINATORDNINGAR)}."
+            )
         ordning = self.koordinat_ordning.strip().upper()
         if ordning not in GILTIGA_KOORDINATORDNINGAR:
             raise LappFel(
@@ -692,7 +702,7 @@ class LappBrytlinje:
         rensad = _validera_punkter(
             self.koordinater, 2, f"LappBrytlinje '{self.brytlinje_id}'.koordinater"
         )
-        if self.typ not in BRYTLINJE_TYPER_K3:
+        if not isinstance(self.typ, str) or self.typ not in BRYTLINJE_TYPER_K3:
             raise LappFel(
                 f"Okänd brytlinjetyp '{self.typ}'. "
                 f"Tillåtna: {', '.join(sorted(BRYTLINJE_TYPER_K3))}."
@@ -722,7 +732,7 @@ class LappBrytlinje:
             brytlinje_id=str(data["brytlinje_id"]),
             koordinater=_validera_punkter(data["koordinater"], 2, "LappBrytlinje.koordinater"),
             typ=str(data["typ"]),
-            hojd_m=float(data["hojd_m"]),
+            hojd_m=_validera_andlig(data["hojd_m"], "hojd_m"),
         )
 
 
@@ -752,7 +762,9 @@ class LappBrytlinjeBort:
                 f"LappBrytlinjeBort '{self.bort_id}': tolerans_m måste vara större än 0 och högst "
                 f"{BORT_TOLERANS_MAX_M:g} m."
             )
-        if self.typ is not None and self.typ not in BRYTLINJE_TYPER_K3:
+        if self.typ is not None and (
+            not isinstance(self.typ, str) or self.typ not in BRYTLINJE_TYPER_K3
+        ):
             raise LappFel(
                 f"Okänd brytlinjetyp '{self.typ}'. "
                 f"Tillåtna: {', '.join(sorted(BRYTLINJE_TYPER_K3))}."
@@ -781,7 +793,9 @@ class LappBrytlinjeBort:
         return cls(
             bort_id=str(data["bort_id"]),
             koordinater=_validera_punkter(data["koordinater"], 2, "LappBrytlinjeBort.koordinater"),
-            tolerans_m=float(data.get("tolerans_m", BORT_TOLERANS_FORVAL_M)),
+            tolerans_m=_validera_andlig(
+                data.get("tolerans_m", BORT_TOLERANS_FORVAL_M), "tolerans_m"
+            ),
             typ=None if typ is None else str(typ),
         )
 
@@ -806,7 +820,7 @@ class LappOppning:
         rensad = _validera_punkter(
             self.koordinater, 2, f"LappOppning '{self.oppning_id}'.koordinater"
         )
-        if self.typ not in OPPNING_TYPER_K3:
+        if not isinstance(self.typ, str) or self.typ not in OPPNING_TYPER_K3:
             raise LappFel(
                 f"Okänd öppningstyp '{self.typ}'. Tillåtna: {', '.join(sorted(OPPNING_TYPER_K3))}."
             )
@@ -838,8 +852,8 @@ class LappOppning:
             oppning_id=str(data["oppning_id"]),
             koordinater=_validera_punkter(data["koordinater"], 2, "LappOppning.koordinater"),
             typ=str(data["typ"]),
-            bredd_m=float(data["bredd_m"]),
-            botten_rh2000=float(data["botten_rh2000"]),
+            bredd_m=_validera_andlig(data["bredd_m"], "bredd_m"),
+            botten_rh2000=_validera_andlig(data["botten_rh2000"], "botten_rh2000"),
         )
 
 

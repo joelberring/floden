@@ -1494,3 +1494,174 @@ def test_reviewer8_finding3_wms_bild_tom_parameterlista(tmp_path: Path) -> None:
     with pytest.raises(FlodenWebbFel) as exc_url:
         app.kartverktyg.wms_bild({"url": [], "lager": []})
     assert exc_url.value.status_kod == 400
+
+
+# --- Reviewer 9 Findings 1–2: ohashbara dict/list i typ & ritlager.egenskaper_mall ---
+
+
+def test_reviewer9_finding1_ohashbar_typ_avvisas_utan_500(
+    tmp_path: Path, demo: Any
+) -> None:
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor],
+        cachemapp=demo.rot / "cache",
+        korningsmapp=demo.rot / "korningar",
+        kartverktygsmapp=tmp_path / "kartverktyg",
+    )
+    app.fragor.demomapp = demo.varld
+    cx, cy = E0 + 20.0, N0 + 20.0
+    giltig_poly = {
+        "type": "Polygon",
+        "coordinates": [[[cx, cy], [cx + 10.0, cy], [cx + 10.0, cy + 10.0], [cx, cy]]],
+    }
+
+    for bad_typ in ({"a": 1}, ["byggnad_ny"], 123, None, True):
+        payload = {
+            "andringar": [
+                {
+                    "typ": bad_typ,
+                    "andring_id": "bad_typ_1",
+                    "geometri": giltig_poly,
+                    "egenskaper": {"hojd_m": 9.0},
+                }
+            ]
+        }
+        for endpoint in (
+            "/api/kartverktyg/demokvarteret/validera",
+            "/api/kartverktyg/demokvarteret/skarvatgard",
+        ):
+            st, sv = _post(app, endpoint, payload)
+            assert st == 400, (endpoint, bad_typ, st, sv)
+            assert isinstance(sv.get("fel"), str) and sv["fel"]
+        st_sp, sv_sp = _post(
+            app,
+            "/api/kartverktyg/demokvarteret/scenarier",
+            {"namn": "OgiltigTyp", **payload},
+        )
+        assert st_sp == 400, (bad_typ, st_sp, sv_sp)
+        assert isinstance(sv_sp.get("fel"), str) and sv_sp["fel"]
+
+    # Syskonendpoints för analys med inline andringar
+    for bad_typ in ({"a": 1}, ["byggnad_ny"]):
+        for ep in (
+            "/api/analys/intervall",
+            "/api/analys/svf-intervall",
+            "/api/analys/gyf",
+            "/api/analys/varmestress",
+        ):
+            st_a, sv_a = _post(
+                app,
+                ep,
+                {
+                    "omrade_id": "demokvarteret",
+                    "andringar": [
+                        {
+                            "typ": bad_typ,
+                            "andring_id": "syskon_bad_typ",
+                            "geometri": giltig_poly,
+                            "egenskaper": {"hojd_m": 9.0},
+                        }
+                    ],
+                },
+            )
+            assert st_a == 400, (ep, bad_typ, st_a, sv_a)
+            assert isinstance(sv_a.get("fel"), str) and sv_a["fel"]
+
+
+def test_reviewer9_finding2_ritlager_ohashbar_egenskaper_mall_alla_endpoints(
+    tmp_path: Path, demo: Any
+) -> None:
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor],
+        cachemapp=demo.rot / "cache",
+        korningsmapp=demo.rot / "korningar",
+        kartverktygsmapp=tmp_path / "kartverktyg",
+    )
+    app.fragor.demomapp = demo.varld
+    vag_ok = [
+        {
+            "id": "v1",
+            "koordinater": [[E0 + 10.0, N0 + 20.0], [E0 + 40.0, N0 + 20.0]],
+            "adt_fordon_dygn": 5000,
+            "hastighet_km_h": 50,
+            "andel_tung_pct": 5,
+        }
+    ]
+
+    for bad_lager in (
+        {
+            "lager_id": "hus",
+            "namn": "Hus",
+            "roll": "byggnad",
+            "egenskaper_mall": {"hojd_m": {"a": 1}},
+        },
+        {
+            "lager_id": "hus",
+            "namn": "Hus",
+            "roll": "byggnad",
+            "egenskaper_mall": {"hojd_m": ["tal"]},
+        },
+        {
+            "lager_id": "hus",
+            "namn": "Hus",
+            "roll": {"a": 1},
+            "egenskaper_mall": {},
+        },
+    ):
+        ritlager = {"lager": [bad_lager], "objekt": []}
+
+        # 1. /validera: returnerar 200 giltig=False (eller 400/422), aldrig 500
+        st_v, sv_v = _post(
+            app,
+            "/api/kartverktyg/demokvarteret/validera",
+            {"andringar": [], "ritlager": ritlager},
+        )
+        assert st_v in (200, 400, 422), (bad_lager, st_v, sv_v)
+        if st_v == 200:
+            assert sv_v["giltig"] is False and sv_v["fel"]
+        else:
+            assert isinstance(sv_v.get("fel"), str) and sv_v["fel"]
+
+        # 2. /skarvatgard och 3. /scenarier: returnerar 400/422, aldrig 500
+        st_sk, sv_sk = _post(
+            app,
+            "/api/kartverktyg/demokvarteret/skarvatgard",
+            {"andringar": [], "ritlager": ritlager},
+        )
+        assert st_sk in (400, 422), (bad_lager, st_sk, sv_sk)
+        assert isinstance(sv_sk.get("fel"), str) and sv_sk["fel"]
+
+        st_sp, sv_sp = _post(
+            app,
+            "/api/kartverktyg/demokvarteret/scenarier",
+            {"namn": "OgiltigtLager", "andringar": [], "ritlager": ritlager},
+        )
+        assert st_sp in (400, 422), (bad_lager, st_sp, sv_sp)
+        assert isinstance(sv_sp.get("fel"), str) and sv_sp["fel"]
+
+        # 4-7. /api/analys/{gyf,varmestress,intervall,svf-intervall} + syskon /buller
+        for ep in (
+            "/api/analys/gyf",
+            "/api/analys/varmestress",
+            "/api/analys/intervall",
+            "/api/analys/svf-intervall",
+        ):
+            st_a, sv_a = _post(
+                app,
+                ep,
+                {"omrade_id": "demokvarteret", "ritlager": ritlager},
+            )
+            assert st_a == 400, (ep, bad_lager, st_a, sv_a)
+            assert isinstance(sv_a.get("fel"), str) and sv_a["fel"]
+
+        st_bu, sv_bu = _post(
+            app,
+            "/api/analys/buller",
+            {"omrade_id": "demokvarteret", "vagsegment": vag_ok, "ritlager": ritlager},
+        )
+        assert st_bu == 400, (bad_lager, st_bu, sv_bu)
+        assert isinstance(sv_bu.get("fel"), str) and sv_bu["fel"]

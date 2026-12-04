@@ -125,7 +125,7 @@ class RitlagerFel(RitatFel):
 
 def las_mall(namn: str = STANDARDMALL, mapp: Path | None = None) -> dict[str, Any]:
     """Läser en mall (`data/ritlager/<namn>.toml`) som ett normaliserat K50-dokument utan objekt."""
-    if not _ID.match(namn):
+    if not isinstance(namn, str) or not _ID.match(namn):
         raise RitlagerFel(f"Ogiltigt mallnamn '{namn}'.")
     fil = (mapp or MALLMAPP) / f"{namn}.toml"
     if not fil.is_file():
@@ -179,10 +179,10 @@ def kontrollera_lager(lager: Mapping[str, Any]) -> dict[str, Any]:
     if not namn or len(namn) > 60:
         raise RitlagerFel(f"Lagret '{lid}' behöver ett namn på 1 till 60 tecken.")
     roll = lager.get("roll")
-    if roll not in ROLLER:
+    if not isinstance(roll, str) or roll not in ROLLER:
         raise RitlagerFel(f"Lagret '{namn}': okänd roll '{roll}'. Tillåtna: {', '.join(ROLLER)}.")
     geometri = lager.get("geometri", next(iter(sorted(ROLL_GEOMETRIER[roll]))))
-    if geometri not in GEOMETRIER:
+    if not isinstance(geometri, str) or geometri not in GEOMETRIER:
         raise RitlagerFel(f"Lagret '{namn}': okänd geometrityp '{geometri}'. Tillåtna: {', '.join(GEOMETRIER)}.")
     if geometri not in ROLL_GEOMETRIER[roll]:
         ok = " eller ".join(sorted(ROLL_GEOMETRIER[roll]))
@@ -195,7 +195,7 @@ def kontrollera_lager(lager: Mapping[str, Any]) -> dict[str, Any]:
     klass = lager.get("dataklass", "intern" if kalla != "ritat" else "oppen")
     if klass == "personuppgifter":
         raise RitlagerFel(f"Lagret '{namn}': personuppgifter får inte finnas i Floden (AGENTS.md).")
-    if klass not in DATAKLASSER:
+    if not isinstance(klass, str) or klass not in DATAKLASSER:
         raise RitlagerFel(f"Lagret '{namn}': okänd dataklass '{klass}'. Tillåtna: {', '.join(DATAKLASSER)}.")
     opacitet = lager.get("opacitet", 1.0)
     if not _tal(opacitet) or not 0.0 <= float(opacitet) <= 1.0:
@@ -227,19 +227,19 @@ def kontrollera_lager(lager: Mapping[str, Any]) -> dict[str, Any]:
         raise RitlagerFel(f"Lagret '{namn}': egenskapsmallen har fel form.")
     mall: dict[str, str] = {}
     for k, v in mall_in.items():
-        if k not in TILLATNA_EGENSKAPER[roll]:
+        if not isinstance(k, str) or k not in TILLATNA_EGENSKAPER[roll]:
             raise RitlagerFel(f"Lagret '{namn}': egenskapen '{k}' hör inte till rollen {roll}.")
-        if v not in MALTYPER:
+        if not isinstance(v, str) or v not in MALTYPER:
             raise RitlagerFel(f"Lagret '{namn}': egenskapens typ ska vara tal, kod eller text.")
-        mall[str(k)] = str(v)
+        mall[k] = v
     forval_in = lager.get("egenskaper_forval") or {}
     if not isinstance(forval_in, Mapping):
         raise RitlagerFel(f"Lagret '{namn}': förvalda egenskaper har fel form.")
     forval: dict[str, Any] = {}
     for k, v in forval_in.items():
-        if k not in TILLATNA_EGENSKAPER[roll]:
+        if not isinstance(k, str) or k not in TILLATNA_EGENSKAPER[roll]:
             raise RitlagerFel(f"Lagret '{namn}': förvald egenskap '{k}' hör inte till rollen {roll}.")
-        forval[str(k)] = v
+        forval[k] = v
     return {
         "lager_id": lid,
         "namn": namn,
@@ -350,7 +350,7 @@ def _kontrollera_objekt(o: Any, lager: Mapping[str, Mapping[str, Any]]) -> dict[
     if not isinstance(e_in, Mapping):
         raise RitlagerFel(f"Objektet '{oid}': egenskaperna har fel form.")
     tillatna = TILLATNA_EGENSKAPER[lg["roll"]]
-    ovriga = sorted(set(e_in) - tillatna)
+    ovriga = sorted(str(k) for k in e_in if not isinstance(k, str) or k not in tillatna)
     if ovriga:
         raise RitlagerFel(
             f"Objektet '{oid}' i lagret '{lg['namn']}' (roll {lg['roll']}) har egenskaper som rollen inte tar: "
@@ -381,9 +381,14 @@ def _normaliserad_geometri(g: Mapping[str, Any], typ: str, oid: str, lagernamn: 
                 raise RitlagerFel(f"{vad}: ytan är för liten ({poly.area:.2f} m²). Minsta yta är {MIN_YTA_M2:g} m².")
             return {"type": "Polygon", "coordinates": [norm]}
         if typ == "linje":
-            pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in g["coordinates"]]
-            if any(not (math.isfinite(p[0]) and math.isfinite(p[1])) for p in pts):
-                raise RitlagerFel(f"{vad}: en punkt har ogiltiga koordinater.")
+            coords = g["coordinates"]
+            if isinstance(coords, Mapping | str | bytes) or not isinstance(coords, Sequence):
+                raise RitlagerFel(f"{vad}: linjen har fel form.")
+            pts: list[list[float]] = []
+            for p in coords:
+                if isinstance(p, Mapping | str | bytes) or not (_tal(p[0]) and _tal(p[1])):
+                    raise RitlagerFel(f"{vad}: en punkt har ogiltiga koordinater.")
+                pts.append([round(float(p[0]), 2), round(float(p[1]), 2)])
             ren: list[list[float]] = []
             for p in pts:
                 if not ren or p != ren[-1]:

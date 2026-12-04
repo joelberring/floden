@@ -598,7 +598,7 @@ def _kor_ekologi_geografi(
                         continue
                 try:
                     med.append(Andring.fran_dict(a))
-                except ScenarioFel as exc:
+                except (ScenarioFel, KeyError, TypeError, ValueError, OverflowError) as exc:
                     raise FlodenWebbFel(str(exc), status_kod=400) from exc
             sc_obj = Planscenario(
                 scenario,

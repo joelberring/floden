@@ -53,12 +53,16 @@ class Andring:
     egenskaper: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if self.typ not in ANDRINGSTYPER:
+        if not isinstance(self.typ, str) or self.typ not in ANDRINGSTYPER:
             raise ScenarioFel(
                 f"Okänd ändringstyp '{self.typ}'. Tillåtna: {', '.join(sorted(ANDRINGSTYPER))}."
             )
-        if not self.andring_id.strip():
+        if not isinstance(self.andring_id, str) or not self.andring_id.strip():
             raise ScenarioFel("Ändringen måste ha ett andring_id.")
+        if not isinstance(self.egenskaper, Mapping):
+            raise ScenarioFel(
+                f"{self.typ} '{self.andring_id}': egenskaper måste vara ett JSON-objekt."
+            )
         if self.typ in ("byggnad_bort", "byggnad_hojd") and "byggnads_id" not in self.egenskaper:
             raise ScenarioFel(f"{self.typ} '{self.andring_id}' saknar byggnads_id.")
         if self.typ not in ("byggnad_bort", "byggnad_hojd") and self.geometri is None:
@@ -66,10 +70,6 @@ class Andring:
         if self.geometri is not None and not isinstance(self.geometri, Mapping):
             raise ScenarioFel(
                 f"{self.typ} '{self.andring_id}': geometri måste vara ett JSON-objekt."
-            )
-        if not isinstance(self.egenskaper, Mapping):
-            raise ScenarioFel(
-                f"{self.typ} '{self.andring_id}': egenskaper måste vara ett JSON-objekt."
             )
         # Validerar att innehållet är hashbart redan här (inga tysta fel senare).
         kanonisk_json(self.till_dict())
@@ -84,6 +84,13 @@ class Andring:
 
     @staticmethod
     def fran_dict(d: Mapping[str, Any]) -> Andring:
+        if not isinstance(d, Mapping):
+            raise ScenarioFel("Ändring måste vara ett JSON-objekt.")
+        raw_typ = d.get("typ")
+        if not isinstance(raw_typ, str):
+            raise ScenarioFel("Ändring saknar giltig text för 'typ'.")
+        if "andring_id" not in d or d["andring_id"] is None:
+            raise ScenarioFel("Ändringen måste ha ett andring_id.")
         eg_ra = d.get("egenskaper")
         if eg_ra is None:
             eg: dict[str, Any] = {}
@@ -92,7 +99,7 @@ class Andring:
         else:
             raise ScenarioFel("Egenskaper i ändring måste vara ett JSON-objekt.")
         return Andring(
-            typ=str(d["typ"]),
+            typ=raw_typ,
             andring_id=str(d["andring_id"]),
             geometri=d.get("geometri"),
             egenskaper=eg,

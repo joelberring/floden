@@ -1397,7 +1397,7 @@ def _tillampa_scenario_i_minnet(
     for ra in andringar:
         try:
             a = Andring.fran_dict(ra)
-        except (ScenarioFel, KeyError, TypeError, ValueError, IndexError) as exc:
+        except (ScenarioFel, KeyError, TypeError, ValueError, IndexError, OverflowError) as exc:
             raise FlodenWebbFel(f"Ogiltig K9-ändring: {exc}", status_kod=400) from exc
         e = a.egenskaper
 
