@@ -2,6 +2,59 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Etapp 1, paket 1.4 – Webben: väntan på en beräkning (tidsgräns, Avbryt, tillfälliga fel, omladdning, fel som fel)
+Gjort: bara klienten (`webb/src`). Ny ren modul `flode/vantan.ts` (regler för att vänta på servern). `flode/korning.ts`:
+ett tillfälligt fel i statusanropet (ingen kontakt, 408, 429, 502, 503, 504, svar som inte är JSON) avslutar inte
+väntan; nästa försök efter växande väntetid (1,2 s, dubblas, högst 20 s), först efter 6 fel i rad ges upp med besked
+att beräkningen kan pågå; 404/403 m.fl. är slutgiltiga som förut (W4). Tidsgräns: står statusen helt still (samma
+status, framsteg och köplats) i 7 min avslutas väntan med besked och knapparna låses upp (W1). `avbrytVantan` (knappen
+Avbryt; stoppar bara väntan, servern har ingen avbrytväg) och `fortsattVanta` (knappen Fortsätt vänta: följer samma
+körningar igen). `aterupptaKorning`: arbetsytan följer en pågående nuläges- eller förslagsberäkning igen efter omladdning,
+med tiden räknad från serverns `start` (W10). En klar körning utan vyer tömmer inte längre ämnets vyer och visas som fel
+i stället för "Klart" (W9). Arbetsytan visar ett misslyckat resultatanrop som fel med Försök igen i stället för "Inga
+beräknade resultat" (`utanResultatHtml`, W9); statusraden i `korStatusHtml`. `api.ts`: svar som inte är JSON blir
+`ApiFel` med HTTP-status (meddelandet oförändrat). `flode/rapport.ts`: rapportjobbets uppföljning har samma regler och en
+tidsgräns på 10 min utan ändring (W15). Fungerar mot dagens server och mot status `fel` med besked (paket 1.1), som redan
+visades. `v12-vektor-och-klocka.test.ts`: den påhittade klara körningen har nu en vy (klar utan vyer är ett fel sedan W9).
+Inga kontrakt, inget i `src/` eller `deploy/`.
+Mätt: `flode/vantan.test.ts` (15 tester). Mot koden före ändringen: 12 föll, 2 gick igenom (404 slutgiltigt och
+framsteg som liv, regressionsskydd); testet för Fortsätt vänta lades till efteråt. Efter: `npm test` 587 av 587,
+`npm run typecheck` 0 fel, `npm run build` klart. Webbläsarprov (Playwright, headless Chrome, `floden demo` +
+`floden webb` lokalt): (1) Sol & dagsljus nuläge startad, sidan omladdad efter 6 s; efter omladdningen syns "Beräknar …
+4 av 9 delar klara (21 s)" med Avbryt, och resultatet visas när beräkningen blir klar. (2) Statusanrop 3–5 ger 502 med
+HTML: "Servern svarar inte just nu. Försöker igen (1 av 6) …", sedan klart utan fel. (3) Alla statusanrop ger 503: klienten
+ger upp efter 44 s och 7 anrop med Fortsätt vänta; Fortsätt vänta visar resultatet. (4) Avbryt: besked, knapparna
+upplåsta, Fortsätt vänta visar resultatet. (5) Resultatanropet ger 503: panelen säger "Resultatet för skyfall gick inte
+att hämta" med Försök igen, som visar resultatet. (6) Statusen tvingad till `kor` 0 av 9: besked efter 424 s ("har inte
+kommit vidare på 7 min"), knapparna upplåsta. `tools/roktest.py`: 15 godkända, 0 underkända, 3 förväntade fel (T1, T6,
+T6b), 157,8 s.
+Granskning (PR #259, rättat i samma gren): (1) `aterupptaKorning` försöker igen vid tillfälliga fel med samma regler
+och visar ett besked med Fortsätt vänta när den ger upp (404 = inget att följa). (2) Klar körning utan vyer skiljs i två
+fall (`klarUtanVyerSlag`): saknas `varningar` i statusposten (servern svalde ett fel när resultatet lästes, `status` och
+`status_lage_idag` i `src/webb/kartverktyg.py`) eller finns ett `fel_vyer` är det ett fel ("resultatet gick inte att
+hämta"); annars lyckades körningen men har inget primärt (skillnads)lager, och statusraden säger "<ämne> blev klar men gav
+inget kartlager att visa" utan fel. Prövat per fall: dagsljus ögonblicksskugga i läget idag (riktig server: bara
+`skuggmask.npy`), dagsljus, ekologi och skyfall i förslag, ekologi i läget idag, luft. (3) Beteendetester: resultatladdningen
+(`flode/resultatladdning.ts`), att Avbryt stoppar tidtagarna direkt, rapportjobbets uppföljning med falsk klient
+(`flode/rapportfoljning.ts`: tillfälligt fel, ge upp, tidsgräns, klart). (4) `arTillfalligtFel`: bara `ApiFel` med status 0,
+408, 429, 502, 503, 504; `TypeError` är slutgiltigt. (5) Avbryt säger i synlig text att beräkningen (rapporten) fortsätter
+på servern; Avbryt finns nu också i steg 3 och i rapportväntan.
+Mätt (granskningen): `flode/vantan-granskning.test.ts` 18 tester, 17 föll på koden före rättningen (Avbryt-testet för
+tidtagarna är ett mutationsskydd). Mutationsprov, varje mutation fälls: M1 återupptagen väntan sväljer fel (2 föll), M2
+klar utan vyer alltid fel (6), M3 resultatfelet tilldelas inte (1), M4 `stoppa()` borttagen i `avbrytVantan` (1), M5
+rapportens tillfälliga fel avslutar (1), M6 rapporten utan tidsgräns (1), M7 `TypeError` tillfälligt (1), M8 Avbryt-texten
+bara i `title` (1); kopplingen `resultatFel = ut.fel` i arbetsytan borttagen fälls av källtextkontrollen i `vantan.test.ts`.
+`npm test` 605 av 605, typkontroll 0 fel, build klart, `tools/roktest.py` 15 godkända, 0 underkända, 3 förväntade fel,
+112,8 s. Webbläsare (lokal server): ögonblicksskugga i läget idag ger beskedet utan felrad; steg 3 och rapporten visar
+Avbryt med texten, och efter Avbryt är knapparna aktiva.
+Öppet: rapportjobbets tidsgräns och tillfälliga fel (W15) är testade med falsk klient, inte med en riktig omstart.
+Utanför paketet (etapp 2.3/3.5): ekologi, GYF, UTCI och luftskiss väntar på synkrona anrop utan tidsgräns och utan
+Avbryt. Skillnaden läsfel/inget kartlager vilar på att servern sätter `varningar` efter läsningen; ett uttryckligt fält
+(`fel_vyer`) i servern vore säkrare (paket 1.1–1.3). Tidsgränsen räknar
+från när klienten började följa; efter en omladdning börjar den om. Gränserna (7 min, 6 försök) är valda mot serverns
+`FLODEN_JOBB_MAX_TID_S=300`, inte mätta mot verklig drift.
+Nästa: när paket 1.1 är inne: prova en körning som servern markerar `fel` ("tappades") i webbläsaren.
+
 ## 2026-12-04 – Etapp 0, paket 0.1 – Röktestet som skript (`tools/roktest.py`) och CI-jobb (`roktest`)
 Gjort: `tools/roktest.py` startar servern som `deploy/start.sh` (demovärlden vid behov, sedan `floden webb --ingen-bygg
 --server asgi --host 0.0.0.0 --konfig config.toml`) med förvalen ur `docker-compose.prod.yml` (tjänsten `floden`, läses ur

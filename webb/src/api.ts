@@ -80,7 +80,8 @@ export async function lasJson<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error(`Ogiltigt JSON-svar från ${url} (HTTP ${svar.status})`);
+    // ApiFel med HTTP-status, så att väntan kan skilja en proxy som svarar 502 från ett riktigt fel (W4).
+    throw new ApiFel(`Ogiltigt JSON-svar från ${url} (HTTP ${svar.status})`, svar.status);
   }
 
   if (!svar.ok) {

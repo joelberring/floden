@@ -41,7 +41,7 @@ import {
   type ProjektVaderLuftApiSvar, type ResultatAmne,
 } from "./arbetsyta-hjalp.ts";
 import {
-  dpcTabellHtml, ekoLagerVaxelHtml, ekologiUtanVyHtml, kartaOverlaggHtml, korKnapparBlockHtml,
+  dpcTabellHtml, ekoLagerVaxelHtml, ekologiUtanVyHtml, kartaOverlaggHtml, korKnapparBlockHtml, korStatusHtml, utanResultatHtml,
   luftMedVyHtml, luftUtanVyHtml, redigeraPanelHtml, redigeraVerktygHtml, snabbLagerInnehallHtml,
   vaxelOchVattenUnderHtml,
 } from "./arbetsyta-html.ts";
@@ -71,7 +71,8 @@ import {
   type GyfUtciKontroller, type VarmestressLagerRef,
 } from "./gyf-utci.ts";
 import { BasLager, byggnaderMedForslag, skapaKarta } from "./kartdel.ts";
-import { arPagaende, senasteKlaraAvsnitt, startaKorning, startaLageIdag, vidKorning } from "./korning.ts";
+import { laddaVyResultat } from "./resultatladdning.ts";
+import { arPagaende, aterupptaKorning, avbrytVantan, fortsattVanta, senasteKlaraAvsnitt, startaKorning, startaLageIdag, vidKorning } from "./korning.ts";
 import { LUFT_AMNE, luftLagerVal, luftNyckeltal, type EmissionsKallaVal, type LuftSkissAnalysSvar } from "./luftflik.ts";
 import { formateraDjupCm, MatVerktyg } from "./matverktyg.ts";
 import {
@@ -110,7 +111,7 @@ export {
 
 /** Delegerad klickselektor i arbetsytan (Steg 2). */
 export const ARBETSYTA_KLICK_SELEKTOR =
-  "[data-lage],[data-amne],[data-kalla],[data-vy],[data-lager-val],[data-eko-lager],[data-vektor-knapp],[data-regn-forval],[data-regn-eget],[data-skyfall-metod],[data-regn-berakningstyp],[data-regn-regntyp],[data-forlust-profil],[data-troskel-cm],[data-troskel-lage],[data-sol-lage],[data-sol-datum],[data-sol-brukstid],[data-grundkarta],[data-grundkarta-vaxla],[data-dock-flik],[data-sektion-handling],[data-tid-handling],[data-hv],[data-friyta-roll],[data-v],[data-mark-delta],[data-cad-lage],[data-ekologi-checklista-export],#ar-luft-skiss-kor,#rs-osakerhet,#ar-kor-nulage,#ar-tom-kor-nulage,#ar-kor-forslag,#ar-kor-alla,#ar-rita-forslag,#ar-skikt-vaxla,#ar-tecken-vaxla,#ar-sanka-stang,#ar-panel-vaxla,#ar-mat-knapp,#ar-sektion-knapp,#ar-las-centrum,#ar-redigera-3d-knapp,#ar-redigera-3d-stang,#ar-riv-knapp,#ar-in,#ar-ut,#ar-anpassa,#ar-spara";
+  "[data-lage],[data-amne],[data-kalla],[data-vy],[data-lager-val],[data-eko-lager],[data-vektor-knapp],[data-regn-forval],[data-regn-eget],[data-skyfall-metod],[data-regn-berakningstyp],[data-regn-regntyp],[data-forlust-profil],[data-troskel-cm],[data-troskel-lage],[data-sol-lage],[data-sol-datum],[data-sol-brukstid],[data-grundkarta],[data-grundkarta-vaxla],[data-dock-flik],[data-sektion-handling],[data-tid-handling],[data-hv],[data-friyta-roll],[data-v],[data-mark-delta],[data-cad-lage],[data-ekologi-checklista-export],#ar-luft-skiss-kor,#rs-osakerhet,#ar-kor-nulage,#ar-tom-kor-nulage,#ar-kor-forslag,#ar-kor-alla,#ar-kor-avbryt,#ar-kor-fortsatt,#ar-resultat-igen,#ar-rita-forslag,#ar-skikt-vaxla,#ar-tecken-vaxla,#ar-sanka-stang,#ar-panel-vaxla,#ar-mat-knapp,#ar-sektion-knapp,#ar-las-centrum,#ar-redigera-3d-knapp,#ar-redigera-3d-stang,#ar-riv-knapp,#ar-in,#ar-ut,#ar-anpassa,#ar-spara";
 
 export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: ArbetsLage = "nulage"): Avslutbar {
   const t = tillstandFor(projekt);
@@ -127,6 +128,8 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   let vyBas: ProjektVy | null = null;
   let valtNyckel: string | null = null;
   let r: ResultatSvar | undefined;
+  /** Felet från senaste resultatanropet (W9); visas i stället för "Inga beräknade resultat". */
+  let resultatFel: string | null = null;
   let mark: MarkSvar | null = null;
   let ekologi: EkologiMedLager | null = null;
   let ekoLagerVal: "stromtathet" | "kansighet" = "stromtathet";
@@ -425,13 +428,10 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     const { knappar, allaKnapp } = korKnapparBlockHtml({
       arEkologiUtanNmd, lage, harRitatForslag, harAktuellt, pagar, korningLage: t.korning?.lage, kanKoraAktivt, kanKoraAlla, etiketter,
     });
-    const status = pagar
-      ? `<p class="flode-liten" role="status" aria-live="polite">${esc(t.korning?.text ?? "Beräknar …")}${valtRegn ? ` · ${esc(valtRegn)}` : ""}</p>`
-      : t.korning?.fel
-        ? `<p class="flode-fel flode-liten" role="alert">${esc(t.korning.fel)}</p>`
-        : aktivVarning
-          ? `<p class="flode-liten flode-dampad">${esc(aktivVarning)}</p>`
-          : "";
+    const status = korStatusHtml({
+      pagar, text: t.korning?.text ?? "", tillagg: valtRegn, fel: t.korning?.fel ?? null,
+      kanFortsatta: Boolean(t.korning?.kanFortsatta), varning: aktivVarning, besked: t.korning?.besked ?? null,
+    });
     const omfangInfo = (info as (ProjektInfo & { berakningsomfang?: BerakningsomfangInfo | null }) | null)?.berakningsomfang ?? null;
     const omfangHtml = korAmne === "vatten" ? berakningsomfangHtml(omfangInfo) : "";
     korBlock.innerHTML = `<div class="ar-kor-knappar">${knappar}</div>${allaKnapp}${omfangHtml}${status}${korAmne === "vatten" ? forberaknadBasRad() : ""}`;
@@ -905,10 +905,10 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         }
       }
       const nulageKnappNamn = korKnappEtiketterForAmne(info, amne).nulage;
-      inne.innerHTML = pagar
-        ? `${solBlock}<h1 class="flode-h" id="ar-rubrik">Beräknar …</h1><p class="flode-dampad" role="status">${esc(t.korning?.text ?? "")}</p>`
-        : `${solBlock}<h1 class="flode-h" id="ar-rubrik">${esc(AMNESNAMN[amne])} – nuläge</h1>
-           <p class="flode-dampad">Inga beräknade resultat för ${esc(AMNESNAMN[amne].toLowerCase())} ännu. Tryck <strong>${esc(nulageKnappNamn)}</strong> ovan för att räkna ut projektets befintliga läge, eller byt till <strong>Redigera förslag</strong> för att rita ändringar.</p>`;
+      inne.innerHTML = utanResultatHtml({
+        amne, amnesnamn: AMNESNAMN[amne], pagar, korningText: t.korning?.text ?? "", resultatFel,
+        nulageKnapp: nulageKnappNamn, solBlock,
+      });
       return;
     }
 
@@ -991,6 +991,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     vyBas = ny;
     vy = ny;
     r = undefined;
+    resultatFel = null;
     mark = null;
     ekologi = null;
     ekoLagerVal = "stromtathet";
@@ -998,20 +999,20 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     ekologiLaddar = false;
     const ekoNr = ++ekologiSeq;
     if (ny) {
-      try {
-        const res = cache.get(ny.korning_id) ?? (await hamtaResultat(ny.korning_id));
-        cache.set(ny.korning_id, res);
-        const m = amne === "ekologi" || amne === LUFT_AMNE || amne === "mikroklimat" || amne === "buller" || kalla === "lage" || ny.lage_idag
-          ? null
-          : await lasJson<MarkSvar>(`/api/korningar/${encodeURIComponent(ny.korning_id)}/marksiffror?lager=${encodeURIComponent(ny.skillnad_lager)}`).catch(() => null);
-        if (nr !== seq || avslutad) return;
-        r = res;
-        vy = tillampaVal() ?? ny;
-        mark = m;
-      } catch {
-        if (nr !== seq) return;
-        r = undefined;
-      }
+      // Felet visas som fel med Försök igen, inte som "Inga beräknade resultat" (W9).
+      const ut = await laddaVyResultat<ResultatSvar, MarkSvar>(ny, {
+        cache,
+        hamtaResultat,
+        hamtaMark: () =>
+          amne === "ekologi" || amne === LUFT_AMNE || amne === "mikroklimat" || amne === "buller" || kalla === "lage" || ny.lage_idag
+            ? null
+            : lasJson<MarkSvar>(`/api/korningar/${encodeURIComponent(ny.korning_id)}/marksiffror?lager=${encodeURIComponent(ny.skillnad_lager)}`),
+      });
+      if (nr !== seq || avslutad) return;
+      r = ut.r;
+      mark = ut.mark;
+      resultatFel = ut.fel;
+      if (r) vy = tillampaVal() ?? ny;
     }
     if ((lage === "efter" || lage === "skillnad" || lage === "svep") && !harEfter()) lage = "nulage";
     if (amne === "ekologi" && harEkologiUnderlag(info)) ekologiLaddar = true;
@@ -1195,6 +1196,29 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       return;
     }
     if (hanteraRegnForlustSolKlick(m, regnSolCtx)) return;
+    // Väntan på en beräkning (W1, W10) och nytt försök att hämta resultatet (W9).
+    if (m.id === "ar-kor-avbryt") {
+      avbrytVantan(t);
+      return;
+    }
+    if (m.id === "ar-kor-fortsatt") {
+      const forra = t.korning;
+      void fortsattVanta(t).then((fann) => {
+        if (fann || avslutad || t.korning !== forra || !forra) return;
+        t.korning = {
+          ...forra,
+          kanFortsatta: false,
+          fel: "Servern har ingen pågående beräkning för projektet. Ladda om sidan för att se det senaste resultatet, eller räkna igen.",
+        };
+        ritaRegnOchKor();
+      });
+      return;
+    }
+    if (m.id === "ar-resultat-igen") {
+      if (vyBas) cache.delete(vyBas.korning_id);
+      void valjVy(vyBas);
+      return;
+    }
     if (
       hanteraArbetsytaKlick(m, {
         projekt, rot, uiLage, kartLager, mat, sektion, vektorPa,
@@ -1358,6 +1382,8 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     ritaSkiktPanel();
     ritaRegnOchKor();
     await valjAmne(amne);
+    // Efter en omladdning mitt i en beräkning: följ den igen så att förloppet och resultatet syns (W10).
+    if (!avslutad) void aterupptaKorning(t);
     if (lage === "redigera") redigera.planeraRitning();
     karta.uppdateraSkalstock(a.meterPerPx());
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => a?.matOm()));
