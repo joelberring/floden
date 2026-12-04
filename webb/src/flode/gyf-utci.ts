@@ -1012,6 +1012,7 @@ export function kopplaGyfUtciPaneler(
   // Avbryt och tidsgräns för de synkrona anropen (paket 2.3); ett nytt anrop avbryter det förra.
   let gyfAvbryt: AbortController | null = null;
   let vsAvbryt: AbortController | null = null;
+  opts.signal.addEventListener("abort", () => { gyfAvbryt?.abort(); vsAvbryt?.abort(); }, { once: true });
 
   const rita = (): void => {
     vsState.aktivtLage = opts.hamtaLage();

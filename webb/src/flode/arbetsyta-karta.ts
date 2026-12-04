@@ -1284,6 +1284,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     hanteraDockKlick,
     hanteraTidSliderInput,
     avsluta: () => {
+      luftSkissAvbryt?.abort();
       markhojd.avsluta();
       stoppaTidTimer();
       if (avlTimer !== null) window.clearTimeout(avlTimer);

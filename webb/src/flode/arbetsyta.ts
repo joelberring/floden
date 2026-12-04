@@ -1138,6 +1138,8 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     ritaAnalysPanel();
   });
   avbryt.push(avlyssnaKorning);
+  // Stängs arbetsytan slutar ekologiväntan (paket 2.3): anropet avbryts och återanropet släpps.
+  avbryt.push(avbrytEkologiAnalys);
 
   // ---------- Mät- och sektionsverktyg ----------
   synkaMatOchBullerLinje = (): void => {

@@ -347,8 +347,9 @@ export function hamtaEkologiAnalys<T = unknown>(
   ) as Promise<T>;
 }
 
-/** Knappen Avbryt: slutar vänta på det pågående ekologianropet. */
+/** Knappen Avbryt och när arbetsytan stängs: slutar vänta på det pågående ekologianropet. */
 export function avbrytEkologiAnalys(): void {
+  ekologiVidVantan = undefined;
   ekologiAnrop.avbryt();
 }
 

@@ -6,9 +6,11 @@
  *
  * - 503 betyder att servern inte har börjat räkna. Klienten väntar och försöker igen: väntetiden är den
  *   växande väntetiden ur `efterFel`, men aldrig kortare än serverns `Retry-After`. Under tiden visas
- *   "väntar på ledig plats", inte ett fel. Efter `maxForsok` försök ges upp med ett tydligt fel.
+ *   "väntar på ledig plats", inte ett fel. Efter `maxForsok` försök ges upp med ett tydligt fel. Ber servern
+ *   om längre väntan än `TAK_RETRY_AFTER_MS` ges upp direkt med besked.
  * - Andra fel (även 502/504, där servern kan ha börjat räkna) försöks inte igen här; de visas direkt.
- * - Tidsgräns per anrop (samma gräns som för en körning som står still) och Avbryt via `AbortSignal`.
+ * - En gemensam tidsgräns för hela väntan, alla försök och pauser (samma gräns som för en körning som står
+ *   still), och Avbryt via `AbortSignal`.
  *   Avbryt slutar bara vänta i klienten; servern kan räkna klart ändå.
  * - `ettAnropAtGangen`: ett pågående anrop med samma nyckel återanvänds i stället för att ett nytt startas;
  *   ett anrop med en annan nyckel avbryter det förra (W5, ekologi).
@@ -16,13 +18,13 @@
 import { ApiFel } from "../apifel.ts";
 import { esc } from "../sidor.ts";
 import { formatera } from "../tal.ts";
-import { AVBRYT_NOT, efterFel, felText, nyVakt, STANDARD_MAX_FEL_I_RAD, STANDARD_STILLA_GRANS_MS, type Vakt } from "./vantan.ts";
+import { efterFel, felText, nyVakt, STANDARD_MAX_FEL_I_RAD, STANDARD_STILLA_GRANS_MS, type Vakt } from "./vantan.ts";
 
 /** Första väntetiden efter ett 503 (dubblas, högst `TAK_VANTETID_MS` i `vantan.ts`). */
 export const ANALYS_BAS_MS = 2_000;
-/** Tidsgräns för ett analysanrop: samma som för en körning vars status står still (7 min). */
+/** Tidsgräns för hela väntan på ett analysanrop (alla försök och pauser): samma som för en körning som står still (7 min). */
 export const ANALYS_TIDSGRANS_MS = STANDARD_STILLA_GRANS_MS;
-/** Längsta väntan som ett `Retry-After` från servern kan ge. */
+/** Längsta `Retry-After` som klienten väntar ut; ber servern om mer ges upp direkt. */
 export const TAK_RETRY_AFTER_MS = 60_000;
 
 export class AnalysAvbruten extends Error {
@@ -43,6 +45,15 @@ export function vantarPaPlatsText(forsok: number, av: number): string {
 export function upptagenGeUppText(av: number, e: unknown): string {
   return `Servern var upptagen med andra beräkningar vid ${formatera(av, 0)} försök i rad (${felText(e)}). Försök igen om en stund.`;
 }
+
+export function forLangVantanText(vantaMs: number): string {
+  return `Servern är upptagen och ber om längre väntan än ${formatera(Math.round(TAK_RETRY_AFTER_MS / 1000), 0)} s (${formatera(Math.ceil(vantaMs / 1000), 0)} s). Försök igen senare.`;
+}
+
+/** Noten vid Avbryt medan klienten väntar på ledig plats: servern har inte börjat räkna. */
+export const AVBRYT_LEDIG_PLATS_NOT = "Avbryt slutar vänta på ledig plats; servern har inte börjat räkna.";
+/** Noten vid Avbryt medan ett synkront analysanrop pågår. */
+export const AVBRYT_ANALYS_NOT = "Avbryt slutar bara vänta här; analysen kan fortsätta på servern.";
 
 export function tidsgransText(gransMs: number): string {
   const min = gransMs / 60_000;
@@ -84,11 +95,12 @@ export async function korAnalys<T>(anrop: (signal: AbortSignal) => Promise<T>, o
   const gransMs = opts.tidsgransMs ?? ANALYS_TIDSGRANS_MS;
   const yttre = opts.signal;
   let vakt: Vakt = nyVakt(nu());
+  const slutMs = nu() + gransMs;
   for (;;) {
     if (yttre?.aborted) throw new AnalysAvbruten();
     const ctrl = new AbortController();
     let tidenUte = false;
-    const tid = setTimeout(() => { tidenUte = true; ctrl.abort(); }, gransMs);
+    const tid = setTimeout(() => { tidenUte = true; ctrl.abort(); }, Math.max(0, slutMs - nu()));
     const avbryt = (): void => ctrl.abort();
     yttre?.addEventListener("abort", avbryt, { once: true });
     try {
@@ -100,8 +112,10 @@ export async function korAnalys<T>(anrop: (signal: AbortSignal) => Promise<T>, o
       const ut = efterFel(vakt, e, nu(), { basMs, maxFelIRad: max });
       vakt = ut.vakt;
       if (ut.beslut.slag === "ge_upp") throw new ApiFel(upptagenGeUppText(max, e), 503);
-      const retryMs = Math.min(TAK_RETRY_AFTER_MS, (e as ApiFel).vantaMs ?? 0);
+      const retryMs = (e as ApiFel).vantaMs ?? 0;
+      if (retryMs > TAK_RETRY_AFTER_MS) throw new ApiFel(forLangVantanText(retryMs), 503, retryMs);
       const vantaMs = Math.max(vakt.nastaForsokMs - nu(), retryMs, 0);
+      if (nu() + vantaMs >= slutMs) throw new ApiFel(tidsgransText(gransMs), 408);
       opts.vidVantan?.(vantarPaPlatsText(ut.beslut.forsok, ut.beslut.av));
       const sovCtrl = new AbortController();
       const avbrytSov = (): void => sovCtrl.abort();
@@ -151,10 +165,12 @@ export function ettAnropAtGangen<T>(): EttAnropAtGangen<T> {
 /**
  * `laddarHtml` är färdig HTML (skrivs av klienten), `vantText` kommer från `korAnalys` och escapas.
  * Raden medan ett analysanrop pågår: vad som händer ("Beräknar …" eller "väntar på ledig plats …"),
- * knappen Avbryt och den synliga noten att servern kan räkna vidare (samma mönster som paket 1.4).
+ * knappen Avbryt och en synlig not om vad Avbryt gör (samma mönster som paket 1.4): under väntan på ledig plats
+ * har servern inte börjat räkna, under ett pågående anrop kan analysen fortsätta på servern.
  */
 export function analysVantarHtml(laddarHtml: string, vantText: string | null | undefined, avbrytId: string, statusId = ""): string {
   const idAttr = statusId ? ` id="${esc(statusId)}"` : "";
+  const not = vantText ? AVBRYT_LEDIG_PLATS_NOT : AVBRYT_ANALYS_NOT;
   return `<p class="flode-liten flode-dampad"${idAttr} role="status">${vantText ? esc(vantText) : laddarHtml}</p>`
-    + `<p class="flode-liten flode-dampad"><button type="button" class="flode-knapp diskret liten" id="${esc(avbrytId)}">Avbryt</button> ${esc(AVBRYT_NOT)}</p>`;
+    + `<p class="flode-liten flode-dampad"><button type="button" class="flode-knapp diskret liten" id="${esc(avbrytId)}">Avbryt</button> ${esc(not)}</p>`;
 }

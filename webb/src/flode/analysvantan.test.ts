@@ -85,7 +85,11 @@ test("W8: efter gränsen ges upp med ett tydligt fel", T, async () => {
   let n = 0;
   const fel = await korAnalys(
     async () => { n += 1; throw new ApiFel("upptagen", 503, 0); },
-    { sov: async () => {}, basMs: 1, maxForsok: 3, nu: () => 0 },
+    {
+      // Egen gräns: utan den skulle en klient som aldrig ger upp hänga i stället för att falla.
+      sov: async () => { if (n > 20) throw new Error(`fler än 20 försök: gränsen på 3 försök hålls inte`); },
+      basMs: 1, maxForsok: 3, nu: () => 0,
+    },
   ).then(() => null, (e: unknown) => e);
   assert.equal(n, 3);
   assert.ok(fel instanceof ApiFel);
@@ -174,16 +178,19 @@ test("W5: nya parametrar avbryter det pågående ekologianropet (ett åt gången
       const s = init?.signal as AbortSignal;
       signaler.push(s);
       if (signaler.length === 1) {
-        return new Promise<Response>((_, reject) => s.addEventListener("abort", () => reject(new DOMException("avbrutet", "AbortError"))));
+        // Egen gräns: avbryts anropet inte inom 300 ms avvisas det med "hängde", så att testet faller rent.
+        return new Promise<Response>((_, reject) => {
+          const tid = setTimeout(() => reject(new ApiFel("hängde", 400)), 300);
+          s.addEventListener("abort", () => { clearTimeout(tid); reject(new DOMException("avbrutet", "AbortError")); });
+        });
       }
       return svar(200, { ok: true });
     },
     async () => {
-      const forsta = hamtaEkologiAnalys({ omrade_id: "w5-q" }).catch(() => "avbrutet");
+      const forsta = hamtaEkologiAnalys({ omrade_id: "w5-q" }).catch((e: Error) => (e.name === "AnalysAvbruten" ? "avbrutet" : e.message));
       await new Promise((r) => setTimeout(r, 1));
       await hamtaEkologiAnalys({ omrade_id: "w5-q", scenario: "mitt-forslag" });
-      const utfall = await Promise.race([forsta, new Promise((r) => setTimeout(() => r("hänger"), 200))]);
-      assert.equal(utfall, "avbrutet", "det förra ekologianropet avbröts inte");
+      assert.equal(await forsta, "avbrutet", "det förra ekologianropet avbröts inte");
     },
   );
   assert.equal(signaler.length, 2);
@@ -201,6 +208,78 @@ test("W5: efter ett avslutat anrop startar samma parametrar ett nytt anrop (inge
     },
   );
   assert.equal(n, 2);
+});
+
+// ------------------------------------------------------------------ Granskningen av PR #263
+
+test("W5: ett ekologianrop som avvisades släpps, och samma parametrar startar sedan ett nytt serveranrop", T, async () => {
+  const { hamtaEkologiAnalys } = await apiModul();
+  let n = 0;
+  await medFetch(
+    async () => { n += 1; return n === 1 ? svar(404, { fel: "saknas" }) : svar(200, { ok: true }); },
+    async () => {
+      const fel = await hamtaEkologiAnalys({ omrade_id: "w5-s" }).then(() => null, (e: unknown) => e);
+      assert.ok(fel instanceof ApiFel && fel.status === 404);
+      assert.deepEqual(await hamtaEkologiAnalys({ omrade_id: "w5-s" }), { ok: true });
+    },
+  );
+  assert.equal(n, 2, "det avvisade anropet återanvändes i stället för att ett nytt startades");
+});
+
+test("W8: Retry-After över taket (60 s) ger upp direkt med besked i stället för att korta väntan", T, async () => {
+  const { korAnalys, TAK_RETRY_AFTER_MS } = await vantanModul();
+  assert.equal(TAK_RETRY_AFTER_MS, 60_000);
+  let n = 0;
+  const sovMs: number[] = [];
+  const fel = await korAnalys(async () => { n += 1; throw new ApiFel("upptagen", 503, 120_000); }, {
+    sov: async (ms: number) => { sovMs.push(ms); },
+    nu: () => 0,
+  }).then(() => null, (e: unknown) => e);
+  assert.equal(n, 1);
+  assert.deepEqual(sovMs, []);
+  assert.match((fel as Error).message, /Servern är upptagen och ber om längre väntan än 60 s \(120 s\)\. Försök igen senare\./);
+  // Exakt vid taket väntar klienten ut det.
+  let m = 0;
+  const vantat: number[] = [];
+  await korAnalys(async () => { m += 1; if (m === 1) throw new ApiFel("upptagen", 503, 60_000); return 1; }, {
+    sov: async (ms: number) => { vantat.push(ms); },
+    nu: () => 0,
+  });
+  assert.deepEqual(vantat, [60_000]);
+});
+
+test("W8: Retry-After som HTTP-datum blir väntetid i ms", T, async () => {
+  const { lasJson } = await apiModul();
+  const datum = new Date(Date.now() + 10_000).toUTCString();
+  const fel = await medFetch(
+    async () => svar(503, { fel: "upptagen" }, { "Retry-After": datum }),
+    () => lasJson("/api/analys/gyf?omrade_id=x").then(() => null, (e: unknown) => e),
+  );
+  const ms = (fel as ApiFel).vantaMs;
+  assert.ok(ms !== null && ms > 7_000 && ms <= 10_000, `vantaMs ${ms}`);
+});
+
+test("tidsgränsen gäller hela väntan: försök och pauser tillsammans", T, async () => {
+  const { korAnalys } = await vantanModul();
+  let klocka = 0;
+  let n = 0;
+  const fel = await korAnalys(async () => { n += 1; throw new ApiFel("upptagen", 503, 0); }, {
+    sov: async (ms: number) => { klocka += ms; },
+    nu: () => klocka,
+    basMs: 30,
+    tidsgransMs: 50,
+  }).then(() => null, (e: unknown) => e);
+  // Försök vid 0 och 30 ms; nästa skulle bli vid 90 ms, efter gränsen 50 ms.
+  assert.equal(n, 2);
+  assert.ok(fel instanceof ApiFel && fel.status === 408);
+  assert.match((fel as Error).message, /gav inget svar på 0 s|gav inget svar på/);
+});
+
+test("städning: GYF/UTCI avbryter väntan när panelen lämnas, ekologins återanrop släpps när arbetsytan stängs", T, () => {
+  const gyf = kalla("./gyf-utci.ts");
+  assert.match(gyf, /opts\.signal\.addEventListener\("abort", \(\) => \{ gyfAvbryt\?\.abort\(\); vsAvbryt\?\.abort\(\); \}/);
+  assert.match(kalla("../api.ts"), /export function avbrytEkologiAnalys\(\): void \{\s*ekologiVidVantan = undefined;/);
+  assert.match(kalla("./arbetsyta.ts"), /avbryt\.push\(avbrytEkologiAnalys\)/);
 });
 
 // ------------------------------------------------------------------ Kopplingen i de fyra panelerna
@@ -221,11 +300,14 @@ test("panelerna visar 'väntar på ledig plats' och Avbryt medan analysen pågå
   });
   for (const [namn, h, id] of [["GYF", gyfHtml, "ar-gyf-avbryt"], ["UTCI", vsHtml, "ar-vs-avbryt"], ["luftskiss", luftHtml, "ar-luft-skiss-avbryt"], ["ekologi", ekoHtml, "ar-eko-avbryt"]] as const) {
     assert.match(h, new RegExp(`id="${id}"[^>]*>Avbryt<`), `${namn}: ingen Avbryt-knapp`);
-    assert.match(h, /fortsätter på servern/, `${namn}: Avbryt säger inte att servern räknar vidare`);
   }
   for (const [namn, h] of [["GYF", gyfHtml], ["luftskiss", luftHtml], ["ekologi", ekoHtml]] as const) {
     assert.match(h, /Väntar på ledig plats/, `${namn}: väntan på ledig plats syns inte`);
+    assert.match(h, /Avbryt slutar vänta på ledig plats; servern har inte börjat räkna/, `${namn}: fel not under väntan på ledig plats`);
+    assert.doesNotMatch(h, /fortsätter på servern|kan fortsätta på servern/, `${namn}: säger att servern räknar fast den inte har börjat`);
   }
+  assert.match(vsHtml, /Avbryt slutar bara vänta här; analysen kan fortsätta på servern/, "UTCI: noten under ett pågående anrop");
+  assert.doesNotMatch(vsHtml, /fortsätter på servern/);
   assert.match(vsHtml, /Beräknar SVF, skugga, T<sub>mrt<\/sub> och UTCI/);
   assert.match(luft.luftSkissResultatHtml(null, true), /Beräknar skissutsläpp/);
 });
