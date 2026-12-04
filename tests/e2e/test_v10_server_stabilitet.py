@@ -413,7 +413,8 @@ def test_e2e_oom_sigkill_och_ramvakt_i_barnprocess_och_aterhamtning(
     """SIGKILL-död och RSS-vaktsdöd i barnprocess påverkar aldrig webbprocessen;
     `/api/halsa` förblir `200 OK` (0 PII) och nästa riktiga K20-jobb lyckas i samma tjänst."""
     monkeypatch.setenv("FLODEN_EXEKUTOR", "process")
-    monkeypatch.setenv("FLODEN_JOBB_MAX_RAM_MB", "64")
+    # Över förhandsgranskningens baslinje för en barnprocess (225 MB sedan åtgärdsplan 2.2).
+    monkeypatch.setenv("FLODEN_JOBB_MAX_RAM_MB", "300")
     monkeypatch.setenv("FLODEN_JOBB_MAX_TID_S", "30")
 
     ursprunglig_bygg = subproc_kor._bygg_barnkommando  # noqa: SLF001
@@ -450,10 +451,10 @@ def test_e2e_oom_sigkill_och_ramvakt_i_barnprocess_och_aterhamtning(
         assert "arbetsminne" in slut_a["fel_forklaring"].lower()
         assert app.fragor._subproc.aktiva_pids() == []  # noqa: SLF001
 
-        # Del B: Barnprocess allokerar > 64 MB och dödas aktivt av RSS-vakten.
+        # Del B: Barnprocess allokerar > 300 MB och dödas aktivt av RSS-vakten.
         rss_kod = (
             "import time\n"
-            "buf = bytearray(b'\\x01') * (135 * 1024 * 1024)\n"
+            "buf = bytearray(b'\\x01') * (450 * 1024 * 1024)\n"
             "time.sleep(15)\n"
             "assert len(buf) > 0\n"
         )

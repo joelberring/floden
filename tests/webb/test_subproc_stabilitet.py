@@ -163,14 +163,17 @@ def test_riktig_k20_korning_i_barnprocess_skriver_resultat_och_run_json(
 def test_rss_vakt_dodar_minneshungrig_barnprocess_och_webbprocessen_lever_vidare(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Riktig barnprocess som allokerar > 64 MB dödas av RSS-vakten; `/api/halsa` ger 200 OK."""
+    """Riktig barnprocess som allokerar > 300 MB dödas av RSS-vakten; `/api/halsa` ger 200 OK.
+
+    Gränsen ligger över förhandsgranskningens baslinje för en barnprocess (225 MB sedan
+    åtgärdsplan 2.2), annars nekas frågan innan barnet startar."""
     monkeypatch.setenv("FLODEN_EXEKUTOR", "process")
-    monkeypatch.setenv("FLODEN_JOBB_MAX_RAM_MB", "64")
+    monkeypatch.setenv("FLODEN_JOBB_MAX_RAM_MB", "300")
     monkeypatch.setenv("FLODEN_JOBB_MAX_TID_S", "30")
 
     kod = (
         "import time\n"
-        "block = bytearray(b'\\x01') * (130 * 1024 * 1024)\n"
+        "block = bytearray(b'\\x01') * (450 * 1024 * 1024)\n"
         "time.sleep(15)\n"
         "assert len(block) > 0\n"
     )
@@ -524,7 +527,7 @@ def test_felforklaring_och_docker_compose_cx23_forval() -> None:
     for rad in (
         "FLODEN_EXEKUTOR: ${FLODEN_EXEKUTOR:-process}",
         "FLODEN_MAX_SAMTIDIGA_BERAKNINGAR: ${FLODEN_MAX_SAMTIDIGA_BERAKNINGAR:-2}",
-        "FLODEN_JOBB_MAX_RAM_MB: ${FLODEN_JOBB_MAX_RAM_MB:-2200}",
+        "FLODEN_JOBB_MAX_RAM_MB: ${FLODEN_JOBB_MAX_RAM_MB:-}",  # härleds (åtgärdsplan 2.2)
         "FLODEN_JOBB_MAX_TID_S: ${FLODEN_JOBB_MAX_TID_S:-300}",
         "FLODEN_MIN_LEDIG_DISK_MB: ${FLODEN_MIN_LEDIG_DISK_MB:-500}",
         "OPENBLAS_NUM_THREADS: ${OPENBLAS_NUM_THREADS:-1}",

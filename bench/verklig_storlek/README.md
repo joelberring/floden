@@ -74,7 +74,7 @@ Vad tabellen visar:
 - **Ekologi** stoppas av fläckgränsen 120. Med gränsen höjd tar det 20 s. Tidsskattningen är 1,6 gånger
   för hög, men minnesskattningen är 10 gånger för låg (44 mot 452 MB).
 - Minnet för de lätta ämnena (378–452 MB) är till största delen barnprocessens baslinje efter importerna.
-  Förhandsgranskningen räknar med 24 MB (`_BAS_RAM_MB`, fynd K3).
+  Förhandsgranskningen räknade med 24 MB (`_BAS_RAM_MB`, fynd K3); sedan åtgärdsplan 2.2 225 MB.
 
 Mätningen är kall: varje körning startar en ny barnprocess med tom cache (också tom horisontcache), och
 det finns ingen förberäknad `horisont/` bredvid `k1/`. Sol räknar horisonten bara för de riktningar som
@@ -86,3 +86,30 @@ husen eller maskinen. Den ska mätas om på servern i etapp 4.
 Begränsningar: mätt en gång per ämne (ingen median), på en delad maskin och inte på servern. Terrängen och
 husen är påhittade. Sol för ett ritat förslag (före och efter i samma körning) och SVF är inte mätta
 (`--amnen svf` finns).
+
+## Synkrona analyser: `intervall` och `svf-intervall` (paket 2.1, `matning_analys.py`)
+
+```
+PYTHONPATH=src python bench/verklig_storlek/matning_analys.py   # skriver matning_analys.json
+```
+
+`POST /api/analys/intervall` och `POST /api/analys/svf-intervall` räknas i servern i huvudprocessen,
+inte i en barnprocess. Här körs samma funktioner (utan förslag, förvalda parametrar: klimatfaktor
+1–1,25, 16 riktningar) i en barnprocess under serverns vakt med 2 200 MB och 300 s, på samma område
+(3 511 876 celler). Mätt 2026-12-04 på samma slags maskin (2 kärnor, Python 3.13, delad med andra
+agenter), en gång per analys. Inläsningen av markmodellen ingår i "tid totalt"; i servern görs den
+en gång per projekt och ligger sedan kvar i huvudprocessens minne.
+
+| Analys | Inläsning av markmodellen | Själva analysen | Tid totalt | RSS efter importer | RSS efter inläsning | Toppminne (vakten) |
+|---|---|---|---|---|---|---|
+| `intervall` | 14,5 s | 4,3 s | 20,5 s | 202 MB | 679 MB | 686 MB |
+| `svf-intervall` | 12,2 s | 45,7 s | 59,5 s | 203 MB | 667 MB | **2 158 MB** |
+
+- `intervall` är lätt: själva analysen tar 4 s och lägger nästan inget minne utöver markmodellen
+  (cirka 480 MB för 3,5 M celler).
+- `svf-intervall` är tungt: 46 s och ungefär 1 500 MB utöver markmodellen, nästan hela gränsen
+  2 200 MB för ett barnjobb. I servern hamnar det i huvudprocessen, ovanpå dess egna 888 MB. Det är
+  skälet till att analyserna i anropet tar en av de tunga platserna (åtgärdsplan 2.1): ingen annan
+  tung beräkning får köra samtidigt utöver taket. Barnprocessens RSS- och tidsvakt gäller inte för dem.
+- Förslag (`efter`) är inte mätta; de räknar både före och efter och bör ta mer.
+

@@ -45,7 +45,10 @@ from karna.utredning import Analys, KorbarFraga
 KONTRAKT_SAMMANSTALLNING = "K20/v1-sammanstallning"
 
 # Deterministiska resursmodeller för förhandsgranskning (A9).
-_BAS_RAM_MB = 24.0
+_BAS_RAM_MB = 225.0
+"""Barnprocessens minne vid start, efter importerna och innan data läses (åtgärdsplan 2.2, K3):
+uppmätt 204–206 MB efter importerna och 225 MB i toppminne för den minsta frågan
+(`vatten_a1_uppfyllnad`), Python 3.13, 2026-12-04. Tidigare 24 MB."""
 MAX_TILLATEN_KARNA_NAN_ANDEL = 0.50
 _STANDARD_NAN_TROSKEL_ANDEL = MAX_TILLATEN_KARNA_NAN_ANDEL
 _MAX_EKOLOGI_FLACK_RASTER_CELLER = 2_000_000

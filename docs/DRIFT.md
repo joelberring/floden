@@ -622,9 +622,9 @@ Samma Docker-avbildning (`ghcr.io/joelberring/floden`) kör både ensam basserve
 | Extra tjänster | **0 extra tjänster** (ingen GPU, ingen S3, ingen extern kö) | **0 extra tjänster** (samma Compose-stack) | Hetzner Object Storage (S3) och/eller lokal `data/forberaknat/` + `floden drift arbetare` |
 | `FLODEN_MEM_LIMIT` | `3g` | `6g` | `3g`–`6g` på webb; friare på arbetarnod |
 | `FLODEN_EXEKUTOR` | `process` | `process` | `process` (barnprocesser på webb) eller opt-in `jobbko` (producent till SQLite pull-kö `S5k`) |
-| `FLODEN_JOBB_MAX_RAM_MB` | `2200` | `4200` | Basserver `2200`–`4200`; arbetarnod efter maskin |
+| `FLODEN_JOBB_MAX_RAM_MB` | tom: härleds (ca `1 900` vid `888` MB huvudprocess) | tom: härleds | Basserver tom (härleds); arbetarnod efter maskin |
 | `FLODEN_JOBB_MAX_TID_S` | `300` | `300` | Basserver `300`; långa jobb på arbetarnod med lease-heartbeat |
-| `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` | `2` | `4` | `2`–`4` på webb + valfritt antal arbetarnoder |
+| `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` | `2` (budgeten räcker till `1` tungt jobb) | `4` (budgeten räcker till `2`) | `2`–`4` på webb + valfritt antal arbetarnoder |
 | `FLODEN_LOKAL_DISK_MAX_GB` | `12` | `28` | Lokal cache `12`–`28` GB + S3 för förberäknat |
 | `FLODEN_AUTO_STADA_DISK` | `1` (var 24:e timme i containern) | `1` (var 24:e timme i containern) | `1` på webb + S3-livscykelregler |
 | `FLODEN_MAX_SANKGRAF_CELLER` | `4500000` | `9500000` | Lokalt tak på webb; större rutor på arbetarnod |
@@ -632,9 +632,36 @@ Samma Docker-avbildning (`ghcr.io/joelberring/floden`) kör både ensam basserve
 | `FLODEN_MAX_EKOLOGI_CELLER` | `1000000` | `2000000` | Lokalt tak på webb; tunga körningar på arbetarnod |
 | `FLODEN_MAX_PNG_PIXLAR` | `2048` | `2048` | `2048` |
 
+### Minnesbudget (åtgärdsplan 2.2)
+
+Containerns minne delas av huvudprocessen och de tunga jobben (barnprocesserna och analyserna som
+räknas i anropet). Servern räknar därför med en budget:
+
+`budget = containerns gräns (cgroup) − huvudprocessens RSS − 256 MB marginal`
+
+- **Antal tunga jobb åt gången** är `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`, men aldrig fler än budgeten
+  räcker till (budgeten delat med gränsen per jobb, eller med 2 200 MB när gränsen härleds), och
+  minst ett. Det bestäms när servern startar. Kön, de synkrona analysanropen (ekologi, GYF, UTCI,
+  buller, `intervall`, `svf-intervall`) och rapportens luftsteg delar på platserna (åtgärdsplan 2.1).
+- **Gränsen per jobb** är `FLODEN_JOBB_MAX_RAM_MB` om den är satt. Är den tom (förval i
+  `docker-compose.prod.yml`) räknas den om före varje jobb som budgeten just då delat med antalet
+  platser. På CX23 (`3g`, huvudprocessen `888` MB) blir det ett jobb åt gången med ca `1 928` MB.
+- **Varning:** går uttryckliga värden inte ihop (t.ex. `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2` och
+  `FLODEN_JOBB_MAX_RAM_MB=2200` i `3g`, eller `2200` MB för ett jobb när huvudprocessen har vuxit)
+  loggas `Minnesbudget: …` när servern startar och visas i `/api/halsa` under
+  `minnesbudget.varningar`. Värdena används ändå (gränsen per jobb), men antalet platser sänks.
+- Utan känd containergräns (t.ex. lokalt utan `mem_limit`) gäller värdena som förut:
+  `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` platser och `2200` MB per jobb.
+- Förhandsgranskningen räknar med att en barnprocess har ca `225` MB redan vid start
+  (`_BAS_RAM_MB` i `src/karna/korplan.py`, tidigare `24` MB).
+
+**Joel på servern:** står `FLODEN_JOBB_MAX_RAM_MB=2200` i `/srv/floden/.env` (Profil A tidigare),
+ta bort raden och starta om (`docker compose -f docker-compose.prod.yml up -d`). Kontrollera sedan
+`minnesbudget` i `/api/halsa`: `platser` ska vara `1` och `varningar` tom.
+
 ### R1 Operativa prestanda- och webbpaketmål (Profil A, CX23)
 
-Utöver de hårda gränserna i tabellen ovan (`3g` container, `2 200 MB` per barnjobb, `2` samtidiga jobb) gäller följande operativa R1-mål för normalt kvarter (`≤ 500×500 m` / `≤ 2×2` rutor) på CX23 (`2 vCPU`, `4 GB RAM`, `35,97 GB` ledig disk, se fullständig baslinje i `docs/VALIDERING.md`):
+Utöver de hårda gränserna i tabellen ovan (`3g` container, ett tungt jobb åt gången med gränsen ur minnesbudgeten, se "Minnesbudget" nedan) gäller följande operativa R1-mål för normalt kvarter (`≤ 500×500 m` / `≤ 2×2` rutor) på CX23 (`2 vCPU`, `4 GB RAM`, `35,97 GB` ledig disk, se fullständig baslinje i `docs/VALIDERING.md`):
 
 - **Container- och jobbminne:** webbservern i vila `< 400 MiB` RSS; topp under last `< 2 560 MiB`; skyfall `< 1 200 MiB`; dagsljus (`K=180` förberäknad) `< 900 MiB`; högupplöst buller (`rust/buller_karna`, `≥ 2 000` punkter) `< 800 MiB`.
 - **Körtider och latens:** `/api/halsa` och UI `GET` `p95 < 100 ms`; `statisk_fyllning` (1 ruta) `< 2 s`; `tvad` (`subgrid ≥ 2`, Rust) `< 20 s`; UTCI (`K=180`) `< 5 s`; buller (`≥ 2 000` fasadpunkter, `reflexordning=1`) `< 10 s`.
@@ -650,7 +677,8 @@ Rekommenderade inställningar i `/srv/floden/.env` för stabil drift utan GPU oc
 FLODEN_MEM_LIMIT=3g
 FLODEN_SERVER=asgi
 FLODEN_EXEKUTOR=process
-FLODEN_JOBB_MAX_RAM_MB=2200
+# FLODEN_JOBB_MAX_RAM_MB sätts inte: gränsen per jobb härleds ur minnesbudgeten (åtgärdsplan 2.2).
+# Det tidigare värdet FLODEN_JOBB_MAX_RAM_MB=2200 rymdes inte bredvid huvudprocessen i 3g.
 FLODEN_JOBB_MAX_TID_S=300
 FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2
 FLODEN_MIN_LEDIG_DISK_MB=500
@@ -682,7 +710,7 @@ För 5–10 samtidiga användare, större projektmosaiker (upp till 3 × 3 rutor
 # Profil B: Hetzner CX33 (8 GB RAM, 4 vCPU, 80 GB SSD)
 FLODEN_MEM_LIMIT=6g
 FLODEN_EXEKUTOR=process
-FLODEN_JOBB_MAX_RAM_MB=4200
+# FLODEN_JOBB_MAX_RAM_MB sätts inte: härleds ur minnesbudgeten (6g ger två jobb om ca 2 500 MB).
 FLODEN_JOBB_MAX_TID_S=300
 FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=4
 FLODEN_MIN_LEDIG_DISK_MB=1000
@@ -767,7 +795,8 @@ docker compose -f docker-compose.prod.yml exec floden \
 | `disk_ledig_gb` | Ledigt diskutrymme i GB på filsystemet för `data/cache`. | Tydligt över `8,0` GB (`FLODEN_DISK_VARNING_GB`, under `8,0` GB sätts `disk_varning: true` och `utv_drift_halsa` larmar i `varningar`; under `0,5` GB stoppar diskvakten nya körningar med HTTP `507`). |
 | `disk_varning` | Boolesk låg-disk-flagga (`disk_ledig_gb < FLODEN_DISK_VARNING_GB`, PII-fri, inga sökvägar). | `false` vid normal drift (`true` indikerar att cache eller gamla Docker-lager behöver rensas). |
 | `exekutor` | Aktivt körläge för tunga K20-utredningar (`process`, `trad` eller opt-in `jobbko`). | `process` i produktion (isolerade barnprocesser skyddar webbservern från OOM; `jobbko` skickar K20-jobb till `floden-arbetare`). |
-| `ko` | Ögonblicksbild `{koade, pagaende, max_ko}` för webbens körkö. | `koade < max_ko` (`max_ko` standard `16`). |
+| `ko` | Ögonblicksbild `{koade, pagaende, max_ko}` för webbens körkö. Sedan åtgärdsplan 2.1 ingår synkrona analysanrop: `pagaende` när de räknar, `koade` medan de väntar på en plats. | `koade < max_ko` (`max_ko` standard `16`). |
+| `minnesbudget` | Åtgärdsplan 2.2: `grans_mb`, `huvudprocess_mb`, `marginal_mb`, `budget_mb` (gränsen minus huvudprocessen och marginalen), `platser` (tunga jobb åt gången), `platser_begarda` (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`), `jobb_max_ram_mb`, `jobb_max_ram_kalla` (`harledd`, `miljo` eller `satt`) och `varningar`. `null` innan frågetjänsten finns. | `platser: 1`, `jobb_max_ram_kalla: "harledd"` och tom `varningar` på CX23. |
 
 ### Diskfördelning och låg-disk-varning (`< 8,0 GB`, A16)
 

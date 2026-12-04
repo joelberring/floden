@@ -36,7 +36,8 @@ from demovarld.varld import nytt_hus_polygon
 def test_driftens_miljo_lases_ur_compose_filen() -> None:
     m = driftens_miljo()
     assert m["FLODEN_EXEKUTOR"] == "process"
-    assert m["FLODEN_JOBB_MAX_RAM_MB"] == "2200"
+    # Tom i compose-filen (härleds ur minnesbudgeten, åtgärdsplan 2.2) och tas därför inte med.
+    assert "FLODEN_JOBB_MAX_RAM_MB" not in m
     assert m["FLODEN_JOBB_MAX_TID_S"] == "300"
     assert m["FLODEN_SERVER"] == "asgi"
     # Tomma förval (t.ex. S3-nycklar) tas inte med, och arbetarens variabler hör inte hit.

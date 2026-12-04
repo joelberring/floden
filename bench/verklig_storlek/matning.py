@@ -55,10 +55,12 @@ def serverns_granser(compose: Path = COMPOSE) -> dict[str, float]:
     text = compose.read_text(encoding="utf-8")
     ut: dict[str, float] = {}
     for var in ("FLODEN_JOBB_MAX_RAM_MB", "FLODEN_JOBB_MAX_TID_S"):
-        m = re.search(rf"{var}:\s*\$\{{{var}:-([0-9.]+)\}}", text)
+        m = re.search(rf"{var}:\s*\$\{{{var}:-([0-9.]*)\}}", text)
         if m is None:
             raise SystemExit(f"Hittar inte {var} i {compose}")
-        ut[var] = float(m.group(1))
+        # Tomt förval (FLODEN_JOBB_MAX_RAM_MB sedan åtgärdsplan 2.2): gränsen härleds ur
+        # containerns minnesbudget; utan container gäller serverns standard 2 200 MB.
+        ut[var] = float(m.group(1)) if m.group(1) else 2200.0
     m = re.search(r"mem_limit:\s*\$\{FLODEN_MEM_LIMIT:-([0-9]+[gm])\}", text)
     if m is not None:
         ut["mem_limit"] = m.group(1)  # type: ignore[assignment]

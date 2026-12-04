@@ -95,10 +95,12 @@ from webb.subproc_kor import (
     SubprocMinneFel,
     SubprocTimeoutFel,
     befintlig_sokvag,
+    cgroup_minne_grans_mb,
     inre_tidsgrans_s,
     kor_fraga_i_barnprocess,
     kor_vektor_i_barnprocess,
     las_framsteg,
+    process_rss_mb,
 )
 
 try:  # fcntl finns inte på Windows; då gäller bara regeln vid första inläsningen
@@ -235,6 +237,21 @@ def las_max_samtidiga_berakningar(varde: int | None = None) -> int:
             f"Ogiltigt värde i FLODEN_MAX_SAMTIDIGA_BERAKNINGAR={raw!r}: måste vara > 0."
         )
     return antal
+
+
+MINNESMARGINAL_MB = 256.0
+"""Säkerhetsmarginal i containerns minnesbudget (åtgärdsplan 2.2): sidcache, trådstackar och
+att huvudprocessen växer under ett jobb."""
+
+
+def _ram_uttrycklig(varde: float | None) -> bool:
+    raw = os.environ.get("FLODEN_JOBB_MAX_RAM_MB")
+    return varde is not None or (raw is not None and bool(raw.strip()))
+
+
+def _platser_uttryckliga(varde: int | None) -> bool:
+    raw = os.environ.get("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR")
+    return varde is not None or (raw is not None and bool(raw.strip()))
 
 
 class TungaPlatser:
@@ -481,8 +498,14 @@ class FragaTjanst:
         self._mapp_stampel = -1
         self._subproc = SubprocHanterare()
         self._exekutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floden-kor")
-        self.platser = TungaPlatser(las_max_samtidiga_berakningar(max_samtidiga_berakningar))
-        """Platser för tunga beräkningar: kön, synkrona körningar och analyser i anropet (2.1)."""
+        self._ram_uttrycklig = _ram_uttrycklig(jobb_max_ram_mb)
+        self._platser_uttryckliga = _platser_uttryckliga(max_samtidiga_berakningar)
+        self._platser_begarda = las_max_samtidiga_berakningar(max_samtidiga_berakningar)
+        self.platser = TungaPlatser(self._platser_for_budget())
+        """Platser för tunga beräkningar: kön, synkrona körningar och analyser i anropet (2.1),
+        så många som containerns minnesbudget räcker till (2.2)."""
+        for varning in self.minnesbudget()["varningar"]:
+            _logg.warning("Minnesbudget: %s", varning)
         self._synk_vantande = 0
         self._synk_pagaende = 0
         self.tung_plats_vanta_s: float | None = None
@@ -883,12 +906,93 @@ class FragaTjanst:
             **_beskriv_plan(plan),
         }
 
-    def _effektiv_jobb_max_ram_mb(self) -> float:
+    # ------------------------------------------------------------------ minnesbudget (2.2, K3)
+
+    @staticmethod
+    def _budget_mb() -> tuple[float | None, float | None, float | None]:
+        """(containerns gräns, huvudprocessens RSS, budget för tunga jobb) i MB. Budgeten är
+        gränsen minus huvudprocessens minne och `MINNESMARGINAL_MB`; `None` utan känd gräns."""
+        grans = cgroup_minne_grans_mb()
+        rss = process_rss_mb()
+        if grans is None:
+            return None, rss, None
+        return grans, rss, grans - (rss or 0.0) - MINNESMARGINAL_MB
+
+    def _platser_for_budget(self) -> int:
+        """Så många av de begärda platserna som budgeten räcker till, minst en."""
+        _, _, budget = self._budget_mb()
+        if budget is None:
+            return self._platser_begarda
+        per_jobb = self.jobb_max_ram_mb if self._ram_uttrycklig else STANDARD_JOBB_MAX_RAM_MB
+        return max(1, min(self._platser_begarda, int(budget // per_jobb)))
+
+    def _harledd_jobb_max_ram_mb(self) -> float:
+        """Gränsen per jobb utan `FLODEN_JOBB_MAX_RAM_MB`: budgeten nu delad på platserna."""
+        _, _, budget = self._budget_mb()
+        if budget is None:
+            return STANDARD_JOBB_MAX_RAM_MB
+        return max(1.0, round(budget / self.platser.antal, 1))
+
+    def _ram_kalla(self) -> str:
         if self.jobb_max_ram_mb != self._ram_vid_start:
+            return "satt"
+        raw = os.environ.get("FLODEN_JOBB_MAX_RAM_MB")
+        if raw != self._env_ram_vid_start:
+            return "miljo" if raw is not None and raw.strip() else "harledd"
+        return "miljo" if self._ram_uttrycklig else "harledd"
+
+    def _effektiv_jobb_max_ram_mb(self) -> float:
+        kalla = self._ram_kalla()
+        if kalla == "satt":
             return self.jobb_max_ram_mb
-        if os.environ.get("FLODEN_JOBB_MAX_RAM_MB") != self._env_ram_vid_start:
+        if os.environ.get("FLODEN_JOBB_MAX_RAM_MB") != self._env_ram_vid_start and kalla == "miljo":
             return las_jobb_max_ram_mb()
-        return self.jobb_max_ram_mb
+        if kalla == "miljo":
+            return self.jobb_max_ram_mb
+        return self._harledd_jobb_max_ram_mb()
+
+    def minnesbudget(self) -> dict[str, Any]:
+        """Minnesbudgeten för `/api/halsa` (åtgärdsplan 2.2): gräns, huvudprocess, budget,
+        platser och gräns per jobb, med varningar när uttryckliga värden inte går ihop."""
+        grans, rss, budget = self._budget_mb()
+        ram = self._effektiv_jobb_max_ram_mb()
+        kalla = self._ram_kalla()
+        platser = self.platser.antal
+        varningar: list[str] = []
+        if budget is not None and kalla != "harledd":
+            if platser < self._platser_begarda and self._platser_uttryckliga:
+                varningar.append(
+                    f"FLODEN_MAX_SAMTIDIGA_BERAKNINGAR={self._platser_begarda} och "
+                    f"FLODEN_JOBB_MAX_RAM_MB={ram:.0f} ryms inte i containerns budget "
+                    f"{budget:.0f} MB (gränsen {grans:.0f} MB minus huvudprocessen "
+                    f"{rss or 0.0:.0f} MB och marginalen {MINNESMARGINAL_MB:.0f} MB): servern "
+                    f"räknar {platser} tung beräkning(ar) åt gången."
+                )
+            if platser * ram > budget:
+                varningar.append(
+                    f"FLODEN_JOBB_MAX_RAM_MB={ram:.0f} × {platser} plats(er) är mer än "
+                    f"containerns budget {budget:.0f} MB (gränsen {grans:.0f} MB minus "
+                    f"huvudprocessen {rss or 0.0:.0f} MB och marginalen "
+                    f"{MINNESMARGINAL_MB:.0f} MB): containerns minnesgräns kan döda ett jobb "
+                    "(eller servern) innan RSS-vakten hinner. Sänk FLODEN_JOBB_MAX_RAM_MB eller "
+                    "ta bort den, så härleds gränsen ur budgeten."
+                )
+        if budget is not None and budget <= 0.0:
+            varningar.append(
+                f"Containerns gräns {grans:.0f} MB räcker inte ens till huvudprocessen "
+                f"({rss or 0.0:.0f} MB) och marginalen {MINNESMARGINAL_MB:.0f} MB."
+            )
+        return {
+            "grans_mb": grans,
+            "huvudprocess_mb": rss,
+            "marginal_mb": MINNESMARGINAL_MB,
+            "budget_mb": None if budget is None else round(budget, 1),
+            "platser": platser,
+            "platser_begarda": self._platser_begarda,
+            "jobb_max_ram_mb": round(ram, 1),
+            "jobb_max_ram_kalla": kalla,
+            "varningar": varningar,
+        }
 
     def _effektiv_jobb_max_tid_s(self) -> float:
         if self.jobb_max_tid_s != self._tid_vid_start:
@@ -3051,7 +3155,7 @@ class FragaTjanst:
                     min_djup_m=min_djup_m,
                     ut_json=ut_fil,
                     bas_npz=bas_npz if slag == "flodesvagar" else None,
-                    max_ram_mb=self.jobb_max_ram_mb,
+                    max_ram_mb=self._effektiv_jobb_max_ram_mb(),
                     max_tid_s=self.jobb_max_tid_s,
                     hanterare=self._subproc,
                 )

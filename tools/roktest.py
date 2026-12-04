@@ -4,7 +4,8 @@
 
 Startar servern som `deploy/start.sh` gör i avbildningen (`floden webb --ingen-bygg --server asgi
 --host 0.0.0.0 ... --konfig config.toml`) med miljön ur `docker-compose.prod.yml` (tjänsten `floden`:
-exekutor `process`, minnesgräns per jobb 2 200 MB, körtidsgräns 300 s, högst 2 samtidiga beräkningar)
+exekutor `process`, minnesgräns per jobb ur minnesbudgeten (utan containergräns 2 200 MB),
+körtidsgräns 300 s, högst 2 samtidiga beräkningar)
 och kör huvudflödet för demokvarteret via HTTP:
 
   (a) läget idag (skyfall, sol, ekologi),
@@ -80,7 +81,6 @@ TILLAGG_LOKALT: Mapping[str, str] = {"FLODEN_TILLAT_UTAN_INLOGGNING": "1"}
 
 DRIFTENS_KARNVARDEN: Mapping[str, str] = {
     "FLODEN_EXEKUTOR": "process",
-    "FLODEN_JOBB_MAX_RAM_MB": "2200",
     "FLODEN_JOBB_MAX_TID_S": "300",
 }
 """Värden som röktestet förutsätter. Ändras de i compose-filen säger skriptet till (inte tyst)."""

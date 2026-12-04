@@ -464,6 +464,9 @@ def skapa_asgi_app(
         konto=konto,
         klientmapp=klientmapp,
     )
+    # Frågetjänsten skapas vid start, så att minnesbudgetens varningar (åtgärdsplan 2.2) står i
+    # serverns logg direkt och inte först vid första beräkningen.
+    _ = api_app.fragor
     monterad = None
     if mcp_host is not None:
         from floden_mcp.montera import montera_mcp
