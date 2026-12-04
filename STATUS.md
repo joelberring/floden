@@ -2,6 +2,57 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Etapp 0, paket 0.1 – Röktestet som skript (`tools/roktest.py`) och CI-jobb (`roktest`)
+Gjort: `tools/roktest.py` startar servern som `deploy/start.sh` (demovärlden vid behov, sedan `floden webb --ingen-bygg
+--server asgi --host 0.0.0.0 --konfig config.toml`) med förvalen ur `docker-compose.prod.yml` (tjänsten `floden`, läses ur
+filen: `FLODEN_EXEKUTOR=process`, `FLODEN_JOBB_MAX_RAM_MB=2200`, `FLODEN_JOBB_MAX_TID_S=300`,
+`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2` m.fl.; enda tillägg `FLODEN_TILLAT_UTAN_INLOGGNING=1`) och kör 17 steg via HTTP:
+4 läsande (hälsa, projekt/frågor, läget idag-status, rapportlista), (a) läget idag skyfall+sol+ekologi, (b) rita nytt hus
+och kör förslaget med förvald sol, datum+tidsfönster, sammanhängande, VSC och klockslag, samt klockslag för läget idag,
+(c) fyra rapporter med kontroll och nedladdad PDF/Word, (d) två samtidiga `POST /api/analys/ekologi` med `/api/halsa`
+bevakad. Kända fel i `FORVANTADE_FEL` (T1, T6) med felbild (regex); faller de på annat sätt blir de UNDERKÄNT, går de
+igenom blir det en varning. `--bas-url` kör mot en igångvarande server, bara läsande steg utan `--tillat-korningar`.
+CI-jobbet `roktest` (efter `bygg-rust`, ingår i `kvalitet-och-tester`), utfall och serverlogg som artefakt. Enhetstester
+i `tests/verktyg/test_roktest.py` (9 st). Avsnitt i `docs/DRIFT.md`. Ingen beräkningskod ändrad.
+Mätt (lokalt, Linux-VM 2 kärnor/8 GB, Python 3.13, Rust-binärer byggda, `e06659c` + detta paket; kall start utan
+`data/cache`, `data/demo`, `data/lokal`):
+- `floden demo` 73,1 s; servern svarar efter 2,0 s, 250 MB RSS i vila.
+- GODKÄNT: halsa 0,0 s; projekt 0,3 s; lage-idag-status 0,0 s; rapporter-lista 2,4 s; lage-idag 4,8 s (510 MB);
+  forslag-rita 0,1 s; forslag-forval 6,3 s (520 MB); forslag-sol-datum 26,1 s (659 MB); forslag-sol-sammanhangande 30,8 s
+  (538 MB); forslag-sol-vsc 6,8 s (524 MB); lage-idag-sol-klockslag 4,4 s (527 MB); rapport-skyfall-forslag 19,4 s;
+  rapport-dagsljus-forslag 37,5 s; rapport-ekologi-forslag 8,2 s; rapport-skyfall-lage-idag 7,2 s (alla fyra: kontroll
+  godkänd, PDF 7–9 sidor, DOCX öppnas).
+- FÖRVÄNTAT FEL: forslag-sol-klockslag (T1) 12,5 s: `JamforFel: Jämförelse stöder bara GeoTIFF, 'skuggmask' är
+  skuggmask.npy.`; ekologi-samtidigt (T6) 3,2 s: anrop 1 HTTP 500 (`FileNotFoundError … .subproc_spec_….json`), anrop 2
+  HTTP 200, `/api/halsa` pagaende 0 hela tiden.
+- Totalt 245,4 s (4 min 6 s inkl. demo), felkod 0; toppminne server + barn 764 MB, största barnprocess 359 MB. Varm
+  omkörning: 176,9 s, samma utfall (T6 reproducerades båda gångerna).
+- `--bas-url` mot lokal server: 4 läsande godkända, 13 hoppade, felkod 0; ett oväntat fel (`--steg forslag-forval` utan
+  ritat förslag) ger felkod 1.
+- `ruff check tools tests`: 0 fel; `mypy --strict tools/roktest.py`: 0 fel (tools ingår inte i CI:s `mypy src`).
+Öppet: CI-jobbets tid och utfall på GitHub-runnern är inte mätta här. T6 är en kapplöpning; om krocken inte inträffar
+faller steget ändå på `pagaende=0` (samma fynd). `mem_limit` 3g tillämpas inte utanför Docker (toppminnet skrivs ut).
+`tests/drift/test_auto_uppdatera.py::test_ny_avbildning_backup_ok_och_halsa_ok_lyckas_med_s3` föll en gång i en
+samkörning med andra drift-/webbtester men gick igenom 2 av 2 gånger ensam (ingen koppling till detta paket).
+Nästa: krymp `FORVANTADE_FEL` när etapp 3.1 (T1) och 2.1 (T6) är klara; paket 0.2 (skalfall) kan läggas som eget steg.
+Rättat efter oberoende granskning (PR #255 underkänd: T6:s felbild matchade vilket fel som helst):
+- Felbilderna är förankrade i hela beskeden: T1 `JamforFel: Jämförelse stöder bara GeoTIFF, 'skuggmask' är
+  skuggmask\.npy\.`; T6 matchar bara skriptets eget krockbesked, som skrivs endast när ett svar är HTTP 500 med både
+  `FileNotFoundError` och `.subproc_spec_`. "pagaende=0" är ett eget steg `ekologi-i-kon` med eget id T6b.
+- Regel för T6: varje annat svar än 200/409/429/503/T6-krocken, och varje uteblivet svar, är ANNAT fel (rött), även
+  om krocken också syns. Upp till 3 krockförsök; krockar inget och inget annat fel uppstår: varning "förväntat fel gick
+  igenom" (grönt). T6b: ekologianrop som inte ger 200, eller färre än 3 hälsosvar under anropet, är ANNAT fel.
+- Varje ekologianrop får ett nytt `max_flackar` (121–500, ändrar inget för demokvarteret): med samma kropp som en
+  tidigare körning svarade servern ur cachen på 0,0 s, och då gick varken krock eller kö att pröva (uppmätt: varm
+  omkörning gav först falskt "gick igenom" för T6 och "kan inte bedömas" för T6b).
+- 19 nya enhetstester (28 totalt): annat fel, tidsgräns och "inget svar" för T1- och T6-stegen ger UNDERKÄNT; T6-
+  och T6b-stegen körda mot en falsk klient (krock, ZeroDivisionError, inget svar, ingen krock).
+- `tools` ingår i CI:s `ruff check` (en rad); `ruff check src tests testsvit tools`: 0 fel.
+Mätt efter rättningen: sabotage (tillfälligt `1 / 0` i `kor_ekologi_analys`, ej committat), `--steg ekologi-i-kon
+--steg ekologi-samtidigt`: båda UNDERKÄNT ("ANNAT fel än T6b/T6: … HTTP 500: Internt serverfel."), felkod 1. Ren kod,
+kall start: 15 godkända, 3 förväntade fel (T1 7,9 s; T6b 5,8 s: 106 hälsosvar, pagaende 0; T6 5,0 s: anrop 1 HTTP 500
+FileNotFoundError på spec-filen, anrop 2 HTTP 200, försök 1), 0 underkända, felkod 0, totalt 171,0 s (demo 43,9 s),
+toppminne 1 013 MB.
 ## 2026-12-04 – Åtgärdsplan 0.4 – Kontrollsummelåset borttaget ur testerna
 Gjort: Tagit bort de fasta SHA-256-låsen på `docs/BESLUT.md`, `docs/DATAKONTRAKT.md`, `data/mcp/metodstatus.toml` och `pyproject.toml` ur `tests/surrogat_e2e` (`SKYDDADE_BASLINJE_SHA256`, `verifiera_skyddade_baslinjehashar`, hela `test_f8_skyddade_baslinjefiler_oforandrade_mot_main` och hashraderna i `test_f8_pyproject_toml_...`) och ur `tests/e2e_req` (`LOCKED_SHA256`, `verifiera_lasta_sha256` och hashkontrollerna i fem tester). Låsen hörde till surrogat- och R1–R5-uppdragen och fällde CI vid varje beslut som `AGENTS.md` kräver. `test_f3_t1_single_git_worktree_registered` jämför nu den registrerade arbetskopian med `repo_root` i stället för att kräva att sökvägen slutar på `/floden`. Bara testfiler ändrade; de fyra skyddade filerna är orörda.
 Mätt (ren klon i `/tmp/e04/kopia`, detached `e06659c` utan lokal `main`, som CI-checkout):
