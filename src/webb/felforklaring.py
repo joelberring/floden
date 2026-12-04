@@ -33,6 +33,12 @@ TIMEOUT_TEXT = (
     "avgränsning eller färre scenarier åt gången."
 )
 
+DODAD_TEXT = (
+    "Beräkningen stoppades utifrån innan den blev klar (processen avslutades av systemet eller "
+    "vid en omstart), utan att minnet tog slut. Det beror inte på frågan: starta körningen igen."
+)
+
+_DODAD_MARKORER = ("SubprocDodadFel",)
 _INSTANGT_MARKORER = ("InstangtOmradeFel", "saknar utloppssadel")
 _SANKGRAF_CELLTAK_MARKORER = ("FLODEN_MAX_SANKGRAF_CELLER",)
 _MINNE_MARKORER = (
@@ -54,6 +60,8 @@ def forklara_fel(teknisk_text: str | None) -> str | None:
         return INSTANGT_TEXT
     if any(m in teknisk_text for m in _SANKGRAF_CELLTAK_MARKORER):
         return SANKGRAF_CELLTAK_TEXT
+    if any(m in teknisk_text for m in _DODAD_MARKORER):
+        return DODAD_TEXT
     if any(m in teknisk_text for m in _MINNE_MARKORER):
         return MINNE_TEXT
     if any(m in teknisk_text for m in _TIMEOUT_MARKORER):
