@@ -10,7 +10,8 @@
 #      0) Väntar tills /api/halsa visar 0 pågående och 0 köade körningar (K2), högst
 #         FLODEN_VANTA_KORNINGAR_MAX_S (förval 900 s). Därefter uppdateras ändå, med en tydlig
 #         loggrad, så att en ständigt upptagen server inte svälter ut uppdateringar.
-#      a) Kör online-säker SQLite-backup (avbryter helt om backupen misslyckas).
+#      a) Kör online-säker SQLite-backup (avbryter helt om backupen misslyckas eller inte blir
+#         klar inom FLODEN_BACKUP_TIMEOUT_S, förval 300 s).
 #      b) Taggar föregående avbildning som floden-rollback:senaste.
 #      c) Startar om enbart tjänsten floden (docker compose up -d --no-deps floden).
 #      d) Pollar /api/halsa inifrån containern upp till FLODEN_HALSA_TIMEOUT_S (förval 30s).
@@ -43,6 +44,8 @@ Miljövariabler (kan sättas i miljön eller via systemd EnvironmentFile=/srv/fl
   FLODEN_HALSA_TIMEOUT_S    Max väntetid på hälsokontroll i sekunder (förval: 30)
   FLODEN_HALSA_INTERVALL_S  Paus mellan hälsokontroller i sekunder (förval: 2)
   FLODEN_LASFIL             Låsfil för flock (förval: /tmp/floden-auto-uppdatera.lock)
+  FLODEN_BACKUP_TIMEOUT_S   Längsta tid för SQLite-backupen i sekunder (förval: 300); därefter
+                            avbryts uppdateringen som vid misslyckad backup
   FLODEN_VANTA_KORNINGAR_MAX_S
                             Högsta väntan på pågående/köade körningar före omstart (förval: 900;
                             0 = vänta inte)
@@ -153,6 +156,12 @@ if [[ -z "$VANTA_INTERVALL_S" ]]; then
 fi
 VANTA_INTERVALL_S="${VANTA_INTERVALL_S:-10}"
 
+BACKUP_TIMEOUT_S="${FLODEN_BACKUP_TIMEOUT_S:-}"
+if [[ -z "$BACKUP_TIMEOUT_S" ]]; then
+  BACKUP_TIMEOUT_S="$(las_env_varde "$ENV_FIL" FLODEN_BACKUP_TIMEOUT_S 2>/dev/null || true)"
+fi
+BACKUP_TIMEOUT_S="${BACKUP_TIMEOUT_S:-300}"
+
 S3_TYP="${FLODEN_S3_TYP:-}"
 if [[ -z "$S3_TYP" ]]; then
   S3_TYP="$(las_env_varde "$ENV_FIL" FLODEN_S3_TYP 2>/dev/null || true)"
@@ -166,6 +175,10 @@ if [[ ! "$HALSA_TIMEOUT_S" =~ $re_pos_int ]]; then
 fi
 if [[ ! "$HALSA_INTERVALL_S" =~ $re_nonneg_int ]]; then
   fel "FLODEN_HALSA_INTERVALL_S måste vara ett heltal >= 0 (fick: '$HALSA_INTERVALL_S')."
+  exit 2
+fi
+if [[ ! "$BACKUP_TIMEOUT_S" =~ $re_pos_int ]]; then
+  fel "FLODEN_BACKUP_TIMEOUT_S måste vara ett positivt heltal (fick: '$BACKUP_TIMEOUT_S')."
   exit 2
 fi
 if [[ ! "$VANTA_MAX_S" =~ $re_nonneg_int ]]; then
@@ -199,6 +212,10 @@ ROLLBACK_TAG="floden-rollback:senaste"
 
 if ! command -v flock >/dev/null 2>&1; then
   fel "Kommandot 'flock' saknas i PATH; kan inte garantera exklusivt lås."
+  exit 1
+fi
+if ! command -v timeout >/dev/null 2>&1; then
+  fel "Kommandot 'timeout' (coreutils) saknas i PATH; kan inte begränsa backupens tid."
   exit 1
 fi
 if ! command -v docker >/dev/null 2>&1; then
@@ -260,7 +277,7 @@ fi
 if [[ "$TORRKOR" -eq 1 ]]; then
   logga "[torrkörning] Ny avbildning upptäckt: $GAMMAL_IMAGE_ID -> $NY_IMAGE_ID"
   logga "[torrkörning] Skulle först vänta tills inga körningar pågår eller står i kö (högst ${VANTA_MAX_S}s)."
-  logga "[torrkörning] Skulle köra backup: docker compose -f $COMPOSE_FIL exec -T floden ${BACKUP_CMD[*]}"
+  logga "[torrkörning] Skulle köra backup (högst ${BACKUP_TIMEOUT_S}s): docker compose -f $COMPOSE_FIL exec -T floden ${BACKUP_CMD[*]}"
   logga "[torrkörning] Skulle tagga återställningsankare: docker tag $GAMMAL_IMAGE_ID $ROLLBACK_TAG"
   logga "[torrkörning] Skulle starta om: docker compose -f $COMPOSE_FIL up -d --no-deps floden"
   logga "[torrkörning] Skulle polla $HALSA_URL i upp till ${HALSA_TIMEOUT_S}s och rulla tillbaka vid fel."
@@ -381,9 +398,15 @@ if (( VANTA_MAX_S > 0 )); then
   vanta_pa_ledig_ko
 fi
 
-# a) Online-säker SQLite-backup före uppgradering (avbryt helt vid fel).
-logga "Skapar online-säker SQLite-backup före uppgradering ($GAMMAL_IMAGE_ID -> $NY_IMAGE_ID) …"
-if ! docker compose -f "$COMPOSE_FIL" exec -T floden "${BACKUP_CMD[@]}"; then
+# a) Online-säker SQLite-backup före uppgradering (avbryt helt vid fel eller tidsgräns).
+logga "Skapar online-säker SQLite-backup före uppgradering ($GAMMAL_IMAGE_ID -> $NY_IMAGE_ID, högst ${BACKUP_TIMEOUT_S}s) …"
+backup_rc=0
+timeout --kill-after=10 "$BACKUP_TIMEOUT_S" \
+  docker compose -f "$COMPOSE_FIL" exec -T floden "${BACKUP_CMD[@]}" || backup_rc=$?
+if (( backup_rc == 124 || backup_rc == 137 )); then
+  fel "SQLite-backup före uppgradering nådde tidsgränsen ${BACKUP_TIMEOUT_S}s (FLODEN_BACKUP_TIMEOUT_S); avbryter driftsättning utan att starta om floden."
+  exit 1
+elif (( backup_rc != 0 )); then
   fel "SQLite-backup före uppgradering misslyckades; avbryter driftsättning utan att starta om floden."
   exit 1
 fi

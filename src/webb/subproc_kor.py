@@ -666,9 +666,9 @@ def overvaka_barnprocess(
                 returkod=rc,
             )
         raise SubprocMinneFel(
-            f"Beräkningsprocessen dödades med SIGKILL (returkod {rc}), troligen av minnesbrist "
-            f"({matt}); systemets OOM-räknare gick inte att läsa. "
-            "Välj en mindre avgränsning eller färre analyser.",
+            f"Beräkningen krävde troligen mer minne än serverns gräns: processen dödades med "
+            f"SIGKILL (returkod {rc}; {matt}), och systemets OOM-räknare gick inte att läsa, så "
+            "orsaken är inte bekräftad. Välj en mindre avgränsning eller färre analyser.",
             returkod=rc,
         )
 

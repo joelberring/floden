@@ -9,6 +9,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +75,10 @@ if len(args) >= 4 and args[0] == "compose" and args[1] == "-f":
     if rest[:3] == ["exec", "-T", "floden"]:
         inuti = rest[3:]
         if inuti[:3] == ["floden", "konto", "backup"]:
+            if state.get("backup_sov_s"):
+                import time
+
+                time.sleep(float(state["backup_sov_s"]))
             rc = int(state.get("backup_rc", 0))
             if rc != 0:
                 print("simulerat backup-fel", file=sys.stderr)
@@ -792,8 +797,43 @@ def test_ogiltig_vantetid_avvisas(tmp_path: Path, ogiltig: str) -> None:
     assert "FLODEN_VANTA_KORNINGAR_MAX_S" in res.stderr
 
 
-def test_service_tidsgrans_rymmer_vantan() -> None:
-    """systemd får inte döda skriptet medan det väntar in körningar (förval 900 s)."""
+def test_hangande_backup_avbryts_vid_tidsgrans_som_misslyckad_backup(tmp_path: Path) -> None:
+    """En backup som hänger stoppas efter FLODEN_BACKUP_TIMEOUT_S och hanteras som misslyckad
+    backup: ingen taggning, ingen omstart, slutkod skild från 0."""
+    state = _ny_avbildning_state(backup_sov_s=30)
+    _, state_fil, logg_fil, miljo = _bygg_mockmiljo(
+        tmp_path, state, extra_env={"FLODEN_BACKUP_TIMEOUT_S": "1"}
+    )
+    t0 = time.monotonic()
+    res = _kor_skript(miljo)
+    tid_s = time.monotonic() - t0
+
+    assert res.returncode != 0
+    assert tid_s < 20, f"Skriptet väntade ut den hängande backupen ({tid_s:.1f} s)."
+    assert "SQLite-backup" in res.stderr
+    assert "tidsgräns" in res.stderr
+    slut = json.loads(state_fil.read_text(encoding="utf-8"))
+    assert slut["running_image_id"] == "sha256:old_111"
+    assert "floden-rollback:senaste" not in slut["local_tags"]
+    docker_anrop = [a["args"] for a in _las_logg(logg_fil) if a["cmd"] == "docker"]
+    assert not any(a[:1] == ["tag"] for a in docker_anrop)
+    assert not any("up" in a for a in docker_anrop)
+
+
+@pytest.mark.parametrize("ogiltig", ["0", "-3", "fem"])
+def test_ogiltig_backup_tidsgrans_avvisas(tmp_path: Path, ogiltig: str) -> None:
+    _, _, _, miljo = _bygg_mockmiljo(
+        tmp_path, _ny_avbildning_state(), extra_env={"FLODEN_BACKUP_TIMEOUT_S": ogiltig}
+    )
+    res = _kor_skript(miljo)
+    assert res.returncode == 2
+    assert "FLODEN_BACKUP_TIMEOUT_S" in res.stderr
+
+
+def test_service_tidsgrans_rymmer_vantan_och_backup() -> None:
+    """Förvalen för väntan (900 s) och backup (300 s) ryms i servicens TimeoutStartSec."""
     service_text = SERVICE.read_text(encoding="utf-8")
     rad = next(r for r in service_text.splitlines() if r.startswith("TimeoutStartSec="))
-    assert int(rad.split("=", 1)[1]) >= 900 + 300
+    skript = SKRIPT.read_text(encoding="utf-8")
+    assert 'BACKUP_TIMEOUT_S="${BACKUP_TIMEOUT_S:-300}"' in skript
+    assert int(rad.split("=", 1)[1]) > 900 + 300

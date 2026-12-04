@@ -10,8 +10,8 @@ WorkingDirectory=/srv/floden
 EnvironmentFile=-/srv/floden/.env
 UMask=0077
 SyslogIdentifier=floden-auto-uppdatera
-# Rymmer väntan på pågående körningar (FLODEN_VANTA_KORNINGAR_MAX_S, förval 900 s) plus
-# hämtning, backup och två hälsokontroller.
+# Rymmer väntan på pågående körningar (FLODEN_VANTA_KORNINGAR_MAX_S, förval 900 s), backupen
+# (FLODEN_BACKUP_TIMEOUT_S, förval 300 s), hämtning och två hälsokontroller.
 TimeoutStartSec=1500
 # Kontrollerar ny avbildning på ghcr.io (FLODEN_TAG, förval main), tar online-säker
 # SQLite-backup före uppgradering, verifierar /api/halsa inifrån containern och
