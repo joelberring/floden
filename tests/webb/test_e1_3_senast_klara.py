@@ -65,6 +65,11 @@ def test_misslyckad_ny_korning_tar_inte_bort_senaste_lyckade_nulaget(
     assert vyer, "det senaste lyckade nuläget försvann ur statusvägen"
     assert {v["korning_id"] for v in vyer} == {gammal}
     assert poster[gammal]["mall"] == "vatten"
+    # Bestämd ordning (DATAKONTRAKT.md, U5a 2026-12-04): senaste först, sedan senast klara.
+    assert [(x["mall"], x["status"]["korning_id"]) for x in st["korningar"]] == [
+        ("vatten", ny),
+        ("vatten", gammal),
+    ]
 
     # När en ny körning blir klar ersätter den det gamla: bara en post per mall igen.
     monkeypatch.undo()

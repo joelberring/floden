@@ -1261,6 +1261,13 @@ pekas ut av `<kartverktygsmapp>/<projekt>/lage-idag.json` (`{lage, korningar: {<
 aldrig av sig själv; `POST .../rapporter` med dess `korning_id` ger **409** ("rita ett förslag och kör steg 3"), och rapportens underlagstext säger "läget idag"
 om en sådan körning ändå ingår via MCP. MCP: `kor(lage_idag=true)` och `korplan(lage_idag=true)` (exakt ett av `scenario`, `fraga`, `lage_idag`), rollen utredare som för `kor`.
 
+**U5a, additivt (2026-12-04, Joels beslut): senast klara nuläget behålls.** `lage-idag.json` får `senast_klara`
+(`{<mall>: {korning_id, ref, fraga_id, analyser}}`, samma form som posterna i `korningar`, för `vatten` även `skyfall_metod` och
+`forlust_profil`): den senaste körningen per mall som var `klar` när en ny körning för mallen startades. `korningar` pekar som förut ut den
+senaste körningen. `GET .../lage-idag/status` kan ha två poster för samma `mall` så länge den senaste körningen inte är `klar`: först den
+senaste körningen (med sin status `ko`, `kor` eller `fel`), direkt efter den den senast klara. När den nya är klar finns bara den. En klient
+som vill ha en post per mall väljer den med status `klar` för vyer.
+
 **`GET /api/projekt/<id>/rapporter/jobb/<jobb_id>`** (läsare). Jobb (`<rapportmapp>/jobb/j-<12 hex>.json`): `kontrakt`, `jobb_id`, `projekt`,
 `amne`, `korning_id`, `bestallning_id`, `status` (`ko`, `kor`, `klar`, `fel`), `steg` (`skapar`, `paastaenden`, `kontrollerar`,
 `exporterar`), `steg_nr`, `steg_totalt` (4), `text`, `rapport_id` (när rapporten är skapad), `kontroll` (`godkand`, `antal_fel`,
