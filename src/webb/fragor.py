@@ -8,6 +8,7 @@ process (ingen extern kö) och läser det kärnan skrev i resultatmappen.
 Körningar ligger på lokal disk under `korningsmapp/<körnings-id>/`:
 
     korning.json       status (webbens egen, ingår inte i kärnans K0/K22)
+    .agare.las         låsfil: processen som äger en köad/pågående körning håller ett `flock` på den
     resultat/          kärnans utmapp: sammanstallning.json, run.json, <analys>/<scenario>/...
     webb/              PNG-förhandsvisningar och lager.json (cache av det som ritats)
 
@@ -16,6 +17,7 @@ Inloggning och konton finns inte; servern är till för lokal användning.
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import importlib
@@ -97,7 +99,19 @@ from webb.subproc_kor import (
     las_framsteg,
 )
 
+try:  # fcntl finns inte på Windows; då gäller bara regeln vid första inläsningen
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
+
 _logg = logging.getLogger(__name__)
+AGARLAS = ".agare.las"
+"""Låsfil i körningens mapp. Ägande process håller ett `flock` från att körningen skapas
+tills den är klar eller fel; dör processen släpper kärnan låset (åtgärdsplan 1.1, K1)."""
+FEL_UTAN_AGARE = (
+    "Körningen avbröts när servern stoppades eller startades om: ingen serverprocess kör den "
+    "längre. Starta körningen igen."
+)
 _ID = re.compile(r"^[a-z0-9][a-z0-9_.\-]*$")
 _FRAGEFEL = (FragaFel, LosarFel, ScenarioFel, CacheFel)
 MAX_TABELLRADER = 200
@@ -353,12 +367,20 @@ class FragaTjanst:
         self._korningar: dict[str, Korning] = {}
         self._ko_ordning: list[str] = []
         self._aktiva_korningar: set[str] = set()
+        self._agarlas: dict[str, int | None] = {}
+        """Körningar som den här instansen äger (köade eller pågående), med låsfilens fd."""
+        self._disk_stampel: dict[str, int] = {}
+        """`korning.json`:s mtime (ns) när den senast lästes eller skrevs härifrån."""
         self._stangd = False
         self._ko_snapshot: dict[str, int] = {"koade": 0, "pagaende": 0, "max_ko": self.max_ko}
         self._inlast = False
         self._mapp_stampel = -1
         self._subproc = SubprocHanterare()
         self._exekutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floden-kor")
+
+    KOR_MARGINAL_S = 120.0
+    """Marginal utöver jobbgränsen innan en körning som en annan process äger och som står
+    som `kor` räknas som fastnad."""
 
     def _uppdatera_ko_snapshot(self) -> None:
         """Byter ut den oföränderliga kö-ögonblicksbilden (anropas under `self._lock`)."""
@@ -405,6 +427,7 @@ class FragaTjanst:
                     k.slut = k.slut or _nu()
                     k.plan = None
                     self._skriv_status(k)
+                self._slapp_agarlas(kid)
             self._uppdatera_ko_snapshot()
 
     def _kontrollera_diskutrymme(self) -> None:
@@ -804,10 +827,142 @@ class FragaTjanst:
     # ------------------------------------------------------------------ körningar
 
     def _skriv_status(self, k: Korning) -> None:
-        skriv_atomiskt_text(
-            k.mapp / "korning.json",
-            json.dumps(k.som_dict(), indent=2, ensure_ascii=False) + "\n",
+        fil = k.mapp / "korning.json"
+        skriv_atomiskt_text(fil, json.dumps(k.som_dict(), indent=2, ensure_ascii=False) + "\n")
+        try:
+            self._disk_stampel[k.korning_id] = fil.stat().st_mtime_ns
+        except OSError:
+            self._disk_stampel.pop(k.korning_id, None)
+
+    # ------------------------------------------------------------------ ägande (1.1, K1)
+
+    def _ta_agarlas(self, k: Korning) -> None:
+        """Gör den här instansen till körningens ägare. Anropas innan `korning.json` skrivs
+        första gången, så att ingen annan process kan se körningen utan att låset hålls."""
+        fd: int | None = None
+        if fcntl is not None:
+            k.mapp.mkdir(parents=True, exist_ok=True)
+            fd = os.open(k.mapp / AGARLAS, os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                os.close(fd)
+                raise FlodenWebbFel(
+                    f"Körningen {k.korning_id} ägs redan av en annan process.", status_kod=409
+                ) from exc
+        with self._lock:
+            self._agarlas[k.korning_id] = fd
+
+    def _slapp_agarlas(self, korning_id: str) -> None:
+        with self._lock:
+            fd = self._agarlas.pop(korning_id, None)
+        if fd is not None:
+            os.close(fd)
+
+    def _las_status_fran_disk(self, k: Korning) -> None:
+        """Läser körningens status ur `korning.json` (skriven av en annan process)."""
+        fil = k.mapp / "korning.json"
+        try:
+            stampel = fil.stat().st_mtime_ns
+            d = json.loads(fil.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(d, dict) or d.get("korning_id") != k.korning_id:
+            return
+        status = d.get("status")
+        if status not in ("ko", "kor", "klar", "fel"):
+            return
+        with self._lock:
+            k.status = status
+            k.start = d.get("start")
+            k.slut = d.get("slut")
+            k.fel = d.get("fel")
+            with contextlib.suppress(TypeError, ValueError):
+                k.jobb_totalt = int(d.get("jobb_totalt", k.jobb_totalt))
+            if isinstance(d.get("plan_nyckel"), str):
+                k.plan_nyckel = d["plan_nyckel"]
+            if status not in ("ko", "kor"):
+                k.plan = None
+            self._disk_stampel[k.korning_id] = stampel
+
+    def _tid_overskriden(self, k: Korning) -> str | None:
+        """Besked om körningen har stått som `kor` längre än jobbgränsen plus marginal."""
+        if k.status != "kor" or not k.start:
+            return None
+        try:
+            start = datetime.fromisoformat(k.start)
+        except ValueError:
+            return None
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=UTC)
+        grans_s = self._effektiv_jobb_max_tid_s() + float(self.KOR_MARGINAL_S)
+        gatt_s = (datetime.now(UTC) - start).total_seconds()
+        if gatt_s <= grans_s:
+            return None
+        return (
+            f"Körningen har stått som pågående i {gatt_s:.0f} s, längre än tidsgränsen "
+            f"{grans_s:.0f} s (jobbgränsen plus marginal), och räknas som misslyckad. "
+            "Starta körningen igen."
         )
+
+    def _markera_fel(self, k: Korning, orsak: str) -> None:
+        with self._lock:
+            if k.status not in ("ko", "kor"):
+                return
+            k.status = "fel"
+            k.slut = k.slut or _nu()
+            k.fel = orsak
+            k.plan = None
+            self._skriv_status(k)
+
+    def _kontrollera_agare(self, k: Korning) -> None:
+        """En köad/pågående körning som den här instansen inte äger: blir `fel` om ingen
+        process håller dess låsfil, eller om den har stått som `kor` för länge."""
+        if fcntl is None:
+            orsak = self._tid_overskriden(k)
+            if orsak is not None:
+                self._markera_fel(k, orsak)
+            return
+        try:
+            fd: int | None = os.open(k.mapp / AGARLAS, os.O_RDWR)
+        except FileNotFoundError:
+            fd = None  # skriven av en process utan ägarlås (äldre version): ingen äger den
+        except OSError:
+            return
+        try:
+            if fd is not None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    orsak = self._tid_overskriden(k)  # en levande process äger körningen
+                    if orsak is not None:
+                        self._markera_fel(k, orsak)
+                    return
+                # Ingen äger låset. Ägaren skriver slutstatus innan den släpper låset, så
+                # läs om disken under låset: en körning som hann bli klar ska bli klar.
+                self._las_status_fran_disk(k)
+            if k.status in ("ko", "kor"):
+                self._markera_fel(k, FEL_UTAN_AGARE)
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def _uppdatera_fran_disk(self, k: Korning) -> None:
+        """Läser om status för en körning som den här instansen inte äger (K1, W1)."""
+        if k.jobbko_id is not None:
+            return
+        with self._lock:
+            if k.korning_id in self._agarlas:
+                return
+            kand = self._disk_stampel.get(k.korning_id)
+        try:
+            stampel = (k.mapp / "korning.json").stat().st_mtime_ns
+        except OSError:
+            return
+        if stampel != kand:
+            self._las_status_fran_disk(k)
+        if k.status in ("ko", "kor"):
+            self._kontrollera_agare(k)
 
     def _lasta_korningar(self) -> None:
         """Läser körregistret från disk: allt vid första anropet (en körning som stod som pågående
@@ -853,12 +1008,15 @@ class FragaTjanst:
                     )
                 except (OSError, ValueError, KeyError):
                     continue  # en trasig post hindrar inte de andra
-                if forsta and k.status in ("ko", "kor") and not k.jobbko_id:
-                    k.status = "fel"
-                    k.fel = "Körningen avbröts när servern stoppades."
-                    k.slut = k.slut or _nu()
-                    self._skriv_status(k)
+                with contextlib.suppress(OSError):
+                    self._disk_stampel[k.korning_id] = fil.stat().st_mtime_ns
                 self._korningar[k.korning_id] = k
+                if k.status in ("ko", "kor") and not k.jobbko_id:
+                    if fcntl is not None:
+                        # Läggs bara som `fel` om ingen levande process äger den (1.1, K1).
+                        self._kontrollera_agare(k)
+                    elif forsta:
+                        self._markera_fel(k, "Körningen avbröts när servern stoppades.")
 
     def korningar_for_projekt(self, projekt_id: str) -> list[Korning]:
         """Alla körningar (på disk och i minnet) vars `korning.json` har projektets id."""
@@ -866,6 +1024,7 @@ class FragaTjanst:
         with self._lock:
             lista = [k for k in self._korningar.values() if k.projekt_id == projekt_id]
         for k in lista:
+            self._uppdatera_fran_disk(k)
             self._synka_jobbko_status(k)
         return lista
 
@@ -875,6 +1034,7 @@ class FragaTjanst:
             for kid in korning_ids:
                 self._korningar.pop(kid, None)
                 self._korningslas.pop(kid, None)
+                self._disk_stampel.pop(kid, None)
                 prefix = f"vektor:{kid}:"
                 for nyckel in [k for k in self._korningslas if k.startswith(prefix)]:
                     self._korningslas.pop(nyckel, None)
@@ -886,7 +1046,11 @@ class FragaTjanst:
     def _hitta_pagande(
         self, ref: str, projekt_id: str | None, plan_nyckel: str | None = None
     ) -> Korning | None:
-        """Pågående/köad körning för `(ref, projekt_id)` och ev. `plan_nyckel`."""
+        """Pågående/köad körning för `(ref, projekt_id)` och ev. `plan_nyckel`.
+
+        Bara en körning som den här instansen själv har i kön eller kör (eller som ligger i
+        pull-jobbkön) återanvänds; en körning som står som `kor` på disk utan ägare har
+        fastnat och får aldrig återanvändas (1.1, K1/W1)."""
         for k in self._korningar.values():
             # Återanvänd bara en pågående körning i samma projekt: annars skulle någon få ett
             # körnings-id som den inte har rätt att läsa. Skiljer sig `plan_nyckel` (t.ex. byte
@@ -895,6 +1059,7 @@ class FragaTjanst:
                 k.ref == ref
                 and k.status in ("ko", "kor")
                 and k.projekt_id == projekt_id
+                and (k.korning_id in self._agarlas or k.jobbko_id is not None)
                 and (plan_nyckel is None or k.plan_nyckel is None or k.plan_nyckel == plan_nyckel)
             ):
                 return k
@@ -977,6 +1142,7 @@ class FragaTjanst:
                     "Försök igen om en stund.",
                     retry_after_s=5,
                 )
+            self._ta_agarlas(k)
             self._korningar[korning_id] = k
             self._ko_ordning.append(korning_id)
             self._skriv_status(k)
@@ -987,6 +1153,7 @@ class FragaTjanst:
                 self._korningar.pop(korning_id, None)
                 if korning_id in self._ko_ordning:
                     self._ko_ordning.remove(korning_id)
+                self._slapp_agarlas(korning_id)
                 self._uppdatera_ko_snapshot()
                 raise KoFullFel(
                     "Servern håller på att stängas ner och tar inte emot nya körningar."
@@ -1029,9 +1196,13 @@ class FragaTjanst:
                 plan=plan,
                 projekt_id=projekt_id,
             )
+            self._ta_agarlas(k)
             self._korningar[korning_id] = k
             self._skriv_status(k)
-        self._kor(k, fraga, plan)
+        try:
+            self._kor(k, fraga, plan)
+        finally:
+            self._slapp_agarlas(korning_id)
         if k.status != "klar":
             raise FlodenWebbFel(f"Körningen {korning_id} misslyckades: {k.fel}", status_kod=500)
         return self._status(k), False
@@ -1075,6 +1246,8 @@ class FragaTjanst:
             with self._lock:
                 self._aktiva_korningar.discard(k.korning_id)
                 self._uppdatera_ko_snapshot()
+            # Släpps efter att slutstatus är skriven: en annan process som tar låset ser den.
+            self._slapp_agarlas(k.korning_id)
 
     def _kor(self, k: Korning, fraga: KorbarFraga, plan: Plan) -> None:
         with self._lock:
@@ -1137,6 +1310,7 @@ class FragaTjanst:
             k = self._korningar.get(korning_id)
         if k is None:
             raise FlodenWebbFel(f"Okänd körning '{korning_id}'.", status_kod=404)
+        self._uppdatera_fran_disk(k)
         self._synka_jobbko_status(k)
         return k
 
@@ -1189,6 +1363,8 @@ class FragaTjanst:
         self._lasta_korningar()
         with self._lock:
             alla = sorted(self._korningar.values(), key=lambda k: k.skapad, reverse=True)
+        for k in alla:
+            self._uppdatera_fran_disk(k)
         return {"korningar": [self._status(k) for k in alla]}
 
     # ------------------------------------------------------------------ resultat

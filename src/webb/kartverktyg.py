@@ -837,6 +837,22 @@ def slug(namn: str) -> str:
     return s[:60]
 
 
+def _forsvunnen_korning(post: Mapping[str, Any], exc: FlodenWebbFel) -> dict[str, Any]:
+    """Status för en körning som pekaren nämner men som inte går att läsa (W11): `fel` med
+    besked i stället för att hoppas över, så att klienten inte väntar på den för evigt."""
+    return {
+        "korning_id": str(post.get("korning_id", "")),
+        "ref": post.get("ref"),
+        "fraga_id": post.get("fraga_id"),
+        "status": "fel",
+        "start": None,
+        "slut": None,
+        "fel": f"Körningen finns inte längre eller går inte att läsa ({exc}). Starta den igen.",
+        "fel_forklaring": None,
+        "framsteg": {"klara": 0, "totalt": 0},
+    }
+
+
 def _fel(text: str, status: int = 422) -> FlodenWebbFel:
     return FlodenWebbFel(text, status_kod=status)
 
@@ -3299,8 +3315,8 @@ class KartverktygTjanst:
         for kort, k in self._las_lage(projekt).get("korningar", {}).items():
             try:
                 st = self.fragor.korning_status(k["korning_id"])
-            except FlodenWebbFel:
-                continue
+            except FlodenWebbFel as exc:
+                st = _forsvunnen_korning(k, exc)
             post: dict[str, Any] = {
                 "mall": kort,
                 "status": st,
@@ -3538,8 +3554,8 @@ class KartverktygTjanst:
         for kort, k in d.get("korningar", {}).items():
             try:
                 st = self.fragor.korning_status(k["korning_id"])
-            except FlodenWebbFel:
-                continue
+            except FlodenWebbFel as exc:
+                st = _forsvunnen_korning(k, exc)
             post: dict[str, Any] = {
                 "mall": kort,
                 "status": st,
