@@ -411,9 +411,17 @@ def _validera_bbox_3011(ra: Any, nyckel: str, namn: str) -> list[float] | None:
         )
     ut: list[float] = []
     for v in ra:
-        if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(float(v)):
+        if isinstance(v, bool) or not isinstance(v, int | float):
             raise BullerK21Fel(f"{namn}: '{nyckel}' får bara innehålla ändliga tal, fick {ra!r}.")
-        ut.append(float(v))
+        try:
+            fv = float(v)
+        except OverflowError as exc:
+            raise BullerK21Fel(
+                f"{namn}: '{nyckel}' får bara innehålla ändliga tal, fick {ra!r}."
+            ) from exc
+        if not math.isfinite(fv):
+            raise BullerK21Fel(f"{namn}: '{nyckel}' får bara innehålla ändliga tal, fick {ra!r}.")
+        ut.append(fv)
     if ut[0] >= ut[2] or ut[1] >= ut[3]:
         raise BullerK21Fel(
             f"{namn}: '{nyckel}' måste uppfylla e_min < e_max och n_min < n_max, fick {ra!r}."
@@ -462,15 +470,30 @@ def _valj_cellstorlek_m(
         x_min, x_max, y_min, y_max = kx0, kx1, ky0, ky1
 
     def _antal_celler(c: float) -> int:
-        x0 = math.floor(x_min / c + 1.0e-6) * c
-        x1 = math.ceil(x_max / c - 1.0e-6) * c
-        y0 = math.floor(y_min / c + 1.0e-6) * c
-        y1 = math.ceil(y_max / c - 1.0e-6) * c
-        return max(1, round((x1 - x0) / c)) * max(1, round((y1 - y0) / c))
+        if not (math.isfinite(c) and c > 0.0):
+            raise BullerK21Fel(
+                f"buller.nord2000: ogiltig raster_cell_m={c!r}."
+            )
+        try:
+            x0 = math.floor(x_min / c + 1.0e-6) * c
+            x1 = math.ceil(x_max / c - 1.0e-6) * c
+            y0 = math.floor(y_min / c + 1.0e-6) * c
+            y1 = math.ceil(y_max / c - 1.0e-6) * c
+            return max(1, round((x1 - x0) / c)) * max(1, round((y1 - y0) / c))
+        except OverflowError as exc:
+            raise BullerK21Fel(
+                f"buller.nord2000: raster_cell_m={c:g} ger rutnätsöverflöde."
+            ) from exc
 
     if begard_cell_m is not None:
-        faktor = round(begard_cell_m / px)
-        if faktor < 1 or abs(begard_cell_m / px - faktor) > 1.0e-6:
+        kvot = begard_cell_m / px
+        if not math.isfinite(kvot):
+            raise BullerK21Fel(
+                f"buller.nord2000: raster_cell_m={begard_cell_m:g} är ogiltig för "
+                f"pixelstorlek {px:g} m."
+            )
+        faktor = round(kvot)
+        if faktor < 1 or abs(kvot - faktor) > 1.0e-6:
             raise BullerK21Fel(
                 f"buller.nord2000: raster_cell_m={begard_cell_m:g} måste vara en heltalsmultipel "
                 f"av K1-rutans pixelstorlek {px:g} m."
@@ -556,16 +579,16 @@ def _skarm_till_byggnader(
     import shapely
 
     from buller.typer import Byggnad
+    from gemensamt.geometri_klipp import klipp_polylinje_till_box
 
     n_rad, n_kol = terrang_rh2000_m.shape
     e_max_m = e_min_m + n_kol * cell_m
     n_min_m = n_max_m - n_rad * cell_m
-    raster_box = shapely.box(
-        e_min_m + _RASTER_KANT_MARGINAL_M,
-        n_min_m + _RASTER_KANT_MARGINAL_M,
-        e_max_m - _RASTER_KANT_MARGINAL_M,
-        n_max_m - _RASTER_KANT_MARGINAL_M,
-    )
+    bx0 = e_min_m + _RASTER_KANT_MARGINAL_M
+    by0 = n_min_m + _RASTER_KANT_MARGINAL_M
+    bx1 = e_max_m - _RASTER_KANT_MARGINAL_M
+    by1 = n_max_m - _RASTER_KANT_MARGINAL_M
+    raster_box = shapely.box(bx0, by0, bx1, by1)
 
     def _markhojd_punkt(e: float, n: float) -> float:
         kol = min(max(int(math.floor((e - e_min_m) / cell_m)), 0), n_kol - 1)
@@ -588,7 +611,18 @@ def _skarm_till_byggnader(
     varningar: list[str] = []
 
     for sk in sorterade_skarmar:
-        linje = shapely.LineString(sk.koordinater).intersection(raster_box)
+        klippta_sk = klipp_polylinje_till_box(sk.koordinater, bx0, by0, bx1, by1)
+        if not klippta_sk:
+            varningar.append(
+                f"Bullerskärm '{sk.skarm_id}' ligger utanför beräkningsområdet och hoppades över."
+            )
+            continue
+        linje_geom = (
+            shapely.LineString(klippta_sk[0])
+            if len(klippta_sk) == 1
+            else shapely.MultiLineString(klippta_sk)
+        )
+        linje = linje_geom.intersection(raster_box)
         if linje.is_empty or float(linje.length) <= 1.0e-3:
             varningar.append(
                 f"Bullerskärm '{sk.skarm_id}' ligger utanför beräkningsområdet och hoppades över."
@@ -924,24 +958,30 @@ def _klipp_vag_till_raster(
     """Klipper en vägpolylinje till rastrets insida. Returnerar (delar, blev_klippt)."""
     import shapely
 
-    linje = shapely.LineString([(float(p[0]), float(p[1])) for p in koord])
-    box = shapely.box(
-        e_min_m + _RASTER_KANT_MARGINAL_M,
-        n_min_m + _RASTER_KANT_MARGINAL_M,
-        e_max_m - _RASTER_KANT_MARGINAL_M,
-        n_max_m - _RASTER_KANT_MARGINAL_M,
-    )
-    if box.covers(linje):
-        arr = np.asarray(linje.coords, dtype=np.float64)
+    from gemensamt.geometri_klipp import klipp_polylinje_till_box
+
+    bx0 = e_min_m + _RASTER_KANT_MARGINAL_M
+    by0 = n_min_m + _RASTER_KANT_MARGINAL_M
+    bx1 = e_max_m - _RASTER_KANT_MARGINAL_M
+    by1 = n_max_m - _RASTER_KANT_MARGINAL_M
+    pts = [(float(p[0]), float(p[1])) for p in koord]
+    if all(bx0 <= x <= bx1 and by0 <= y <= by1 for x, y in pts):
+        arr = np.asarray(pts, dtype=np.float64)
         return [(arr[:, 0], arr[:, 1])], False
-    klippt = linje.intersection(box)
-    if klippt.is_empty:
+    klippt_delar = klipp_polylinje_till_box(pts, bx0, by0, bx1, by1)
+    if not klippt_delar:
         return [], True
+    box = shapely.box(bx0, by0, bx1, by1)
     delar: list[tuple[NDArray[np.float64], NDArray[np.float64]]] = []
-    for del_g in shapely.get_parts(klippt):
-        if del_g.geom_type == "LineString" and float(del_g.length) > 1.0e-3:
-            arr = np.asarray(del_g.coords, dtype=np.float64)
-            delar.append((arr[:, 0], arr[:, 1]))
+    for d_pts in klippt_delar:
+        linje = shapely.LineString(d_pts)
+        klippt = linje if box.covers(linje) else linje.intersection(box)
+        if klippt.is_empty:
+            continue
+        for del_g in shapely.get_parts(klippt):
+            if del_g.geom_type == "LineString" and float(del_g.length) > 1.0e-3:
+                arr = np.asarray(del_g.coords, dtype=np.float64)
+                delar.append((arr[:, 0], arr[:, 1]))
     return delar, True
 
 

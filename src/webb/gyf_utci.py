@@ -4730,6 +4730,10 @@ def _langd_fran_segment_dict(seg: Mapping[str, Any], ctx: str) -> float:
             if prev is not None:
                 tot += math.hypot(e_v - prev[0], n_v - prev[1])
             prev = (e_v, n_v)
+        if not math.isfinite(tot):
+            raise FlodenWebbFel(
+                f"{ctx}: vägsegmentets koordinatavstånd är för stort.", status_kod=400
+            )
         if tot > 0.0:
             return tot
     raise FlodenWebbFel(
@@ -4740,29 +4744,28 @@ def _langd_fran_segment_dict(seg: Mapping[str, Any], ctx: str) -> float:
 
 def _extrahera_vindros_param(vindros: Mapping[str, Any]) -> dict[str, Any]:
     sektorer = vindros.get("sektorer")
-    if not isinstance(sektorer, Sequence) or len(sektorer) != 16:
-        raise FlodenWebbFel("Ogiltig vindros: exakt 16 sektorer krävs.", status_kod=400)
-    medel_ra = vindros.get("medelvind_m_s")
     if (
-        isinstance(medel_ra, bool)
-        or not isinstance(medel_ra, int | float)
-        or not math.isfinite(float(medel_ra))
+        not isinstance(sektorer, Sequence)
+        or isinstance(sektorer, str | bytes)
+        or len(sektorer) != 16
     ):
+        raise FlodenWebbFel("Ogiltig vindros: exakt 16 sektorer krävs.", status_kod=400)
+    if vindros.get("medelvind_m_s") in (None, ""):
         raise FlodenWebbFel("Vindros saknar ändligt fält 'medelvind_m_s'.", status_kod=400)
-    medelvind = float(medel_ra)
-    if medelvind <= 0.0:
-        raise FlodenWebbFel("Vindrosens 'medelvind_m_s' måste vara > 0.", status_kod=400)
+    medelvind = _tolka_andligt_tal(
+        vindros, "medelvind_m_s", 0.0, min_v=0.0, strikt_min=True
+    )
 
     p95_ra = vindros.get("p95_vind_m_s")
     p95 = (
-        float(p95_ra)
-        if isinstance(p95_ra, int | float) and math.isfinite(float(p95_ra))
+        _tolka_andligt_tal(vindros, "p95_vind_m_s", 0.0, min_v=0.0)
+        if p95_ra not in (None, "")
         else None
     )
-    svag_ra = vindros.get("andel_svag_vind_pct", 0.0)
+    svag_ra = vindros.get("andel_svag_vind_pct")
     svag_pct = (
-        float(svag_ra)
-        if isinstance(svag_ra, int | float) and math.isfinite(float(svag_ra))
+        _tolka_andligt_tal(vindros, "andel_svag_vind_pct", 0.0, min_v=0.0)
+        if svag_ra not in (None, "")
         else 0.0
     )
 
@@ -4771,22 +4774,26 @@ def _extrahera_vindros_param(vindros: Mapping[str, Any]) -> dict[str, Any]:
     sum_w_inv_u = 0.0
     dom_namn = None
     dom_pct = -1.0
-    for s in sektorer:
+    for idx, s in enumerate(sektorer):
         if not isinstance(s, Mapping):
-            continue
-        andel = float(s.get("andel_pct", 0.0) or 0.0)
+            raise FlodenWebbFel(
+                f"Ogiltig vindros: sektor[{idx}] måste vara ett JSON-objekt.", status_kod=400
+            )
+        andel_ra = s.get("andel_pct")
+        andel = (
+            _tolka_andligt_tal(s, "andel_pct", 0.0, min_v=0.0)
+            if andel_ra not in (None, "")
+            else 0.0
+        )
         if andel > dom_pct:
             dom_pct = andel
             dom_namn = str(s.get("namn", ""))
         u_s = s.get("medelvind_m_s")
-        if (
-            andel > 0.0
-            and isinstance(u_s, int | float)
-            and math.isfinite(float(u_s))
-            and float(u_s) > 0.0
-        ):
-            sum_w += andel
-            sum_w_inv_u += andel / max(float(u_s), 1.0)
+        if u_s not in (None, ""):
+            u_val = _tolka_andligt_tal(s, "medelvind_m_s", 0.0, min_v=0.0)
+            if andel > 0.0 and u_val > 0.0:
+                sum_w += andel
+                sum_w_inv_u += andel / max(u_val, 1.0)
     if svag_pct > 0.0:
         sum_w += svag_pct
         sum_w_inv_u += svag_pct / 1.0
@@ -4994,7 +5001,9 @@ def kor_luft_skiss_analys(
     # 3. Ladda väderlager (`lager.vader_luft`) eller explicit vindros.
     vl = _ladda_projekt_vader_lager(projekt_mapp, geo_rot=geo_rot, manifest_fil=manifest_fil)
     vindros_obj: Mapping[str, Any] | None = None
-    if isinstance(kropp.get("vindros"), Mapping):
+    if "vindros" in kropp and kropp["vindros"] is not None:
+        if not isinstance(kropp["vindros"], Mapping):
+            raise FlodenWebbFel("Fältet 'vindros' måste vara ett JSON-objekt.", status_kod=400)
         vindros_obj = kropp["vindros"]
     elif vl is not None:
         vindros_obj = vl.vindros

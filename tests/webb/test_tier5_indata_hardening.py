@@ -1058,3 +1058,269 @@ def test_reviewer6_finding2_gata_1e308_pa_intervall_2m_och_05m(
     assert st_norm == 200, (halvmeter, st_norm, sv_norm)
     assert sv_huge["efter"]["sammanfattning"] == sv_norm["efter"]["sammanfattning"]
     assert sv_huge["efter"]["sammanfattning"] != sv_huge["fore"]["sammanfattning"]
+
+
+# --- Challenger 5 Gaps 1–3: buller 1e308/10**400, luft_skiss vindros, plan & sektion ---
+
+
+def test_challenger5_gap1_buller_1e308_vagsegment_och_overflow_utsnitt(tmp_path: Path) -> None:
+    import warnings
+
+    app = _skapa_demo_app(tmp_path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        st_vag, sv_vag = _post(
+            app,
+            "/api/analys/buller",
+            {
+                "omrade_id": "demokvarteret",
+                "vagsegment": [
+                    {
+                        "id": "v1",
+                        "koordinater": [[-1e308, N0 + 20.0], [1e308, N0 + 20.0]],
+                        "adt_fordon_dygn": 5000,
+                        "hastighet_km_h": 50,
+                        "andel_tung_pct": 5,
+                    }
+                ],
+            },
+        )
+    assert st_vag in (200, 400), (st_vag, sv_vag)
+    if st_vag == 400:
+        assert isinstance(sv_vag.get("fel"), str) and sv_vag["fel"]
+
+    for bad_buller in (
+        {
+            "omrade_id": "demokvarteret",
+            "vagsegment": [
+                {
+                    "id": "v1",
+                    "koordinater": [[E0 + 10.0, N0 + 20.0], [E0 + 40.0, N0 + 20.0]],
+                    "adt_fordon_dygn": 5000,
+                    "hastighet_km_h": 50,
+                    "andel_tung_pct": 5,
+                }
+            ],
+            "utsnitt_3011": [10**400, N0, E0 + 40.0, N0 + 40.0],
+        },
+        {
+            "omrade_id": "demokvarteret",
+            "vagsegment": [
+                {
+                    "id": "v1",
+                    "koordinater": [[E0 + 10.0, N0 + 20.0], [E0 + 40.0, N0 + 20.0]],
+                    "adt_fordon_dygn": 5000,
+                    "hastighet_km_h": 50,
+                    "andel_tung_pct": 5,
+                }
+            ],
+            "fasad_utsnitt_3011": [E0, 10**400, E0 + 40.0, N0 + 40.0],
+        },
+        {
+            "omrade_id": "demokvarteret",
+            "vagsegment": [
+                {
+                    "id": "v1",
+                    "koordinater": [[E0 + 10.0, N0 + 20.0], [E0 + 40.0, N0 + 20.0]],
+                    "adt_fordon_dygn": 5000,
+                    "hastighet_km_h": 50,
+                    "andel_tung_pct": 5,
+                }
+            ],
+            "raster_cell_m": 1e-308,
+        },
+    ):
+        st_ut, sv_ut = _post(app, "/api/analys/buller", bad_buller)
+        assert st_ut == 400, (bad_buller, st_ut, sv_ut)
+        assert isinstance(sv_ut.get("fel"), str) and sv_ut["fel"]
+
+
+def test_challenger5_gap2_luft_skiss_vindros_overflow_och_typfel(tmp_path: Path) -> None:
+    app = _skapa_demo_app(tmp_path)
+    vindros_ok: dict[str, Any] = {
+        "medelvind_m_s": 3.5,
+        "sektorer": [
+            {"namn": f"S{i}", "andel_pct": 100.0 / 16.0, "medelvind_m_s": 3.5}
+            for i in range(16)
+        ],
+    }
+    vag_ok = [
+        {
+            "id": "v1",
+            "langd_m": 100.0,
+            "adt_fordon_dygn": 5000,
+            "hastighet_km_h": 50,
+            "andel_tung_pct": 5,
+        }
+    ]
+
+    for bad_vindros in (
+        {**vindros_ok, "medelvind_m_s": 10**400},
+        {**vindros_ok, "medelvind_m_s": "abc"},
+        {**vindros_ok, "medelvind_m_s": True},
+        {**vindros_ok, "p95_vind_m_s": 10**400},
+        {**vindros_ok, "p95_vind_m_s": "abc"},
+        {**vindros_ok, "andel_svag_vind_pct": 10**400},
+        {**vindros_ok, "andel_svag_vind_pct": True},
+        {
+            **vindros_ok,
+            "sektorer": [
+                {**vindros_ok["sektorer"][0], "andel_pct": 10**400},
+                *vindros_ok["sektorer"][1:],
+            ],
+        },
+        {
+            **vindros_ok,
+            "sektorer": [
+                {**vindros_ok["sektorer"][0], "andel_pct": "abc"},
+                *vindros_ok["sektorer"][1:],
+            ],
+        },
+        {
+            **vindros_ok,
+            "sektorer": [
+                {**vindros_ok["sektorer"][0], "andel_pct": True},
+                *vindros_ok["sektorer"][1:],
+            ],
+        },
+        {
+            **vindros_ok,
+            "sektorer": [
+                {**vindros_ok["sektorer"][0], "medelvind_m_s": 10**400},
+                *vindros_ok["sektorer"][1:],
+            ],
+        },
+        {
+            **vindros_ok,
+            "sektorer": [
+                {**vindros_ok["sektorer"][0], "medelvind_m_s": "abc"},
+                *vindros_ok["sektorer"][1:],
+            ],
+        },
+        "ogiltig_vindros_text",
+    ):
+        st, sv = _post(
+            app,
+            "/api/analys/luft_skiss",
+            {
+                "omrade_id": "demokvarteret",
+                "vagsegment": vag_ok,
+                "anvand_skiss_schablon": True,
+                "vindros": bad_vindros,
+            },
+        )
+        assert st == 400, (bad_vindros, st, sv)
+        assert isinstance(sv.get("fel"), str) and sv["fel"]
+
+    # Även extrem vägkoordinat utan langd_m får aldrig läcka inf/500
+    st_k, sv_k = _post(
+        app,
+        "/api/analys/luft_skiss",
+        {
+            "omrade_id": "demokvarteret",
+            "vagsegment": [
+                {
+                    "id": "v_inf",
+                    "koordinater": [[-1e308, N0], [1e308, N0]],
+                    "adt_fordon_dygn": 5000,
+                    "hastighet_km_h": 50,
+                    "andel_tung_pct": 5,
+                }
+            ],
+            "anvand_skiss_schablon": True,
+            "vindros": vindros_ok,
+        },
+    )
+    assert st_k == 400, (st_k, sv_k)
+
+
+def test_challenger5_gap3_kartverktyg_plan_sektion_validera_och_sektion_modul(
+    tmp_path: Path, demo: Any
+) -> None:
+    from webb.sektion import sampla_polylinje, validera_sektion_punkter
+
+    with pytest.raises(ValueError):
+        validera_sektion_punkter([[10**400, N0 + 20.0], [E0 + 10.0, N0 + 20.0]])
+    with pytest.raises(ValueError):
+        sampla_polylinje([[E0, N0], [E0 + 10.0, N0]], steg_m=10**400)
+    with pytest.raises(ValueError):
+        sampla_polylinje([[E0, N0], [E0 + 10.0, N0]], pixelstorlek_m=10**400)
+
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor],
+        cachemapp=demo.rot / "cache",
+        korningsmapp=demo.rot / "korningar",
+        kartverktygsmapp=tmp_path / "kartverktyg",
+    )
+    app.fragor.demomapp = demo.varld
+
+    # Hämta giltig punkt inom demokvarterets utbredning
+    st_info, info = _post(app, "/api/kartverktyg/demokvarteret/validera", {"andringar": []})
+    assert st_info == 200, info
+    cx, cy = E0 + 20.0, N0 + 20.0
+
+    for bad_plan in (
+        {"analyser": ["vatten.skyfall"], "avtappning_mm_h": 10**400},
+        {"analyser": ["vatten.skyfall"], "avtappning_mm_h": -10**400},
+        {"analyser": ["vatten.skyfall"], "regn": {"regn_mm": 10**400}},
+        {
+            "analyser": ["vatten.skyfall"],
+            "infiltration": {"jordart": "lera", "initial_mm": 10**400},
+        },
+        {"analyser": ["dagsljus.sol"], "sol": {"start_timme": 10**400}},
+        {"analyser": ["dagsljus.sol"], "sol": {"slut_timme": 10**400}},
+        {"analyser": ["dagsljus.sol"], "sol": {"klockslag_utc": 10**400}},
+        {"analyser": None},
+        {"analyser": 123},
+    ):
+        st_p, sv_p = _post(app, "/api/kartverktyg/demokvarteret/lage-idag/plan", bad_plan)
+        assert st_p == 400, (bad_plan, st_p, sv_p)
+        assert isinstance(sv_p.get("fel"), str) and sv_p["fel"]
+
+    for bad_sek in (
+        {"punkter": [[10**400, cy], [cx + 10.0, cy]]},
+        {"punkter": [[-10**400, cy], [cx + 10.0, cy]]},
+        {"punkter": [[cx - 10.0, cy], [cx + 10.0, cy]], "steg_m": 10**400},
+        {"punkter": [[cx - 10.0, cy], [cx + 10.0, cy]], "steg_m": -10**400},
+    ):
+        st_s, sv_s = _post(app, "/api/kartverktyg/demokvarteret/sektion", bad_sek)
+        assert st_s == 400, (bad_sek, st_s, sv_s)
+        assert isinstance(sv_s.get("fel"), str) and sv_s["fel"]
+
+    for bad_val in (
+        {
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "b_hojd",
+                    "geometri": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [[cx, cy], [cx + 10.0, cy], [cx + 10.0, cy + 10.0], [cx, cy]]
+                        ],
+                    },
+                    "egenskaper": {"hojd_m": 10**400},
+                }
+            ]
+        },
+        {
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "b_ring",
+                    "geometri": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [[10**400, cy], [cx + 10.0, cy], [cx + 10.0, cy + 10.0], [10**400, cy]]
+                        ],
+                    },
+                    "egenskaper": {"hojd_m": 9.0},
+                }
+            ]
+        },
+    ):
+        st_v, sv_v = _post(app, "/api/kartverktyg/demokvarteret/validera", bad_val)
+        assert st_v == 400, (bad_val, st_v, sv_v)
+        assert isinstance(sv_v.get("fel"), str) and sv_v["fel"]

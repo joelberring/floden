@@ -195,11 +195,21 @@ def flytta_projekt_endpoint(
         raise FlodenWebbFel(
             "Fältet 'inkluder_skyfall' måste vara true eller false.", status_kod=400
         )
-    regn_mm = payload.get("regn_mm")
-    if regn_mm is not None and (
-        isinstance(regn_mm, bool) or not isinstance(regn_mm, int | float)
-    ):
-        raise FlodenWebbFel("Fältet 'regn_mm' måste vara ett positivt tal.", status_kod=400)
+    regn_mm_ra = payload.get("regn_mm")
+    regn_mm: float | None = None
+    if regn_mm_ra is not None:
+        if isinstance(regn_mm_ra, bool) or not isinstance(regn_mm_ra, int | float):
+            raise FlodenWebbFel("Fältet 'regn_mm' måste vara ett positivt tal.", status_kod=400)
+        try:
+            regn_mm = float(regn_mm_ra)
+        except OverflowError as exc:
+            raise FlodenWebbFel(
+                "Fältet 'regn_mm' måste vara ett ändligt positivt tal.", status_kod=400
+            ) from exc
+        if not math.isfinite(regn_mm) or regn_mm <= 0.0:
+            raise FlodenWebbFel(
+                "Fältet 'regn_mm' måste vara ett ändligt positivt tal.", status_kod=400
+            )
 
     mapp = hitta_projektmapp(
         app.projektmapp, projekt_id, tillat_projektid=not app.konto.aktiv
@@ -416,7 +426,10 @@ def _hantera_kartverktyg(
     if rest[:1] == ["lage-idag"]:
         # Läget idag (U5a): bara `fore`, inget förslag; utredare för POST.
         kropp_l = json_kropp() if verb == "POST" else {}
-        valda_l = [str(x) for x in kropp_l.get("analyser", [])]
+        valda_l_ra = kropp_l.get("analyser", [])
+        if isinstance(valda_l_ra, str | bytes | Mapping) or not isinstance(valda_l_ra, Sequence):
+            raise FlodenWebbFel("Fältet 'analyser' måste vara en lista.", status_kod=400)
+        valda_l = [str(x) for x in valda_l_ra]
         avt_l = kropp_l.get("avtappning_mm_h")
         regn_l = kropp_l.get("regn")
         sol_l = kropp_l.get("sol")
@@ -474,7 +487,10 @@ def _hantera_kartverktyg(
         if verb == "POST" and tail == ["ta-bort"]:
             return _json_svar(200, kv.ta_bort_scenario(projekt, namn))
         kropp_d = json_kropp() if verb == "POST" else {}
-        valda = [str(x) for x in kropp_d.get("analyser", [])]
+        valda_ra = kropp_d.get("analyser", [])
+        if isinstance(valda_ra, str | bytes | Mapping) or not isinstance(valda_ra, Sequence):
+            raise FlodenWebbFel("Fältet 'analyser' måste vara en lista.", status_kod=400)
+        valda = [str(x) for x in valda_ra]
         avt = kropp_d.get("avtappning_mm_h")
         regn = kropp_d.get("regn")
         sol = kropp_d.get("sol")

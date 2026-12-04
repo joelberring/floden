@@ -345,15 +345,26 @@ def _berakna_2d_celler(
     return max(1, math.ceil(raa_celler / (sg * sg)))
 
 
+def _till_andligt_tal(v: Any, feltext: str) -> float:
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        raise _fel(feltext, 400)
+    try:
+        val = float(v)
+    except OverflowError as exc:
+        raise _fel(feltext, 400) from exc
+    if not math.isfinite(val):
+        raise _fel(feltext, 400)
+    return val
+
+
 def _avtappning(v: Any) -> float | None:
     """Avtappning ur kartverktyget (mm/h, >= 0), eller None (lösarens standard 0 mm/h)."""
     if v is None or v == "":
         return None
-    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(float(v)):
-        raise _fel(f"Avtappningen måste vara ett tal i mm/h, fick {v!r}.", 400)
-    if float(v) < 0.0:
+    val = _till_andligt_tal(v, f"Avtappningen måste vara ett tal i mm/h, fick {v!r}.")
+    if val < 0.0:
         raise _fel("Avtappningen får inte vara negativ.", 400)
-    return float(v)
+    return val
 
 
 def _forlust_profil(v: Any) -> str | None:
@@ -384,9 +395,10 @@ def _infiltration(v: Any) -> dict[str, Any] | None:
     except ForlustFel as exc:
         raise _fel(f"Ogiltig infiltration.jordart: {exc}", 400) from exc
     raa_init = v["initial_mm"]
-    if isinstance(raa_init, bool) or not isinstance(raa_init, int | float) or not math.isfinite(float(raa_init)):
-        raise _fel(f"infiltration.initial_mm måste vara ett ändligt tal (mm), fick {raa_init!r}.", 400)
-    init_mm = float(raa_init)
+    init_mm = _till_andligt_tal(
+        raa_init,
+        f"infiltration.initial_mm måste vara ett ändligt tal (mm), fick {raa_init!r}.",
+    )
     if init_mm < 0.0 or init_mm > 100.0:
         raise _fel(f"infiltration.initial_mm måste ligga i [0, 100] mm, fick {init_mm:g}.", 400)
     hog = v.get("hog_markfukt", False)
@@ -512,9 +524,10 @@ def _regn(v: Any) -> dict[str, Any] | None:
         raa = v.get(nyckel)
         if raa is None:
             continue
-        if isinstance(raa, bool) or not isinstance(raa, int | float) or not math.isfinite(float(raa)):
-            raise _fel(f"Regnparametern '{nyckel}' måste vara ett ändligt tal, fick {raa!r}.", 400)
-        val = float(raa)
+        val = _till_andligt_tal(
+            raa,
+            f"Regnparametern '{nyckel}' måste vara ett ändligt tal, fick {raa!r}.",
+        )
         under = val <= lo if strikt_lo else val < lo
         if under or val > hi:
             parentes = f"({lo:g}, {hi:g}]" if strikt_lo else f"[{lo:g}, {hi:g}]"
@@ -732,9 +745,10 @@ def _sol(v: Any) -> dict[str, Any] | None:
         raa = v.get(nyckel)
         if raa is None:
             continue
-        if isinstance(raa, bool) or not isinstance(raa, int | float) or not math.isfinite(float(raa)):
-            raise _fel(f"Solparametern '{nyckel}' måste vara ett ändligt tal, fick {raa!r}.", 400)
-        val = float(raa)
+        val = _till_andligt_tal(
+            raa,
+            f"Solparametern '{nyckel}' måste vara ett ändligt tal, fick {raa!r}.",
+        )
         if val < lo or val > hi:
             raise _fel(
                 f"Solparametern '{nyckel}' måste ligga i [{lo:g}, {hi:g}], fick {val:g}.",
@@ -755,12 +769,10 @@ def _sol(v: Any) -> dict[str, Any] | None:
         ut[nyckel] = raa_b
     raa_kl = v.get("klockslag_utc")
     if raa_kl is not None:
-        if isinstance(raa_kl, bool) or not isinstance(raa_kl, int | float) or not math.isfinite(float(raa_kl)):
-            raise _fel(
-                f"Solparametern 'klockslag_utc' måste vara ett ändligt tal, fick {raa_kl!r}.",
-                400,
-            )
-        val_kl = float(raa_kl)
+        val_kl = _till_andligt_tal(
+            raa_kl,
+            f"Solparametern 'klockslag_utc' måste vara ett ändligt tal, fick {raa_kl!r}.",
+        )
         if val_kl < 0.0 or val_kl > 24.0:
             raise _fel(
                 f"Solparametern 'klockslag_utc' måste ligga i [0, 24], fick {val_kl:g}.",
@@ -1244,9 +1256,13 @@ class KartverktygTjanst:
 
         def _tal_eller_none(nyckel: str) -> float | None:
             v = p.get(nyckel)
-            if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(float(v)):
+            if isinstance(v, bool) or not isinstance(v, int | float):
                 return None
-            return float(v)
+            try:
+                f = float(v)
+            except OverflowError:
+                return None
+            return f if math.isfinite(f) else None
 
         idf_id = p.get("idf") if isinstance(p.get("idf"), str) else None
         aterkomsttid = _tal_eller_none("aterkomsttid_ar")
@@ -1756,29 +1772,39 @@ class KartverktygTjanst:
             }
             h = d["egenskaper"].get("hojd_m")
             if isinstance(h, int | float) and not isinstance(h, bool):
-                d["egenskaper"]["hojd_m"] = float(h)  # 18 och 18.0 ska ge samma K9-nyckel
+                d["egenskaper"]["hojd_m"] = _till_andligt_tal(
+                    h, "Egenskapen 'hojd_m' måste vara ett ändligt tal."
+                )  # 18 och 18.0 ska ge samma K9-nyckel
             g = d["geometri"]
-            if (
-                d["typ"] in ("byggnad_ny", "markhojd")
-                and isinstance(g, Mapping)
-                and g.get("type") == "Polygon"
-                and g.get("coordinates")
-            ):
-                d["geometri"] = {
-                    "type": "Polygon",
-                    "coordinates": [normalisera_ring(g["coordinates"][0])],
-                }
-            elif (
-                d["typ"] in ("brytlinje_ny", "brytlinje_bort", "oppning_ny")
-                and isinstance(g, Mapping)
-                and g.get("type") == "LineString"
-                and isinstance(g.get("coordinates"), list)
-            ):
-                d["geometri"] = {"type": "LineString", "coordinates": normalisera_linje(g["coordinates"])}
+            try:
+                if (
+                    d["typ"] in ("byggnad_ny", "markhojd")
+                    and isinstance(g, Mapping)
+                    and g.get("type") == "Polygon"
+                    and g.get("coordinates")
+                ):
+                    d["geometri"] = {
+                        "type": "Polygon",
+                        "coordinates": [normalisera_ring(g["coordinates"][0])],
+                    }
+                elif (
+                    d["typ"] in ("brytlinje_ny", "brytlinje_bort", "oppning_ny")
+                    and isinstance(g, Mapping)
+                    and g.get("type") == "LineString"
+                    and isinstance(g.get("coordinates"), list)
+                ):
+                    d["geometri"] = {
+                        "type": "LineString",
+                        "coordinates": normalisera_linje(g["coordinates"]),
+                    }
+            except (RitatFel, TypeError, ValueError, OverflowError, IndexError) as exc:
+                raise _fel(f"Ogiltig geometri i ändring: {exc}", 400) from exc
             for k in ("hojd_m", "bredd_m", "botten_rh2000", "tolerans_m"):
                 v = d["egenskaper"].get(k)
                 if isinstance(v, int | float) and not isinstance(v, bool):
-                    d["egenskaper"][k] = float(v)
+                    d["egenskaper"][k] = _till_andligt_tal(
+                        v, f"Egenskapen '{k}' måste vara ett ändligt tal."
+                    )
             ut.append(d)
         return ut
 
@@ -2945,7 +2971,10 @@ class KartverktygTjanst:
     def _tal_eller_none(v: Any) -> float | None:
         if isinstance(v, bool) or not isinstance(v, int | float):
             return None
-        f = float(v)
+        try:
+            f = float(v)
+        except OverflowError:
+            return None
         return f if math.isfinite(f) else None
 
     def _forsta_jobb_manifest(
@@ -3780,7 +3809,7 @@ class KartverktygTjanst:
             bbox = [float(x) for x in q("bbox").split(",")]
             bredd = int(q("bredd", "256"))
             hojd = int(q("hojd", "256"))
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise _fel("bbox, bredd och hojd måste vara tal.", 400) from exc
         if len(bbox) != 4 or not all(math.isfinite(x) for x in bbox):
             raise _fel("bbox ska vara fyra tal.", 400)
@@ -3794,10 +3823,11 @@ class KartverktygTjanst:
             r = 6378137.0
 
             def lonlat(x: float, y: float) -> tuple[float, float]:
-                return (
-                    math.degrees(x / r),
-                    math.degrees(2 * math.atan(math.exp(y / r)) - math.pi / 2),
-                )
+                try:
+                    lat = math.degrees(2 * math.atan(math.exp(y / r)) - math.pi / 2)
+                except OverflowError:
+                    lat = 90.0 if y > 0 else -90.0
+                return (math.degrees(x / r), lat)
 
             lo0, la0 = lonlat(bbox[0], bbox[1])
             lo1, la1 = lonlat(bbox[2], bbox[3])
@@ -3978,19 +4008,16 @@ class KartverktygTjanst:
         kalla = self.kalla(projekt)
         try:
             validera_sektion_punkter(punkter)
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise _fel(str(exc), 400) from exc
 
         eff_steg: float | None = None
         if steg_m is not None:
-            if (
-                isinstance(steg_m, bool)
-                or not isinstance(steg_m, int | float)
-                or not math.isfinite(float(steg_m))
-                or float(steg_m) <= 0.0
-            ):
+            eff_steg = _till_andligt_tal(
+                steg_m, f"steg_m måste vara ett ändligt tal > 0, fick {steg_m!r}."
+            )
+            if eff_steg <= 0.0:
                 raise _fel(f"steg_m måste vara ett ändligt tal > 0, fick {steg_m!r}.", 400)
-            eff_steg = float(steg_m)
 
         for f_namn, f_val in (
             ("korning_id", korning_id),
@@ -4016,7 +4043,7 @@ class KartverktygTjanst:
                     byggnader_fore=byggnader_fore,
                     steg_m=eff_steg,
                 )
-            except ValueError as exc:
+            except (ValueError, OverflowError) as exc:
                 raise _fel(str(exc), 400) from exc
 
         from karna.geometri import las_terrang

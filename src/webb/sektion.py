@@ -146,7 +146,12 @@ def validera_sektion_punkter(punkter: Any) -> list[tuple[float, float]]:
             or not isinstance(n_raw, int | float)
         ):
             raise ValueError(f"Punkt {idx} måste innehålla två tal i EPSG:3011.")
-        e, n = float(e_raw), float(n_raw)
+        try:
+            e, n = float(e_raw), float(n_raw)
+        except OverflowError as exc:
+            raise ValueError(
+                f"Punkt {idx} har ogiltiga (för stora) koordinater i EPSG:3011."
+            ) from exc
         if not (math.isfinite(e) and math.isfinite(n)):
             raise ValueError(f"Punkt {idx} har ogiltiga (icke-ändliga) koordinater.")
         ut.append((e, n))
@@ -163,6 +168,16 @@ def validera_sektion_punkter(punkter: Any) -> list[tuple[float, float]]:
     return ut
 
 
+def _ar_positivt_andligt(v: Any) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return None
+    try:
+        fv = float(v)
+    except OverflowError:
+        return None
+    return fv if math.isfinite(fv) and fv > 0.0 else None
+
+
 def sampla_polylinje(
     punkter: Any,
     steg_m: float | None = None,
@@ -176,20 +191,14 @@ def sampla_polylinje(
     giltiga = validera_sektion_punkter(punkter)
     if isinstance(max_punkter, bool) or not isinstance(max_punkter, int) or max_punkter < 2:
         raise ValueError(f"max_punkter måste vara ett heltal >= 2, fick {max_punkter!r}.")
-    if (
-        isinstance(pixelstorlek_m, bool)
-        or not isinstance(pixelstorlek_m, int | float)
-        or not math.isfinite(float(pixelstorlek_m))
-        or float(pixelstorlek_m) <= 0.0
-    ):
+    px_val = _ar_positivt_andligt(pixelstorlek_m)
+    if px_val is None:
         raise ValueError(f"pixelstorlek_m måste vara ett positivt tal, fick {pixelstorlek_m!r}.")
-    if steg_m is not None and (
-        isinstance(steg_m, bool)
-        or not isinstance(steg_m, int | float)
-        or not math.isfinite(float(steg_m))
-        or float(steg_m) <= 0.0
-    ):
-        raise ValueError(f"steg_m måste vara ett positivt tal eller None, fick {steg_m!r}.")
+    eff_onskat_steg: float | None = None
+    if steg_m is not None:
+        eff_onskat_steg = _ar_positivt_andligt(steg_m)
+        if eff_onskat_steg is None:
+            raise ValueError(f"steg_m måste vara ett positivt tal eller None, fick {steg_m!r}.")
 
     # Filtrera bort ev. upprepade identiska punkter så kumulativt avstånd ökar strikt.
     e_lista = [giltiga[0][0]]
@@ -205,7 +214,7 @@ def sampla_polylinje(
     langd = float(kum[-1])
 
     min_steg = langd / float(max_punkter - 1)
-    onskat = float(pixelstorlek_m) if steg_m is None else float(steg_m)
+    onskat = px_val if eff_onskat_steg is None else eff_onskat_steg
     eff_steg = max(onskat, min_steg)
 
     # Bygg samplingsavstånd: [0, eff_steg, 2*eff_steg, ..., langd] med högst max_punkter.

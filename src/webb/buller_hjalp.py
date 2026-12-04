@@ -45,9 +45,7 @@ from buller.losare_k21 import (
     BullerK21Fel,
     BullerNord2000,
 )
-from buller.losare_k21 import (
-    METODSTATUS as BULLER_METODSTATUS,
-)
+from buller.losare_k21 import METODSTATUS as BULLER_METODSTATUS
 from buller.rust_brygga import BullerRustFel, rust_lage, rust_tillganglig
 from data_inlasning.trafikverket import TrafikLank
 from gemensamt.hash import sha256_fil
@@ -65,15 +63,8 @@ from karna.analyslosare import LosarFel, LosarKontext
 from karna.geometri import GeometriFel
 from karna.geometri.lasa import alla_byggnader
 from karna.resultatcache import ResultatCache
-from karna.rutscenario import (
-    Ruta,
-    RutScenario,
-    las_bas,
-    materialisera_scenario,
-)
-from karna.rutscenario import (
-    ScenarioFel as RutScenarioFel,
-)
+from karna.rutscenario import Ruta, RutScenario, las_bas, materialisera_scenario
+from karna.rutscenario import ScenarioFel as RutScenarioFel
 from karna.scenario import Andring, Planscenario, ScenarioFel, skriv_scenario
 from karna.utredning import ScenarioSpec
 from lapp.cad_bim import CRS_EPSG_3011
@@ -269,11 +260,14 @@ def _valj_rust_raster_cell_m(
     ax0, ay0, ax1, ay1 = aktiv_bbox
 
     def _antal(c: float) -> int:
-        x0 = math.floor(ax0 / c + 1.0e-6) * c
-        x1 = math.ceil(ax1 / c - 1.0e-6) * c
-        y0 = math.floor(ay0 / c + 1.0e-6) * c
-        y1 = math.ceil(ay1 / c - 1.0e-6) * c
-        return max(1, round((x1 - x0) / c)) * max(1, round((y1 - y0) / c))
+        if not (math.isfinite(c) and c > 0.0):
+            raise FlodenWebbFel("Ogiltig rastercellstorlek för bulleranalys.", status_kod=400)
+        try:
+            x0, x1 = math.floor(ax0 / c + 1.0e-6) * c, math.ceil(ax1 / c - 1.0e-6) * c
+            y0, y1 = math.floor(ay0 / c + 1.0e-6) * c, math.ceil(ay1 / c - 1.0e-6) * c
+            return max(1, round((x1 - x0) / c)) * max(1, round((y1 - y0) / c))
+        except OverflowError as exc:
+            raise FlodenWebbFel("Rutnätet för bulleranalys svämmade över.", status_kod=400) from exc
 
     faktor = max(1, int(math.floor(mal_cell_m / px_k1 + 1.0e-9)))
     while _antal(faktor * px_k1) > max_rasterceller:
@@ -633,7 +627,7 @@ def _projekt_fokus_avgransning_3011(
                             and vals[1] < vals[3]
                         ):
                             return (vals[0], vals[1], vals[2], vals[3])
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         pass
     try:
         kalla = kartverktyg.kalla(omrade_id)
@@ -698,13 +692,30 @@ def _berakna_buller_utsnitt_3011(
     return utsnitt, fasad_utsnitt
 
 
-def _total_vaglangd_m(vagsegment: Sequence[Mapping[str, Any]]) -> float:
+def _total_vaglangd_m(
+    vagsegment: Sequence[Mapping[str, Any]],
+    klipp_bbox: tuple[float, float, float, float] | None = None,
+) -> float:
+    from gemensamt.geometri_klipp import klipp_polylinje_till_box
+
     tot = 0.0
     for seg in vagsegment:
-        koord = seg.get("koordinater", ())
-        for p0, p1 in zip(koord[:-1], koord[1:], strict=True):
-            tot += math.hypot(float(p1[0]) - float(p0[0]), float(p1[1]) - float(p0[1]))
+        koord = [(float(pt[0]), float(pt[1])) for pt in seg.get("koordinater", ())]
+        delar = klipp_polylinje_till_box(koord, *klipp_bbox) if klipp_bbox is not None else [koord]
+        for del_pts in delar:
+            tot += sum(
+                math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+                for p0, p1 in zip(del_pts[:-1], del_pts[1:], strict=True)
+            )
     return tot
+
+
+def _begransa_segment_langd(vag_l: float, lo: float, hi: float, delare: float) -> float:
+    return (
+        float(hi)
+        if not math.isfinite(vag_l)
+        else float(min(hi, max(lo, math.ceil(vag_l / delare))))
+    )
 
 
 def kor_buller_analys(
@@ -834,12 +845,10 @@ def kor_buller_analys(
         if validerade_param["utsnitt_3011"] is not None
         else k1_bbox
     )
-    ax0, ay0, ax1, ay1 = (
-        max(k1_bbox[0], aktiv_bbox[0]),
-        max(k1_bbox[1], aktiv_bbox[1]),
-        min(k1_bbox[2], aktiv_bbox[2]),
-        min(k1_bbox[3], aktiv_bbox[3]),
-    )
+    ax0 = max(k1_bbox[0], aktiv_bbox[0])
+    ay0 = max(k1_bbox[1], aktiv_bbox[1])
+    ax1 = min(k1_bbox[2], aktiv_bbox[2])
+    ay1 = min(k1_bbox[3], aktiv_bbox[3])
     if ax1 <= ax0 or ay1 <= ay0:
         ax0, ay0, ax1, ay1 = k1_bbox
 
@@ -858,25 +867,23 @@ def kor_buller_analys(
 
     if rust_aktiv:
         if "raster_cell_m" not in losar_param_in:
+            max_rc = int(validerade_param["max_rasterceller"])
             validerade_param["raster_cell_m"] = _valj_rust_raster_cell_m(
-                px_k1,
-                (ax0, ay0, ax1, ay1),
-                int(validerade_param["max_rasterceller"]),
-                mal_cell_m=5.0,
+                px_k1, (ax0, ay0, ax1, ay1), max_rc, mal_cell_m=5.0
             )
         if "fasad_steg_m" not in losar_param_in:
             validerade_param["fasad_steg_m"] = _WEBB_RUST_FASAD_STEG_M
         if "max_fasadpunkter" not in losar_param_in or validerade_param["max_fasadpunkter"] is None:
             validerade_param["max_fasadpunkter"] = max_fasad
         if "segment_langd_m" not in losar_param_in:
-            vag_l = _total_vaglangd_m(validerade_param["vagsegment"])
+            vag_l = _total_vaglangd_m(validerade_param["vagsegment"], (ax0, ay0, ax1, ay1))
             if n_bygg_utsnitt > _WEBB_TAT_BYGGNADER_TROSKEL:
-                validerade_param["segment_langd_m"] = float(
-                    min(25.0, max(20.0, math.ceil(vag_l / 40.0)))
+                validerade_param["segment_langd_m"] = _begransa_segment_langd(
+                    vag_l, 20.0, 25.0, 40.0
                 )
             elif vag_l > 400.0:
-                validerade_param["segment_langd_m"] = float(
-                    min(25.0, max(10.0, math.ceil(vag_l / 40.0)))
+                validerade_param["segment_langd_m"] = _begransa_segment_langd(
+                    vag_l, 10.0, 25.0, 40.0
                 )
     else:
         if n_bygg_utsnitt > _WEBB_TAT_BYGGNADER_TROSKEL:
@@ -887,12 +894,9 @@ def kor_buller_analys(
             if "max_fasadpunkter" not in losar_param_in:
                 validerade_param["max_fasadpunkter"] = _WEBB_SKISS_TAT_MAX_FASADPUNKTER
             if "segment_langd_m" not in losar_param_in:
-                vag_l = _total_vaglangd_m(validerade_param["vagsegment"])
-                validerade_param["segment_langd_m"] = float(
-                    min(
-                        _WEBB_SKISS_TAT_SEGMENT_MAX_M,
-                        max(_WEBB_SKISS_TAT_SEGMENT_MIN_M, math.ceil(vag_l / 6.0)),
-                    )
+                vag_l = _total_vaglangd_m(validerade_param["vagsegment"], (ax0, ay0, ax1, ay1))
+                validerade_param["segment_langd_m"] = _begransa_segment_langd(
+                    vag_l, _WEBB_SKISS_TAT_SEGMENT_MIN_M, _WEBB_SKISS_TAT_SEGMENT_MAX_M, 6.0
                 )
             if "raster_cell_m" not in losar_param_in and "max_rasterceller" not in losar_param_in:
                 validerade_param["max_rasterceller"] = min(
@@ -915,11 +919,15 @@ def kor_buller_analys(
 
     if validerade_param["raster_cell_m"] is not None:
         cell_beg = float(validerade_param["raster_cell_m"])
-        est_bredd_m = ax1 - ax0
-        est_hojd_m = ay1 - ay0
-        est_mott = max(1, math.ceil(est_bredd_m / cell_beg)) * max(
-            1, math.ceil(est_hojd_m / cell_beg)
-        )
+        try:
+            est_mott = (
+                max(1, math.ceil((ax1 - ax0) / cell_beg))
+                * max(1, math.ceil((ay1 - ay0) / cell_beg))
+            )
+        except OverflowError as exc:
+            raise FlodenWebbFel(
+                f"Vald raster_cell_m={cell_beg:g} m är för liten.", status_kod=400
+            ) from exc
         if est_mott > max_raster:
             raise FlodenWebbFel(
                 f"Vald raster_cell_m={cell_beg:g} m ger ca {est_mott} mottagarceller över "
@@ -1018,21 +1026,11 @@ def kor_buller_analys(
     aktiv_sam["metodstatus"] = BULLER_METODSTATUS
     aktiv_sam["rapport_sparrad"] = RAPPORT_SPARRAD
     aktiv_fasad = fasad_efter if fasad_efter is not None else fasad_fore
-    aktiv_lager = (
-        lager["ekvivalent_ljudniva_dba_efter"]
-        if lager["ekvivalent_ljudniva_dba_efter"] is not None
-        else lager["ekvivalent_ljudniva_dba_fore"]
-    )
-    varningar = list(
-        dict.fromkeys(
-            [
-                SKISSVARNING,
-                *webb_skiss_varningar,
-                *(sam_fore.get("varningar") or ()),
-                *((sam_efter or {}).get("varningar") or ()),
-            ]
-        )
-    )
+    aktiv_lager = lager["ekvivalent_ljudniva_dba_efter"] or lager["ekvivalent_ljudniva_dba_fore"]
+    varningar = list(dict.fromkeys([
+        SKISSVARNING, *webb_skiss_varningar,
+        *(sam_fore.get("varningar") or ()), *((sam_efter or {}).get("varningar") or ()),
+    ]))
 
     return {
         "format": FORMAT_BULLER_WEBB,
@@ -1131,7 +1129,7 @@ def _losa_projekt_trafik_kontext(
                             and vals[1] < vals[3]
                         ):
                             eff_bbox = (vals[0], vals[1], vals[2], vals[3])
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         pass
             if eff_manifest is None and geo_ref is not None and geo_rot is not None:
                 try:

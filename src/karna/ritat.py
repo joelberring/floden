@@ -62,7 +62,12 @@ def normalisera_ring(punkter: Sequence[Sequence[float]]) -> list[list[float]]:
     Avrundningen ger stabila nycklar (samma ritade hus ger samma K9) och orienteringen följer
     K1 v2 (yttre ring moturs).
     """
-    pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in punkter]
+    try:
+        pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in punkter]
+    except (TypeError, ValueError, OverflowError, IndexError) as exc:
+        raise RitatFel("Ogiltiga koordinater i polygonring.") from exc
+    if any(not (math.isfinite(p[0]) and math.isfinite(p[1])) for p in pts):
+        raise RitatFel("Polygonringen innehåller icke-ändliga koordinater.")
     if len(pts) > 1 and pts[0] == pts[-1]:
         pts = pts[:-1]
     # Efterföljande dubbletter (samma punkt klickad två gånger) tas bort.
@@ -83,7 +88,12 @@ def normalisera_linje(punkter: Sequence[Sequence[float]]) -> list[list[float]]:
     Samma ritade linje ger då samma K9 varje gång."""
     ren: list[list[float]] = []
     for p in punkter:
-        q = [round(float(p[0]), 2), round(float(p[1]), 2)]
+        try:
+            q = [round(float(p[0]), 2), round(float(p[1]), 2)]
+        except (TypeError, ValueError, OverflowError, IndexError) as exc:
+            raise RitatFel("Ogiltiga koordinater i linje.") from exc
+        if not (math.isfinite(q[0]) and math.isfinite(q[1])):
+            raise RitatFel("Linjen innehåller icke-ändliga koordinater.")
         if not ren or q != ren[-1]:
             ren.append(q)
     return ren
@@ -125,21 +135,30 @@ def bta_uppskattning(
 
 def kontrollera_hojd(hojd: Any, vad: str) -> float:
     """Höjd över mark: ett ändligt tal > 0 och högst `HOJD_MAX_M`."""
-    if isinstance(hojd, bool) or not isinstance(hojd, int | float) or not math.isfinite(hojd):
+    if isinstance(hojd, bool) or not isinstance(hojd, int | float):
         raise RitatFel(f"{vad}: höjden måste vara ett tal i meter.")
-    if hojd <= 0:
-        raise RitatFel(f"{vad}: höjden måste vara större än 0 m (du angav {hojd:g} m).")
-    if hojd > HOJD_MAX_M:
+    try:
+        hf = float(hojd)
+    except OverflowError as exc:
+        raise RitatFel(f"{vad}: höjden måste vara ett ändligt tal i meter.") from exc
+    if not math.isfinite(hf):
+        raise RitatFel(f"{vad}: höjden måste vara ett tal i meter.")
+    if hf <= 0:
+        raise RitatFel(f"{vad}: höjden måste vara större än 0 m (du angav {hf:g} m).")
+    if hf > HOJD_MAX_M:
         raise RitatFel(
-            f"{vad}: höjden {hojd:g} m är för stor; största tillåtna höjd är {HOJD_MAX_M:g} m. "
+            f"{vad}: höjden {hf:g} m är för stor; största tillåtna höjd är {HOJD_MAX_M:g} m. "
             "Kontrollera att höjden är angiven i meter."
         )
-    return float(hojd)
+    return hf
 
 
 def kontrollera_ring(ring: Sequence[Sequence[float]], vad: str) -> Polygon:
     """Giltig yttre ring: tre hörn eller fler, ingen självkorsning, rimlig yta."""
-    pts = [(float(p[0]), float(p[1])) for p in ring]
+    try:
+        pts = [(float(p[0]), float(p[1])) for p in ring]
+    except (TypeError, ValueError, OverflowError, IndexError) as exc:
+        raise RitatFel(f"{vad}: ett hörn har ogiltiga koordinater.") from exc
     if len(pts) > 1 and pts[0] == pts[-1]:
         pts = pts[:-1]
     if len(set(pts)) < 3:
@@ -183,7 +202,7 @@ def kontrollera_linje(
         raise RitatFel(f"{namn}: saknar linje.")
     try:
         pts = [(float(p[0]), float(p[1])) for p in g["coordinates"]]
-    except (TypeError, ValueError, IndexError) as exc:
+    except (TypeError, ValueError, IndexError, OverflowError) as exc:
         raise RitatFel(f"{namn}: linjen har fel form.") from exc
     if any(not (math.isfinite(x) and math.isfinite(y)) for x, y in pts):
         raise RitatFel(f"{namn}: en punkt har ogiltiga koordinater.")
