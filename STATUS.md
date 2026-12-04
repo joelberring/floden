@@ -2,6 +2,45 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Etapp 2, paket 2.3 – Webben: ett ekologianrop åt gången, nya försök vid 503, tidsgräns och Avbryt för analysanropen (W5, W8)
+Gjort: bara klienten (`webb/src`). Ny modul `flode/analysvantan.ts` som återanvänder reglerna i `flode/vantan.ts`
+(`efterFel`: växande väntetid 2 s, dubblas, högst 20 s, 6 försök; tidsgränsen 7 min = `STANDARD_STILLA_GRANS_MS`;
+`AVBRYT_NOT`). `korAnalys`: ett 503 ger nytt försök efter den växande väntetiden men aldrig kortare än serverns
+`Retry-After` (tak 60 s), panelen visar "Servern är upptagen med andra beräkningar. Väntar på ledig plats (försök n av
+6) …" i stället för fel, och efter 6 försök ges upp med "Servern var upptagen … vid 6 försök i rad … Försök igen om en
+stund." Andra fel (även 502/504, där servern kan ha börjat räkna) visas direkt som förut. Tidsgräns per anrop och
+Avbryt via `AbortSignal` till `fetch`; Avbryt bryter också väntan mellan två försök. `ApiFel` bär `vantaMs` (ur
+`Retry-After`, sekunder eller HTTP-datum) och `lasJson` tar det ur svaret. W5: `hamtaEkologiAnalys` håller ett anrop
+åt gången (`ettAnropAtGangen`): samma parametrar medan ett anrop pågår ger samma löfte, andra parametrar (t.ex. källbyte
+till "Ditt förslag") avbryter det förra; ett avslutat anrop cachas inte. Kopplat i de fyra analysväntorna: ekologi
+(`arbetsyta.ts`, `arbetsyta-html.ts`), GYF och UTCI (`gyf-utci.ts`), luftskiss (`arbetsyta-karta.ts`, `luftflik.ts`),
+var och en med raden "Beräknar …"/"Väntar på ledig plats …", knappen Avbryt och den synliga noten att beräkningen
+fortsätter på servern. Ett nytt GYF-, UTCI- eller luftskissanrop avbryter det förra i samma panel. Inga kontrakt,
+inget i `src/`, `webb/src/gpu` eller steg 3. `PLAN.md`: kort tabell för åtgärdsplanen per etapp.
+Mätt: `flode/analysvantan.test.ts` (12 tester). Mot koden före ändringen: 11 föll, 1 gick igenom (ett avslutat
+ekologianrop cachas inte; regressionsskydd). Mutationsprov, var och en fälls: Retry-After ignoreras (1 föll), ingen
+återanvändning av pågående ekologianrop (1), förra anropet avbryts inte (1), nya försök även vid 502 (1), Avbryt ger
+vanligt fel (1), Avbryt bryter inte väntan på ledig plats (1, via testets tidsgräns 5 s), ingen tidsgräns i fetch
+(test 6 föll på sin tidsgräns och de följande avbröts). `npm test` 617 av 617, `npm run typecheck` 0 fel, `npm run build` klart.
+Webbläsare (Playwright, headless Chromium 1440×900, `floden demo` + `floden webb --server asgi` lokalt, 503 med
+`Retry-After: 1` för de två första ekologi- och GYF-anropen via nätverksavlyssning): med ändringen 3 anrop vardera
+(vid 0; 2,7; 6,7 s respektive 0; 3,0; 7,0 s), GYF-panelen visade "Väntar på ledig plats (försök 2 av 6) …", sedan
+resultat utan fel, 0 sidfel. Före ändringen (`main`-bygget): 1 anrop vardera och felet "Servern kör redan maximalt antal
+samtidiga beräkningar …" i ekologipanelen. UTCI med 503 och `Retry-After: 30` på varje anrop: "Väntar på ledig plats
+(försök 1 av 6) …", Avbryt gav beskedet direkt efter 1 anrop och knappen Beräkna var aktiv.
+Öppet:
+- Dubbelstarten i evidens 3 (två överlappande ekologianrop) är bara visad i enhetstest. I demokvarteret tar ett
+  ekologianrop 0,2–1 s och ämnesbyte fram och tillbaka gav tre anrop efter varandra (inte samtidigt) både före och
+  efter ändringen; ett avslutat anrop cachas medvetet inte.
+- Avbryt och ett avbrutet ekologianrop stänger bara förbindelsen; om servern avbryter barnprocessen när förbindelsen
+  bryts är inte prövat (W5 åtgärd 3, serverdelen; etapp 2.1).
+- `GET /api/analys/ekologi` går i dag inte genom semaforen (W5) och får därför inget 503 förrän etapp 2.1 är inne;
+  klienten är redo för det.
+- När ekologi har en vy visas inte väntraden i panelen (samma som "Beräknar …" före ändringen); den syns i läget utan vy.
+- Luftskissen är inte prövad i webbläsare (kräver väglänkar med ÅDT); täcks av enhetstest av panelen och källtextkontroll.
+- Gränserna (6 försök, 2 s bas, 7 min) är valda efter paket 1.4 och serverns `Retry-After` 2–5 s, inte mätta i drift.
+Nästa: oberoende granskning; prova mot servern när etapp 2.1 låter GET-analyserna gå genom samma grind.
+
 ## 2026-12-04 – Etapp 1, paket 1.1–1.3 – Körningarnas livscykel (K1, K4, W1, W3, W11)
 Gjort (tre commits, en PR, gren `e1-1-livscykel`):
 - **1.1 (K1, W1, W11):** processen som köar eller kör en körning håller ett `flock` på `korningar/<id>/.agare.las`

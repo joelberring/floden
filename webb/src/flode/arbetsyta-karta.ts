@@ -78,6 +78,7 @@ import {
 } from "./tidsspelare.ts";
 import type { ArbetsytaUiLage, FlodeTillstand } from "./tillstand.ts";
 import { arTroskelAktiv } from "./troskelval.ts";
+import { korAnalys } from "./analysvantan.ts";
 
 export interface KartaDeps {
   TOM_RITVY: RitVy;
@@ -126,6 +127,7 @@ export interface KartaKontext {
     svar?: LuftSkissAnalysSvar | null;
     laddar?: boolean;
     fel?: string | null;
+    vantText?: string | null;
   }) => void;
   hamtaVisaTak: () => boolean;
   hamtaVisaVattenUnder: () => boolean;
@@ -188,6 +190,8 @@ export interface KartaKontroller {
   synkaEkologiSkrivbordKarta(): void;
   ritaEkologiSkrivbord(): void;
   korLuftSkissNu(): Promise<void>;
+  /** Knappen Avbryt under luftskissen (paket 2.3): slutar vänta. */
+  avbrytLuftSkiss(): void;
   hanteraDockKlick(m: HTMLElement): boolean;
   hanteraTidSliderInput(s: HTMLInputElement): boolean;
   avsluta(): void;
@@ -219,6 +223,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
   let centrumAktiv = false;
   let centrumEtikett: string | null = null;
   let luftSkissSeq = 0;
+  let luftSkissAvbryt: AbortController | null = null;
 
   // ---------- Skalstock & nedladdning ----------
   const uppdateraSkalstock = (mpp: number): void => {
@@ -1039,8 +1044,10 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
       return;
     }
     const nr = ++luftSkissSeq;
-    ctx.sattLuftSkissState({ laddar: true, fel: null });
+    ctx.sattLuftSkissState({ laddar: true, fel: null, vantText: null });
     ctx.ritaAnalysPanel();
+    luftSkissAvbryt?.abort();
+    const ctrl = (luftSkissAvbryt = new AbortController());
     try {
       const payload: Record<string, unknown> = {
         omrade_id: projekt,
@@ -1051,11 +1058,24 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
             ? { emissionsfaktorer_toml: luftEmissionText }
             : { emissionsfaktorer_csv: luftEmissionText }),
       };
-      const svar = await lasJson<LuftSkissAnalysSvar>("/api/analys/luft_skiss", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      // 503 (alla platser upptagna) ger nya försök med "väntar på ledig plats"; tidsgräns och Avbryt (W8).
+      const svar = await korAnalys(
+        (signal) =>
+          lasJson<LuftSkissAnalysSvar>("/api/analys/luft_skiss", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+            signal,
+          }),
+        {
+          signal: ctrl.signal,
+          vidVantan: (text) => {
+            if (nr !== luftSkissSeq || ctx.arAvslutad()) return;
+            ctx.sattLuftSkissState({ vantText: text });
+            ctx.ritaAnalysPanel();
+          },
+        },
+      );
       if (nr !== luftSkissSeq || ctx.arAvslutad()) return;
       ctx.sattLuftSkissState({ svar, fel: null });
     } catch (e) {
@@ -1063,7 +1083,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
       ctx.sattLuftSkissState({ fel: e instanceof Error ? e.message : String(e) });
     } finally {
       if (nr === luftSkissSeq && !ctx.arAvslutad()) {
-        ctx.sattLuftSkissState({ laddar: false });
+        ctx.sattLuftSkissState({ laddar: false, vantText: null });
         ctx.ritaAnalysPanel();
         ctx.ritaSkiktPanel();
       }
@@ -1260,6 +1280,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     synkaEkologiSkrivbordKarta,
     ritaEkologiSkrivbord,
     korLuftSkissNu,
+    avbrytLuftSkiss: () => luftSkissAvbryt?.abort(),
     hanteraDockKlick,
     hanteraTidSliderInput,
     avsluta: () => {

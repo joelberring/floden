@@ -41,6 +41,7 @@ import type {
 } from "./flode/projektinstallningar-logik.ts";
 import { csrfHuvud, settKontoLage } from "./konto.ts";
 import { ApiFel, OinloggadFel } from "./apifel.ts";
+import { ettAnropAtGangen, korAnalys } from "./flode/analysvantan.ts";
 
 export { ApiFel, OinloggadFel };
 import type {
@@ -56,6 +57,16 @@ import type {
 } from "./fragor-typer.ts";
 
 const API_BAS = "/api";
+
+/** `Retry-After` i ms (sekunder eller HTTP-datum), eller null (W8). */
+function retryAfterMs(svar: Response): number | null {
+  const v = svar.headers?.get?.("Retry-After");
+  if (!v) return null;
+  const s = Number(v.trim());
+  if (Number.isFinite(s)) return Math.max(0, s * 1000);
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? Math.max(0, t - Date.now()) : null;
+}
 
 export async function lasJson<T>(url: string, init?: RequestInit): Promise<T> {
   // Alla POST bär CSRF-huvudet (docs/KONTO.md avsnitt 8). Utan inloggning finns ingen kaka
@@ -81,12 +92,12 @@ export async function lasJson<T>(url: string, init?: RequestInit): Promise<T> {
     data = JSON.parse(text);
   } catch {
     // ApiFel med HTTP-status, så att väntan kan skilja en proxy som svarar 502 från ett riktigt fel (W4).
-    throw new ApiFel(`Ogiltigt JSON-svar från ${url} (HTTP ${svar.status})`, svar.status);
+    throw new ApiFel(`Ogiltigt JSON-svar från ${url} (HTTP ${svar.status})`, svar.status, retryAfterMs(svar));
   }
 
   if (!svar.ok) {
     const felObj = data as { fel?: string };
-    throw new ApiFel(felObj.fel ?? `API-fel HTTP ${svar.status}`, svar.status);
+    throw new ApiFel(felObj.fel ?? `API-fel HTTP ${svar.status}`, svar.status, retryAfterMs(svar));
   }
   return data as T;
 }
@@ -317,9 +328,28 @@ export function ekologiAnalysUrl(fraga: EkologiAnalysFraga): string {
   return `${API_BAS}/analys/ekologi?${q.toString()}`;
 }
 
-/** Läser ekologianalys utan projektmutering via `GET /api/analys/ekologi?...` (`lasare`-kompatibel). */
-export function hamtaEkologiAnalys<T = unknown>(fraga: EkologiAnalysFraga): Promise<T> {
-  return lasJson<T>(ekologiAnalysUrl(fraga));
+const ekologiAnrop = ettAnropAtGangen<unknown>();
+let ekologiVidVantan: ((text: string) => void) | undefined;
+
+/**
+ * Läser ekologianalys utan projektmutering via `GET /api/analys/ekologi?...` (`lasare`-kompatibel).
+ * Ett anrop åt gången: samma parametrar medan ett anrop pågår ger samma svar, andra parametrar avbryter
+ * det förra (W5). 503 ger nya försök med "väntar på ledig plats", tidsgräns och Avbryt (W8, `korAnalys`).
+ */
+export function hamtaEkologiAnalys<T = unknown>(
+  fraga: EkologiAnalysFraga,
+  opts: { vidVantan?: (text: string) => void } = {},
+): Promise<T> {
+  const url = ekologiAnalysUrl(fraga);
+  ekologiVidVantan = opts.vidVantan;
+  return ekologiAnrop.hamta(url, (signal) =>
+    korAnalys((s) => lasJson<unknown>(url, { signal: s }), { signal, vidVantan: (t) => ekologiVidVantan?.(t) }),
+  ) as Promise<T>;
+}
+
+/** Knappen Avbryt: slutar vänta på det pågående ekologianropet. */
+export function avbrytEkologiAnalys(): void {
+  ekologiAnrop.avbryt();
 }
 
 /* ---------- Nycklar (/konto/nycklar): bara kontots egna, aldrig utläsbara ---------- */

@@ -3,6 +3,14 @@
 Milstolparna byggs i ordning. Inom en milstolpe kan uppdrag med uppfyllda beroenden köras parallellt av olika agenter.
 Status: `redo` · `pågår` · `klar` · `blockerad` · `väntar` (väntar på något utanför projektet).
 
+## Åtgärdsplan efter kodgenomlysningen 2026-12-03
+
+| Etapp | PR:er | Status |
+| --- | --- | --- |
+| Etapp 0 (utgångsläge, röktest, beslut) | `#255–#258` | **klar** |
+| Etapp 1 (körningarnas livscykel, väntan i webben, drift) | `#259–#261` | **klar** |
+| Etapp 2 (tunga vägar genom kön, webben: ett ekologianrop åt gången och nya försök vid 503 m.m.) | paket 2.3 (webben, W5/W8) i egen PR | **pågår** |
+
 ## Lägesbild 2026-12-04 (efter R1–R5 på `main@2e6d52ea`)
 
 Sammanställd 2026-12-04 efter slutförda leveranser R1–R5, kravdriven E2E-svit (`tests/e2e_req`, `155` tester) och Tier 5 adversariell täckningshärdning (`NO_REMAINING_GAPS`, `5 120 passed, 45 skipped, 0 failed` på `main@2e6d52ea`, lokalt på `main` utan push):
