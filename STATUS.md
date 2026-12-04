@@ -35,6 +35,24 @@ faller steget ändå på `pagaende=0` (samma fynd). `mem_limit` 3g tillämpas in
 `tests/drift/test_auto_uppdatera.py::test_ny_avbildning_backup_ok_och_halsa_ok_lyckas_med_s3` föll en gång i en
 samkörning med andra drift-/webbtester men gick igenom 2 av 2 gånger ensam (ingen koppling till detta paket).
 Nästa: krymp `FORVANTADE_FEL` när etapp 3.1 (T1) och 2.1 (T6) är klara; paket 0.2 (skalfall) kan läggas som eget steg.
+Rättat efter oberoende granskning (PR #255 underkänd: T6:s felbild matchade vilket fel som helst):
+- Felbilderna är förankrade i hela beskeden: T1 `JamforFel: Jämförelse stöder bara GeoTIFF, 'skuggmask' är
+  skuggmask\.npy\.`; T6 matchar bara skriptets eget krockbesked, som skrivs endast när ett svar är HTTP 500 med både
+  `FileNotFoundError` och `.subproc_spec_`. "pagaende=0" är ett eget steg `ekologi-i-kon` med eget id T6b.
+- Regel för T6: varje annat svar än 200/409/429/503/T6-krocken, och varje uteblivet svar, är ANNAT fel (rött), även
+  om krocken också syns. Upp till 3 krockförsök; krockar inget och inget annat fel uppstår: varning "förväntat fel gick
+  igenom" (grönt). T6b: ekologianrop som inte ger 200, eller färre än 3 hälsosvar under anropet, är ANNAT fel.
+- Varje ekologianrop får ett nytt `max_flackar` (121–500, ändrar inget för demokvarteret): med samma kropp som en
+  tidigare körning svarade servern ur cachen på 0,0 s, och då gick varken krock eller kö att pröva (uppmätt: varm
+  omkörning gav först falskt "gick igenom" för T6 och "kan inte bedömas" för T6b).
+- 19 nya enhetstester (28 totalt): annat fel, tidsgräns och "inget svar" för T1- och T6-stegen ger UNDERKÄNT; T6-
+  och T6b-stegen körda mot en falsk klient (krock, ZeroDivisionError, inget svar, ingen krock).
+- `tools` ingår i CI:s `ruff check` (en rad); `ruff check src tests testsvit tools`: 0 fel.
+Mätt efter rättningen: sabotage (tillfälligt `1 / 0` i `kor_ekologi_analys`, ej committat), `--steg ekologi-i-kon
+--steg ekologi-samtidigt`: båda UNDERKÄNT ("ANNAT fel än T6b/T6: … HTTP 500: Internt serverfel."), felkod 1. Ren kod,
+kall start: 15 godkända, 3 förväntade fel (T1 7,9 s; T6b 5,8 s: 106 hälsosvar, pagaende 0; T6 5,0 s: anrop 1 HTTP 500
+FileNotFoundError på spec-filen, anrop 2 HTTP 200, försök 1), 0 underkända, felkod 0, totalt 171,0 s (demo 43,9 s),
+toppminne 1 013 MB.
 
 ## 2026-12-04 – R1–R5 – Sammanslagning på main, förslagsintervall, buller/luft GPU & skissrapporter, Göteborgsexempel, floden.berring.se & Tier 5-härdning
 Gjort: Slutfört samtliga fem huvudkrav R1–R5 samt efterföljande kravdriven E2E-svit och Tier 5 adversariell täckningshärdning lokalt på `main` (`main@2e6d52ea`, aldrig pushat till `origin/main` och `0` raderade fjärrgrenar; `data/mcp/metodstatus.toml` fortsatt `16/16 skiss`, `NORD2000_KONFORM = False`, `Nord2000Karna.nord2000_konform = False`, `docs/DATAKONTRAKT.md` och `docs/BESLUT.md` helt orörda, samt `data/lokal/surrogat_pilot_guldheden/` fortsatt otrackad/exkluderad):

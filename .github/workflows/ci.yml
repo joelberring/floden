@@ -42,7 +42,7 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Lint med ruff
-        run: ruff check --output-format=github src tests testsvit
+        run: ruff check --output-format=github src tests testsvit tools
 
       - name: Typkontroll med mypy
         run: |
@@ -408,7 +408,7 @@ jobs:
         run: python -m pytest -q tests/e2e
 
   # Paket 0.1: röktest mot HTTP med driftens miljö (docker-compose.prod.yml: exekutor process, 2 200 MB,
-  # 300 s). Kända fel (T1, T6) är "förväntat fel" i tools/roktest.py och gör inte jobbet rött; allt annat gör det.
+  # 300 s). Kända fel (T1, T6, T6b) är "förväntat fel" i tools/roktest.py och gör inte jobbet rött; allt annat gör det.
   roktest:
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -36,6 +36,7 @@ import argparse
 import io
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -97,16 +98,30 @@ class Forvantat:
     felbild: str
 
 
+T1_TEXT = "Jämförelse stöder bara GeoTIFF, 'skuggmask' är skuggmask.npy."
+"""Det verkliga beskedet för T1 (`src/karna/jamfor.py`), uppmätt i röktestet 2026-12-03 och 2026-12-04."""
+T6_KROCK_TEXT = "T6-krock: anrop {nr} gav HTTP 500 med FileNotFoundError för spec-filen (.subproc_spec_"
+"""Skriptets eget besked när krocken i T6 har setts (bara när serverns svar innehåller både
+`FileNotFoundError` och `.subproc_spec_`); felbilden matchar bara den här meningen."""
+T6B_TEXT = "T6b: /api/halsa visade pagaende=0 under hela ekologianropet"
+"""Skriptets eget besked när ett synkront ekologianrop inte syns i kön."""
+
 FORVANTADE_FEL: Mapping[str, Forvantat] = {
     "forslag-sol-klockslag": Forvantat(
         "T1",
         "Sol vid klockslag på ritat förslag: jämförelsen vägrar skuggmask.npy (L1, etapp 3.1)",
-        r"skuggmask",
+        r"JamforFel: Jämförelse stöder bara GeoTIFF, 'skuggmask' är skuggmask\.npy\.",
     ),
     "ekologi-samtidigt": Forvantat(
         "T6",
-        "Samtidiga POST /api/analys/ekologi krockar och syns inte i kön (etapp 2.1)",
-        r"FileNotFoundError|subproc_spec|HTTP 5\d\d|pagaende",
+        "Två samtidiga POST /api/analys/ekologi med samma kropp krockar: FileNotFoundError på "
+        "spec-filen (etapp 2.1)",
+        r"T6-krock: anrop \d gav HTTP 500 med FileNotFoundError för spec-filen \(\.subproc_spec_",
+    ),
+    "ekologi-i-kon": Forvantat(
+        "T6b",
+        "Synkrona POST /api/analys/ekologi syns inte som pågående i /api/halsa (del av T6, etapp 2.1)",
+        r"T6b: /api/halsa visade pagaende=0 under hela ekologianropet",
     ),
 }
 """Steg-id -> känt fel. Krymp listan när ett fel är rättat (skriptet varnar när ett går igenom)."""
@@ -551,68 +566,133 @@ def steg_rapporter_lista(ctx: Kontext) -> str:
     return f"{len(d.get('rapporter', []))} rapporter i listan"
 
 
-def steg_ekologi_samtidigt(ctx: Kontext) -> str:
-    """T6: två `POST /api/analys/ekologi` med samma kropp, 0,5 s isär, och `/api/halsa` under tiden.
+EKOLOGI_KROCKFORSOK = 3
+"""Antal försök att återskapa krocken i T6 innan steget räknas som att T6 inte gick att återskapa."""
 
-    Godkänt när inget anrop ger HTTP 5xx, minst ett ger 200 med körnings-id, och hälsan visar minst
-    en pågående beräkning medan anropen pågår.
+
+_ANVANDA_MAX_FLACKAR: set[int] = set()
+
+
+def _ny_ekologi_kropp() -> dict[str, Any]:
+    """Kropp för `POST /api/analys/ekologi` som inte kan tas ur cachen.
+
+    Ett anrop med samma kropp som en tidigare körning svarar ur cachen utan barnprocess (uppmätt:
+    0,0 s), och då kan varken krocken eller kön prövas. `max_flackar` ingår i körningens nyckel men
+    ändrar inget för demokvarteret (färre fläckar än taket), så ett nytt värde ger en ny körning.
     """
-    kropp = {"omrade_id": PROJEKT}
-    utfall: list[tuple[float, Svar | str]] = [(0.0, "") for _ in range(2)]
-    klara = threading.Event()
+    ledig = [v for v in range(121, 501) if v not in _ANVANDA_MAX_FLACKAR]
+    varde = random.choice(ledig)
+    _ANVANDA_MAX_FLACKAR.add(varde)
+    return {"omrade_id": PROJEKT, "max_flackar": varde}
 
-    def anropa(i: int) -> None:
-        t0 = time.monotonic()
-        try:
-            s: Svar | str = ctx.klient.anrop("POST", "/api/analys/ekologi", kropp, tidsgrans_s=400)
-        except StegFel as exc:
-            s = str(exc)
-        utfall[i] = (time.monotonic() - t0, s)
 
-    pagaende_max = 0
+def _t6_krock(s: Svar) -> bool:
+    text = s.data.decode("utf-8", errors="replace")
+    return s.status == 500 and "FileNotFoundError" in text and ".subproc_spec_" in text
+
+
+def steg_ekologi_samtidigt(ctx: Kontext) -> str:
+    """T6: två `POST /api/analys/ekologi` med samma kropp, 0,5 s isär, upp till `EKOLOGI_KROCKFORSOK` gånger
+    (ny kropp per försök, se `_ny_ekologi_kropp`).
+
+    Regel:
+    - Varje svar som inte är 200, 409, 429, 503 eller T6-krocken (HTTP 500 med `FileNotFoundError` och
+      `.subproc_spec_`), och varje uteblivet svar, är ett ANNAT fel: steget faller med ett besked som
+      inte matchar T6 (rött), även om krocken också syntes.
+    - Syns krocken (och inget annat fel) faller steget med T6-beskedet (förväntat fel).
+    - Krockar anropen inte i något försök, och inget annat fel uppstår, går steget igenom: då varnar
+      skriptet att T6 inte gick att återskapa (grönt).
+    """
+    rader: list[str] = []
+    andra_fel: list[str] = []
+    krock: str | None = None
+    for forsok in range(1, EKOLOGI_KROCKFORSOK + 1):
+        kropp = _ny_ekologi_kropp()
+        utfall: list[tuple[float, Svar | str]] = [(0.0, "ej startat"), (0.0, "ej startat")]
+
+        def anropa(
+            i: int, utfall: list[tuple[float, Svar | str]], kropp: dict[str, Any]
+        ) -> None:
+            t0 = time.monotonic()
+            try:
+                s: Svar | str = ctx.klient.anrop(
+                    "POST", "/api/analys/ekologi", kropp, tidsgrans_s=400
+                )
+            except StegFel as exc:
+                s = str(exc)
+            utfall[i] = (time.monotonic() - t0, s)
+
+        tradar = [threading.Thread(target=anropa, args=(i, utfall, kropp)) for i in range(2)]
+        tradar[0].start()
+        time.sleep(0.5)
+        tradar[1].start()
+        for t in tradar:
+            t.join()
+        delar: list[str] = []
+        for nr, (tid, s) in enumerate(utfall, start=1):
+            if isinstance(s, str):
+                andra_fel.append(f"försök {forsok}, anrop {nr}: {s}")
+                delar.append(f"anrop {nr} inget svar efter {tid:.1f} s")
+                continue
+            delar.append(f"anrop {nr} HTTP {s.status} efter {tid:.1f} s")
+            if _t6_krock(s):
+                krock = krock or T6_KROCK_TEXT.format(nr=nr) + f"…), försök {forsok}"
+            elif s.status not in (200, 409, 429, 503):
+                andra_fel.append(
+                    f"försök {forsok}, anrop {nr}: HTTP {s.status}: {_kort(s.data, 300)}"
+                )
+        if not any(isinstance(s, Svar) and s.status == 200 for _, s in utfall) and not krock:
+            andra_fel.append(f"försök {forsok}: inget anrop gav 200")
+        rader.append(f"försök {forsok}: " + ", ".join(delar))
+        if andra_fel or krock:
+            break
+    besked = "; ".join(rader)
+    if andra_fel:
+        raise StegFel("ANNAT fel än T6: " + "; ".join(andra_fel) + f" ({besked})")
+    if krock:
+        raise StegFel(f"{krock} ({besked})")
+    return f"ingen krock på {EKOLOGI_KROCKFORSOK} försök ({besked})"
+
+
+def steg_ekologi_i_kon(ctx: Kontext) -> str:
+    """T6b: ett `POST /api/analys/ekologi` medan `/api/halsa` frågas var 0,05 s.
+
+    Godkänt när hälsan visar minst en pågående beräkning under anropet. Ett ekologianrop som inte
+    ger 200, eller färre än 3 svar från hälsan under anropet (kan inte bedömas), är ANNAT fel.
+    """
+    klar = threading.Event()
+    prov: list[int] = []
+    halsofel: list[str] = []
 
     def bevaka() -> None:
-        nonlocal pagaende_max
-        while not klara.wait(0.2):
+        while not klar.is_set():
             try:
                 h = ctx.klient.json("GET", "/api/halsa", tidsgrans_s=10)
-                pagaende_max = max(pagaende_max, int((h.get("ko") or {}).get("pagaende", 0)))
-            except (StegFel, ValueError, TypeError):
-                pass
+                if not klar.is_set():
+                    prov.append(int((h.get("ko") or {}).get("pagaende", 0)))
+            except (StegFel, ValueError, TypeError, AttributeError) as exc:
+                halsofel.append(str(exc))
+            klar.wait(0.05)
 
     vakt = threading.Thread(target=bevaka, daemon=True)
     vakt.start()
-    tradar = [threading.Thread(target=anropa, args=(i,)) for i in range(2)]
-    tradar[0].start()
-    time.sleep(0.5)
-    tradar[1].start()
-    for t in tradar:
-        t.join()
-    klara.set()
-    vakt.join(timeout=15)
-
-    rader: list[str] = []
-    fel: list[str] = []
-    ok_200 = 0
-    for i, (tid, s) in enumerate(utfall, start=1):
-        if isinstance(s, str):
-            fel.append(f"anrop {i}: {s}")
-            rader.append(f"anrop {i}: inget svar efter {tid:.1f} s")
-            continue
-        rader.append(f"anrop {i}: HTTP {s.status} efter {tid:.1f} s")
-        if s.status == 200:
-            ok_200 += 1
-        elif s.status >= 500:
-            fel.append(f"anrop {i}: HTTP {s.status}: {_kort(s.data, 300)}")
-        elif s.status not in (409, 429, 503):
-            fel.append(f"anrop {i}: oväntat HTTP {s.status}: {_kort(s.data, 300)}")
-    if ok_200 == 0 and not fel:
-        fel.append("inget anrop gav 200")
-    if pagaende_max < 1:
-        fel.append("/api/halsa visade pagaende=0 hela tiden medan anropen pågick")
-    besked = "; ".join(rader) + f"; största pagaende i /api/halsa: {pagaende_max}"
-    if fel:
-        raise StegFel(besked + " | " + "; ".join(fel))
+    t0 = time.monotonic()
+    try:
+        s = ctx.klient.anrop("POST", "/api/analys/ekologi", _ny_ekologi_kropp(), tidsgrans_s=400)
+    finally:
+        klar.set()
+        vakt.join(timeout=15)
+    tid = time.monotonic() - t0
+    if s.status != 200:
+        raise StegFel(f"ANNAT fel än T6b: ekologianropet gav HTTP {s.status}: {_kort(s.data, 300)}")
+    if len(prov) < 3:
+        raise StegFel(
+            f"ANNAT fel än T6b: kön kunde inte bedömas ({len(prov)} svar från /api/halsa under "
+            f"{tid:.1f} s; fel: {halsofel[:2]})"
+        )
+    besked = f"anropet HTTP 200 efter {tid:.1f} s, {len(prov)} hälsosvar, största pagaende {max(prov)}"
+    if max(prov) < 1:
+        raise StegFel(f"{T6B_TEXT} ({besked})")
     return besked
 
 
@@ -683,6 +763,12 @@ STEG: tuple[Steg, ...] = (
         "rapport-skyfall-lage-idag",
         "(c) Rapport skyfall (läget idag), Word och PDF",
         _rapport_steg("skyfall", "lage_idag", "vatten"),
+        True,
+    ),
+    Steg(
+        "ekologi-i-kon",
+        "(d) POST /api/analys/ekologi syns i /api/halsa",
+        steg_ekologi_i_kon,
         True,
     ),
     Steg(

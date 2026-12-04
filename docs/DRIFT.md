@@ -479,7 +479,8 @@ Startar servern som `deploy/start.sh` (demovärlden vid behov, sedan `floden web
 --host 0.0.0.0 --konfig config.toml`) med förvalen ur `docker-compose.prod.yml` (tjänsten `floden`; enda
 tillägget är `FLODEN_TILLAT_UTAN_INLOGGNING=1`) och kör demokvarteret via HTTP: läget idag, ritat förslag med
 alla solinställningar, rapporter med Word och PDF, och två samtidiga ekologianrop. Varje steg skrivs som
-GODKÄNT, UNDERKÄNT eller FÖRVÄNTAT FEL (kända fynd i `FORVANTADE_FEL`, t.ex. T1 och T6), med tid och
+GODKÄNT, UNDERKÄNT eller FÖRVÄNTAT FEL (kända fynd i `FORVANTADE_FEL`, t.ex. T1, T6 och T6b, var och en med sin exakta felbild; faller ett känt
+fel på annat sätt blir steget UNDERKÄNT), med tid och
 toppminne (servern med barnprocesser). Felkod 1 bara vid oväntat fel; ett känt fel som börjar gå igenom ger
 en varning så att listan krymps. Behållarens `mem_limit` (3g) tillämpas inte utanför Docker.
 
