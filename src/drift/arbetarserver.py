@@ -71,6 +71,9 @@ _ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9\-]{0,40}$")
 _AVBILDNING_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@\-]{0,200}$")
 _BEARER_RE: Final[re.Pattern[str]] = re.compile(r"(?i)bearer\s+\S+")
 
+BUDGET_NYCKEL: Final[str] = "alla"
+"""Taket gäller alla arbetare tillsammans (Joels beslut 2026-12-04); larm och summa använder den."""
+
 LarmNiva = Literal["50%", "80%", "100%"]
 _LARMNIVAER: Final[tuple[tuple[int, LarmNiva], ...]] = ((50, "50%"), (80, "80%"), (100, "100%"))
 
@@ -219,6 +222,8 @@ class ArbetarserverKonfig:
     krav_godkannande: bool = True
     uppstart_s: float = 300.0
     standard_jobbtid_s: float = 1800.0
+    forsta_jobb_s: float = 900.0
+    avstangning_marginal_s: float = 900.0
 
     @property
     def budget_mikroeur(self) -> int:
@@ -248,7 +253,24 @@ class ArbetarserverKonfig:
             "max_starter_per_timme": self.max_starter_per_timme,
             "jobbtyper": list(self.jobbtyper),
             "krav_godkannande": self.krav_godkannande,
+            "forsta_jobb_min": round(self.forsta_jobb_s / 60.0, 2),
         }
+
+
+def ar_var_server(server: MolnServer, konfig: ArbetarserverKonfig) -> bool:
+    """Klientsidig kontroll: servern bär alla tre etiketterna med våra värden.
+
+    Görs oavsett vad listanropet returnerar, så en leverantör som ignorerar `label_selector`
+    aldrig kan få styrningen att bokföra eller radera en främmande server.
+    """
+    return all(server.etiketter.get(k) == v for k, v in konfig.etiketter().items())
+
+
+def tolka_pris_etikett(varde: str | None) -> int | None:
+    """Priset i etiketten (mikro-euro per enhet) eller `None`; bara ASCII-siffror godtas."""
+    if not varde or len(varde) > 12 or not re.fullmatch(r"[0-9]+", varde, flags=re.ASCII):
+        return None
+    return int(varde)
 
 
 def las_arbetarserver_konfig(miljo: Mapping[str, str] | None = None) -> ArbetarserverKonfig:
@@ -291,6 +313,7 @@ def las_arbetarserver_konfig(miljo: Mapping[str, str] | None = None) -> Arbetars
         max_starter_per_timme=int(starter),
         jobbtyper=jobbtyper if jobbtyper else ("2d", "lbm", "batch"),
         krav_godkannande=_env_bool(env, "FLODEN_ARBETARE_KRAV_GODKANNANDE", True),
+        forsta_jobb_s=60.0 * _env_tal(env, "FLODEN_ARBETARE_FORSTA_JOBB_MIN", 15.0, minst=1.0),
     )
 
 
@@ -747,6 +770,53 @@ class ArbetarRegister:
             )
             return cur.rowcount == 1
 
+    def sparr(self, klass: str) -> tuple[float, str] | None:
+        """Spärr mot nya starter (t.ex. arbetare som inte hämtade något jobb), eller `None`."""
+        with self.ko._lasning() as conn:
+            r = conn.execute(
+                "SELECT satt_utc, orsak FROM arbetarsparr WHERE klass = ?", (klass,)
+            ).fetchone()
+        return None if r is None else (float(r[0]), str(r[1]))
+
+    def satt_sparr(self, klass: str, orsak: str, nu: float) -> None:
+        with self.ko._transaktion() as conn:
+            conn.execute(
+                """
+                INSERT INTO arbetarsparr (klass, satt_utc, orsak) VALUES (?, ?, ?)
+                ON CONFLICT (klass) DO NOTHING
+                """,
+                (klass, nu, orsak[:300]),
+            )
+
+    def aterstall_sparr(self, klass: str, nu: float) -> bool:
+        with self.ko._transaktion() as conn:
+            cur = conn.execute("DELETE FROM arbetarsparr WHERE klass = ?", (klass,))
+            fanns = cur.rowcount == 1
+        if fanns:
+            self.logga_handelse(klass, "sparr_aterstalld", "-", "spärren återställd", nu)
+        return fanns
+
+    def logga_handelse(self, klass: str, typ: str, namn: str, text: str, nu: float) -> None:
+        with self.ko._transaktion() as conn:
+            conn.execute(
+                "INSERT INTO arbetarhandelse (utc, klass, typ, namn, text) VALUES (?, ?, ?, ?, ?)",
+                (nu, klass, typ, namn, text[:500]),
+            )
+
+    def senaste_handelser(self, klass: str, antal: int = 20) -> list[dict[str, Any]]:
+        with self.ko._lasning() as conn:
+            rader = conn.execute(
+                """
+                SELECT utc, typ, namn, text FROM arbetarhandelse
+                WHERE klass = ? ORDER BY utc DESC, id DESC LIMIT ?
+                """,
+                (klass, antal),
+            ).fetchall()
+        return [
+            {"utc": _iso(float(r[0])), "typ": str(r[1]), "namn": str(r[2]), "text": str(r[3])}
+            for r in rader
+        ]
+
     def giltigt_godkannande(self, klass: str, nu: float) -> tuple[str, int] | None:
         """Det största giltiga, oförbrukade godkännandet för klassen: (id, max mikro-euro)."""
         with self.ko._lasning() as conn:
@@ -912,6 +982,7 @@ class Lage:
     utlosta_larm: frozenset[str]
     starter_senaste_timmen: int
     godkannande: tuple[str, int] | None
+    sparr: tuple[float, str] | None
     pris: Pris | None
     pris_fel: str | None
     token_finns: bool
@@ -919,7 +990,7 @@ class Lage:
 
 @dataclass(frozen=True)
 class Atgard:
-    typ: Literal["bokfor", "larm", "aktivitet", "markera", "radera", "skapa"]
+    typ: Literal["bokfor", "larm", "aktivitet", "markera", "radera", "sparr", "skapa"]
     namn: str
     orsak: str
     server_id: int | None = None
@@ -976,22 +1047,27 @@ def nytt_servernamn(klass: str, nu: float) -> str:
 
 
 def planera(lage: Lage, konfig: ArbetarserverKonfig) -> Plan:
-    """Ren planering: vad ska bokföras, raderas och startas? Gör inga anrop och skriver inget."""
+    """Ren planering: vad ska bokföras, raderas och startas? Gör inga anrop och skriver inget.
+
+    Bara servrar som bär alla tre etiketterna med våra värden räknas (`ar_var_server`). Så länge
+    någon sådan server finns i listan, även en som ska raderas i detta varv, startas ingen ny:
+    först när raderingen syns i listan (nästa varv) kan en ny start bli aktuell.
+    """
     nu = lage.nu
     atgarder: list[Atgard] = []
     manad = _manad(nu)
     levande = {r.namn: r for r in lage.register_levande}
     okand: list[str] = []
+    vara = [s for s in lage.servrar if ar_var_server(s, konfig)]
 
     # 1. Bokför påbörjade enheter för alla våra servrar (även föräldralösa).
     ny_bokforing_manad = 0
-    for s in lage.servrar:
+    for s in vara:
         rad = levande.get(s.namn)
         pris_mikro = rad.pris_mikroeur_per_enhet if rad is not None else None
         enhet_s = rad.enhet_s if rad is not None else 3600
         if pris_mikro is None:
-            etikett = s.etiketter.get(ETIKETT_PRIS, "")
-            pris_mikro = int(etikett) if etikett.isdigit() else None
+            pris_mikro = tolka_pris_etikett(s.etiketter.get(ETIKETT_PRIS))
         if pris_mikro is None:
             okand.append(s.namn)
             continue
@@ -1021,6 +1097,7 @@ def planera(lage: Lage, konfig: ArbetarserverKonfig) -> Plan:
     sparr_100 = "100%" in nivaer
     budget = {
         "ar_manad": manad,
+        "galler": "alla arbetare tillsammans",
         "bokfort_eur": round(total / MIKRO_PER_EUR, 6),
         "tak_eur": round(tak / MIKRO_PER_EUR, 6),
         "utnyttjande_pct": pct,
@@ -1029,7 +1106,7 @@ def planera(lage: Lage, konfig: ArbetarserverKonfig) -> Plan:
     }
 
     # 2. Registerrader vars server inte finns i listan (bara när listan kommer från leverantören).
-    namn_i_listan = {s.namn for s in lage.servrar}
+    namn_i_listan = {s.namn for s in vara}
     if lage.servrar_fran_leverantor:
         for r in lage.register_levande:
             if r.namn in namn_i_listan:
@@ -1045,10 +1122,10 @@ def planera(lage: Lage, konfig: ArbetarserverKonfig) -> Plan:
                            status="misslyckad")
                 )
 
-    # 3. Varje server: föräldralös, livslängd, budget, avstängd, tomgång.
+    # 3. Varje server: föräldralös, livslängd, inget jobb hämtat, budget, avstängd, tomgång.
     vantande = lage.vantande
-    kvar: list[str] = []
-    for s in lage.servrar:
+    ny_sparr = False
+    for s in vara:
         rad = levande.get(s.namn)
         if rad is None:
             atgarder.append(
@@ -1057,14 +1134,18 @@ def planera(lage: Lage, konfig: ArbetarserverKonfig) -> Plan:
             )
             continue
         pagaende = lage.pagaende_per_arbetare.get(s.namn, 0)
-        senast = max(
-            rad.senast_aktiv_utc,
-            rad.skapad_utc,
-            s.skapad_utc,
-            lage.senaste_jobbaktivitet.get(s.namn, 0.0),
-        )
-        if nu - s.skapad_utc >= konfig.max_livslangd_s:
+        aktivitet = lage.senaste_jobbaktivitet.get(s.namn)
+        senast = max(rad.senast_aktiv_utc, rad.skapad_utc, s.skapad_utc, aktivitet or 0.0)
+        alder = nu - s.skapad_utc
+        if alder >= konfig.max_livslangd_s:
             orsak: str | None = "högsta livslängd nådd"
+        elif aktivitet is None and pagaende == 0 and alder >= konfig.forsta_jobb_s:
+            orsak = (
+                f"inget jobb hämtat på {round(alder / 60.0, 1)} min; nya starter spärras tills "
+                "spärren återställs"
+            )
+            ny_sparr = True
+            atgarder.append(Atgard(typ="sparr", namn=s.namn, orsak=orsak))
         elif sparr_100 and pagaende == 0:
             orsak = "månadstaket nått (100 %), inget pågående jobb"
         elif not konfig.aktiv and pagaende == 0:
@@ -1076,7 +1157,6 @@ def planera(lage: Lage, konfig: ArbetarserverKonfig) -> Plan:
         if orsak is not None:
             atgarder.append(Atgard(typ="radera", namn=s.namn, orsak=orsak, server_id=s.server_id))
             continue
-        kvar.append(s.namn)
         if pagaende > 0 or vantande:
             atgarder.append(Atgard(typ="aktivitet", namn=s.namn, orsak="jobb pågår eller väntar"))
 
@@ -1087,8 +1167,14 @@ def planera(lage: Lage, konfig: ArbetarserverKonfig) -> Plan:
         uppskattning = uppskatta_korning(
             konfig, lage.pris, vantande, total, pris_fel=lage.pris_fel
         )
-        if kvar or any(r.namn not in namn_i_listan for r in lage.register_levande):
-            nekad = "en arbetare finns redan (högst en åt gången)"
+        if vara or any(r.namn not in namn_i_listan for r in lage.register_levande):
+            nekad = "en arbetare finns redan eller raderas (högst en åt gången)"
+        elif lage.sparr is not None or ny_sparr:
+            orsak_sparr = lage.sparr[1] if lage.sparr is not None else "inget jobb hämtat"
+            nekad = (
+                f"spärrad ({orsak_sparr}); återställ med "
+                "floden drift arbetarserver aterstall-sparr"
+            )
         elif not konfig.aktiv:
             nekad = "avstängt (FLODEN_ARBETARE_AKTIV=0)"
         elif not lage.token_finns:
@@ -1148,14 +1234,17 @@ def samla_lage(
                 server_id=r.server_id or 0,
                 namn=r.namn,
                 skapad_utc=r.skapad_utc,
-                etiketter={},
+                etiketter=konfig.etiketter(),
             )
             for r in levande
             if r.status == "aktiv"
         )
         pris_fel = "torrkörning läser inte leverantören"
     else:
-        servrar = tuple(klient.lista_servrar(konfig.etiketter()))
+        # Klientsidig etikettkontroll oavsett vad leverantören returnerade.
+        servrar = tuple(
+            s for s in klient.lista_servrar(konfig.etiketter()) if ar_var_server(s, konfig)
+        )
 
     vantande: list[JobbPost] = []
     sparrade: list[tuple[str, str]] = []
@@ -1198,10 +1287,11 @@ def samla_lage(
         pagaende_per_arbetare=pagaende,
         senaste_jobbaktivitet=aktivitet,
         bokforda_enheter=bokforda,
-        bokfort_manad_mikroeur=ko.serverkostnad_manad_mikroeur(manad, konfig.klass),
-        utlosta_larm=frozenset(register.utlosta_larm(manad, konfig.klass)),
+        bokfort_manad_mikroeur=ko.serverkostnad_manad_mikroeur(manad),
+        utlosta_larm=frozenset(register.utlosta_larm(manad, BUDGET_NYCKEL)),
         starter_senaste_timmen=register.starter_sedan(konfig.klass, tid - 3600.0),
         godkannande=register.giltigt_godkannande(konfig.klass, tid),
+        sparr=register.sparr(konfig.klass),
         pris=pris,
         pris_fel=pris_fel,
         token_finns=token_finns,
@@ -1217,6 +1307,7 @@ def bygg_user_data(konfig: ArbetarserverKonfig, namn: str) -> str:
     """
     if not re.match(r"^[a-z0-9][a-z0-9\-]{0,62}$", namn):
         raise ArbetarserverFel("Ogiltigt servernamn.")
+    avstangning_min = math.ceil((konfig.max_livslangd_s + konfig.avstangning_marginal_s) / 60.0)
     rader = [
         "#cloud-config",
         "write_files:",
@@ -1227,6 +1318,9 @@ def bygg_user_data(konfig: ArbetarserverKonfig, namn: str) -> str:
         f"      FLODEN_ARBETARE_KLASS={konfig.klass}",
         "      OMP_NUM_THREADS=1",
         "runcmd:",
+        # Avstängning efter högsta livslängd plus marginal, utan token. OBS: Hetzner debiterar en
+        # avstängd server tills den raderas; detta stoppar arbetet, inte kostnaden (docs/DRIFT.md).
+        f"  - shutdown -h +{avstangning_min}",
         f"  - docker pull {konfig.container}",
         (
             "  - docker run -d --name floden-arbetare --restart unless-stopped "
@@ -1269,6 +1363,11 @@ def utfor(
     res = VarvResultat(plan=plan, torrkor=False)
     manad = _manad(nu)
     for a in plan.atgarder:
+        if a.typ == "skapa" and res.fel:
+            # Försvar på djupet: efter ett fel i samma varv (t.ex. misslyckad radering) startas
+            # inget.
+            res.fel.append(f"skapa {a.namn}: hoppas över efter tidigare fel i varvet")
+            continue
         try:
             if a.typ == "bokfor":
                 assert a.enhet_nr is not None and a.enhet_start_utc is not None
@@ -1277,15 +1376,19 @@ def utfor(
                     a.namn, konfig.klass, a.enhet_nr, a.enhet_start_utc, a.belopp_mikroeur
                 )
             elif a.typ == "larm":
-                if register.utlos_larm(manad, konfig.klass, a.namn, nu):
+                if register.utlos_larm(manad, BUDGET_NYCKEL, a.namn, nu):
+                    register.logga_handelse(konfig.klass, "larm", a.namn, a.orsak, nu)
                     _logg.warning(
-                        "Arbetarbudget %s (klass %s): %s nått, %s.",
-                        manad, konfig.klass, a.namn, a.orsak,
+                        "Arbetarbudget %s (alla arbetare): %s nått, %s.", manad, a.namn, a.orsak
                     )
             elif a.typ == "aktivitet":
                 register.markera_aktivitet(a.namn, nu)
             elif a.typ == "markera":
                 register.avsluta(a.namn, a.status or "raderad", a.orsak, nu)
+            elif a.typ == "sparr":
+                register.satt_sparr(konfig.klass, a.orsak, nu)
+                register.logga_handelse(konfig.klass, "sparr", a.namn, a.orsak, nu)
+                _logg.warning("Arbetare vid behov spärrad: %s (%s).", a.orsak, a.namn)
             elif a.typ == "radera":
                 assert a.server_id is not None
                 klient.radera_server(a.server_id)
@@ -1298,6 +1401,9 @@ def utfor(
             text = tvatta(f"{a.typ} {a.namn}: {exc}", token)
             res.fel.append(text)
             _logg.error("Arbetare vid behov: %s", text)
+            typ = "radering_misslyckad" if a.typ == "radera" else f"{a.typ}_misslyckad"
+            with contextlib.suppress(Exception):
+                register.logga_handelse(konfig.klass, typ, a.namn, text, nu)
     return res
 
 
@@ -1415,8 +1521,9 @@ def status(
     tid = time.time() if nu is None else float(nu)
     register = ArbetarRegister(ko)
     manad = _manad(tid)
-    bokfort = ko.serverkostnad_manad_mikroeur(manad, konfig.klass)
+    bokfort = ko.serverkostnad_manad_mikroeur(manad)
     pct, nivaer = _larmniva(bokfort, konfig.budget_mikroeur)
+    sparr = register.sparr(konfig.klass)
     return {
         "konfig": konfig.till_dict(),
         "token_satt": las_token() is not None,
@@ -1427,13 +1534,17 @@ def status(
             "tak_eur": konfig.budget_eur_per_manad,
             "utnyttjande_pct": pct,
             "larmniva": nivaer[-1] if nivaer else "ok",
-            "utlosta_larm": sorted(register.utlosta_larm(manad, konfig.klass)),
+            "galler": "alla arbetare tillsammans",
+            "utlosta_larm": sorted(register.utlosta_larm(manad, BUDGET_NYCKEL)),
         },
+        "sparr": None if sparr is None else {"satt_utc": _iso(sparr[0]), "orsak": sparr[1]},
+        "senaste_handelser": register.senaste_handelser(konfig.klass, 20),
     }
 
 
 __all__ = [
     "ArbetarRegister",
+    "BUDGET_NYCKEL",
     "ArbetarserverFel",
     "ArbetarserverKonfig",
     "Atgard",
@@ -1452,6 +1563,7 @@ __all__ = [
     "Uppskattning",
     "VarvResultat",
     "ar_arbetarjobb",
+    "ar_var_server",
     "bygg_user_data",
     "dataklass_sparr_orsak",
     "far_skickas_till_molnarbetare",
@@ -1463,6 +1575,7 @@ __all__ = [
     "samla_lage",
     "status",
     "tolka_hetzner_pris",
+    "tolka_pris_etikett",
     "tvatta",
     "uppskatta_korning",
     "utfor",

@@ -151,6 +151,23 @@ CREATE TABLE arbetarlarm (
   PRIMARY KEY (ar_manad, klass, niva)
 );
 
+CREATE TABLE arbetarsparr (
+  klass TEXT PRIMARY KEY,
+  satt_utc REAL NOT NULL,
+  orsak TEXT NOT NULL
+);
+
+CREATE TABLE arbetarhandelse (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  utc REAL NOT NULL,
+  klass TEXT NOT NULL,
+  typ TEXT NOT NULL,
+  namn TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+
+CREATE INDEX idx_arbetarhandelse_utc ON arbetarhandelse (klass, utc);
+
 CREATE TABLE arbetargodkannande (
   id TEXT PRIMARY KEY,
   klass TEXT NOT NULL,

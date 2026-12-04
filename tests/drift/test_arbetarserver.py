@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from drift import arbetarserver_cli
-from drift.arbetare_cli import JobbKorUtfall, kor_arbetare
+from drift.arbetare_cli import ArbetareFel, JobbKorUtfall, kor_arbetare, las_molnarbetare_flagga
 from drift.arbetarserver import (
     ETIKETT_PRIS,
     ArbetarRegister,
@@ -38,7 +38,9 @@ from drift.arbetarserver import (
     las_arbetarserver_konfig,
     planera,
     samla_lage,
+    status,
     tolka_hetzner_pris,
+    tolka_pris_etikett,
 )
 from drift.jobbko import JobbKo, JobbPost
 from floden.cli import main
@@ -62,9 +64,13 @@ class Klocka:
 class FalskKlient:
     """Falsk molnleverantör: håller servrar i minnet och loggar varje anrop."""
 
-    def __init__(self, klocka: Klocka, pris: Pris | None = PRIS) -> None:
+    def __init__(
+        self, klocka: Klocka, pris: Pris | None = PRIS, *, ignorera_etiketter: bool = False
+    ) -> None:
         self.klocka = klocka
         self.pris = pris
+        self.ignorera_etiketter = ignorera_etiketter
+        self.radera_fel: set[int] = set()
         self.servrar: dict[int, MolnServer] = {}
         self.anrop: list[tuple[str, Any]] = []
         self.user_data: list[str] = []
@@ -78,6 +84,8 @@ class FalskKlient:
 
     def lista_servrar(self, etiketter: Mapping[str, str]) -> list[MolnServer]:
         self.anrop.append(("lista", dict(etiketter)))
+        if self.ignorera_etiketter:
+            return list(self.servrar.values())
         return [
             s for s in self.servrar.values()
             if all(s.etiketter.get(k) == v for k, v in etiketter.items())
@@ -93,6 +101,8 @@ class FalskKlient:
 
     def radera_server(self, server_id: int) -> None:
         self.anrop.append(("radera", server_id))
+        if server_id in self.radera_fel:
+            raise MolnFel("Hetzner svarade 503 på DELETE: unavailable")
         del self.servrar[server_id]
 
     def typer(self, typ: str) -> list[Any]:
@@ -167,7 +177,7 @@ def test_ingen_dubbelstart(tmp_path: Path) -> None:
     res = _varv(KONFIG, ko, klient, klocka)
 
     assert len(klient.typer("skapa")) == 1
-    assert res.plan.start_nekad == "en arbetare finns redan (högst en åt gången)"
+    assert res.plan.start_nekad == "en arbetare finns redan eller raderas (högst en åt gången)"
     # Databasen stoppar också en andra levande server av samma klass.
     with pytest.raises(StartUpptagenFel):
         ArbetarRegister(ko).reservera_start("floden-arbetare-x", "liten", PRIS, klocka(),
@@ -335,7 +345,7 @@ def test_hundra_procent_larm_ingen_start_och_radering_efter_pagaende_jobb(
     res = _varv(KONFIG, ko, klient, klocka)
     assert klient.typer("radera") == []  # pågående jobb får bli klart
     assert res.plan.budget["larmniva"] == "100%"
-    assert sorted(ArbetarRegister(ko).utlosta_larm(res.plan.budget["ar_manad"], "liten")) == [
+    assert sorted(ArbetarRegister(ko).utlosta_larm(res.plan.budget["ar_manad"], "alla")) == [
         "100%", "50%", "80%",
     ]
     assert sum("100%" in r.getMessage() for r in caplog.records) == 1
@@ -715,3 +725,180 @@ def test_planera_ar_ren(tmp_path: Path) -> None:
     assert [a.typ for a in plan.atgarder] == ["skapa"]
     assert klient.typer("skapa") == []
     assert ArbetarRegister(ko).lista() == []
+
+
+# --- granskningen 2026-12-04: punkt 1–6 -------------------------------------------------------
+
+
+def _foraldralos(klient: FalskKlient, klocka: Klocka, sid: int = 7) -> None:
+    etiketter = {**KONFIG.etiketter(), ETIKETT_PRIS: "100000"}
+    klient.servrar[sid] = MolnServer(sid, f"floden-arbetare-liten-gammal{sid}", klocka.t - 600,
+                                     etiketter)
+
+
+def test_p1_misslyckad_radering_av_foraldralos_ger_ingen_ny_server(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _foraldralos(klient, klocka)
+    klient.radera_fel.add(7)
+    _jobb(ko)
+
+    for _ in range(3):
+        res = _varv(KONFIG, ko, klient, klocka)
+        assert klient.typer("skapa") == []
+        assert len(klient.servrar) == 1
+        assert res.plan.start_nekad is not None
+        klocka.t += 120
+    assert klient.typer("radera") == [7, 7, 7]  # försöks igen varje varv
+    handelser = status(KONFIG, ko, nu=klocka.t)["senaste_handelser"]
+    assert any(h["typ"] == "radering_misslyckad" for h in handelser)
+
+    klient.radera_fel.clear()
+    _varv(KONFIG, ko, klient, klocka)  # raderingen lyckas, men start först nästa varv
+    assert klient.typer("skapa") == []
+    klocka.t += 120
+    _varv(KONFIG, ko, klient, klocka)
+    assert len(klient.typer("skapa")) == 1
+    assert len(klient.servrar) == 1
+
+
+def test_p2_taket_galler_alla_klasser_tillsammans(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    for n in range(1, 101):  # 100 x 0,10 = 10 euro på klassen gpu
+        ko.bokfor_serverenhet("floden-arbetare-gpu-a", "gpu", n, klocka.t, 100_000)
+    _jobb(ko)
+
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert klient.typer("skapa") == []
+    assert res.plan.budget["larmniva"] == "100%"
+    assert status(KONFIG, ko, nu=klocka.t)["budget"]["bokfort_eur"] == 10.0
+
+
+def test_p3_cloud_init_stanger_av_efter_livslangd_utan_token() -> None:
+    text = bygg_user_data(KONFIG, "floden-arbetare-liten-202612041200-ab12")
+    # 3 h högsta livslängd + 15 min marginal = 195 min.
+    assert "  - shutdown -h +195" in text
+    assert text.index("shutdown -h") < text.index("docker run")
+
+
+def test_p4_klient_som_ignorerar_etikettvaljaren_raderar_inget_frammande(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka, ignorera_etiketter=True)
+    klient.servrar[1] = MolnServer(1, "basservern", klocka.t - 10 * 3600, {})
+    klient.servrar[2] = MolnServer(
+        2, "floden-arbetare-gpu-x", klocka.t - 3600,
+        {**KONFIG.etiketter(), "floden-klass": "gpu"},
+    )
+    klient.servrar[3] = MolnServer(
+        3, "otid-geo", klocka.t - 3600, {"floden-roll": "arbetare", "floden-instans": "prod"}
+    )
+
+    res = _varv(KONFIG, ko, klient, klocka)
+
+    assert klient.typer("radera") == []
+    assert res.fel == []
+    assert all(a["typ"] != "bokfor" for a in res.utforda)
+
+
+def test_p4_priset_i_etiketten_tolkas_robust(tmp_path: Path) -> None:
+    assert tolka_pris_etikett("100000") == 100_000
+    for dalig in ("²", "1²", "١٢", "-5", "1e5", "", None, "9" * 13):
+        assert tolka_pris_etikett(dalig) is None
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    klient.servrar[7] = MolnServer(
+        7, "floden-arbetare-liten-konstig", klocka.t - 600,
+        {**KONFIG.etiketter(), ETIKETT_PRIS: "²"},
+    )
+    res = _varv(KONFIG, ko, klient, klocka)  # får inte krascha i int()
+    assert res.plan.okand_kostnad == ("floden-arbetare-liten-konstig",)
+    assert klient.typer("radera") == [7]
+
+
+def test_p5_arbetare_som_inte_hamtar_jobb_raderas_och_sparrar(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+
+    # Simulera tre timmar med varv varannan minut; arbetaren hämtar aldrig något.
+    for _ in range(90):
+        _varv(KONFIG, ko, klient, klocka)
+        klocka.t += 120
+    assert len(klient.typer("skapa")) == 1
+    assert len(klient.typer("radera")) == 1
+    manad = _varv(KONFIG, ko, klient, klocka).plan.budget["ar_manad"]
+    assert ko.serverkostnad_manad_mikroeur(manad) == 100_000  # en påbörjad timme
+    st = status(KONFIG, ko, nu=klocka.t)
+    assert st["sparr"] is not None and "inget jobb hämtat" in st["sparr"]["orsak"]
+    assert any(h["typ"] == "sparr" for h in st["senaste_handelser"])
+
+    assert ArbetarRegister(ko).aterstall_sparr("liten", klocka.t) is True
+    _varv(KONFIG, ko, klient, klocka)
+    assert len(klient.typer("skapa")) == 2
+
+
+def test_p5_sparren_raknar_inte_en_arbetare_som_hamtat_jobb(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    _jobb(ko)
+    _jobb(ko)
+    _varv(KONFIG, ko, klient, klocka)
+    namn = klient.typer("skapa")[0]
+    klocka.t += 300
+    assert ko.hamta_nasta(namn, 99_999) is not None
+    klocka.t += 30 * 60
+    _varv(KONFIG, ko, klient, klocka)
+    assert klient.typer("radera") == []
+    assert ArbetarRegister(ko).sparr("liten") is None
+
+
+def test_p5_cli_aterstaller_sparren(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ko_rot = tmp_path / "drift"
+    ko = JobbKo(ko_rot / "jobbko.sqlite")
+    ArbetarRegister(ko).satt_sparr("liten", "test", T0)
+    assert main(["drift", "arbetarserver", "aterstall-sparr", "--ko-rot", str(ko_rot)]) == 0
+    assert "hävd" in capsys.readouterr().out
+    assert ArbetarRegister(ko).sparr("liten") is None
+
+
+@pytest.mark.parametrize(
+    ("varde", "vantat"),
+    [("1", True), ("true", True), ("JA", True), (" on ", True), ("0", False), ("", False),
+     ("false", False)],
+)
+def test_p6_molnarbetare_flaggan_tolkas_robust(varde: str, vantat: bool) -> None:
+    assert las_molnarbetare_flagga({"FLODEN_MOLNARBETARE": varde}) is vantat
+
+
+def test_p6_okant_varde_ger_fel_och_true_spaerrar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ArbetareFel):
+        las_molnarbetare_flagga({"FLODEN_MOLNARBETARE": "kanske"})
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    stangt = _jobb(ko, dataklass="internt")
+    korda: list[str] = []
+
+    def exekverare(jobb: JobbPost, _kontext: Any) -> JobbKorUtfall:
+        korda.append(jobb.jobb_id)
+        return JobbKorUtfall()
+
+    monkeypatch.setenv("FLODEN_MOLNARBETARE", "true")
+    kor_arbetare(ko, arbetare_id="a-1", enhet="cpu", exekverare=exekverare, en_gang=True,
+                 installera_signaler=False, arbetsrot=tmp_path / "arb")
+    assert korda == []
+    post = ko.hamta_jobb(stangt.jobb_id)
+    assert post is not None and post.status == "ko"
+    monkeypatch.setenv("FLODEN_MOLNARBETARE", "kanske")
+    with pytest.raises(ArbetareFel):
+        kor_arbetare(ko, arbetare_id="a-1", enhet="cpu", exekverare=exekverare, en_gang=True,
+                     installera_signaler=False, arbetsrot=tmp_path / "arb")

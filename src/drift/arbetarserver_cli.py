@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from drift.arbetarserver import (
+    ArbetarRegister,
     ArbetarserverFel,
     HetznerKlient,
     VarvResultat,
@@ -50,6 +51,11 @@ def registrera(drift_sub: Any) -> None:
         ("status", "Visa registret och månadens kostnad (inga anrop mot Hetzner).", False),
         ("planera", "Visa vad nästa varv skulle göra (läser bara).", True),
         ("kor-en-gang", "Kör ett styrvarv: bokför, radera och starta.", True),
+        (
+            "aterstall-sparr",
+            "Häv spärren mot nya starter (efter en arbetare som inte hämtade något jobb).",
+            False,
+        ),
     ):
         sp = under.add_parser(namn, help=hjalp)
         sp.add_argument(
@@ -112,6 +118,11 @@ def _mansklig(d: dict[str, Any]) -> str:
             f"{u['forvantad_kostnad_eur']} euro förväntat, {u['varsta_fall_eur']} euro i värsta "
             f"fall ({u['pris_eur_per_enhet']} euro per påbörjad timme)."
         )
+    sparr = d.get("sparr")
+    if sparr:
+        rader.append(f"SPÄRR sedan {sparr['satt_utc']}: {sparr['orsak']}.")
+    for h in (d.get("senaste_handelser") or [])[:5]:
+        rader.append(f"Händelse {h['utc']}: {h['typ']} {h['namn']}: {h['text']}")
     if d.get("start_nekad"):
         rader.append(f"Start nekas: {d['start_nekad']}.")
     for f in d.get("fel", []) or []:
@@ -126,8 +137,11 @@ def _mansklig(d: dict[str, Any]) -> str:
 
 def kor(args: argparse.Namespace) -> int:
     kommando = getattr(args, "arbetarserver_kommando", None)
-    if kommando not in ("status", "planera", "kor-en-gang"):
-        print("Ange underkommando: status, planera eller kor-en-gang.", file=sys.stderr)
+    if kommando not in ("status", "planera", "kor-en-gang", "aterstall-sparr"):
+        print(
+            "Ange underkommando: status, planera, kor-en-gang eller aterstall-sparr.",
+            file=sys.stderr,
+        )
         return 2
     token = las_token()
     try:
@@ -137,6 +151,10 @@ def kor(args: argparse.Namespace) -> int:
         ko = JobbKo(los_ko_databas(args.ko_rot))
         if kommando == "status":
             _skriv(status(konfig, ko), args.json, token)
+            return 0
+        if kommando == "aterstall-sparr":
+            fanns = ArbetarRegister(ko).aterstall_sparr(konfig.klass, time.time())
+            print("Spärren är hävd." if fanns else "Ingen spärr var satt.")
             return 0
         torr = bool(getattr(args, "torrkor", False))
         if not torr and token is None:

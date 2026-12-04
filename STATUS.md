@@ -28,6 +28,23 @@ leverantör och falsk HTTP-nivå); `tests/drift` 98 godkända, 1 överhoppad; `r
 kö efter etapp 2.1, arbetarens avbildning, daglig avstämning mot Hetzner. Jobbköns nyttolastfält (`klass`,
 `dataklass`, `uppskattad_tid_s`) och HTTPS-köns protokoll står inte i `docs/DATAKONTRAKT.md`.
 Nästa: HTTPS-kön och resultatvägen; därefter skarpt prov med Joels token och `--godkann`.
+Rättat efter oberoende granskning (samma dag, PR #262 underkänd i första versionen); varje punkt har ett test som
+föll på `c09da8b` och går igenom nu (`tests/drift/test_arbetarserver.py`, `test_p1`–`test_p6`, 18 föll före):
+1. Ingen start så länge någon märkt server finns i listan, även en föräldralös vars radering misslyckats (tidigare
+   gav en misslyckad radering plus start två levande servrar); raderingen försöks igen varje varv och loggas som
+   händelse `radering_misslyckad`; `utfor` hoppar dessutom över `skapa` efter fel i samma varv.
+2. Taket gäller alla arbetare tillsammans (summan över alla klasser; larm under nyckeln `alla`).
+3. Cloud-init kör `shutdown -h` efter högsta livslängd + 15 min. Hetzner debiterar avstängda servrar tills de
+   raderas, så det stoppar arbetet, inte kostnaden; `docs/DRIFT.md` beskriver läckan (högst serverns månadspris
+   om basservern är nere) och Hetzners kostnadslarm (Console → *Usage*) som yttre skydd.
+4. Klientsidig kontroll av alla tre etiketterna före bokföring och radering; priset i etiketten tolkas bara som
+   ASCII-siffror (`"²"` kraschade tidigare varvet i `int()`).
+5. En server som inte hämtat något jobb på 15 min (`FLODEN_ARBETARE_FORSTA_JOBB_MIN`) raderas och sätter en spärr
+   mot nya starter tills `floden drift arbetarserver aterstall-sparr` körs. Simulering 3 h med jobb som väntar:
+   1 start och 0,10 euro (tidigare enligt granskaren 33 starter och 9,9 euro).
+6. `FLODEN_MOLNARBETARE` tolkas robust (`true`, `ja`, `on` …); okänt värde ger fel. **Spärren måste flyttas till
+   basservern, per arbetartoken, när kön över HTTPS byggs.**
+7. `docs/DRIFT.md`: alla tre etiketterna, SSH-nyckel för att slippa mejlat rotlösenord, rollback efter schema v2.
 
 ## 2026-12-04 – Etapp 1, paket 1.1–1.3 – Körningarnas livscykel (K1, K4, W1, W3, W11)
 Gjort (tre commits, en PR, gren `e1-1-livscykel`):

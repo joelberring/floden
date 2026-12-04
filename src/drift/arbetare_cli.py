@@ -189,6 +189,23 @@ def los_ko_databas(
     return sokvag / STANDARD_KO_FILNAMN
 
 
+_SANNA: Final[frozenset[str]] = frozenset({"1", "ja", "true", "yes", "on", "pa"})
+_FALSKA: Final[frozenset[str]] = frozenset({"", "0", "nej", "false", "no", "off", "av"})
+
+
+def las_molnarbetare_flagga(miljo: Mapping[str, str] | None = None) -> bool:
+    """Tolkar `FLODEN_MOLNARBETARE` robust; okänt värde ger fel (fail-closed), aldrig tyst av."""
+    env = os.environ if miljo is None else miljo
+    raa = env.get(FLODEN_MOLNARBETARE_ENV, "").strip().lower()
+    if raa in _SANNA:
+        return True
+    if raa in _FALSKA:
+        return False
+    raise ArbetareFel(
+        f"{FLODEN_MOLNARBETARE_ENV} har okänt värde {raa!r}; ange 1 (på) eller 0 (av)."
+    )
+
+
 def los_enhet(enhet: str = "auto") -> BackendNamn:
     """Validerar och detekterar beräkningsenhet (`auto`, `cpu`, `cuda`) utan tyst fallback."""
     try:
@@ -678,7 +695,7 @@ def kor_arbetare(
     from drift.arbetarserver import far_skickas_till_molnarbetare
 
     if bara_oppna_data is None:
-        bara_oppna_data = os.environ.get(FLODEN_MOLNARBETARE_ENV, "").strip() == "1"
+        bara_oppna_data = las_molnarbetare_flagga()
     urval = far_skickas_till_molnarbetare if bara_oppna_data else None
     if not math.isfinite(intervall_s) or intervall_s <= 0.0:
         raise ArbetareFel(f"intervall_s måste vara ändligt och > 0, fick {intervall_s!r}.")
@@ -1185,6 +1202,7 @@ __all__ = [
     "STANDARD_POLL_INTERVALL_S",
     "kor",
     "kor_arbetare",
+    "las_molnarbetare_flagga",
     "los_enhet",
     "los_ko_databas",
     "registrera",
