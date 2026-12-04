@@ -63,6 +63,14 @@ class Andring:
             raise ScenarioFel(f"{self.typ} '{self.andring_id}' saknar byggnads_id.")
         if self.typ not in ("byggnad_bort", "byggnad_hojd") and self.geometri is None:
             raise ScenarioFel(f"{self.typ} '{self.andring_id}' saknar geometri.")
+        if self.geometri is not None and not isinstance(self.geometri, Mapping):
+            raise ScenarioFel(
+                f"{self.typ} '{self.andring_id}': geometri måste vara ett JSON-objekt."
+            )
+        if not isinstance(self.egenskaper, Mapping):
+            raise ScenarioFel(
+                f"{self.typ} '{self.andring_id}': egenskaper måste vara ett JSON-objekt."
+            )
         # Validerar att innehållet är hashbart redan här (inga tysta fel senare).
         kanonisk_json(self.till_dict())
 
@@ -76,11 +84,18 @@ class Andring:
 
     @staticmethod
     def fran_dict(d: Mapping[str, Any]) -> Andring:
+        eg_ra = d.get("egenskaper")
+        if eg_ra is None:
+            eg: dict[str, Any] = {}
+        elif isinstance(eg_ra, Mapping):
+            eg = dict(eg_ra)
+        else:
+            raise ScenarioFel("Egenskaper i ändring måste vara ett JSON-objekt.")
         return Andring(
             typ=str(d["typ"]),
             andring_id=str(d["andring_id"]),
             geometri=d.get("geometri"),
-            egenskaper=dict(d.get("egenskaper") or {}),
+            egenskaper=eg,
         )
 
 

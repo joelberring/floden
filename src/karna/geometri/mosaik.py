@@ -116,6 +116,14 @@ def bygg_ytmosaik(
     """
     if not rutor:
         raise GeometriFel("Inga rutor att bygga en mosaik av.")
+    if isinstance(cell_m, bool) or not isinstance(cell_m, int | float):
+        raise GeometriFel(f"cell_m måste vara ett tal > 0, fick {cell_m!r}.")
+    try:
+        cell_m = float(cell_m)
+    except OverflowError as exc:
+        raise GeometriFel(f"cell_m måste vara ett ändligt tal > 0, fick {cell_m!r}.") from exc
+    if not math.isfinite(cell_m) or cell_m <= 0.0:
+        raise GeometriFel(f"cell_m måste vara ett ändligt tal > 0, fick {cell_m!r}.")
     if omsampling not in ("medel", "max"):
         raise GeometriFel(f"omsampling ska vara 'medel' eller 'max', fick {omsampling!r}.")
     delar = []
@@ -140,16 +148,43 @@ def bygg_ytmosaik(
         if abs(geo.pixelstorlek_x - px) > _TOL or abs(geo.pixelstorlek_y - px) > _TOL:
             raise GeometriFel("Rutorna har olika eller icke-kvadratiska celler.")
     f_flyt = cell_m / px
+    if not math.isfinite(f_flyt):
+        raise GeometriFel(f"cell_m={cell_m:g} är för stor för pixelstorleken {px:g}.")
     f = round(f_flyt)
     if f < 1 or abs(f_flyt - f) > _TOL:
         raise GeometriFel(f"cell_m={cell_m} måste vara en heltalsmultipel av pixelstorleken {px}.")
 
-    x0 = math.floor(min(g.x_min for g, *_ in delar) / cell_m + _TOL) * cell_m
-    x1 = math.ceil(max(g.x_max for g, *_ in delar) / cell_m - _TOL) * cell_m
-    y0 = math.floor(min(g.y_min for g, *_ in delar) / cell_m + _TOL) * cell_m
-    y1 = math.ceil(max(g.y_max for g, *_ in delar) / cell_m - _TOL) * cell_m
-    bredd = round((x1 - x0) / px)
-    hojd = round((y1 - y0) / px)
+    min_x = min(float(g.x_min) for g, *_ in delar)
+    max_x = max(float(g.x_max) for g, *_ in delar)
+    min_y = min(float(g.y_min) for g, *_ in delar)
+    max_y = max(float(g.y_max) for g, *_ in delar)
+    if cell_m > max(max_x - min_x, max_y - min_y):
+        raise GeometriFel(
+            f"cell_m={cell_m:g} m överstiger rutornas utbredning "
+            f"({max_x - min_x:g} × {max_y - min_y:g} m)."
+        )
+
+    try:
+        x0 = math.floor(min_x / cell_m + _TOL) * cell_m
+        x1 = math.ceil(max_x / cell_m - _TOL) * cell_m
+        y0 = math.floor(min_y / cell_m + _TOL) * cell_m
+        y1 = math.ceil(max_y / cell_m - _TOL) * cell_m
+        bredd = round((x1 - x0) / px)
+        hojd = round((y1 - y0) / px)
+    except OverflowError as exc:
+        raise GeometriFel(f"Rutnätsberäkningen för cell_m={cell_m:g} svämmade över.") from exc
+    if (
+        not all(math.isfinite(v) for v in (x0, x1, y0, y1))
+        or x1 <= x0
+        or y1 <= y0
+        or bredd <= 0
+        or hojd <= 0
+        or bredd % f != 0
+        or hojd % f != 0
+    ):
+        raise GeometriFel(
+            f"Ogiltig mosaikutbredning för cell_m={cell_m:g} m (bredd={bredd}, hojd={hojd})."
+        )
     terr_c = np.full((hojd, bredd), np.nan, dtype=np.float64)
     bygg_c = np.full((hojd, bredd), np.nan, dtype=np.float64)
     veg_c = np.full((hojd, bredd), np.nan, dtype=np.float64) if vegetation else None
@@ -166,6 +201,11 @@ def bygg_ytmosaik(
                 "En ruta ligger inte på mosaikens cellraster (förskjutning ej heltal)."
             )
         h, b = terr.shape
+        if i0 < 0 or j0 < 0 or i0 + h > hojd or j0 + b > bredd:
+            raise GeometriFel(
+                f"Rutan ({geo.x_min}, {geo.y_max}) hamnar utanför mosaikens rutnät "
+                f"({bredd}×{hojd}) vid cell_m={cell_m:g}."
+            )
         sl = (slice(i0, i0 + h), slice(j0, j0 + b))
         terr64 = np.asarray(terr, dtype=np.float64)
         dsm64 = np.asarray(dsm, dtype=np.float64)

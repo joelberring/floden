@@ -1764,11 +1764,18 @@ class KartverktygTjanst:
         for a in andringar:
             if not isinstance(a, Mapping):
                 raise _fel("En ändring har fel form.")
+            eg_ra = a.get("egenskaper")
+            if eg_ra is None:
+                eg: dict[str, Any] = {}
+            elif isinstance(eg_ra, Mapping):
+                eg = dict(eg_ra)
+            else:
+                raise _fel("Egenskaper i ändring måste vara ett JSON-objekt.", 400)
             d: dict[str, Any] = {
                 "typ": a.get("typ"),
                 "andring_id": str(a.get("andring_id", "")).strip(),
                 "geometri": a.get("geometri"),
-                "egenskaper": dict(a.get("egenskaper") or {}),
+                "egenskaper": eg,
             }
             h = d["egenskaper"].get("hojd_m")
             if isinstance(h, int | float) and not isinstance(h, bool):
@@ -1781,23 +1788,35 @@ class KartverktygTjanst:
                     d["typ"] in ("byggnad_ny", "markhojd")
                     and isinstance(g, Mapping)
                     and g.get("type") == "Polygon"
-                    and g.get("coordinates")
                 ):
-                    d["geometri"] = {
-                        "type": "Polygon",
-                        "coordinates": [normalisera_ring(g["coordinates"][0])],
-                    }
+                    koord = g.get("coordinates")
+                    if isinstance(koord, Sequence) and not isinstance(koord, str | bytes) and koord:
+                        d["geometri"] = {
+                            "type": "Polygon",
+                            "coordinates": [normalisera_ring(koord[0])],
+                        }
+                    elif koord is not None and not isinstance(koord, list | tuple):
+                        raise _fel(
+                            "Ogiltig geometri i ändring: polygonens 'coordinates' måste vara en lista.",
+                            400,
+                        )
                 elif (
                     d["typ"] in ("brytlinje_ny", "brytlinje_bort", "oppning_ny")
                     and isinstance(g, Mapping)
                     and g.get("type") == "LineString"
-                    and isinstance(g.get("coordinates"), list)
                 ):
-                    d["geometri"] = {
-                        "type": "LineString",
-                        "coordinates": normalisera_linje(g["coordinates"]),
-                    }
-            except (RitatFel, TypeError, ValueError, OverflowError, IndexError) as exc:
+                    koord = g.get("coordinates")
+                    if isinstance(koord, Sequence) and not isinstance(koord, str | bytes) and koord:
+                        d["geometri"] = {
+                            "type": "LineString",
+                            "coordinates": normalisera_linje(koord),
+                        }
+                    elif koord is not None and not isinstance(koord, list | tuple):
+                        raise _fel(
+                            "Ogiltig geometri i ändring: linjens 'coordinates' måste vara en lista.",
+                            400,
+                        )
+            except (RitatFel, TypeError, ValueError, OverflowError, IndexError, KeyError) as exc:
                 raise _fel(f"Ogiltig geometri i ändring: {exc}", 400) from exc
             for k in ("hojd_m", "bredd_m", "botten_rh2000", "tolerans_m"):
                 v = d["egenskaper"].get(k)
@@ -3798,7 +3817,8 @@ class KartverktygTjanst:
         """GetMap för en MapLibre-bricka: `bbox` i EPSG:3857, `crs` 3857 eller 4326."""
 
         def q(namn: str, standard: str = "") -> str:
-            return query.get(namn, [standard])[0]
+            vals = query.get(namn)
+            return vals[0] if vals else standard
 
         url = q("url")
         delar = self._splitta_adress(url)

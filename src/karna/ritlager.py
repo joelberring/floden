@@ -158,7 +158,12 @@ def standarddokument() -> dict[str, Any]:
 
 
 def _tal(v: Any) -> bool:
-    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return False
+    try:
+        return math.isfinite(float(v))
+    except OverflowError:
+        return False
 
 
 def kontrollera_lager(lager: Mapping[str, Any]) -> dict[str, Any]:
@@ -388,7 +393,7 @@ def _normaliserad_geometri(g: Mapping[str, Any], typ: str, oid: str, lagernamn: 
             return {"type": "LineString", "coordinates": ren}
     except RitlagerFel:
         raise
-    except (TypeError, ValueError, IndexError, KeyError) as exc:
+    except (TypeError, ValueError, IndexError, KeyError, OverflowError) as exc:
         raise RitlagerFel(f"{vad}: geometrin har fel form.") from exc
     raise RitlagerFel(f"{vad}: geometrityp '{typ}' stöds inte än.")
 

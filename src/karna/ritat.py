@@ -62,9 +62,15 @@ def normalisera_ring(punkter: Sequence[Sequence[float]]) -> list[list[float]]:
     Avrundningen ger stabila nycklar (samma ritade hus ger samma K9) och orienteringen följer
     K1 v2 (yttre ring moturs).
     """
+    if isinstance(punkter, Mapping | str | bytes):
+        raise RitatFel("Ogiltiga koordinater i polygonring.")
+    pts: list[list[float]] = []
     try:
-        pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in punkter]
-    except (TypeError, ValueError, OverflowError, IndexError) as exc:
+        for p in punkter:
+            if isinstance(p, Mapping | str | bytes):
+                raise RitatFel("Ogiltiga koordinater i polygonring.")
+            pts.append([round(float(p[0]), 2), round(float(p[1]), 2)])
+    except (TypeError, ValueError, OverflowError, IndexError, KeyError) as exc:
         raise RitatFel("Ogiltiga koordinater i polygonring.") from exc
     if any(not (math.isfinite(p[0]) and math.isfinite(p[1])) for p in pts):
         raise RitatFel("Polygonringen innehåller icke-ändliga koordinater.")
@@ -86,11 +92,15 @@ def normalisera_linje(punkter: Sequence[Sequence[float]]) -> list[list[float]]:
     """Linjen med punkterna avrundade till 1 cm och efterföljande dubbletter borttagna.
 
     Samma ritade linje ger då samma K9 varje gång."""
+    if isinstance(punkter, Mapping | str | bytes):
+        raise RitatFel("Ogiltiga koordinater i linje.")
     ren: list[list[float]] = []
     for p in punkter:
+        if isinstance(p, Mapping | str | bytes):
+            raise RitatFel("Ogiltiga koordinater i linje.")
         try:
             q = [round(float(p[0]), 2), round(float(p[1]), 2)]
-        except (TypeError, ValueError, OverflowError, IndexError) as exc:
+        except (TypeError, ValueError, OverflowError, IndexError, KeyError) as exc:
             raise RitatFel("Ogiltiga koordinater i linje.") from exc
         if not (math.isfinite(q[0]) and math.isfinite(q[1])):
             raise RitatFel("Linjen innehåller icke-ändliga koordinater.")
@@ -198,11 +208,22 @@ def kontrollera_linje(
     """
     namn = f"{_LINJEVAD[typ]} '{aid}'"
     g = a.get("geometri")
-    if not isinstance(g, Mapping) or g.get("type") != "LineString" or not g.get("coordinates"):
+    coords = g.get("coordinates") if isinstance(g, Mapping) else None
+    if (
+        not isinstance(g, Mapping)
+        or g.get("type") != "LineString"
+        or not isinstance(coords, Sequence)
+        or isinstance(coords, str | bytes)
+        or not coords
+    ):
         raise RitatFel(f"{namn}: saknar linje.")
     try:
-        pts = [(float(p[0]), float(p[1])) for p in g["coordinates"]]
-    except (TypeError, ValueError, IndexError, OverflowError) as exc:
+        pts = []
+        for p in coords:
+            if isinstance(p, Mapping | str | bytes):
+                raise RitatFel(f"{namn}: linjen har fel form.")
+            pts.append((float(p[0]), float(p[1])))
+    except (TypeError, ValueError, IndexError, OverflowError, KeyError) as exc:
         raise RitatFel(f"{namn}: linjen har fel form.") from exc
     if any(not (math.isfinite(x) and math.isfinite(y)) for x, y in pts):
         raise RitatFel(f"{namn}: en punkt har ogiltiga koordinater.")
@@ -248,13 +269,26 @@ def kontrollera_andringar(
                 f"Ändringen '{aid}' är av typen '{typ}', som kartverktyget inte ritar. "
                 f"Tillåtna: {', '.join(sorted(RITAD_TYPER))}."
             )
-        e = a.get("egenskaper") or {}
+        e_ra = a.get("egenskaper")
+        if e_ra is None:
+            e: Mapping[str, Any] = {}
+        elif isinstance(e_ra, Mapping):
+            e = e_ra
+        else:
+            raise RitatFel(f"Ändringen '{aid}': egenskaper måste vara ett objekt.")
         if typ == "byggnad_ny":
             namn = f"Nytt hus '{aid}'"
             g = a.get("geometri")
-            if not isinstance(g, Mapping) or g.get("type") != "Polygon" or not g.get("coordinates"):
+            koord = g.get("coordinates") if isinstance(g, Mapping) else None
+            if (
+                not isinstance(g, Mapping)
+                or g.get("type") != "Polygon"
+                or not isinstance(koord, Sequence)
+                or isinstance(koord, str | bytes)
+                or not koord
+            ):
                 raise RitatFel(f"{namn}: saknar polygon.")
-            poly = kontrollera_ring(g["coordinates"][0], namn)
+            poly = kontrollera_ring(koord[0], namn)
             hojd = kontrollera_hojd(e.get("hojd_m"), namn)
             if not yta_union.covers(poly):
                 if yta_union.intersects(poly):
@@ -278,9 +312,16 @@ def kontrollera_andringar(
         elif typ == "markhojd":
             namn = f"Ny markyta '{aid}'"
             g = a.get("geometri")
-            if not isinstance(g, Mapping) or g.get("type") != "Polygon" or not g.get("coordinates"):
+            koord = g.get("coordinates") if isinstance(g, Mapping) else None
+            if (
+                not isinstance(g, Mapping)
+                or g.get("type") != "Polygon"
+                or not isinstance(koord, Sequence)
+                or isinstance(koord, str | bytes)
+                or not koord
+            ):
                 raise RitatFel(f"{namn}: saknar polygon.")
-            poly = kontrollera_ring(g["coordinates"][0], namn)
+            poly = kontrollera_ring(koord[0], namn)
             if not any(k in e for k in ("niva_rh2000", "lutning", "delta_m")):
                 raise RitatFel(f"{namn}: saknar nivå (niva_rh2000, lutning eller delta_m).")
             try:

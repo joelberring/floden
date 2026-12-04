@@ -589,7 +589,7 @@ def _hantera_korningar(
     if verb == "GET" and len(delar) == 2 and delar[1] == "resultat":
         return _json_svar(200, app.fragor.resultat(delar[0]))
     if verb == "GET" and len(delar) == 2 and delar[1] == "tidsserie":
-        scenario = query.get("scenario", [""])[0] or None
+        scenario = (query.get("scenario") or [""])[0] or None
         return _json_svar(200, app.fragor.tidsserie(delar[0], scenario))
     if (
         verb == "GET"
@@ -604,17 +604,17 @@ def _hantera_korningar(
         return _binart_svar(200, png, "image/png")
     if verb == "GET" and len(delar) == 2 and delar[1] == "marksiffror":
         return _json_svar(
-            200, app.projekt.marksiffror_for(delar[0], query.get("lager", [""])[0])
+            200, app.projekt.marksiffror_for(delar[0], (query.get("lager") or [""])[0])
         )
     if verb == "GET" and len(delar) == 2 and delar[1] == "avlasning":
         try:
-            e = float(query.get("e", [""])[0])
-            n = float(query.get("n", [""])[0])
+            e = float((query.get("e") or [""])[0])
+            n = float((query.get("n") or [""])[0])
         except ValueError as exc:
             raise FlodenWebbFel("Parametrarna e och n måste vara tal.", status_kod=400) from exc
         if not (math.isfinite(e) and math.isfinite(n)):
             raise FlodenWebbFel("Parametrarna e och n måste vara ändliga.", status_kod=400)
-        lager = query.get("lager", [""])[0]
+        lager = (query.get("lager") or [""])[0]
         return _json_svar(200, app.fragor.avlasning(delar[0], lager, e, n))
     if verb == "GET" and len(delar) == 3 and delar[1] == "lager" and delar[2].endswith(".png"):
         png = app.fragor.lager_png(delar[0], delar[2].removesuffix(".png"))
@@ -622,7 +622,7 @@ def _hantera_korningar(
     if verb == "GET" and len(delar) == 4 and delar[1] == "vektor":
 
         def _tal(namn: str) -> float | None:
-            raa = query.get(namn, [""])[0]
+            raa = (query.get(namn) or [""])[0]
             if raa == "":
                 return None
             try:
@@ -650,14 +650,14 @@ def _hantera_korningar(
         )
     if verb == "GET" and len(delar) == 2 and delar[1] == "sanka":
         try:
-            e = float(query.get("e", [""])[0])
-            n = float(query.get("n", [""])[0])
+            e = float((query.get("e") or [""])[0])
+            n = float((query.get("n") or [""])[0])
         except ValueError as exc:
             raise FlodenWebbFel("Parametrarna e och n måste vara tal.", status_kod=400) from exc
         if not (math.isfinite(e) and math.isfinite(n)):
             raise FlodenWebbFel("Parametrarna e och n måste vara ändliga.", status_kod=400)
         return _json_svar(
-            200, app.fragor.sanka(delar[0], e, n, query.get("scenario", [""])[0] or None)
+            200, app.fragor.sanka(delar[0], e, n, (query.get("scenario") or [""])[0] or None)
         )
     if verb == "GET" and len(delar) >= 3 and delar[1] == "fil":
         innehall, typ = app.fragor.fil(delar[0], "/".join(delar[2:]))

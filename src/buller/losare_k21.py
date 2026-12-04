@@ -479,11 +479,24 @@ def _valj_cellstorlek_m(
             x1 = math.ceil(x_max / c - 1.0e-6) * c
             y0 = math.floor(y_min / c + 1.0e-6) * c
             y1 = math.ceil(y_max / c - 1.0e-6) * c
-            return max(1, round((x1 - x0) / c)) * max(1, round((y1 - y0) / c))
+            nx = round((x1 - x0) / c)
+            ny = round((y1 - y0) / c)
         except OverflowError as exc:
             raise BullerK21Fel(
                 f"buller.nord2000: raster_cell_m={c:g} ger rutnätsöverflöde."
             ) from exc
+        if (
+            not all(math.isfinite(v) for v in (x0, x1, y0, y1))
+            or x1 <= x0
+            or y1 <= y0
+            or nx <= 0
+            or ny <= 0
+        ):
+            raise BullerK21Fel(
+                f"buller.nord2000: raster_cell_m={c:g} är för stor för projektområdets "
+                f"utsträckning ({x_max - x_min:g} × {y_max - y_min:g} m)."
+            )
+        return nx * ny
 
     if begard_cell_m is not None:
         kvot = begard_cell_m / px
@@ -497,6 +510,11 @@ def _valj_cellstorlek_m(
             raise BullerK21Fel(
                 f"buller.nord2000: raster_cell_m={begard_cell_m:g} måste vara en heltalsmultipel "
                 f"av K1-rutans pixelstorlek {px:g} m."
+            )
+        if begard_cell_m > max(x_max - x_min, y_max - y_min):
+            raise BullerK21Fel(
+                f"buller.nord2000: raster_cell_m={begard_cell_m:g} m överstiger "
+                f"beräkningsområdets utsträckning ({x_max - x_min:g} × {y_max - y_min:g} m)."
             )
         n_celler = _antal_celler(begard_cell_m)
         if n_celler > max_rasterceller:

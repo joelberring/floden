@@ -1324,3 +1324,173 @@ def test_challenger5_gap3_kartverktyg_plan_sektion_validera_och_sektion_modul(
         st_v, sv_v = _post(app, "/api/kartverktyg/demokvarteret/validera", bad_val)
         assert st_v == 400, (bad_val, st_v, sv_v)
         assert isinstance(sv_v.get("fel"), str) and sv_v["fel"]
+
+
+# --- Reviewer 8 Findings 1–3: buller huge raster_cell_m, kartverktyg _normalisera, wms_bild ---
+
+
+def test_reviewer8_finding1_buller_stor_och_ogiltig_raster_cell_m(tmp_path: Path) -> None:
+    app = _skapa_demo_app(tmp_path)
+    vag_ok = [
+        {
+            "id": "v1",
+            "koordinater": [[E0 + 10.0, N0 + 20.0], [E0 + 40.0, N0 + 20.0]],
+            "adt_fordon_dygn": 5000,
+            "hastighet_km_h": 50,
+            "andel_tung_pct": 5,
+        }
+    ]
+    for bad_cell in (0, -1, float("nan"), float("inf"), 1e-308, 1e6, 1e14, 1e300, 1e308, 10**400):
+        st, sv = _post(
+            app,
+            "/api/analys/buller",
+            {
+                "omrade_id": "demokvarteret",
+                "vagsegment": vag_ok,
+                "raster_cell_m": bad_cell,
+            },
+        )
+        assert st == 400, (bad_cell, st, sv)
+        assert isinstance(sv.get("fel"), str) and sv["fel"]
+
+
+def test_reviewer8_finding2_kartverktyg_validera_malformed_coords_och_egenskaper(
+    tmp_path: Path, demo: Any
+) -> None:
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor],
+        cachemapp=demo.rot / "cache",
+        korningsmapp=demo.rot / "korningar",
+        kartverktygsmapp=tmp_path / "kartverktyg",
+    )
+    app.fragor.demomapp = demo.varld
+    cx, cy = E0 + 20.0, N0 + 20.0
+    giltig_poly = {
+        "type": "Polygon",
+        "coordinates": [[[cx, cy], [cx + 10.0, cy], [cx + 10.0, cy + 10.0], [cx, cy]]],
+    }
+
+    for bad_val in (
+        {
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "b_dict_coords",
+                    "geometri": {"type": "Polygon", "coordinates": {"a": 1}},
+                    "egenskaper": {"hojd_m": 9.0},
+                }
+            ]
+        },
+        {
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "b_str_coords",
+                    "geometri": {"type": "Polygon", "coordinates": "abc"},
+                    "egenskaper": {"hojd_m": 9.0},
+                }
+            ]
+        },
+        {
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "b_dict_ring",
+                    "geometri": {"type": "Polygon", "coordinates": [{"a": 1}]},
+                    "egenskaper": {"hojd_m": 9.0},
+                }
+            ]
+        },
+        {
+            "andringar": [
+                {
+                    "typ": "brytlinje_ny",
+                    "andring_id": "m_dict_coords",
+                    "geometri": {"type": "LineString", "coordinates": {"a": 1}},
+                    "egenskaper": {"typ": "mur", "hojd_m": 1.0},
+                }
+            ]
+        },
+        {
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "b_str_eg",
+                    "geometri": giltig_poly,
+                    "egenskaper": "abc",
+                }
+            ]
+        },
+        {
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "b_int_eg",
+                    "geometri": giltig_poly,
+                    "egenskaper": 123,
+                }
+            ]
+        },
+    ):
+        for endpoint in (
+            "/api/kartverktyg/demokvarteret/validera",
+            "/api/kartverktyg/demokvarteret/skarvatgard",
+        ):
+            st, sv = _post(app, endpoint, bad_val)
+            assert st == 400, (endpoint, bad_val, st, sv)
+            assert isinstance(sv.get("fel"), str) and sv["fel"]
+        st_sp, sv_sp = _post(
+            app,
+            "/api/kartverktyg/demokvarteret/scenarier",
+            {"namn": "Ogiltigt", **bad_val},
+        )
+        assert st_sp == 400, (bad_val, st_sp, sv_sp)
+        assert isinstance(sv_sp.get("fel"), str) and sv_sp["fel"]
+
+    # Ritlager med 10**400-koordinat får aldrig ge OverflowError / HTTP 500
+    st_rl, sv_rl = _post(
+        app,
+        "/api/kartverktyg/demokvarteret/validera",
+        {
+            "andringar": [],
+            "ritlager": {
+                "objekt": [
+                    {
+                        "objekt_id": "h_ovf",
+                        "lager_id": "hus",
+                        "geometri": {
+                            "type": "Polygon",
+                            "coordinates": [
+                                [[10**400, cy], [cx + 10.0, cy], [cx + 10.0, cy + 10.0], [cx, cy]]
+                            ],
+                        },
+                        "egenskaper": {"hojd_m": 10.0},
+                    }
+                ]
+            },
+        },
+    )
+    assert st_rl == 200, (st_rl, sv_rl)
+    assert sv_rl["giltig"] is False and sv_rl["fel"]
+
+    # Syskon: intervall med ogiltig andringar-lista/egenskaper ger HTTP 400
+    st_iv, sv_iv = _post(
+        app,
+        "/api/analys/intervall",
+        {"omrade_id": "demokvarteret", "andringar": ["inte-ett-objekt"]},
+    )
+    assert st_iv == 400, (st_iv, sv_iv)
+    assert isinstance(sv_iv.get("fel"), str) and sv_iv["fel"]
+
+
+def test_reviewer8_finding3_wms_bild_tom_parameterlista(tmp_path: Path) -> None:
+    app = _skapa_demo_app(tmp_path)
+    with pytest.raises(FlodenWebbFel) as exc_info:
+        app.kartverktyg.wms_bild({"url": ["https://example.com/wms"], "lager": []})
+    assert exc_info.value.status_kod == 400
+
+    with pytest.raises(FlodenWebbFel) as exc_url:
+        app.kartverktyg.wms_bild({"url": [], "lager": []})
+    assert exc_url.value.status_kod == 400

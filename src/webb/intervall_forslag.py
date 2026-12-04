@@ -290,7 +290,19 @@ def ladda_forslag_andringar(
             ra_andringar.extend(a.till_dict() for a in sc_obj.andringar)
 
     if inline_ritlager is not None or inline_andringar is not None:
-        fria = [dict(a) for a in (inline_andringar or ())]
+        fria: list[dict[str, Any]] = []
+        if inline_andringar is not None:
+            if isinstance(inline_andringar, str | bytes | Mapping) or not isinstance(
+                inline_andringar, Sequence
+            ):
+                raise FlodenWebbFel("Fältet 'andringar' måste vara en lista.", status_kod=400)
+            for idx, raw_a in enumerate(inline_andringar):
+                if not isinstance(raw_a, Mapping):
+                    raise FlodenWebbFel(
+                        f"Ogiltig K9-ändring på index {idx}: måste vara ett JSON-objekt.",
+                        status_kod=400,
+                    )
+                fria.append(dict(raw_a))
         try:
             ihop, _ = ritl.sla_ihop(fria, inline_ritlager)
         except RitatFel as exc:

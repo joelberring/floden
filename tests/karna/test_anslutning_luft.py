@@ -177,6 +177,19 @@ class TestIdentiskGeometri(_Bas):
         self.assertEqual(int(np.count_nonzero(maxm.byggnadshojd_m)), 1)
         with self.assertRaises(GeometriFel):
             bygg_ytmosaik(ruta, 0.6)  # ingen heltalsmultipel av 1 m
+        for ogiltig_cell in (
+            0.0,
+            -4.0,
+            float("nan"),
+            float("inf"),
+            10**400,
+            1e6,
+            1e14,
+            1e300,
+            1e308,
+        ):
+            with self.assertRaises(GeometriFel):
+                bygg_ytmosaik(ruta, ogiltig_cell)
 
 
 class TestK9(_Bas):
