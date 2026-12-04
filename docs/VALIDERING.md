@@ -165,6 +165,8 @@ få ett test att gå igenom.
 
 ## Förhandsbestämda godkännandegränser för Etapp 4 (`A13`, godkända av Joel 2026-11-29)
 
+> **Ersatt 2026-12-04:** Joel har beslutat nya mål och gränser (se `docs/BESLUT.md`, "Mål och gränser: förfina, inte bredda"). Tabellerna nedan står kvar oförändrade tills testerna och verktygen har anpassats genom ett nytt beslut; de är inte längre de gällande godkännandegränserna.
+
 Dessa godkännandegränser fastställdes av Joel **före** jämförelsekörningarna i Etapp 4 (`A1` Göteborg skyfall lika-mot-lika
 och `A5` dagsljus mot öppen Radiance `rtrace`). Agenter får inte mjuka upp, flytta eller omtolka gränserna i efterhand.
 Ingen metod i `data/mcp/metodstatus.toml` flyttas från `skiss` till `rapport` av en agent — det kräver extern fackgranskning

@@ -86,6 +86,7 @@ GILTIGA_UTVARDERINGSTYPER: tuple[str, ...] = ("punkt", "omrade_max")
 
 # Joels förhandsbestämda godkännandegränser (A13, godkända 2026-11-29, docs/VALIDERING.md).
 # Får inte ändras av agenter för att få ett test eller en körning att gå igenom.
+# Ersatt som gällande gräns 2026-12-04, se docs/BESLUT.md ("Mål och gränser"); talen här är oförändrade.
 A13_SKYFALL_GRANSER: dict[str, float | int] = {
     "max_volymfel_rel": 0.001,  # < 0,1 %
     "max_fysikalisk_hastighet_m_s": MAX_FYSIKALISK_HASTIGHET_M_S,  # <= 15,0 m/s
