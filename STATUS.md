@@ -2,6 +2,49 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Etapp 1, paket 1.5 – Uppdateringen väntar in körningar, barnet dör med servern, rätt feltext och framsteg
+Gjort:
+- K2: `deploy/floden-auto-uppdatera.sh` läser `ko.pagaende`/`ko.koade` ur `/api/halsa` inifrån containern vid ny
+  avbildning och startar inte om förrän båda är 0. Väntar högst `FLODEN_VANTA_KORNINGAR_MAX_S` (förval 900 s), loggar
+  `Väntar på körningar före omstart …` en gång i minuten, och uppdaterar därefter ändå med `VARNING: Ger upp väntan …`
+  (svälter inte ut). Oläsbar kö loggas och uppdateringen fortsätter. Servicen `TimeoutStartSec=300 → 1500`; timern
+  oförändrad. Tidsgränserna räknas i ms (`$EPOCHREALTIME`) i stället för `$SECONDS`.
+- Ostadiga testet `test_ny_avbildning_backup_ok_och_halsa_ok_lyckas_med_s3`: orsaken var `$SECONDS` (hela sekunder).
+  Med `FLODEN_HALSA_TIMEOUT_S=1` kunde gränsen löpa ut efter första misslyckade hälsoförsöket om sekundräknaren slog
+  om under det, så skriptet rullade tillbaka i stället för att försöka igen. Rättat i skriptet (ms-klocka) och testet
+  (gräns 10 s; ett lyckat flöde väntar aldrig ut den).
+- T4: `webb.subproc_kor.main` startar en föräldervakt (tråd, 0,5 s). Servern sätter `FLODEN_FORALDER_PID`; när
+  `os.getppid()` ändras dödas barnets processgrupp (inkl. Rust-barnbarn) med SIGKILL.
+- T5: SIGKILL av barnet klassas med cgroup v2 `memory.events` `oom_kill` före/efter: ökning → `SubprocMinneFel`
+  (OOM), ingen ökning → ny `SubprocDodadFel` ("dödades utifrån med SIGKILL … utan att systemet registrerade
+  minnesbrist … starta den igen"), oläsbar räknare → `SubprocMinneFel` med "troligen". Texten har senast uppmätt RSS
+  och gränsen. Klarspråk `DODAD_TEXT` i `felforklaring.py`.
+- K6: felposten i `framsteg.json` behåller senast skrivna `klara`/`totalt` i stället för 0.
+- Det gamla testet `test_oom_sigkill_och_137_ger_tydligt_minnesfel` krävde att varje SIGKILL är OOM (T5). Det simulerar
+  nu en ökad `oom_kill`.
+- `docs/DRIFT.md`: steg 1 i uppdateringsflödet och kommandona Joel kör på servern.
+Mätt (lokalt, Linux 2 kärnor, Python 3.13, bash 5.2):
+- Före ändringen (nya test på `ae2f2ce`): 6 av 8 i `tests/webb/test_subproc_livslangd.py` föll: barnet levde kvar
+  efter SIGKILL av föräldern; `kill -9` gav "mer minne än serverns gräns … (OOM, returkod -9)"; körning som föll efter
+  2 klara jobb visade `{klara: 0, totalt: 2}`. 6 av 6 nya timertest föll (ingen läsning av kön).
+- Efter: 8/8 och 23/23 nya/ändrade. Barnet borta 0,04–0,25 s efter att föräldern dödats (3 försök).
+- Ostadiga testet: 2 av 40 föll före; 0 av 40 med bara skripträttningen (gräns kvar på 1 s); 0 av 60 med båda.
+- `ruff check src tests tools`, `mypy src` (452 filer): rena. `tests/drift`: 61 passed, 1 skipped. `tests/webb`
+  (`FLODEN_TIDSFAKTOR=4`): 876 passed, 2 skipped, 30 min 38 s.
+- `tools/roktest.py` (kall start): 15 godkända, 0 underkända, förväntade fel T1, T6, T6b, 165,9 s, toppminne 655 MB.
+Öppet:
+- Kön i `/api/halsa` visar inte synkrona analysanrop (T6, etapp 2.1) eller rapportjobb; dessa kan fortfarande avbrytas
+  av en uppdatering. Mellan sista läsningen av kön och omstarten (backupens tid) kan en ny körning hinna starta.
+- Feltexten vid omstart ("avbröts när servern stoppades") sätts av `fragor.py` vid första inläsningen och skiljer inte
+  en kontrollerad stopp från en hård omstart (OOM i huvudprocessen). Lämnat till paket 1.1 (rör inte `fragor.py` här).
+- Vektorlagrens väg (`fragor.py` ~2669) ger HTTP 409 för `SubprocDodadFel`; 503 vore rimligare. Också `fragor.py`.
+- Inprocess-läget (`FLODEN_EXEKUTOR=thread`) visar fortfarande 0/N vid fel (`_status`, `plan=None`); drift kör `process`.
+- `tests/webb/test_k3_k6_utkast_och_forhandsgranska.py:314` bygger demovärlden i repots `data/demo` (grov med
+  `FLODEN_TIDSFAKTOR=4`). Ett röktest efter `tests/webb` i samma mapp faller då på dagsljus (`cellstorlek_m=1.0 …
+  pixelstorlek 2.0`). CI kör röktestet i ett eget jobb och påverkas inte.
+Nästa: Joel installerar skriptet och servicen på servern (kommandona i `docs/DRIFT.md`, "Installera ändringen från
+åtgärdsplan 1.5").
+
 ## 2026-12-04 – Etapp 0, paket 0.1 – Röktestet som skript (`tools/roktest.py`) och CI-jobb (`roktest`)
 Gjort: `tools/roktest.py` startar servern som `deploy/start.sh` (demovärlden vid behov, sedan `floden webb --ingen-bygg
 --server asgi --host 0.0.0.0 --konfig config.toml`) med förvalen ur `docker-compose.prod.yml` (tjänsten `floden`, läses ur
