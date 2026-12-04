@@ -21,8 +21,9 @@ Gjort (gren `s5k-arbetare`):
 - CLI `floden drift arbetarserver status|planera|kor-en-gang [--torrkor] [--json]` (`--godkann` på kor-en-gang).
   Compose-tjänst `floden-arbetarserver` (profil, bara den får tokenen), förslag `deploy/floden-arbetarserver.
   service/.timer` (inte aktiverade), `docs/DRIFT.md` *Arbetare vid behov*, rad i `docs/BESLUT.md`.
-Mätt (lokalt, inga anrop mot riktig molntjänst): `tests/drift/test_arbetarserver.py` 49 godkända i 10 varv av
-10 efter rättningen (falsk leverantör och falsk HTTP-nivå); `tests/drift` 114 godkända, 1 överhoppad; `ruff check src tests tools` 0 fel;
+Mätt (lokalt, inga anrop mot riktig molntjänst): `tests/drift/test_arbetarserver.py` 54 godkända i 10 varv av
+10 efter omgranskningen (falsk leverantör och falsk HTTP-nivå); `tests/drift` 119 godkända, 1 överhoppad (efter
+sammanslagning med origin/main `d8a250a`); `ruff check src tests tools` 0 fel;
 `mypy src` 0 fel. Uppstartstid och kostnad per körning är **inte mätta**.
 Öppet: kön över HTTPS med presignerade URL:er (arbetaren läser i dag bara lokal SQLite), inkoppling i serverns
 kö efter etapp 2.1, arbetarens avbildning, daglig avstämning mot Hetzner. Jobbköns nyttolastfält (`klass`,
