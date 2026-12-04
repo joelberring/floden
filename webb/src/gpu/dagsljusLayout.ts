@@ -69,6 +69,9 @@ export const FORVALD_MAX_BUFFERT_BYTE = 268_435_456;
 /** Som `_AXEL_NOLL` i `src/dagsljus/horisont.py`. */
 export const AXEL_NOLL_F64 = 1e-12;
 export const PARAMS_BYTE = 48;
+/** Arbetsgruppens storlek, som `@workgroup_size` i skuggaren. Låg höjd: passen är få rader höga. */
+export const ARBETSGRUPP_X = 16;
+export const ARBETSGRUPP_Y = 4;
 export const BINDNINGAR = [0, 1, 2, 3, 4, 5] as const;
 
 /** Riktningsvektor (ex, ey) i (kolumn, rad)-led för azimuten `phi` (0 = norr, medurs), i f64. */
@@ -148,7 +151,8 @@ export function stralarPerCell(indata: DagsljusGpuIndata): number {
   return indata.n_riktningar + indata.solbanor.filter((s) => s.hojd_rad > 0).length;
 }
 
-/** Block av rader `[rad_start, rad_antal]` så att inget pass överstiger `maxSteg` strålsteg. */
+/** Block av rader `[rad_start, rad_antal]` så att inget pass överstiger `maxSteg` strålsteg.
+ * Radantalet är en multipel av arbetsgruppens höjd när det går, så att inga trådar står tomma. */
 export function planeraPass(
   nx: number,
   ny: number,
@@ -158,7 +162,7 @@ export function planeraPass(
 ): Array<[number, number]> {
   const stegPerRad = nx * Math.max(1, stralar) * (2 * rmax_celler + 4);
   let rader = Math.max(1, Math.floor(maxSteg / stegPerRad));
-  if (rader >= 8) rader -= rader % 8;
+  if (rader >= ARBETSGRUPP_Y) rader -= rader % ARBETSGRUPP_Y;
   const ut: Array<[number, number]> = [];
   for (let r = 0; r < ny; r += rader) ut.push([r, Math.min(rader, ny - r)]);
   return ut;
@@ -280,10 +284,19 @@ async function korPass(
       const p = enc.beginComputePass();
       p.setPipeline(pipeline);
       p.setBindGroup(0, bindGroup);
-      p.dispatchWorkgroups(Math.ceil(indata.nx / 8), Math.ceil(antal / 8), 1);
+      p.dispatchWorkgroups(Math.ceil(indata.nx / ARBETSGRUPP_X), Math.ceil(antal / ARBETSGRUPP_Y), 1);
       p.end();
       device.queue.submit([enc.finish()]);
-      if (device.queue.onSubmittedWorkDone) await device.queue.onSubmittedWorkDone();
+      if (device.queue.onSubmittedWorkDone) {
+        try {
+          await device.queue.onSubmittedWorkDone();
+        } catch (e) {
+          // Ett förlorat kort kan ge ett avvisat löfte innan `device.lost` hunnit lösas.
+          if (tillstand.forlorad === null) {
+            tillstand.forlorad = e instanceof Error && e.message ? e.message : String(e);
+          }
+        }
+      }
       if (tillstand.forlorad !== null) throw forloradFel(tillstand);
       const gatt = performance.now() - t0;
       if (gatt > tidsgrans && i < pass.length - 1) {

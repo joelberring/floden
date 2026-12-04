@@ -150,6 +150,7 @@ test("verklig storlek: knappen finns, förklaringen nämner stickprovet och tabe
   assert.match(utan, /data-prov="kor-verklig"(?! disabled)/);
   assert.match(utan, /1 874 × 1 874 m/);
   assert.match(utan, /inget facit/);
+  assert.match(utan, /verklig storlek \(avsnitt 4\) har inget serverfacit/);
   assert.match(utan, /256 utvalda celler/);
   const med = provSidaHtml({
     ...GRUND,

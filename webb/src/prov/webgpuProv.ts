@@ -308,6 +308,14 @@ async function korDagsljus(n: number, toleranser: Record<string, number>): Promi
   }
 }
 
+/** Väntar tills webbläsaren ritat en bildruta (efter rAF kommer målningen, sedan setTimeout). */
+function nastaBildruta(): Promise<void> {
+  return new Promise((klar) => {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(klar, 0));
+    else setTimeout(klar, 0);
+  });
+}
+
 /**
  * Provet i verklig storlek: påhittat område byggt här, solbanan från dagsljusfallet. Inget
  * serverfacit; stickprov mot samma algoritm i f64 på processorn. Högst två tidtagna körningar
@@ -320,6 +328,7 @@ async function korVerklig(n: number, toleranser: Record<string, number>): Promis
   const azimut = avkodaFalt(i.sol_azimut_rad) as Float32Array;
   const sida = VERKLIG_SIDA;
   uppdatera({ pagar: `Bygger området ${sida} × ${sida} m i webbläsaren …` });
+  await nastaBildruta(); // bygget nedan är synkront: låt texten ritas först
   const indata: DagsljusGpuIndata = {
     nx: sida,
     ny: sida,
@@ -354,6 +363,7 @@ async function korVerklig(n: number, toleranser: Record<string, number>): Promis
     }
     if (antal > 0) tider.shift();
     uppdatera({ pagar: "Räknar stickprovet på processorn …" });
+    await nastaBildruta();
     const celler = stickprovsceller(sida, sida);
     const tRef = performance.now();
     const ref = dagsljusReferens(indata, celler);

@@ -170,7 +170,9 @@ export function provSidaHtml(t: ProvTillstand): string {
       ${rubrik}
       <p class="prov-skiss" role="note"><strong>Skissläge.</strong> ${esc(SKISSLAGE_TEXT)}</p>
       <p>Skuggarna <code>dagsljus_horisont.wgsl</code> och <code>vatten_2d.wgsl</code> körs här på ditt grafikkort i f32.
-        Samma fall räknas på servern i f64 (facit). Sidan visar skillnaden och tiden, och du kan ladda ned
+        Proven <em>Kör dagsljus</em> (300 × 300 m) och <em>Kör vatten 2D</em> räknas också på servern i f64, och det är
+        facit. Provet i verklig storlek (avsnitt 4) har inget serverfacit: där jämförs ett stickprov med samma
+        algoritm i f64 på processorn. Sidan visar skillnaden och tiden, och du kan ladda ned
         resultatet som JSON (<code>floden-benchmark/v1</code>, källa webbläsare).</p>
       <h2 class="etikett">1. WebGPU</h2>
       ${webgpuAvsnitt(t.webgpu)}

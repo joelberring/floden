@@ -27,13 +27,33 @@ Mätt (på processorn; inget är mätt på grafikkort här):
   soltimmar lika). Tidig avbrytning ändrar inte resultatet (samma lutning i alla prövade celler och riktningar).
 - Verklig storlek i Node 22 (delad molnmaskin): området byggs på 0,29 s; referensen för 256 celler tar 0,59 s;
   SVF-riktningarna för stickprovet tar 0,18 s med tidig avbrytning mot 0,50 s utan (samma resultat). Passplanen ger
-  375 pass för 1 874 × 1 874 och 2 pass för provfallet 300 × 300.
+  375 pass för 1 874 × 1 874 och 2 pass för provfallet 300 × 300 (efter granskningen: 469 pass om 4 rader, se nedan).
 - `cd webb && npm ci && npm test`: 617 av 617; `npm run build` (typkontroll och bygge) grönt. Python:
   `tests/benchmark/test_shaderport.py` och `tests/test_wgsl_referens.py` 12 av 12; `ruff check` och `ruff format`
   rena. `tests/e2e_req/test_tier2_boundaries.py` har samma fyra fel som före ändringen (miljön).
 Öppet: tid och fel på riktiga grafikkort (Joels Mac och jobbdatorn) via provsidan; passbudgeten 2e9 är en skattning.
 Webbläsarens egen gräns för en lång körning är inte prövad. Etapp 2–5 väntar på Joels beslut (K51 m.m.).
 Nästa: Joel kör *Kör dagsljus* och *Kör verklig storlek* på `#/prov/webgpu` och laddar ned JSON.
+Rättat efter granskning (PR #266, godkänd med anmärkningar):
+- **Granskarens huvudpoäng: inget test kör själva WGSL-koden.** Testerna prövar en Python-översättning av skuggaren,
+  en TypeScript-referens, en låtsasenhet och skuggarens struktur (bindningar, `Params`, ingen trigonometri). Om WGSL-koden
+  gör det översättningen gör är alltså **obekräftat tills Joel kört provsidan på ett riktigt grafikkort**.
+  Förslag (inte byggt): ett pytest som kompilerar och kör `dagsljus_horisont.wgsl` med wgpu-py på en mjukvaruadapter
+  (Mesa lavapipe) och jämför med `benchmark.provfall.dagsljus_facit` på ett litet fält. Stödet finns redan i
+  `gemensamt.gpu.hamta_wgpu_enhet(tillat_mjukvara=True)` (används av buller och luft), och testet hoppas över utan
+  wgpu, som `tests/luft/test_wgpu_lbm.py`. Men wgpu-py finns inte som beroende i `pyproject.toml` och inte i den här
+  miljön, och CI-jobbet skulle behöva wgpu-py och lavapipe: det är nya beroenden och kräver beslut.
+- Ett avvisat `onSubmittedWorkDone` (förlorat kort innan `device.lost` löst) ger nu det svenska felet
+  ("Grafikkortet förlorades (…)") i stället för webbläsarens text; nytt fall i `dagsljusLayout.test.ts`.
+- Provsidans inledning säger vilka prov som har serverfacit (dagsljus 300 × 300 m och vatten 2D) och att provet i
+  verklig storlek jämförs med ett stickprov på processorn.
+- Arbetsgruppen är 16 × 4 i stället för 8 × 8, och `planeraPass` tar multiplar av 4 rader (`ARBETSGRUPP_Y`): verklig
+  storlek blir 469 pass om 4 rader utan tomma trådar i stället för pass om 5–6 rader där en del av 8 × 8-gruppen stod
+  tom. Ett test kontrollerar att `@workgroup_size` och konstanterna stämmer.
+- Provet i verklig storlek ger webbläsaren en bildruta innan det synkrona bygget och stickprovet, så att
+  statustexten syns.
+- Mätt efter: `npm test` 634 av 634 (efter sammanslagningen med `main`), `npm run build` grönt, Python-testerna för
+  skuggaren 12 av 12, `ruff` rent.
 
 ## 2026-12-04 – Snabbskiss i webbläsaren, steg A – Plan och orsaken till SVF-avvikelsen
 Gjort: `docs/SNABBSKISS-PLAN.md` (indata, storlek, spärr för öppna data, reservväg, märkning, serverändringar,

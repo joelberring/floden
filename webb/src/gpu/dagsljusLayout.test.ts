@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  ARBETSGRUPP_X,
+  ARBETSGRUPP_Y,
   BINDNINGAR,
   PARAMS_BYTE,
   STANDARD_MAX_STEG_PER_PASS,
@@ -92,7 +94,8 @@ test("riktningarna räknas i f64: diagonalerna har exakt |ex| = |ey| i f32, axla
   assert.equal(tanHojd(Math.PI / 2), 1e30);
 });
 
-test("planeraPass täcker varje rad en gång, i block om 8 rader, inom arbetsbudgeten", () => {
+test("planeraPass täcker varje rad en gång, i multiplar av arbetsgruppens höjd, inom arbetsbudgeten", () => {
+  assert.match(WGSL, new RegExp(`@workgroup_size\\(${ARBETSGRUPP_X}, ${ARBETSGRUPP_Y}, 1\\)`));
   for (const [nx, ny, stralar, rmax] of [
     [300, 300, 136, 120],
     [1874, 1874, 154, 686],
@@ -108,7 +111,7 @@ test("planeraPass täcker varje rad en gång, i block om 8 rader, inom arbetsbud
     assert.equal(nasta, ny);
     const rader = (pass[0] as [number, number])[1];
     if (pass.length > 1) {
-      assert.ok(rader < 8 || rader % 8 === 0);
+      assert.ok(rader < ARBETSGRUPP_Y || rader % ARBETSGRUPP_Y === 0);
       assert.ok(rader === 1 || nx * stralar * (2 * rmax + 4) * rader <= STANDARD_MAX_STEG_PER_PASS);
     }
   }
@@ -284,6 +287,14 @@ test("förlorad enhet, tidsgräns och slut på grafikminne ger svenska fel och f
   };
   await assert.rejects(korDagsljusPaEnhet(b.device, PIPE, ind, t), /förlorades/);
   assert.ok(b.skapade.every((x) => x.forstord));
+
+  // Avvisat onSubmittedWorkDone innan device.lost lösts: svenskt fel, inte webbläsarens text rakt av.
+  const b2 = lasasEnhet();
+  b2.device.queue.onSubmittedWorkDone = async () => {
+    throw new Error("Device was lost");
+  };
+  await assert.rejects(korDagsljusPaEnhet(b2.device, PIPE, ind, { forlorad: null }), /Grafikkortet förlorades \(Device was lost\)/);
+  assert.ok(b2.skapade.every((x) => x.forstord));
 
   const c = lasasEnhet();
   await assert.rejects(

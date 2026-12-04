@@ -109,7 +109,8 @@ fn horisont_lutning(r0: i32, c0: i32, z0: f32, ex_in: f32, ey_in: f32) -> f32 {
     return max_lutning;
 }
 
-@compute @workgroup_size(8, 8, 1)
+// 16 x 4 trådar: passen är ofta bara några rader höga (`planeraPass` tar multiplar av 4 rader).
+@compute @workgroup_size(16, 4, 1)
 fn berakna_svf_och_soltimmar(@builtin(global_invocation_id) gid: vec3<u32>) {
     let rad = gid.y + params.rad_start;
     if (gid.x >= params.nx || gid.y >= params.rad_antal || rad >= params.ny) {
