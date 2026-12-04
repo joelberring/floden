@@ -520,6 +520,9 @@ def test_lista_scenarier_har_korning_och_status_lage_idag_regn_text(tmp_path: Pa
             jobb_totalt=1,
             projekt_id="p1",
         )
+        if status == "kor":
+            # En körning räknas bara som pågående om en levande process äger den (åtgärdsplan 1.1).
+            fragor._ta_agarlas(k)  # noqa: SLF001
         fragor._skriv_status(k)  # noqa: SLF001
         fragor._korningar[kid] = k  # noqa: SLF001
 

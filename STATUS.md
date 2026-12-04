@@ -51,6 +51,12 @@ Rättat efter oberoende granskning (PR #261, godkänd med anmärkningar):
 - Mätt efter: e1-testerna 11/11 och `test_subproc_livslangd.py` gröna; hela `tests/webb` 887 godkända, 2 överhoppade,
   0 fel (1 590 s); röktestet med ren `data/demo` 15 godkända, 0 underkända, förväntade fel T1, T6b, T6, felkod 0
   (172,9 s, toppminne 754 MB); `ruff` och `mypy src` 0 fel.
+- CI (karna-och-ovrigt) föll på `tests/geografi/test_s3_forberakning_webb.py::test_lista_scenarier_har_korning_och_status_lage_idag_regn_text`
+  (`'fel' == 'kor'`). Orsak: testet simulerar en pågående körning genom att skriva `korning.json` och lägga den i
+  minnet utan ägare; 1.1 dömer en sådan till `fel` som avsett. Testet tar nu ägarlåset (som `test_projektinstallningar`).
+  Ingen verklig väg skapar `ko`/`kor` utan lås: `Korning(...)` skapas bara i `starta_korning` (kön: låst; jobbkön:
+  undantagen via `jobbko_id`), `_kor_synkront_fraga` (låst) och vid inläsning från disk. `floden_mcp/oppenhet.py` och
+  diskstädaren läser `korning.json` direkt och påverkas inte.
 ## 2026-12-04 – Etapp 1, paket 1.5 – Uppdateringen väntar in körningar, barnet dör med servern, rätt feltext och framsteg
 Gjort:
 - K2: `deploy/floden-auto-uppdatera.sh` läser `ko.pagaende`/`ko.koade` ur `/api/halsa` inifrån containern vid ny
