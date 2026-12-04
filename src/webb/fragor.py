@@ -295,6 +295,8 @@ class Korning:
     inte till något projekt, utom demokörningarna som `demo.json` pekar ut."""
     jobbko_id: str | None = None
     """Valfritt jobb-ID i `drift.jobbko.JobbKo` när `FLODEN_EXEKUTOR=jobbko` används (K5)."""
+    fragekopia: Path | None = None
+    """Körningens låsta kopia av frågefilen (`<mapp>/fraga.<suffix>`, 1.2/K4); bara i minnet."""
 
     @property
     def utmapp(self) -> Path:
@@ -1067,6 +1069,12 @@ class FragaTjanst:
 
     def starta_korning(self, ref: str, projekt_id: str | None = None) -> dict[str, Any]:
         fil, fraga = self._las(ref)
+        # Ögonblicksbild av frågefilen som körningens kopia (1.2, K4). Hinner filen ändras mellan
+        # inläsningen och kopian upptäcker barnprocessen det på planens nyckel.
+        try:
+            fragedata: bytes | None = fil.read_bytes()
+        except OSError:
+            fragedata = None
         self._lasta_korningar()
         with self._lock:
             if self._stangd:
@@ -1143,6 +1151,11 @@ class FragaTjanst:
                     retry_after_s=5,
                 )
             self._ta_agarlas(k)
+            # Frågan låses till körningen: barnprocessen läser kopian, inte frågefilen som
+            # en senare begäran kan skriva om medan körningen står i kön (1.2, K4).
+            if fragedata is not None:
+                k.fragekopia = k.mapp / f"fraga{fil.suffix.lower()}"
+                skriv_atomiskt_bytes(k.fragekopia, fragedata)
             self._korningar[korning_id] = k
             self._ko_ordning.append(korning_id)
             self._skriv_status(k)
@@ -1267,8 +1280,11 @@ class FragaTjanst:
                         "Frågan saknar källfil och kan inte köras i separat barnprocess.",
                         status_kod=500,
                     )
+                kopia = k.fragekopia
                 kor_fraga_i_barnprocess(
-                    fraga_fil=fraga_fil,
+                    fraga_fil=kopia if kopia is not None else fraga_fil,
+                    fraga_kalla=fraga_fil if kopia is not None else None,
+                    plan_nyckel=k.plan_nyckel if kopia is not None else None,
                     cachemapp=self.cachemapp,
                     utmapp=k.utmapp,
                     status_fil=k.mapp / "framsteg.json",
