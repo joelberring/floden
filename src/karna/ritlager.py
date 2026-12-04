@@ -32,6 +32,7 @@ from __future__ import annotations
 import math
 import re
 import tomllib
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -170,12 +171,18 @@ def kontrollera_lager(lager: Mapping[str, Any]) -> dict[str, Any]:
     """Kontrollerar ett lager och ger det normaliserat (alla fält ifyllda). Kastar `RitlagerFel`."""
     if not isinstance(lager, Mapping):
         raise RitlagerFel("Ett lager har fel form.")
-    lid = str(lager.get("lager_id", "")).strip()
+    raw_lid = lager.get("lager_id", "")
+    if not isinstance(raw_lid, str):
+        raise RitlagerFel("Lagrets id måste vara text.")
+    lid = raw_lid.strip()
     if not _ID.match(lid):
         raise RitlagerFel(
             f"Lagrets id '{lid}' är ogiltigt: använd små bokstäver a-z, siffror, bindestreck och understreck (högst 60 tecken)."
         )
-    namn = str(lager.get("namn", "")).strip()
+    raw_namn = lager.get("namn", "")
+    if not isinstance(raw_namn, str):
+        raise RitlagerFel(f"Lagret '{lid}' behöver ett textnamn på 1 till 60 tecken.")
+    namn = raw_namn.strip()
     if not namn or len(namn) > 60:
         raise RitlagerFel(f"Lagret '{lid}' behöver ett namn på 1 till 60 tecken.")
     roll = lager.get("roll")
@@ -187,7 +194,10 @@ def kontrollera_lager(lager: Mapping[str, Any]) -> dict[str, Any]:
     if geometri not in ROLL_GEOMETRIER[roll]:
         ok = " eller ".join(sorted(ROLL_GEOMETRIER[roll]))
         raise RitlagerFel(f"Lagret '{namn}': rollen {roll} ritas som {ok}, inte som {geometri}.")
-    kalla = str(lager.get("kalla", "ritat")).strip() or "ritat"
+    raw_kalla = lager.get("kalla", "ritat")
+    if not isinstance(raw_kalla, str):
+        raise RitlagerFel(f"Lagret '{namn}': källan måste vara text.")
+    kalla = raw_kalla.strip() or "ritat"
     if not re.match(r"^(ritat|fil:.+|k1:.+|baskarta:.+|ledning.*|lokal:.+)$", kalla):
         raise RitlagerFel(
             f"Lagret '{namn}': okänd källa '{kalla}'. Tillåtna: ritat, fil:<namn>, k1:<ruta>, baskarta:<profil>, lokal:<namn>."
@@ -333,11 +343,14 @@ def kontrollera_dokument(doc: Mapping[str, Any] | None) -> dict[str, Any]:
 def _kontrollera_objekt(o: Any, lager: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     if not isinstance(o, Mapping):
         raise RitlagerFel("Ett ritat objekt har fel form.")
-    oid = str(o.get("objekt_id", "")).strip()
+    raw_oid = o.get("objekt_id", "")
+    if not isinstance(raw_oid, str):
+        raise RitlagerFel("Objektets id måste vara text.")
+    oid = raw_oid.strip()
     if not _OBJEKT_ID.match(oid):
         raise RitlagerFel(f"Objektets id '{oid}' är ogiltigt (bokstäver, siffror, bindestreck och understreck).")
-    lid = str(o.get("lager_id", ""))
-    if lid not in lager:
+    lid = o.get("lager_id", "")
+    if not isinstance(lid, str) or lid not in lager:
         raise RitlagerFel(f"Objektet '{oid}' ligger i lagret '{lid}', som inte finns.")
     lg = lager[lid]
     g = o.get("geometri")
@@ -377,8 +390,13 @@ def _normaliserad_geometri(g: Mapping[str, Any], typ: str, oid: str, lagernamn: 
             poly = Polygon(norm)
             if not poly.is_valid:
                 raise RitlagerFel(f"{vad}: ytan har ingen giltig form ({explain_validity(poly)}). Kanterna får inte korsa varandra.")
-            if poly.area < MIN_YTA_M2:
-                raise RitlagerFel(f"{vad}: ytan är för liten ({poly.area:.2f} m²). Minsta yta är {MIN_YTA_M2:g} m².")
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                area = float(poly.area)
+            if not math.isfinite(area) or area < MIN_YTA_M2:
+                if not math.isfinite(area):
+                    raise RitlagerFel(f"{vad}: ytan har ogiltig eller för stor area.")
+                raise RitlagerFel(f"{vad}: ytan är för liten ({area:.2f} m²). Minsta yta är {MIN_YTA_M2:g} m².")
             return {"type": "Polygon", "coordinates": [norm]}
         if typ == "linje":
             coords = g["coordinates"]
@@ -393,8 +411,11 @@ def _normaliserad_geometri(g: Mapping[str, Any], typ: str, oid: str, lagernamn: 
             for p in pts:
                 if not ren or p != ren[-1]:
                     ren.append(p)
-            if len(ren) < 2 or LineString(ren).length <= 0.0:
-                raise RitlagerFel(f"{vad}: linjen behöver minst två olika punkter.")
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                linje_langd = float(LineString(ren).length) if len(ren) >= 2 else 0.0
+            if len(ren) < 2 or not math.isfinite(linje_langd) or linje_langd <= 0.0:
+                raise RitlagerFel(f"{vad}: linjen behöver minst två olika punkter inom ändligt intervall.")
             return {"type": "LineString", "coordinates": ren}
     except RitlagerFel:
         raise
@@ -589,7 +610,9 @@ def oversatt_objekt(o: Mapping[str, Any], lg: Mapping[str, Any]) -> list[dict[st
             e = {}
             typ_in = _egen(o, lg, "typ")
             if typ_in is not None:
-                kanonisk_bort = BRYTLINJE_TYPER.get(str(typ_in).strip().lower())
+                if not isinstance(typ_in, str):
+                    raise RitlagerFel(f"{plats}: brytlinjetyp ska vara text.")
+                kanonisk_bort = BRYTLINJE_TYPER.get(typ_in.strip().lower())
                 if kanonisk_bort is None:
                     raise RitlagerFel(f"{plats}: okänd brytlinjetyp '{typ_in}'. Tillåtna: kantsten, mur, stodmur, staket, bankkant.")
                 e["typ"] = kanonisk_bort
@@ -600,18 +623,20 @@ def oversatt_objekt(o: Mapping[str, Any], lg: Mapping[str, Any]) -> list[dict[st
                 e["tolerans_m"] = tol
             return [_andring("brytlinje_bort", oid, g, e)]
         typ = _egen(o, lg, "typ", krav=True, vad="typ (kantsten, mur, stodmur, staket, bankkant)")
-        kanonisk = BRYTLINJE_TYPER.get(str(typ).strip().lower())
+        if not isinstance(typ, str):
+            raise RitlagerFel(f"{plats}: brytlinjetyp ska vara text.")
+        kanonisk = BRYTLINJE_TYPER.get(typ.strip().lower())
         if kanonisk is None:
             raise RitlagerFel(f"{plats}: okänd brytlinjetyp '{typ}'. Tillåtna: kantsten, mur, stodmur, staket, bankkant.")
         hojd = _num(o, lg, "hojd_m", "höjden över marken (hojd_m, m)", storre_an=0.0, krav=True)
         return [_andring("brytlinje_ny", oid, g, {"typ": kanonisk, "hojd_m": hojd})]
     if roll == "oppning":
         typ = _egen(o, lg, "typ", krav=True, vad="typ (trumma, port, passage)")
-        if str(typ).strip().lower() not in OPPNING_TYPER:
+        if not isinstance(typ, str) or typ.strip().lower() not in OPPNING_TYPER:
             raise RitlagerFel(f"{plats}: okänd öppningstyp '{typ}'. Tillåtna: trumma, port, passage.")
         bredd = _num(o, lg, "bredd_m", "bredden (bredd_m)", storre_an=0.0, krav=True)
         botten = _num(o, lg, "botten_rh2000", "bottennivån (botten_rh2000, m RH 2000)", krav=True)
-        e = {"typ": str(typ).strip().lower(), "bredd_m": bredd, "botten_rh2000": botten}
+        e = {"typ": typ.strip().lower(), "bredd_m": bredd, "botten_rh2000": botten}
         return [_andring("oppning_ny", oid, g, e)]
     raise RitlagerFel(f"Rollen '{roll}' stöds inte.")  # pragma: no cover - ROLLER är uttömmande
 

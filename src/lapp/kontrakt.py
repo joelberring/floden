@@ -26,8 +26,8 @@ class LappFel(Exception):
     """Fel vid validering, inläsning, tillämpning eller omräkning av projektlapp."""
 
 
-def _validera_andlig(varde: float, namn: str, *, minst: float | None = None) -> float:
-    if isinstance(varde, bool):
+def _validera_andlig(varde: Any, namn: str, *, minst: float | None = None) -> float:
+    if isinstance(varde, bool | np.bool_ | str | bytes):
         raise LappFel(f"Fältet '{namn}' måste vara ett ändligt tal, fick {varde!r}.")
     try:
         tal = float(varde)
@@ -40,19 +40,43 @@ def _validera_andlig(varde: float, namn: str, *, minst: float | None = None) -> 
     return tal
 
 
-def _validera_punkt(punkt: Sequence[float], sammanhang: str) -> tuple[float, float]:
+def _validera_markslag(varde: Any, namn: str) -> int:
+    if isinstance(varde, bool | np.bool_):
+        raise LappFel(f"Ogiltigt {namn}: {varde!r} (måste vara 0..9).")
+    if isinstance(varde, int | np.integer) or (
+        isinstance(varde, float | np.floating)
+        and math.isfinite(float(varde))
+        and float(varde).is_integer()
+    ):
+        kod = int(varde)
+    else:
+        raise LappFel(f"Ogiltigt {namn}: {varde!r} (måste vara 0..9).")
+    if kod not in GILTIGA_MARKSLAG:
+        raise LappFel(f"Ogiltigt {namn}: {varde!r} (måste vara 0..9).")
+    return kod
+
+
+def _validera_punkt(punkt: Any, sammanhang: str) -> tuple[float, float]:
+    if isinstance(punkt, Mapping | str | bytes) or not isinstance(punkt, Sequence | np.ndarray):
+        raise LappFel(f"{sammanhang} måste ha exakt 2 koordinater (E, N).")
+    if isinstance(punkt, np.ndarray) and punkt.ndim != 1:
+        raise LappFel(f"{sammanhang} måste ha exakt 2 koordinater (E, N).")
     if len(punkt) != 2:
         raise LappFel(f"{sammanhang} måste ha exakt 2 koordinater (E, N), fick {len(punkt)}.")
-    e = _validera_andlig(float(punkt[0]), f"{sammanhang}.E")
-    n = _validera_andlig(float(punkt[1]), f"{sammanhang}.N")
+    e = _validera_andlig(punkt[0], f"{sammanhang}.E")
+    n = _validera_andlig(punkt[1], f"{sammanhang}.N")
     return (e, n)
 
 
 def _validera_punkter(
-    punkter: Sequence[Sequence[float]],
+    punkter: Any,
     minst_antal: int,
     sammanhang: str,
 ) -> tuple[tuple[float, float], ...]:
+    if isinstance(punkter, Mapping | str | bytes) or not isinstance(punkter, Sequence | np.ndarray):
+        raise LappFel(f"{sammanhang} måste vara en sekvens av punkter.")
+    if isinstance(punkter, np.ndarray) and punkter.ndim != 2:
+        raise LappFel(f"{sammanhang} måste vara en sekvens av punkter.")
     if len(punkter) < minst_antal:
         raise LappFel(
             f"{sammanhang} måste ha minst {minst_antal} punkter, fick {len(punkter)}."
@@ -140,6 +164,12 @@ class LappOperation:
             raise LappFel(f"Ogiltig operationstyp '{self.typ}'. Giltiga: {tillatna}.")
         if not isinstance(self.lager, str) or not self.lager.strip():
             raise LappFel("LappOperation.lager måste vara en icke-tom sträng.")
+        if self.entre_rh2000 is not None and not isinstance(self.entre_rh2000, str):
+            raise LappFel("LappOperation.entre_rh2000 måste vara en sträng eller null.")
+        if self.sektion is not None and not isinstance(self.sektion, str):
+            raise LappFel("LappOperation.sektion måste vara en sträng eller null.")
+        if self.volym_m3 is not None and not isinstance(self.volym_m3, str):
+            raise LappFel("LappOperation.volym_m3 måste vara en sträng eller null.")
 
     def till_dict(self) -> dict[str, Any]:
         """Serialiserar operationen i K3/v1-format."""
@@ -179,13 +209,21 @@ class LappOperation:
 
 
 def _punkt3(p: Any, sammanhang: str) -> list[float]:
-    if isinstance(p, str | bytes) or not isinstance(p, Sequence) or len(p) != 3:
+    if isinstance(p, Mapping | str | bytes) or not isinstance(p, Sequence | np.ndarray):
         raise LappFel(f"{sammanhang} måste vara [E, N, z] (tre tal).")
-    return [_validera_andlig(float(v), f"{sammanhang}[{i}]") for i, v in enumerate(p)]
+    if isinstance(p, np.ndarray) and p.ndim != 1:
+        raise LappFel(f"{sammanhang} måste vara [E, N, z] (tre tal).")
+    if len(p) != 3:
+        raise LappFel(f"{sammanhang} måste vara [E, N, z] (tre tal).")
+    return [_validera_andlig(v, f"{sammanhang}[{i}]") for i, v in enumerate(p)]
 
 
 def _linje3(rader: Any, sammanhang: str) -> list[list[float]]:
-    if isinstance(rader, str | bytes) or not isinstance(rader, Sequence) or len(rader) < 2:
+    if isinstance(rader, Mapping | str | bytes) or not isinstance(rader, Sequence | np.ndarray):
+        raise LappFel(f"{sammanhang} måste vara en lista med minst två punkter [E, N, z].")
+    if isinstance(rader, np.ndarray) and rader.ndim != 2:
+        raise LappFel(f"{sammanhang} måste vara en lista med minst två punkter [E, N, z].")
+    if len(rader) < 2:
         raise LappFel(f"{sammanhang} måste vara en lista med minst två punkter [E, N, z].")
     return [_punkt3(p, f"{sammanhang}[{i}]") for i, p in enumerate(rader)]
 
@@ -210,6 +248,11 @@ def normalisera_lutning(raw: Any, sammanhang: str = "lutning") -> dict[str, Any]
     if not isinstance(raw, Mapping):
         raise LappFel(f"{sammanhang} måste vara ett JSON-objekt.")
     nycklar = set(raw)
+    if not all(isinstance(k, str) for k in nycklar):
+        raise LappFel(
+            f"{sammanhang} måste vara exakt en av formerna {', '.join(LUTNING_FORMER)} "
+            f"(fick nycklarna {sorted(str(k) for k in nycklar)})."
+        )
     former = {
         "punkter": {"punkter"},
         "a+b": {"a", "b"},
@@ -226,16 +269,47 @@ def normalisera_lutning(raw: Any, sammanhang: str = "lutning") -> dict[str, Any]
     if len(traffar) != 1 or not nycklar <= former[traffar[0]]:
         raise LappFel(
             f"{sammanhang} måste vara exakt en av formerna {', '.join(LUTNING_FORMER)} "
-            f"(fick nycklarna {sorted(nycklar)})."
+            f"(fick nycklarna {sorted(str(k) for k in nycklar)})."
         )
     form = traffar[0]
     if form == "punkter":
         pk = raw["punkter"]
-        if isinstance(pk, str | bytes) or not isinstance(pk, Sequence) or len(pk) < 3:
+        if (
+            isinstance(pk, Mapping | str | bytes)
+            or not isinstance(pk, Sequence | np.ndarray)
+            or (isinstance(pk, np.ndarray) and pk.ndim != 2)
+            or len(pk) < 3
+        ):
             raise LappFel(f"{sammanhang}.punkter måste vara minst tre punkter [E, N, z].")
         punkter = [_punkt3(p, f"{sammanhang}.punkter[{i}]") for i, p in enumerate(pk)]
-        xy = np.array([[p[0], p[1]] for p in punkter], dtype=np.float64)
-        if np.linalg.matrix_rank(xy - xy.mean(axis=0), tol=1e-6) < 2:
+        xs = [p[0] for p in punkter]
+        ys = [p[1] for p in punkter]
+        x_mid = 0.5 * min(xs) + 0.5 * max(xs)
+        y_mid = 0.5 * min(ys) + 0.5 * max(ys)
+        xy = np.column_stack(
+            [
+                np.asarray(xs, dtype=np.float64) - x_mid,
+                np.asarray(ys, dtype=np.float64) - y_mid,
+            ]
+        )
+        if not np.all(np.isfinite(xy)):
+            raise LappFel(f"{sammanhang}.punkter har koordinater utanför beräkningsbart intervall.")
+        scale = float(np.max(np.abs(xy)))
+        if scale == 0.0:
+            raise LappFel(f"{sammanhang}.punkter ligger på en rak linje; ytan är inte bestämd.")
+        if scale > 1e150:
+            xy_check = xy / scale
+            tol = 1e-12
+        else:
+            xy_check = xy
+            tol = 1e-6
+        try:
+            rank = int(np.linalg.matrix_rank(xy_check, tol=tol))
+        except (np.linalg.LinAlgError, ValueError, FloatingPointError) as exc:
+            raise LappFel(
+                f"{sammanhang}.punkter ligger på en rak linje; ytan är inte bestämd."
+            ) from exc
+        if rank < 2:
             raise LappFel(f"{sammanhang}.punkter ligger på en rak linje; ytan är inte bestämd.")
         return {"punkter": punkter}
     if form == "a+b":
@@ -300,9 +374,17 @@ class HojdYta:
             )
         object.__setattr__(self, "koordinat_ordning", ordning)
 
-        if self.markslag is not None and int(self.markslag) not in GILTIGA_MARKSLAG:
-            raise LappFel(f"Ogiltigt markslag i HojdYta: {self.markslag} (måste vara 0..9).")
+        if self.markslag is not None:
+            object.__setattr__(
+                self, "markslag", _validera_markslag(self.markslag, "markslag i HojdYta")
+            )
 
+        if self.landxml is not None and not isinstance(self.landxml, str):
+            raise LappFel("HojdYta.landxml måste vara en sträng eller null.")
+        if isinstance(self.polygon, Mapping | str | bytes) or not isinstance(
+            self.polygon, Sequence | np.ndarray
+        ):
+            raise LappFel(f"HojdYta '{self.yta_id}'.polygon måste vara en sekvens av punkter.")
         har_landxml = isinstance(self.landxml, str) and bool(self.landxml.strip())
         har_polygon = len(self.polygon) > 0
         if not har_landxml and not har_polygon:
@@ -373,9 +455,11 @@ class HojdYta:
         if self.slant_markslag is not None:
             if self.slant_forhallande is None and self.slant_bredd_m is None:
                 raise LappFel("slant_markslag kräver slant_forhallande eller slant_bredd_m.")
-            if int(self.slant_markslag) not in GILTIGA_MARKSLAG:
-                raise LappFel(f"Ogiltigt slant_markslag: {self.slant_markslag} (måste vara 0..9).")
-            object.__setattr__(self, "slant_markslag", int(self.slant_markslag))
+            object.__setattr__(
+                self,
+                "slant_markslag",
+                _validera_markslag(self.slant_markslag, "slant_markslag"),
+            )
 
     @property
     def har_nya_falt(self) -> bool:
@@ -410,6 +494,15 @@ class HojdYta:
         """Läser en `HojdYta` från JSON-objekt."""
         if not isinstance(data, Mapping):
             raise LappFel("HojdYta måste vara ett JSON-objekt.")
+        raw_yta_id = data.get("yta_id", "")
+        if not isinstance(raw_yta_id, str):
+            raise LappFel("HojdYta.yta_id måste vara en sträng.")
+        raw_landxml = data.get("landxml")
+        if raw_landxml is not None and not isinstance(raw_landxml, str):
+            raise LappFel("HojdYta.landxml måste vara en sträng eller null.")
+        raw_ord = data.get("koordinat_ordning", "NEZ")
+        if not isinstance(raw_ord, str):
+            raise LappFel("HojdYta.koordinat_ordning måste vara en sträng.")
         raw_poly = data.get("polygon", [])
         if not isinstance(raw_poly, list):
             raise LappFel("HojdYta.polygon måste vara en lista.")
@@ -421,17 +514,19 @@ class HojdYta:
             nya["lutning"] = data["lutning"]
         for namn in ("delta_m", "slant_forhallande", "slant_bredd_m"):
             if data.get(namn) is not None:
-                nya[namn] = float(data[namn])
+                nya[namn] = _validera_andlig(data[namn], f"HojdYta.{namn}")
         if data.get("slant_markslag") is not None:
-            nya["slant_markslag"] = int(data["slant_markslag"])
+            nya["slant_markslag"] = _validera_markslag(
+                data["slant_markslag"], "HojdYta.slant_markslag"
+            )
         return cls(
-            yta_id=str(data.get("yta_id", "")),
+            yta_id=raw_yta_id,
             polygon=poly,
-            hojd_rh2000=float(hojd) if hojd is not None else None,
-            landxml=str(data["landxml"]) if data.get("landxml") is not None else None,
-            koordinat_ordning=str(data.get("koordinat_ordning", "NEZ")),
-            osakerhet_m=float(data.get("osakerhet_m", 0.05)),
-            markslag=int(slag) if slag is not None else None,
+            hojd_rh2000=_validera_andlig(hojd, "HojdYta.hojd_rh2000") if hojd is not None else None,
+            landxml=raw_landxml,
+            koordinat_ordning=raw_ord,
+            osakerhet_m=_validera_andlig(data.get("osakerhet_m", 0.05), "HojdYta.osakerhet_m"),
+            markslag=_validera_markslag(slag, "HojdYta.markslag") if slag is not None else None,
             **nya,
         )
 
@@ -493,15 +588,23 @@ class LappByggnad:
         for falt in ("byggnad_id", "polygon", "entre_rh2000", "entre_punkt"):
             if falt not in data:
                 raise LappFel(f"LappByggnad saknar obligatoriskt fält '{falt}'.")
+        if not isinstance(data["byggnad_id"], str):
+            raise LappFel("LappByggnad.byggnad_id måste vara en sträng.")
         tak = data.get("tak_rh2000")
         return cls(
-            byggnad_id=str(data["byggnad_id"]),
+            byggnad_id=data["byggnad_id"],
             polygon=_validera_punkter(data["polygon"], 3, "LappByggnad.polygon"),
-            entre_rh2000=float(data["entre_rh2000"]),
+            entre_rh2000=_validera_andlig(data["entre_rh2000"], "LappByggnad.entre_rh2000"),
             entre_punkt=_validera_punkt(data["entre_punkt"], "LappByggnad.entre_punkt"),
-            hinderhojd_m=float(data.get("hinderhojd_m", 10.0)),
-            tak_rh2000=float(tak) if tak is not None else None,
-            gransdjup_m=float(data.get("gransdjup_m", 0.10)),
+            hinderhojd_m=_validera_andlig(
+                data.get("hinderhojd_m", 10.0), "LappByggnad.hinderhojd_m"
+            ),
+            tak_rh2000=(
+                _validera_andlig(tak, "LappByggnad.tak_rh2000") if tak is not None else None
+            ),
+            gransdjup_m=_validera_andlig(
+                data.get("gransdjup_m", 0.10), "LappByggnad.gransdjup_m"
+            ),
         )
 
 
@@ -526,6 +629,12 @@ class LappGata:
         object.__setattr__(self, "mittlinje", rensad)
 
         if self.profil_rh2000 is not None:
+            if isinstance(self.profil_rh2000, Mapping | str | bytes) or not isinstance(
+                self.profil_rh2000, Sequence | np.ndarray
+            ):
+                raise LappFel(
+                    f"LappGata '{self.gata_id}'.profil_rh2000 måste vara en sekvens av tal."
+                )
             if len(self.profil_rh2000) != len(rensad):
                 raise LappFel(
                     f"LappGata '{self.gata_id}'.profil_rh2000 måste ha samma längd som "
@@ -537,10 +646,16 @@ class LappGata:
             )
             object.__setattr__(self, "profil_rh2000", rensad_prof)
 
-        if int(self.markslag_korbana) not in GILTIGA_MARKSLAG:
-            raise LappFel(f"Ogiltigt markslag_korbana: {self.markslag_korbana}")
-        if int(self.markslag_gangbana) not in GILTIGA_MARKSLAG:
-            raise LappFel(f"Ogiltigt markslag_gangbana: {self.markslag_gangbana}")
+        object.__setattr__(
+            self,
+            "markslag_korbana",
+            _validera_markslag(self.markslag_korbana, "markslag_korbana"),
+        )
+        object.__setattr__(
+            self,
+            "markslag_gangbana",
+            _validera_markslag(self.markslag_gangbana, "markslag_gangbana"),
+        )
         object.__setattr__(
             self, "osakerhet_m", _validera_andlig(self.osakerhet_m, "osakerhet_m", minst=0.0)
         )
@@ -565,16 +680,34 @@ class LappGata:
         for falt in ("gata_id", "mittlinje", "sektion"):
             if falt not in data:
                 raise LappFel(f"LappGata saknar obligatoriskt fält '{falt}'.")
+        if not isinstance(data["gata_id"], str):
+            raise LappFel("LappGata.gata_id måste vara en sträng.")
+        if not isinstance(data["sektion"], str):
+            raise LappFel("LappGata.sektion måste vara en sträng.")
         raw_prof = data.get("profil_rh2000")
-        prof = tuple(float(z) for z in raw_prof) if raw_prof is not None else None
+        if raw_prof is not None:
+            if isinstance(raw_prof, Mapping | str | bytes) or not isinstance(
+                raw_prof, Sequence | np.ndarray
+            ):
+                raise LappFel("LappGata.profil_rh2000 måste vara en lista av tal.")
+            prof: tuple[float, ...] | None = tuple(
+                _validera_andlig(z, f"LappGata.profil_rh2000[{i}]")
+                for i, z in enumerate(raw_prof)
+            )
+        else:
+            prof = None
         return cls(
-            gata_id=str(data["gata_id"]),
+            gata_id=data["gata_id"],
             mittlinje=_validera_punkter(data["mittlinje"], 2, "LappGata.mittlinje"),
-            sektion=str(data["sektion"]),
+            sektion=data["sektion"],
             profil_rh2000=prof,
-            markslag_korbana=int(data.get("markslag_korbana", 1)),
-            markslag_gangbana=int(data.get("markslag_gangbana", 1)),
-            osakerhet_m=float(data.get("osakerhet_m", 0.02)),
+            markslag_korbana=_validera_markslag(
+                data.get("markslag_korbana", 1), "LappGata.markslag_korbana"
+            ),
+            markslag_gangbana=_validera_markslag(
+                data.get("markslag_gangbana", 1), "LappGata.markslag_gangbana"
+            ),
+            osakerhet_m=_validera_andlig(data.get("osakerhet_m", 0.02), "LappGata.osakerhet_m"),
         )
 
 
@@ -599,13 +732,13 @@ class LappMagasin:
             if self.botten_rh2000 is not None
             else None
         )
-        if int(self.markslag) not in GILTIGA_MARKSLAG:
-            raise LappFel(f"Ogiltigt markslag i LappMagasin: {self.markslag}")
+        kod = _validera_markslag(self.markslag, "markslag i LappMagasin")
         osak = _validera_andlig(self.osakerhet_m, "osakerhet_m", minst=0.0)
 
         object.__setattr__(self, "polygon", rensad)
         object.__setattr__(self, "volym_m3", vol)
         object.__setattr__(self, "botten_rh2000", botten)
+        object.__setattr__(self, "markslag", kod)
         object.__setattr__(self, "osakerhet_m", osak)
 
     def till_dict(self) -> dict[str, Any]:
@@ -627,14 +760,22 @@ class LappMagasin:
         for falt in ("magasin_id", "polygon", "volym_m3"):
             if falt not in data:
                 raise LappFel(f"LappMagasin saknar obligatoriskt fält '{falt}'.")
+        if not isinstance(data["magasin_id"], str):
+            raise LappFel("LappMagasin.magasin_id måste vara en sträng.")
         botten = data.get("botten_rh2000")
         return cls(
-            magasin_id=str(data["magasin_id"]),
+            magasin_id=data["magasin_id"],
             polygon=_validera_punkter(data["polygon"], 3, "LappMagasin.polygon"),
-            volym_m3=float(data["volym_m3"]),
-            botten_rh2000=float(botten) if botten is not None else None,
-            markslag=int(data.get("markslag", 4)),
-            osakerhet_m=float(data.get("osakerhet_m", 0.03)),
+            volym_m3=_validera_andlig(data["volym_m3"], "LappMagasin.volym_m3"),
+            botten_rh2000=(
+                _validera_andlig(botten, "LappMagasin.botten_rh2000")
+                if botten is not None
+                else None
+            ),
+            markslag=_validera_markslag(data.get("markslag", 4), "LappMagasin.markslag"),
+            osakerhet_m=_validera_andlig(
+                data.get("osakerhet_m", 0.03), "LappMagasin.osakerhet_m"
+            ),
         )
 
 
@@ -650,10 +791,9 @@ class LappMarkslag:
         if not isinstance(self.omrade_id, str) or not self.omrade_id.strip():
             raise LappFel("LappMarkslag.omrade_id måste vara en icke-tom sträng.")
         rensad = _validera_punkter(self.polygon, 3, f"LappMarkslag '{self.omrade_id}'.polygon")
-        if int(self.markslag) not in GILTIGA_MARKSLAG:
-            raise LappFel(f"Ogiltigt markslag: {self.markslag} (måste vara 0..9).")
+        kod = _validera_markslag(self.markslag, "markslag")
         object.__setattr__(self, "polygon", rensad)
-        object.__setattr__(self, "markslag", int(self.markslag))
+        object.__setattr__(self, "markslag", kod)
 
     def till_dict(self) -> dict[str, Any]:
         """Serialiserar markslagsändringen till JSON-kompatibelt lexikon."""
@@ -671,10 +811,12 @@ class LappMarkslag:
         for falt in ("omrade_id", "polygon", "markslag"):
             if falt not in data:
                 raise LappFel(f"LappMarkslag saknar obligatoriskt fält '{falt}'.")
+        if not isinstance(data["omrade_id"], str):
+            raise LappFel("LappMarkslag.omrade_id måste vara en sträng.")
         return cls(
-            omrade_id=str(data["omrade_id"]),
+            omrade_id=data["omrade_id"],
             polygon=_validera_punkter(data["polygon"], 3, "LappMarkslag.polygon"),
-            markslag=int(data["markslag"]),
+            markslag=_validera_markslag(data["markslag"], "LappMarkslag.markslag"),
         )
 
 
@@ -728,10 +870,14 @@ class LappBrytlinje:
         for falt in ("brytlinje_id", "koordinater", "typ", "hojd_m"):
             if falt not in data:
                 raise LappFel(f"LappBrytlinje saknar obligatoriskt fält '{falt}'.")
+        if not isinstance(data["brytlinje_id"], str):
+            raise LappFel("LappBrytlinje.brytlinje_id måste vara en sträng.")
+        if not isinstance(data["typ"], str):
+            raise LappFel("LappBrytlinje.typ måste vara en sträng.")
         return cls(
-            brytlinje_id=str(data["brytlinje_id"]),
+            brytlinje_id=data["brytlinje_id"],
             koordinater=_validera_punkter(data["koordinater"], 2, "LappBrytlinje.koordinater"),
-            typ=str(data["typ"]),
+            typ=data["typ"],
             hojd_m=_validera_andlig(data["hojd_m"], "hojd_m"),
         )
 
@@ -789,14 +935,18 @@ class LappBrytlinjeBort:
         for falt in ("bort_id", "koordinater"):
             if falt not in data:
                 raise LappFel(f"LappBrytlinjeBort saknar obligatoriskt fält '{falt}'.")
+        if not isinstance(data["bort_id"], str):
+            raise LappFel("LappBrytlinjeBort.bort_id måste vara en sträng.")
         typ = data.get("typ")
+        if typ is not None and not isinstance(typ, str):
+            raise LappFel("LappBrytlinjeBort.typ måste vara en sträng eller null.")
         return cls(
-            bort_id=str(data["bort_id"]),
+            bort_id=data["bort_id"],
             koordinater=_validera_punkter(data["koordinater"], 2, "LappBrytlinjeBort.koordinater"),
             tolerans_m=_validera_andlig(
                 data.get("tolerans_m", BORT_TOLERANS_FORVAL_M), "tolerans_m"
             ),
-            typ=None if typ is None else str(typ),
+            typ=typ,
         )
 
 
@@ -848,10 +998,14 @@ class LappOppning:
         for falt in ("oppning_id", "koordinater", "typ", "bredd_m", "botten_rh2000"):
             if falt not in data:
                 raise LappFel(f"LappOppning saknar obligatoriskt fält '{falt}'.")
+        if not isinstance(data["oppning_id"], str):
+            raise LappFel("LappOppning.oppning_id måste vara en sträng.")
+        if not isinstance(data["typ"], str):
+            raise LappFel("LappOppning.typ måste vara en sträng.")
         return cls(
-            oppning_id=str(data["oppning_id"]),
+            oppning_id=data["oppning_id"],
             koordinater=_validera_punkter(data["koordinater"], 2, "LappOppning.koordinater"),
-            typ=str(data["typ"]),
+            typ=data["typ"],
             bredd_m=_validera_andlig(data["bredd_m"], "bredd_m"),
             botten_rh2000=_validera_andlig(data["botten_rh2000"], "botten_rh2000"),
         )
@@ -912,11 +1066,34 @@ class ProjektLapp:
             )
         if not isinstance(self.lapp_id, str) or not self.lapp_id.strip():
             raise LappFel("ProjektLapp.lapp_id måste vara en icke-tom sträng.")
+        if not isinstance(self.beskrivning, str):
+            raise LappFel("ProjektLapp.beskrivning måste vara en sträng.")
+        if (
+            isinstance(self.bas_recept, Mapping | str | bytes)
+            or not isinstance(self.bas_recept, Sequence)
+            or not all(isinstance(r, str) for r in self.bas_recept)
+        ):
+            raise LappFel("ProjektLapp.bas_recept måste vara en sekvens av strängar.")
 
-        recept_lista = tuple(str(r) for r in self.bas_recept)
+        recept_lista = tuple(self.bas_recept)
         if not recept_lista or any(not r.strip() for r in recept_lista):
             raise LappFel("ProjektLapp.bas_recept måste innehålla minst en icke-tom sha256.")
         object.__setattr__(self, "bas_recept", recept_lista)
+
+        for namn in (
+            "operationer",
+            "hojdytor",
+            "byggnader",
+            "gator",
+            "magasin",
+            "markslag_andringar",
+            "brytlinjer_nya",
+            "brytlinjer_bort",
+            "oppningar_nya",
+        ):
+            varde = getattr(self, namn)
+            if isinstance(varde, Mapping | str | bytes) or not isinstance(varde, Sequence):
+                raise LappFel(f"ProjektLapp.{namn} måste vara en sekvens.")
 
         ops = tuple(self.operationer)
         if not ops:
@@ -992,6 +1169,12 @@ class ProjektLapp:
                 f"Ogiltigt lappkontrakt '{data['kontrakt']}', förväntade '{KONTRAKT_K3}'."
             )
 
+        if not isinstance(data["lapp_id"], str):
+            raise LappFel("ProjektLapp.lapp_id måste vara en sträng.")
+        raw_besk = data.get("beskrivning", "")
+        if not isinstance(raw_besk, str):
+            raise LappFel("ProjektLapp.beskrivning måste vara en sträng.")
+
         raw_recept = data["bas_recept"]
         if not isinstance(raw_recept, list) or not all(isinstance(r, str) for r in raw_recept):
             raise LappFel("ProjektLapp.bas_recept måste vara en lista av strängar.")
@@ -1001,31 +1184,37 @@ class ProjektLapp:
             raise LappFel("ProjektLapp.operationer måste vara en lista.")
         ops = tuple(LappOperation.fran_dict(op) for op in raw_ops)
 
-        hojdytor = tuple(HojdYta.fran_dict(item) for item in data.get("hojdytor", ()))
-        byggnader = tuple(LappByggnad.fran_dict(item) for item in data.get("byggnader", ()))
-        gator = tuple(LappGata.fran_dict(item) for item in data.get("gator", ()))
-        magasin = tuple(LappMagasin.fran_dict(item) for item in data.get("magasin", ()))
-        markslag_raw = data.get("markslag", data.get("markslag_andringar", ()))
+        def _sekvens(nyckel: str, alt: str | None = None) -> Sequence[Any]:
+            raw_sek = data[nyckel] if nyckel in data else (data[alt] if alt and alt in data else ())
+            if isinstance(raw_sek, Mapping | str | bytes) or not isinstance(raw_sek, Sequence):
+                raise LappFel(f"ProjektLapp.{nyckel} måste vara en lista.")
+            return raw_sek
+
+        hojdytor = tuple(HojdYta.fran_dict(item) for item in _sekvens("hojdytor"))
+        byggnader = tuple(LappByggnad.fran_dict(item) for item in _sekvens("byggnader"))
+        gator = tuple(LappGata.fran_dict(item) for item in _sekvens("gator"))
+        magasin = tuple(LappMagasin.fran_dict(item) for item in _sekvens("magasin"))
+        markslag_raw = _sekvens("markslag", "markslag_andringar")
         markslag_andringar = tuple(LappMarkslag.fran_dict(item) for item in markslag_raw)
 
         return cls(
-            kontrakt=str(data["kontrakt"]),
-            lapp_id=str(data["lapp_id"]),
-            bas_recept=tuple(str(r) for r in raw_recept),
+            kontrakt=data["kontrakt"],
+            lapp_id=data["lapp_id"],
+            bas_recept=tuple(raw_recept),
             operationer=ops,
             hojdytor=hojdytor,
             byggnader=byggnader,
             gator=gator,
             magasin=magasin,
             markslag_andringar=markslag_andringar,
-            beskrivning=str(data.get("beskrivning", "")),
+            beskrivning=raw_besk,
             brytlinjer_nya=tuple(
-                LappBrytlinje.fran_dict(i) for i in data.get("brytlinjer_nya", ())
+                LappBrytlinje.fran_dict(i) for i in _sekvens("brytlinjer_nya")
             ),
             brytlinjer_bort=tuple(
-                LappBrytlinjeBort.fran_dict(i) for i in data.get("brytlinjer_bort", ())
+                LappBrytlinjeBort.fran_dict(i) for i in _sekvens("brytlinjer_bort")
             ),
-            oppningar_nya=tuple(LappOppning.fran_dict(i) for i in data.get("oppningar_nya", ())),
+            oppningar_nya=tuple(LappOppning.fran_dict(i) for i in _sekvens("oppningar_nya")),
         )
 
 
@@ -1089,12 +1278,18 @@ def las_gatusektioner_fran_konfig(
             )
         resultat[str(namn)] = Gatusektion(
             namn=str(namn),
-            total_bredd_m=float(spec["total_bredd_m"]),
-            korbana_bredd_m=float(spec["korbana_bredd_m"]),
-            gangbana_bredd_m=float(spec["gangbana_bredd_m"]),
-            kantsten_hojd_m=float(spec["kantsten_hojd_m"]),
-            tvarfall_korbana_andel=float(spec["tvarfall_korbana_andel"]),
-            tvarfall_gangbana_andel=float(spec["tvarfall_gangbana_andel"]),
-            brunnsavstand_m=float(spec["brunnsavstand_m"]),
+            total_bredd_m=_validera_andlig(spec["total_bredd_m"], f"{namn}.total_bredd_m"),
+            korbana_bredd_m=_validera_andlig(spec["korbana_bredd_m"], f"{namn}.korbana_bredd_m"),
+            gangbana_bredd_m=_validera_andlig(
+                spec["gangbana_bredd_m"], f"{namn}.gangbana_bredd_m"
+            ),
+            kantsten_hojd_m=_validera_andlig(spec["kantsten_hojd_m"], f"{namn}.kantsten_hojd_m"),
+            tvarfall_korbana_andel=_validera_andlig(
+                spec["tvarfall_korbana_andel"], f"{namn}.tvarfall_korbana_andel"
+            ),
+            tvarfall_gangbana_andel=_validera_andlig(
+                spec["tvarfall_gangbana_andel"], f"{namn}.tvarfall_gangbana_andel"
+            ),
+            brunnsavstand_m=_validera_andlig(spec["brunnsavstand_m"], f"{namn}.brunnsavstand_m"),
         )
     return resultat

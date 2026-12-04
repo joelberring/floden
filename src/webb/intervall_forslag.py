@@ -156,7 +156,10 @@ def _tolka_entreer(payload: Mapping[str, Any]) -> tuple[EntrePunkt, ...]:
                 raise FlodenWebbFel(
                     f"{falt}[{idx}].gransdjup_m måste vara ett tal >= 0.", status_kod=400
                 )
-            eid = str(item.get("entre_id") or f"{falt}-{idx + 1}").strip()
+            raw_eid = item.get("entre_id")
+            if raw_eid is not None and not isinstance(raw_eid, str):
+                raise FlodenWebbFel(f"{falt}[{idx}].entre_id måste vara text.", status_kod=400)
+            eid = (raw_eid or f"{falt}-{idx + 1}").strip()
             if not eid:
                 eid = f"{falt}-{idx + 1}"
             ut.append(
@@ -517,6 +520,8 @@ def _ny_byggnad_med_valfri_entre(
             or len(ep) != 2
             or isinstance(ep[0], bool)
             or isinstance(ep[1], bool)
+            or not isinstance(ep[0], int | float)
+            or not isinstance(ep[1], int | float)
         ):
             raise ScenarioFel(
                 f"byggnad_ny '{a.andring_id}': entre_punkt måste vara [e_m, n_m]."
@@ -633,19 +638,30 @@ def _tillampa_geometri_pa_register(
                     ny_tak = _geom_tal(e, "tak_rh2000", a)
                 else:
                     ny_tak = p.takhojd_rh2000 + _geom_tal(e, "delta_m", a)
-            except ScenarioFel as exc:
+                if not math.isfinite(ny_tak) or abs(ny_tak) > float(np.finfo(np.float32).max):
+                    raise FlodenWebbFel(
+                        f"byggnad_hojd '{a.andring_id}': beräknad takhöjd överskrider "
+                        "giltigt float32-intervall.",
+                        status_kod=400,
+                    )
+                if ny_tak - p.markhojd_rh2000 <= 0.0:
+                    raise FlodenWebbFel(
+                        f"byggnad_hojd '{a.andring_id}': taket hamnar under marken.", status_kod=400
+                    )
+                reg[bid] = p.med_tak(ny_tak)
+            except (ScenarioFel, ByggnadsregisterFel) as exc:
                 raise FlodenWebbFel(str(exc), status_kod=400) from exc
-            if ny_tak - p.markhojd_rh2000 <= 0.0:
-                raise FlodenWebbFel(
-                    f"byggnad_hojd '{a.andring_id}': taket hamnar under marken.", status_kod=400
-                )
-            reg[bid] = p.med_tak(ny_tak)
         elif a.typ == "byggnad_bort":
             try:
                 _rivning_markslag(e.get("markslag"), a)
             except ScenarioFel as exc:
                 raise FlodenWebbFel(str(exc), status_kod=400) from exc
             bid = str(e["byggnads_id"])
+            if bid not in reg:
+                raise FlodenWebbFel(
+                    f"byggnad_bort '{a.andring_id}': byggnad '{bid}' har redan tagits bort.",
+                    status_kod=400,
+                )
             borttagna.append((reg.pop(bid), a))
             nya_bygg_ids.discard(bid)
 

@@ -10,7 +10,20 @@ from karna.ekologi_losare import Konnektivitet
 from karna.ritat import RitatFel, kontrollera_andringar, kontrollera_ring
 from karna.ritlager import RitlagerFel, kontrollera_dokument, kontrollera_lager
 from karna.scenario import Andring, ScenarioFel
-from lapp.kontrakt import LappBrytlinje, LappBrytlinjeBort, LappFel, LappOperation, LappOppning
+from lapp.kontrakt import (
+    HojdYta,
+    LappBrytlinje,
+    LappBrytlinjeBort,
+    LappByggnad,
+    LappFel,
+    LappGata,
+    LappMagasin,
+    LappMarkslag,
+    LappOperation,
+    LappOppning,
+    ProjektLapp,
+    normalisera_lutning,
+)
 
 
 def test_ekologi_losare_avvisar_overflow_och_ohashbar_profil() -> None:
@@ -148,5 +161,105 @@ def test_scenario_andring_och_lapp_kontrakt_syskonhardning() -> None:
                 "typ": "trumma",
                 "bredd_m": 10**400,
                 "botten_rh2000": 5.0,
+            }
+        )
+
+
+def test_lapp_kontrakt_normalisera_lutning_och_hojdyta_hardning() -> None:
+    import warnings
+
+    # _punkt3 med 10**400, sträng, dict, bool i samtliga fyra lutningsformer
+    for bad_val in (10**400, "abc", "1.5", {"a": 1}, True, False, None, float("nan"), float("inf")):
+        for lut in (
+            {"punkter": [[0.0, 0.0, bad_val], [10.0, 0.0, 1.0], [0.0, 10.0, 2.0]]},
+            {"a": [0.0, 0.0, bad_val], "b": [10.0, 0.0, 1.0]},
+            {"punkt": [0.0, 0.0, bad_val], "fall": 0.02},
+            {
+                "hojdlinje_a": [[0.0, 0.0, bad_val], [0.0, 10.0, 1.0]],
+                "hojdlinje_b": [[10.0, 0.0, 2.0], [10.0, 10.0, 2.0]],
+            },
+        ):
+            with pytest.raises(LappFel):
+                normalisera_lutning(lut)
+
+    # Blandade nyckeltyper i normalisera_lutning får aldrig ge TypeError
+    with pytest.raises(LappFel):
+        normalisera_lutning({1: 2, "a": 3})
+
+    # Stora ändliga 1e308-koordinater: kolinjära -> LappFel, icke-kolinjära -> ingen varning/krasch
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        with pytest.raises(LappFel):
+            normalisera_lutning(
+                {"punkter": [[1e308, 0.0, 1.0], [1e308, 1.0, 2.0], [1e308, 2.0, 3.0]]}
+            )
+        ok_huge = normalisera_lutning(
+            {"punkter": [[-1e308, 0.0, 1.0], [1e308, 0.0, 2.0], [0.0, 1e308, 3.0]]}
+        )
+        assert len(ok_huge["punkter"]) == 3
+
+    # HojdYta markslag / slant_markslag / fran_dict med ogiltiga typer/tal
+    poly = ((0.0, 0.0), (10.0, 0.0), (0.0, 10.0))
+    for bad_ms in ({"a": 1}, "abc", True, 1.5, 10**400, 10):
+        with pytest.raises(LappFel):
+            HojdYta(yta_id="y1", polygon=poly, hojd_rh2000=5.0, markslag=bad_ms)  # type: ignore[arg-type]
+        with pytest.raises(LappFel):
+            HojdYta(
+                yta_id="y2",
+                polygon=poly,
+                hojd_rh2000=5.0,
+                slant_forhallande=2.0,
+                slant_markslag=bad_ms,  # type: ignore[arg-type]
+            )
+        with pytest.raises(LappFel):
+            LappMarkslag(omrade_id="m1", polygon=poly, markslag=bad_ms)  # type: ignore[arg-type]
+        with pytest.raises(LappFel):
+            LappMagasin(magasin_id="mag1", polygon=poly, volym_m3=10.0, markslag=bad_ms)  # type: ignore[arg-type]
+        with pytest.raises(LappFel):
+            LappGata(
+                gata_id="g1",
+                mittlinje=((0.0, 0.0), (10.0, 0.0)),
+                sektion="standard-12m",
+                markslag_korbana=bad_ms,  # type: ignore[arg-type]
+            )
+
+    # Syskon: _validera_punkt / fran_dict med 10**400, bool, dict, str
+    for bad_p in ([10**400, 0.0], [True, 0.0], ["abc", 0.0], [{"a": 1}, 0.0], "ab", {"a": 1, "b": 2}):
+        with pytest.raises(LappFel):
+            HojdYta(yta_id="yp", polygon=(bad_p, (10.0, 0.0), (0.0, 10.0)), hojd_rh2000=5.0)  # type: ignore[arg-type]
+    with pytest.raises(LappFel):
+        HojdYta.fran_dict(
+            {
+                "yta_id": "yf",
+                "polygon": [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]],
+                "delta_m": 10**400,
+            }
+        )
+    with pytest.raises(LappFel):
+        LappByggnad.fran_dict(
+            {
+                "byggnad_id": "b1",
+                "polygon": [[0, 0], [10, 0], [0, 10]],
+                "entre_rh2000": 10**400,
+                "entre_punkt": [1.0, 1.0],
+            }
+        )
+    with pytest.raises(LappFel):
+        LappGata.fran_dict(
+            {
+                "gata_id": "g1",
+                "mittlinje": [[0, 0], [10, 0]],
+                "sektion": "standard-12m",
+                "profil_rh2000": [10**400, 10.0],
+            }
+        )
+    with pytest.raises(LappFel):
+        ProjektLapp.fran_dict(
+            {
+                "kontrakt": "K3/v1",
+                "lapp_id": "p1",
+                "bas_recept": ["abc"],
+                "operationer": [],
+                "hojdytor": 123,
             }
         )

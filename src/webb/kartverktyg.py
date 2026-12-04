@@ -67,6 +67,7 @@ from karna.ritat import (
 from karna.rutscenario import Ruta, las_bas
 from karna.scenario import Andring, Planscenario, ScenarioFel, skriv_scenario
 from karna.utredning import las_fraga
+from lapp.kontrakt import LappFel
 from webb.fel import FlodenWebbFel
 from webb.felforklaring import SLUTET_INFO
 from webb.fragor import FragaTjanst, skriv_atomiskt_text
@@ -1863,7 +1864,7 @@ class KartverktygTjanst:
             information.extend(self._instangt_vatten(mallar, k9_per_bas))
             skarv_text, skarvar = self._skarvar(mallar, k9_per_bas)
             varningar.extend(skarv_text)
-        except (RitatFel, ScenarioFel) as exc:
+        except (RitatFel, ScenarioFel, LappFel) as exc:
             fel.append(str(exc))
         return {
             "giltig": not fel,
@@ -1893,9 +1894,9 @@ class KartverktygTjanst:
         def kor(lista: list[dict[str, Any]]) -> dict[str, Any] | None:
             try:
                 k9 = self._k9_per_bas(mallar, self._normalisera(lista), "skarvatgard")
-            except (RitatFel, ScenarioFel):
+                return self._skarvar(mallar, k9)[1]
+            except (RitatFel, ScenarioFel, LappFel):
                 return {"antal": 10**9, "tillkommande_volym_m3": float("inf"), "fynd": []}
-            return self._skarvar(mallar, k9)[1]
 
         ut = foresla(v["andringar"], v["skarvar"], kor)
         ut["skarvar"] = v["skarvar"]

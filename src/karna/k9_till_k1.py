@@ -82,7 +82,7 @@ def _punkt_par(p: Any, kontext: str) -> tuple[float, float]:
     if not isinstance(p, Sequence) or isinstance(p, str | bytes) or len(p) < 2:
         raise ScenarioFel(f"{kontext}: ogiltig koordinatpunkt.")
     raw_x, raw_y = p[0], p[1]
-    if isinstance(raw_x, bool) or isinstance(raw_y, bool):
+    if isinstance(raw_x, bool | str | bytes) or isinstance(raw_y, bool | str | bytes):
         raise ScenarioFel(f"{kontext}: koordinater måste vara ändliga tal.")
     try:
         fx, fy = float(raw_x), float(raw_y)
@@ -183,7 +183,7 @@ def markhojd_till_hojdyta(a: Andring) -> Any:
             raise ScenarioFel(
                 f"markhojd '{a.andring_id}': {', '.join(extra)} kan inte kombineras med landxml."
             )
-        hk["landxml"] = str(e["landxml"])
+        hk["landxml"] = _text(e, "landxml", a)
         if a.geometri is not None:
             hk["polygon"] = _ring(a.geometri, a)
     elif len(nivaer) == 1:
@@ -319,7 +319,7 @@ def k9_till_lapp(andringar: Sequence[Andring], scenario: Planscenario) -> Any:
                     LappGata(
                         gata_id=a.andring_id,
                         mittlinje=_linje(a.geometri, a),
-                        sektion=str(e["sektion"]),
+                        sektion=_text(e, "sektion", a),
                         profil_rh2000=profil_ut,
                         **gk,
                     )

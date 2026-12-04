@@ -1665,3 +1665,252 @@ def test_reviewer9_finding2_ritlager_ohashbar_egenskaper_mall_alla_endpoints(
         )
         assert st_bu == 400, (bad_lager, st_bu, sv_bu)
         assert isinstance(sv_bu.get("fel"), str) and sv_bu["fel"]
+
+
+def test_reviewer10_finding1_och_2_ritlager_mark_lutning_alla_endpoints(
+    tmp_path: Path, demo: Any
+) -> None:
+    app = FlodenApiApp(
+        testsvit_rot=REPO / "testsvit",
+        konfig_fil=REPO / "config.toml",
+        fragemappar=[demo.fragor],
+        cachemapp=demo.rot / "cache",
+        korningsmapp=demo.rot / "korningar",
+        kartverktygsmapp=tmp_path / "kartverktyg",
+    )
+    app.fragor.demomapp = demo.varld
+    cx, cy = 151210.0, 6580210.0
+    giltig_poly = {
+        "type": "Polygon",
+        "coordinates": [[[cx, cy], [cx + 15.0, cy], [cx + 15.0, cy + 15.0], [cx, cy]]],
+    }
+    vag_ok = [
+        {
+            "id": "v1",
+            "koordinater": [[cx, cy + 5.0], [cx + 30.0, cy + 5.0]],
+            "adt_fordon_dygn": 5000,
+            "hastighet_km_h": 50,
+            "andel_tung_pct": 5,
+        }
+    ]
+
+    ogiltiga_lutningar: list[dict[str, Any]] = [
+        {"punkter": [[cx, cy, 10**400], [cx + 5.0, cy, 1.0], [cx, cy + 5.0, 2.0]]},
+        {"punkter": [[cx, cy, "abc"], [cx + 5.0, cy, 1.0], [cx, cy + 5.0, 2.0]]},
+        {"punkter": [[cx, cy, {"a": 1}], [cx + 5.0, cy, 1.0], [cx, cy + 5.0, 2.0]]},
+        {"punkter": [[cx, cy, True], [cx + 5.0, cy, 1.0], [cx, cy + 5.0, 2.0]]},
+        {"punkter": [[1e308, 0.0, 1.0], [1e308, 1.0, 2.0], [1e308, 2.0, 3.0]]},
+        {"a": [cx, cy, 10**400], "b": [cx + 5.0, cy, 1.0]},
+        {"punkt": [cx, cy, "abc"], "fall": 0.02},
+        {
+            "hojdlinje_a": [[cx, cy, {"a": 1}], [cx, cy + 5.0, 1.0]],
+            "hojdlinje_b": [[cx + 5.0, cy, 2.0], [cx + 5.0, cy + 5.0, 2.0]],
+        },
+    ]
+
+    for bad_lut in ogiltiga_lutningar:
+        ritlager = {
+            "lager": [{"lager_id": "mark", "namn": "Mark", "roll": "mark"}],
+            "objekt": [
+                {
+                    "objekt_id": "m_bad",
+                    "lager_id": "mark",
+                    "geometri": giltig_poly,
+                    "egenskaper": {"lutning": bad_lut},
+                }
+            ],
+        }
+
+        # 1. /validera: returnerar 200 giltig=False (eller 400/422), aldrig 500
+        st_v, sv_v = _post(
+            app,
+            "/api/kartverktyg/demokvarteret/validera",
+            {"andringar": [], "ritlager": ritlager},
+        )
+        assert st_v in (200, 400, 422), (bad_lut, st_v, sv_v)
+        if st_v == 200:
+            assert sv_v["giltig"] is False and sv_v["fel"]
+        else:
+            assert isinstance(sv_v.get("fel"), str) and sv_v["fel"]
+
+        # 2-3. /skarvatgard och /scenarier: returnerar 400/422, aldrig 500
+        st_sk, sv_sk = _post(
+            app,
+            "/api/kartverktyg/demokvarteret/skarvatgard",
+            {"andringar": [], "ritlager": ritlager},
+        )
+        assert st_sk in (400, 422), (bad_lut, st_sk, sv_sk)
+        assert isinstance(sv_sk.get("fel"), str) and sv_sk["fel"]
+
+        st_sp, sv_sp = _post(
+            app,
+            "/api/kartverktyg/demokvarteret/scenarier",
+            {"namn": "OgiltigLutning", "andringar": [], "ritlager": ritlager},
+        )
+        assert st_sp in (400, 422), (bad_lut, st_sp, sv_sp)
+        assert isinstance(sv_sp.get("fel"), str) and sv_sp["fel"]
+
+        # 4-7. /api/analys/{gyf,varmestress,intervall,svf-intervall}
+        for ep in (
+            "/api/analys/gyf",
+            "/api/analys/varmestress",
+            "/api/analys/intervall",
+            "/api/analys/svf-intervall",
+        ):
+            st_a, sv_a = _post(
+                app,
+                ep,
+                {"omrade_id": "demokvarteret", "ritlager": ritlager},
+            )
+            assert st_a in (400, 422), (ep, bad_lut, st_a, sv_a)
+            assert isinstance(sv_a.get("fel"), str) and sv_a["fel"]
+
+        # 8. /api/analys/buller
+        st_bu, sv_bu = _post(
+            app,
+            "/api/analys/buller",
+            {"omrade_id": "demokvarteret", "vagsegment": vag_ok, "ritlager": ritlager},
+        )
+        assert st_bu in (400, 422), (bad_lut, st_bu, sv_bu)
+        assert isinstance(sv_bu.get("fel"), str) and sv_bu["fel"]
+
+    # Även icke-kolinjär 1e308 och z=1e308 i ritlager.lutning får aldrig krascha med 500
+    for huge_lut in (
+        {"punkter": [[-1e308, 0.0, 1.0], [1e308, 0.0, 2.0], [0.0, 1e308, 3.0]]},
+        {"punkter": [[cx, cy, 1e308], [cx + 5.0, cy, 1.0], [cx, cy + 5.0, 2.0]]},
+    ):
+        rit_huge = {
+            "lager": [{"lager_id": "mark", "namn": "Mark", "roll": "mark"}],
+            "objekt": [
+                {
+                    "objekt_id": "m_huge",
+                    "lager_id": "mark",
+                    "geometri": giltig_poly,
+                    "egenskaper": {"lutning": huge_lut},
+                }
+            ],
+        }
+        for ep in (
+            "/api/kartverktyg/demokvarteret/validera",
+            "/api/kartverktyg/demokvarteret/skarvatgard",
+            "/api/analys/gyf",
+            "/api/analys/varmestress",
+            "/api/analys/intervall",
+            "/api/analys/svf-intervall",
+        ):
+            st_h, _sv_h = _post(
+                app,
+                ep,
+                {"omrade_id": "demokvarteret", "andringar": [], "ritlager": rit_huge}
+                if "kartverktyg" in ep
+                else {"omrade_id": "demokvarteret", "ritlager": rit_huge},
+            )
+            assert st_h != 500, (ep, huge_lut, st_h)
+        st_hs, _ = _post(
+            app,
+            "/api/kartverktyg/demokvarteret/scenarier",
+            {"namn": "HugeLutning", "andringar": [], "ritlager": rit_huge},
+        )
+        assert st_hs != 500
+        st_hb, _ = _post(
+            app,
+            "/api/analys/buller",
+            {"omrade_id": "demokvarteret", "vagsegment": vag_ok, "ritlager": rit_huge},
+        )
+        assert st_hb != 500
+
+    # Inline andringar markhojd.lutning på /api/analys/{intervall,svf-intervall}
+    for bad_lut in (
+        *ogiltiga_lutningar,
+        {"punkter": [[cx, cy, 1e308], [cx + 5.0, cy, 1.0], [cx, cy + 5.0, 2.0]]},
+    ):
+        for ep in ("/api/analys/intervall", "/api/analys/svf-intervall"):
+            st_i, sv_i = _post(
+                app,
+                ep,
+                {
+                    "omrade_id": "demokvarteret",
+                    "andringar": [
+                        {
+                            "typ": "markhojd",
+                            "andring_id": "mh_bad_lut",
+                            "geometri": giltig_poly,
+                            "egenskaper": {"lutning": bad_lut},
+                        }
+                    ],
+                },
+            )
+            assert st_i in (400, 422), (ep, bad_lut, st_i, sv_i)
+            assert isinstance(sv_i.get("fel"), str) and sv_i["fel"]
+
+    # Inline lapp.hojdytor med lutning (10**400) + byggnad_hojd 1e308 + dubbel byggnad_bort -> 400
+    st_lp, sv_lp = _post(
+        app,
+        "/api/analys/intervall",
+        {
+            "omrade_id": "demokvarteret",
+            "lapp": {
+                "hojdytor": [
+                    {
+                        "polygon": [[cx, cy], [cx + 15.0, cy], [cx, cy + 15.0]],
+                        "lutning": {
+                            "punkter": [[cx, cy, 10**400], [cx + 5.0, cy, 1.0], [cx, cy + 5.0, 2.0]]
+                        },
+                    }
+                ]
+            },
+        },
+    )
+    assert st_lp == 400, (st_lp, sv_lp)
+
+    st_bh, sv_bh = _post(
+        app,
+        "/api/analys/intervall",
+        {
+            "omrade_id": "demokvarteret",
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "b_ny_1",
+                    "geometri": giltig_poly,
+                    "egenskaper": {"hojd_m": 8.0},
+                },
+                {
+                    "typ": "byggnad_hojd",
+                    "andring_id": "b_hojd_1e308",
+                    "geometri": None,
+                    "egenskaper": {"byggnads_id": "b_ny_1", "hojd_m": 1e308},
+                },
+            ],
+        },
+    )
+    assert st_bh == 400, (st_bh, sv_bh)
+
+    st_bb, sv_bb = _post(
+        app,
+        "/api/analys/intervall",
+        {
+            "omrade_id": "demokvarteret",
+            "andringar": [
+                {
+                    "typ": "byggnad_ny",
+                    "andring_id": "b_ny_2",
+                    "geometri": giltig_poly,
+                    "egenskaper": {"hojd_m": 8.0},
+                },
+                {
+                    "typ": "byggnad_bort",
+                    "andring_id": "b_bort_1",
+                    "geometri": None,
+                    "egenskaper": {"byggnads_id": "b_ny_2"},
+                },
+                {
+                    "typ": "byggnad_bort",
+                    "andring_id": "b_bort_2",
+                    "geometri": None,
+                    "egenskaper": {"byggnads_id": "b_ny_2"},
+                },
+            ],
+        },
+    )
+    assert st_bb == 400, (st_bb, sv_bb)

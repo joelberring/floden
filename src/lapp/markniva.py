@@ -84,13 +84,15 @@ def _plankoefficienter(
         return ax, ay, az_, gx, gy
     if "punkter" in lutning:
         p = np.array(lutning["punkter"], dtype=np.float64)
-        x0, y0 = float(p[:, 0].mean()), float(p[:, 1].mean())
+        x0 = 0.5 * float(np.min(p[:, 0])) + 0.5 * float(np.max(p[:, 0]))
+        y0 = 0.5 * float(np.min(p[:, 1])) + 0.5 * float(np.max(p[:, 1]))
         a = np.column_stack([p[:, 0] - x0, p[:, 1] - y0, np.ones(len(p))])
         if not (math.isfinite(x0) and math.isfinite(y0) and np.all(np.isfinite(a))):
             raise LappFel("Lutande yta (punkter) har ogiltiga koordinater.")
         try:
-            (gx, gy, z0), *_ = np.linalg.lstsq(a, p[:, 2], rcond=None)
-        except np.linalg.LinAlgError as exc:
+            with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+                (gx, gy, z0), *_ = np.linalg.lstsq(a, p[:, 2], rcond=None)
+        except (np.linalg.LinAlgError, ValueError, FloatingPointError) as exc:
             raise LappFel(f"Lutande yta (punkter) kunde inte lösas: {exc}") from exc
         z0_f, gx_f, gy_f = float(z0), float(gx), float(gy)
         if not (
