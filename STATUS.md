@@ -2,6 +2,59 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – S5k – Arbetare vid behov: start/radering hos Hetzner med månadstak (kod klar, ej inkopplad)
+Gjort (gren `s5k-arbetare`):
+- `src/drift/arbetarserver.py`: tunn klient mot Hetzner Cloud API v1 (standardbiblioteket; `GET /pricing`,
+  `GET/POST /servers`, `DELETE /servers/{id}`) bakom gränssnittet `MolnKlient`; token bara ur
+  `FLODEN_HETZNER_TOKEN`, hålls privat, tvättas ur alla fel. Ren planering (`planera`) och utförande (`utfor`):
+  bokför påbörjade timmar, larm 50/80/100 %, radering vid tomgång (10 min), högsta livslängd (3 h), 100 %,
+  avstängt läge och föräldralösa servrar (etikett `floden-roll=arbetare`, ingen levande registerrad); start
+  när arbetarjobb väntar, högst en per klass (unikt index i registret + fillås), högst 3 starter/timme.
+- Budget fail-closed: tak `FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD` (förval 10 €); pris ur leverantörens svar
+  (brutto, servertyp + IPv4); start nekas vid okänt pris eller om bokfört + värsta fall (livslängd + 1 h) > tak.
+  Uppskattning (`uppskatta_korning`) och godkännande (`godkann_korning`, förval krävs) som funktioner.
+- Dataklass-spärr: bara jobb där alla `dataklass` i nyttolasten är `oppet`/`oppen` (saknad = stängd,
+  `stangd_baskarta` spärrar). `JobbKo.hamta_nasta(urval=...)` och `kor_arbetare` med `FLODEN_MOLNARBETARE=1`
+  leasar bara sådana jobb. Cloud-init utan S3-nyckel och token.
+- `jobbko.py` schema v2 (bara tillägg): `serverkostnad` (mikro-euro per påbörjad enhet, idempotent),
+  `arbetarserver`, `arbetarlarm`, `arbetargodkannande`.
+- CLI `floden drift arbetarserver status|planera|kor-en-gang [--torrkor] [--json]` (`--godkann` på kor-en-gang).
+  Compose-tjänst `floden-arbetarserver` (profil, bara den får tokenen), förslag `deploy/floden-arbetarserver.
+  service/.timer` (inte aktiverade), `docs/DRIFT.md` *Arbetare vid behov*, rad i `docs/BESLUT.md`.
+Mätt (lokalt, inga anrop mot riktig molntjänst): `tests/drift/test_arbetarserver.py` 54 godkända i 10 varv av
+10 efter omgranskningen (falsk leverantör och falsk HTTP-nivå); `tests/drift` 119 godkända, 1 överhoppad (efter
+sammanslagning med origin/main `d8a250a`); `ruff check src tests tools` 0 fel;
+`mypy src` 0 fel. Uppstartstid och kostnad per körning är **inte mätta**.
+Öppet: kön över HTTPS med presignerade URL:er (arbetaren läser i dag bara lokal SQLite), inkoppling i serverns
+kö efter etapp 2.1, arbetarens avbildning, daglig avstämning mot Hetzner. Jobbköns nyttolastfält (`klass`,
+`dataklass`, `uppskattad_tid_s`) och HTTPS-köns protokoll står inte i `docs/DATAKONTRAKT.md`.
+Nästa: HTTPS-kön och resultatvägen; därefter skarpt prov med Joels token och `--godkann`.
+Rättat efter oberoende granskning (samma dag, PR #262 underkänd i första versionen); varje punkt har ett test som
+föll på `c09da8b` och går igenom nu (`tests/drift/test_arbetarserver.py`, `test_p1`–`test_p6`, 18 föll före):
+1. Ingen start så länge någon märkt server finns i listan, även en föräldralös vars radering misslyckats (tidigare
+   gav en misslyckad radering plus start två levande servrar); raderingen försöks igen varje varv och loggas som
+   händelse `radering_misslyckad`; `utfor` hoppar dessutom över `skapa` efter fel i samma varv.
+2. Taket gäller alla arbetare tillsammans (summan över alla klasser; larm under nyckeln `alla`).
+3. Cloud-init kör `shutdown -h` efter högsta livslängd + 15 min. Hetzner debiterar avstängda servrar tills de
+   raderas, så det stoppar arbetet, inte kostnaden; `docs/DRIFT.md` beskriver läckan (högst serverns månadspris
+   om basservern är nere) och Hetzners kostnadslarm (Console → *Usage*) som yttre skydd.
+4. Klientsidig kontroll av alla tre etiketterna före bokföring och radering; priset i etiketten tolkas bara som
+   ASCII-siffror (`"²"` kraschade tidigare varvet i `int()`).
+5. En server som inte hämtat något jobb på 15 min (`FLODEN_ARBETARE_FORSTA_JOBB_MIN`) raderas och sätter en spärr
+   mot nya starter tills `floden drift arbetarserver aterstall-sparr` körs. Simulering 3 h med jobb som väntar:
+   1 start och 0,10 euro (tidigare enligt granskaren 33 starter och 9,9 euro).
+6. `FLODEN_MOLNARBETARE` tolkas robust (`true`, `ja`, `on` …); okänt värde ger fel. **Spärren måste flyttas till
+   basservern, per arbetartoken, när kön över HTTPS byggs.**
+7. `docs/DRIFT.md`: alla tre etiketterna, SSH-nyckel för att slippa mejlat rotlösenord, rollback efter schema v2.
+Omgranskning (samma dag): spärren "inget jobb hämtat" kunde sättas utan fel (en lokal arbetare tog jobbet och
+timern låg nere 15 min gav `sparr` och stoppade alla starter). Rättat med tester som föll på `8c12e00`
+(`test_p7a`–`test_p7d`): (a) spärren sätts bara om arbetarjobb fortfarande väntar, annars raderar tomgångsregeln
+servern utan spärr; (b) spärren släpper själv efter `FLODEN_ARBETARE_SPARR_TIMMAR` (förval 24 h) och `status` visar
+när; `aterstall-sparr` finns kvar; (c) beslutat och testat: lokal arbetare med långt jobb, fler jobb väntar och
+molnservern hämtar inget på 15 min ger spärr (trasig kö eller för långsam start; höj
+`FLODEN_ARBETARE_FORSTA_JOBB_MIN` om uppstarten tar längre); (d) en server som just raderats men syns i Hetzners
+lista ett varv till raderas inte igen och ger inget falskt `radering_misslyckad` (10 min), och 404 på DELETE
+räknas som redan raderad. `test_arbetarserver.py` 54 godkända i 10 varv av 10.
 ## 2026-12-04 – Snabbskiss i webbläsaren, steg A – Plan och orsaken till SVF-avvikelsen
 Gjort: `docs/SNABBSKISS-PLAN.md` (indata, storlek, spärr för öppna data, reservväg, märkning, serverändringar,
 kontrakt och etapper för att köra `WebGpuDagsljusMotor` på riktiga projekt). Joels beslut 2026-12-04 införd överst i

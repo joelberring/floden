@@ -50,7 +50,7 @@ def test_sqlite_wal_och_filrattigheter(tmp_path: Path) -> None:
     finally:
         conn.close()
     assert journal == "wal"
-    assert version == 1
+    assert version == 2  # v2: serverkostnad och arbetarregister (S5k)
 
 
 def test_s10_forval_kvot_noll_nekar_tills_kvot_tilldelats(tmp_path: Path) -> None:

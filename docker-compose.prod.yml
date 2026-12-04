@@ -127,6 +127,38 @@ services:
       - ./data/cache:/app/data/cache
       - ./data/lokal:/app/data/lokal
 
+  floden-arbetarserver:
+    # S5k, arbetare vid behov (docs/DRIFT.md): ett styrvarv som startar och raderar en beräkningsserver hos
+    # Hetzner inom månadstaket. Opt-in via profilen `arbetarserver`; startas inte av `docker compose up`.
+    # Bara den här containern får FLODEN_HETZNER_TOKEN; webbservern ser den aldrig.
+    # Ett varv: `docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm floden-arbetarserver`
+    profiles: ["arbetarserver"]
+    logging: *logging
+    image: ${FLODEN_IMAGE:-ghcr.io/joelberring/floden}:${FLODEN_TAG:-main}
+    restart: "no"
+    entrypoint: []
+    command: ["floden", "drift", "arbetarserver", "kor-en-gang"]
+    healthcheck:
+      disable: true
+    mem_limit: 256m
+    environment:
+      FLODEN_JOBBKO_ROT: ${FLODEN_JOBBKO_ROT:-/app/data/lokal/drift}
+      FLODEN_HETZNER_TOKEN: ${FLODEN_HETZNER_TOKEN:-}
+      FLODEN_ARBETARE_AKTIV: ${FLODEN_ARBETARE_AKTIV:-0}
+      FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD: ${FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD:-10}
+      FLODEN_ARBETARE_KRAV_GODKANNANDE: ${FLODEN_ARBETARE_KRAV_GODKANNANDE:-1}
+      FLODEN_ARBETARE_SERVERTYP: ${FLODEN_ARBETARE_SERVERTYP:-cx43}
+      FLODEN_ARBETARE_PLATS: ${FLODEN_ARBETARE_PLATS:-nbg1}
+      FLODEN_ARBETARE_TOMGANG_MIN: ${FLODEN_ARBETARE_TOMGANG_MIN:-10}
+      FLODEN_ARBETARE_MAX_TIMMAR: ${FLODEN_ARBETARE_MAX_TIMMAR:-3}
+      FLODEN_ARBETARE_FORSTA_JOBB_MIN: ${FLODEN_ARBETARE_FORSTA_JOBB_MIN:-15}
+      FLODEN_ARBETARE_SPARR_TIMMAR: ${FLODEN_ARBETARE_SPARR_TIMMAR:-24}
+      FLODEN_ARBETARE_SSH_NYCKEL: ${FLODEN_ARBETARE_SSH_NYCKEL:-}
+      FLODEN_IMAGE: ${FLODEN_IMAGE:-ghcr.io/joelberring/floden}
+      FLODEN_TAG: ${FLODEN_TAG:-main}
+    volumes:
+      - ./data/lokal:/app/data/lokal
+
   caddy:
     logging: *logging
     image: caddy:2.11.7

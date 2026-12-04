@@ -1,0 +1,10 @@
+[Unit]
+Description=Floden: styrvarv för arbetare vid behov var annan minut (förslag, avstängt som förval)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+Unit=floden-arbetarserver.service
+
+[Install]
+WantedBy=timers.target
