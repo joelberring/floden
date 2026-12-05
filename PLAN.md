@@ -9,7 +9,7 @@ Status: `redo` · `pågår` · `klar` · `blockerad` · `väntar` (väntar på n
 | --- | --- | --- |
 | Etapp 0 (utgångsläge, röktest, beslut) | `#255–#258` | **klar** |
 | Etapp 1 (körningarnas livscykel, väntan i webben, drift) | `#259–#261` | **klar** |
-| Etapp 2 (tunga vägar genom kön, webben: ett ekologianrop åt gången och nya försök vid 503 m.m.) | paket 2.3 (webben, W5/W8) i egen PR | **pågår** |
+| Etapp 2 (tunga vägar genom kön, webben: ett ekologianrop åt gången och nya försök vid 503 m.m.) | paket 2.3 (webben, W5/W8) i egen PR; 2.1–2.2 i `#268` (rättad efter granskning 2026-12-05, väntar på ny granskning) | **pågår** |
 
 ## Lägesbild 2026-12-04 (efter R1–R5 på `main@2e6d52ea`)
 

@@ -2,6 +2,168 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Etapp 2, paket 2.1–2.2 – En kö och en minnesbudget (W5, L8, T6, K8, K3)
+Gjort (två commits, en PR, gren `e2-1-ko`):
+- **2.1 (W5, L8, T6, K8):** `FragaTjanst.platser` (`TungaPlatser`, FIFO) delas av körkön, de synkrona
+  körningarna (`kor_synkront`/`kor_fil_synkront`: ekologi i webben, kartverktyget, rapportens luftsteg) och
+  analyserna som räknas i anropet: `intervall`, `svf-intervall`, GYF och UTCI (GET och POST), buller, och
+  MCP:s `analys_gyf`/`analys_utci`. Antalet platser är `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` (2.2 sänker det
+  efter budgeten). Synkrona anrop räknas i `ko` (`/api/halsa`): `koade` medan de väntar, `pagaende` när de
+  räknar. Svarsformen är oförändrad: anropet väntar på sin tur högst 60 s (högst jobbets tidsgräns) och får
+  annars 503 med `Retry-After: 10`. 60 s + 300 s ryms i webbklientens tidsgräns för ett analysanrop (7 min,
+  `analysvantan.ts` i #263), och Caddy/uvicorn har ingen svarstidsgräns, så inget anrop behövde byta form
+  till 202 (Joels beslut om formbyte är inte använt; `docs/DATAKONTRAKT.md` och `docs/BESLUT.md` orörda).
+  T6: lås per körnings-id i den synkrona vägen; ett likadant anrop väntar och får det förstas resultat
+  (`ateranvand`). Mappen töms först efter ägarlåset och utom låsfilen, så en annan process körning raderas
+  aldrig (409 som förut). Spec-filen hade redan unikt namn (`mkstemp`); krocken var `rmtree` av mappen.
+  Under arbetet hittades en kapplöpning i `karna.analyslosare._upptack_losare`: två samtidiga första anrop
+  gav "Okänd lösare … Registrerade: (inga)"; upptäckten sker nu under ett lås.
+- **2.2 (K3):** budget = cgroup-gränsen − huvudprocessens RSS − 256 MB. Platserna sänks vid start till vad
+  budgeten räcker till (gränsen per jobb, eller 2 200 MB när den härleds), minst en: CX23 med 3g och 888 MB
+  ger ett tungt jobb i taget. Utan `FLODEN_JOBB_MAX_RAM_MB` räknas gränsen per jobb om före varje jobb
+  (budgeten nu delat på platserna; ca 1 928 MB på CX23). Uttryckliga värden gäller; går de inte ihop loggas
+  `Minnesbudget: …` vid start och de står i `/api/halsa` under det nya fältet `minnesbudget.varningar`
+  (`ko` oförändrat). Utan känd containergräns är allt som förut. `docker-compose.prod.yml`:
+  `FLODEN_JOBB_MAX_RAM_MB` tom som förval. `_BAS_RAM_MB` 24 → 260 MB. Vektorlagrens barnprocess får samma
+  gräns per jobb. `docs/DRIFT.md`: avsnittet "Minnesbudget", profil A/B och fälten i hälsan.
+Mätt (lokalt, Linux 2 kärnor, Python 3.13, delad maskin, `FLODEN_TIDSFAKTOR=4`):
+- `intervall`/`svf-intervall` på mätfallet i verklig storlek (3 511 876 celler), i barnprocess under vakten
+  2 200 MB/300 s (`bench/verklig_storlek/matning_analys.py`, `matning_analys.json`): `intervall` 20,5 s
+  totalt (inläsning av markmodellen 14,5 s, analysen 4,3 s), toppminne 686 MB (679 MB efter inläsningen).
+  `svf-intervall` 59,5 s (inläsning 12,2 s, analysen 45,7 s), toppminne **2 158 MB**: ca 1 500 MB utöver
+  markmodellen, i servern i huvudprocessen. RSS efter importer 202–203 MB. En mätning per analys, utan förslag.
+- Barnprocessens baslinje: 204–206 MB efter importerna (`webb.subproc_kor`, `karna.korplan`,
+  `karna.inbyggda`, `vatten.losare`, `dagsljus.floden_losare`), toppminne 225 MB för `vatten_a1_uppfyllnad`; i CI (Python 3.12) 282 MB efter
+  importerna. `_BAS_RAM_MB` = 260 MB; testet kräver minst 85 % av det uppmätta (först 225 MB, som föll i CI).
+- Före rättningen (på `2c9b1e1`): `test_e2_1_en_ko.py` 9/9 föll (bl.a. T6 återskapad: "FileNotFoundError …
+  raderad av en annan körning"; `pagaende` 0 under en synkron körning; största samtidighet 2 med taket 1;
+  GYF/UTCI/buller med `pagaende` 0); lösartestet föll med "Registrerade: (inga)". `test_e2_2_minnesbudget.py`
+  föll (ingen budget; `_BAS_RAM_MB` 24 mot uppmätt 205 MB). Efter: 10/10 och 7/7.
+- Röktestet (`tools/roktest.py`, ren `data/demo`) efter 2.1: 17 godkända, 0 underkända, förväntat fel T1,
+  felkod 0, 256,8 s, toppminne 657 MB; `ekologi-samtidigt` båda 200 (det andra väntade och fick det förstas
+  resultat), `ekologi-i-kon` största `pagaende` ≥ 1. Efter 2.2: 17 godkända, 0 underkända, T1, felkod 0,
+  93,5 s (varm cache), 596 MB. T6 och T6b är borttagna ur `FORVANTADE_FEL`.
+- `ruff check src tests tools testsvit` och `mypy src` (452 filer) rena. `tests/webb` efter 2.1: 896 passed,
+  2 skipped (33 min). Efter 2.2: 904 passed, 2 skipped (25 min). `tests/geografi` 132 passed; `tests/rapport` 320 passed; `tests/e2e` 194 passed,
+  9 skipped, 12 failed: samma 11 faller på `main` @ `2c9b1e1` här (Rust-`buller_karna` och `webb/dist`/`node_modules`
+  saknas) plus `test_e2e_timeout_kill_processgrupp_och_zombiefri_stang` (PID 1, känt från etapp 1);
+  `test_goteborg_exempel_cli_help_och_isolerad_omkorning` avbröts (4 GB, kör hela Göteborgsexemplet). Övriga mappar: se PR.
+- Ändrade äldre tester (följd av 2.2, inte sidostädning): compose-förvalet i `test_paketering`,
+  `test_subproc_stabilitet`, `test_roktest`, texten i `test_arbetare_och_autostadare`; RSS-vaktstesterna i
+  `test_subproc_stabilitet` och `tests/e2e/test_v10_server_stabilitet.py` har gränsen 300 MB (64 MB nekas nu
+  av förhandsgranskningen) och allokerar 450 MB; två RAM-gränser i `test_e3_korplan_a9_a10` räknas utöver
+  baslinjen.
+Öppet:
+- `svf-intervall` (≈ 1,5 GB) och övriga analyser i anropet räknas fortfarande i huvudprocessen, utan
+  barnprocessens RSS-/tidsvakt (L8). Platsen hindrar att något annat tungt körs samtidigt, men huvudprocessen
+  växer: 888 + 1 500 MB ryms i 3g bara när inget annat körs. Att flytta dem till barnprocess är nästa steg.
+- Platserna bestäms vid start med huvudprocessens RSS då (lägre än 888 MB); varningen i hälsan räknas om
+  vid varje anrop men platserna ändras inte under drift. Marginalen 256 MB är vald, inte uppmätt på servern.
+- Baslinjen är mätt med Python 3.13 här, servern kör 3.12; kan skilja några tiotal MB.
+- Vektorlagren (`sankor`/`flodesvagar`) har egen semafor och tar ingen tung plats. Rapportjobbens övriga steg
+  och MCP-verktyget `analys_luft_skiss` tar ingen plats.
+- Ett synkront anrop kan vänta 60 s i kön och sedan räkna upp till 300 s; webben försöker igen vid 503 (#263).
+Nästa: Joel tar bort `FLODEN_JOBB_MAX_RAM_MB=2200` ur `/srv/floden/.env` om raden finns och kontrollerar
+`minnesbudget` i `/api/halsa` (`platser: 1`, tom `varningar`), se `docs/DRIFT.md` "Minnesbudget". Oberoende
+granskning (A12). Paket 2.3 (webben) görs i #263.
+
+Rättat efter granskning (2026-12-05, PR #268 underkänd; ny författare, samma gren). Varje punkt har ett
+test som föll före rättningen och går igenom nu.
+- **1 (blockerande) Väntande anrop tog hälsans trådar.** Högst två anrop (HTTP och MCP) väntar samtidigt
+  på en plats (`STANDARD_MAX_VANTANDE_ANROP`); fler får 503 med `Retry-After: 30` direkt. Det gäller också
+  väntan på ett likadant anrop (samma körnings-id). Analyserna i anropet tar platsen först när indata är
+  validerade och inläsningen börjar (`fore_tung_berakning()` i `_ladda_analys_omrade` och
+  `_ladda_projekt_geometri`), så ett ogiltigt anrop får 400 direkt. Test med riktig uvicorn-server: en plats
+  upptagen och asyncio-poolens storlek + 2 väntande `GET /api/analys/gyf`: `/api/halsa` svarar inom 1 s
+  (före: timeout efter 10 s); ogiltiga GYF-, UTCI-, `intervall`- och `svf-intervall`-anrop får 400 inom 1 s
+  (före: 503 efter väntan).
+- **2 Platsen lånas ut mellan jobben, en kö (ägarens beslut 2026-12-05).** (a) En körning lämnar platsen
+  mellan två jobb när någon väntar på den, så att ett väntande anrop kommer in emellan (FIFO). Första
+  versionen gjorde det med en barnprocess per jobb; den var för långsam och är ersatt (se "Rättat efter
+  omgranskningen" nedan). (b) GYF och UTCI mättes i verklig storlek (nedan). En första version
+  av rättningen gav dem en egen lätt plats med 460 MB reserv i budgeten; **Joels beslut 2026-12-05: "GYF
+  kan få vänta"**, så den togs bort igen (commit ovanpå): alla analyser i anropet (GYF, UTCI, ekologi,
+  buller, `intervall`, `svf-intervall`, även via MCP) delar plats med kön, en kö, och ingen reserv dras av.
+  (c) Ett anrop väntar högst jobbets tidsgräns + 20 s (320 s) på en plats.
+- **3 Rapportjobbets luftsteg** anropar `kor_synkront(..., bakgrund=True)`: väntar upp till 4 × jobbets
+  tidsgräns och räknas inte mot gränsen för väntande anrop (före: `KoFullFel` efter 60 s, jobbet `fel`).
+- **4 För lite minne.** Härledd gräns per jobb under `MIN_JOBB_RAM_MB` (300 MB) ger "Serverns minne räcker
+  inte … huvudprocessen använder X MB av Y MB …" (HTTP 500) i förhandsgranskningen och körningen, i
+  `minnesbudget.varningar` och i loggen vid start (före: gränsen 1,0 MB och "överstiger gränsen 1.0 MB").
+  När gränsen är härledd säger förhandsgranskningens RAM-hinder och minnesvaktens fel det. Sänkt antal
+  platser loggas vid start (info; ingen varning i hälsan, det är väntat på CX23).
+- **5 Testluckor:** MCP-omslagen (`analys_gyf`/`analys_utci`), `GET` GYF/värmestress, köad körning som väntar
+  på upptagen plats (`ta(None)` → `ta(0.0)`), andra anropet räknar själv när det första med samma id faller,
+  negativ budget. Strykprov (omslagen på `GET` GYF och värmestress, `ta(0.0)`, villkoret `status == "klar"`
+  vid återanvändning, MCP-omslaget för GYF): varje strykning gav ett fallande test.
+- **6** Låset `synkron:<id>` räknar sina användare och tas bort ur `_korningslas` vid 0 (även när anropet
+  får 503).
+- **7 MCP vid upptagen server:** 503 blir felkoden `upptagen` med "Servern är upptagen, försök igen om N s.
+  (…)" (N = `Retry-After`), inte `http_503`. `analys_gyf` och `analys_utci` kan få det (de fick aldrig 503
+  förut); `analys_luft_skiss` tar ingen plats och får ingen ny 503.
+Mätt (2026-12-05, samma slags maskin, 2 kärnor, Python 3.13, delad med andra agenter):
+- GYF och UTCI i verklig storlek (3 511 876 celler, hela rutan utan projektform, barnprocess under vakten,
+  `matning_analys.py --analyser gyf utci gyf_fore_efter utci_k180_fore_efter`): GYF 2,0 s / topp 510 MB,
+  GYF före/efter 2,1 s / 606 MB, UTCI 2,0 s / 403 MB, UTCI 180 riktningar före/efter 11,9 s / 517 MB; RSS efter
+  importerna 204 MB. En mätning per fall. Mätningen står kvar som underlag; GYF och UTCI delar ändå plats
+  med körningarna (Joels beslut). CX23: gränsen per jobb är som i första omgången 3 072 − 888 − 256 ≈ 1 928 MB.
+- Klient och server: webbklienten (`analysvantan.ts`) ger ett analysanrop 7 min totalt, högst 6 försök, och
+  väntar `max(2, 4, 8, 16, 20 s; Retry-After)` mellan dem. Normalfallet, ett jobb på upp till 300 s pågår: anropet
+  får platsen när jobbet är klart, i första försöket (väntan högst 320 s), och har minst 100 s kvar för själva
+  analysen (`svf-intervall` 60 s, `intervall` 20 s i verklig storlek). GYF bakom ett jobb på 300 s: högst
+  320 s väntan + högst 2,1 s (UTCI 11,9 s) räkning, inom 420 s i ett försök. Klienten är oförändrad.
+- `test_e2_1_en_ko.py` och `test_e2_2_minnesbudget.py` med `FLODEN_TIDSFAKTOR=4`: 10 varv, 40 godkända varje
+  gång (ca 42 s). `tests/floden_mcp` 145, `tests/rapport` 320, `tests/drift` + `test_e3_korplan_a9_a10` 76 (1
+  överhoppat). `ruff` och `mypy src` (452 filer) rena.
+- Röktestet med nybyggd `data/demo`: 17 godkända, 0 underkända, förväntat fel bara T1, felkod 0, 385 s,
+  toppminne 592 MB (`ekologi-samtidigt` 3 försök utan krock).
+- `tests/webb` i sin helhet (`test_k3_k6_utkast_och_forhandsgranska.py` sist, efter röktestet): 926 godkända,
+  2 överhoppade, 1 fel, 26 min: `test_cad_buller_api.py::test_buller_skiss_tat_kvartersstad_under_20s_och_600mb`
+  tog 25,09 s mot gränsen 25 s med belastningen ca 3 på 2 kärnor (andra agenter); ensam efteråt (belastning 0)
+  godkänt, 2 av 2. Buller väntar inte på något här; rättningen ändrar inte analysen.
+Ändrade tester från första omgången (följder av rättningen): räkningen av barnprocesser i två tester (en per
+jobb nu) och falska GYF/UTCI/buller-funktioner anropar `fore_tung_berakning()` som de riktiga. Efter Joels
+beslut: testerna för den lätta platsen är ersatta av ett test att GYF/UTCI väntar på en upptagen plats och
+syns som köade i hälsan; negativ budget prövas med gränsen 1 100 MB.
+Öppet:
+- Uppdateringstimern (`deploy/floden-auto-uppdatera.sh`) väntar högst 900 s på pågående körningar
+  (oförändrat). En körning som lånar ut platsen mellan jobben tar längre total tid än sin räknetid, så en lång
+  flerjobbskörning kan avbrytas av en uppdatering; de klara jobben ligger kvar i cachen.
+- **Känd kvarstående risk (L8):** `svf-intervall` (uppmätt topp 2 158 MB i verklig storlek, ca 1 500 MB utöver
+  markmodellen) räknas i huvudprocessen under en tung plats men utanför gränsen per jobb och barnprocessens
+  vakt. På CX23 (budget ca 1 928 MB) kan den spränga containerns minne. Den nekas inte i förhandsgranskningen.
+- Gränsen två väntande anrop är vald efter asyncio-poolen på 2 vCPU (6 trådar) så att hälsan alltid får en
+  tråd; vektorlagrens egen semafor (2) och andra tunga POST (2) tar också trådar ur samma pool, som förut.
+
+Rättat efter omgranskningen (2026-12-05, `granskning-268b`):
+- **Prestanda.** En barnprocess per jobb gjorde flerjobbskörningar 2–4 gånger långsammare (import och
+  planering per jobb, barnets cache delades inte). Nu: **ett barn per körning** som behåller sitt minne. Väntar
+  någon på platsen och ryms barnets vilominne lägger föräldern ut en flagga; barnet skriver status `paus` efter
+  nästa nyräknade jobb (när fler återstår) och väntar på klartecken. Föräldern släpper platsen, ställer körningen
+  sist i kön (biljett, FIFO) och övervakar barnet under tiden (minnesvakten gäller). Väntan räknas inte som
+  körtid: tidsgränsen gäller körningens räknetid som på `4bbe08f`; den mjuka gränsen (A10) räknas i barnet på
+  räknetiden. Utan väntande blir det ingen paus. I trådläget pausar `kor_utredning` bara när någon väntar.
+- **Vilominne.** Uppmätt RSS hos ett vilande barn: 239–364 MB i demokvarterets dagsljus (35 pauser), 318 MB i
+  verklig storlek (skyfall + VSC, 3,5 M celler; skyfallsjobbets topp 793 MB). Medan platsen är utlånad dras
+  barnets RSS av budgeten (den som lånar får en så mycket lägre härledd gräns), och platsen lånas bara ut om
+  budgeten minus vilominnet räcker till `MIN_JOBB_RAM_MB` per plats (uttrycklig gräns: platser × gränsen).
+- **Falskt fel från en annan process.** `_tid_overskriden` räknar från senaste framsteget (`framsteg.json`,
+  som barnet skriver vid varje jobb och föräldern förnyar var 5:e s under paus), inte från starten. En pausad
+  körning visar `ko_plats`, så webbens väntan (status, framsteg, köplats) ser en ändring vid paus och fortsättning:
+  längsta tid utan ändring blir ett jobb eller en utlåning (högst ca 300 s) mot webbens 7 min.
+- Mätt (samma maskin, samma belastning, tom cache, `exekutor=process`): demokvarterets dagsljus (54 jobb)
+  4bbe08f 24,9 s, 54f72ef 108,5 s, nu 25,0 s.
+  Röktestet med kall cache och nybyggd `data/demo`, efter varandra på samma maskin: nu 142,0 s totalt
+  (`forslag-sol-datum` 14,9 s, `-sammanhangande` 15,9 s, `-vsc` 3,9 s, `-klockslag` 6,8 s) mot `4bbe08f`
+  143,4 s (13,9 / 15,9 / 3,7 / 6,8 s); båda 17 godkända, förväntat fel bara T1, felkod 0. Granskarens 170 s och
+  16 / 19 / 8 s på `4bbe08f` mättes under annan belastning; jämförelsen ovan är gjord under samma.
+- E2-filerna 10 varv: 41 av 41 varje gång. `tests/webb/test_e1_*.py` och `test_subproc_stabilitet` 22,
+  `tests/drift` + `test_e3_korplan_a9_a10` 76 (1 överhoppat), `tests/floden_mcp` 145 (MCP-testet för
+  "upptagen" sätter nu en plats; med fyra platser fyllde testets plats inte kön efter "en kö"-ändringen).
+  `ruff` och `mypy src` rena.
+- Tester som föll före och går igenom nu: ett barn för hela körningen i `test_platsen_slapps_mellan_jobben`
+  (före: 2 barn), `test_annan_process_dommer_inte_en_korning_som_vantar_mellan_jobben` (före: `fel`),
+  `test_pausad_korning_visar_platsen_i_kon` (före: ingen `ko_plats`); nytt test för vilominnet i budgeten.
 ## 2026-12-05 – P1b – Mätning: förenklad tillrinning utanför projektrutan (agent, grenen `p1b-randinflode`)
 Gjort: Bara mätning, inga lösare, kontrakt eller beslut ändrade. Nya skript `bench/tillrinning/forenklat_*.py` på P1:s påhittade fall (indata och P1:s facit återanvända; dagens körning gav exakt P1:s djup). Statisk fyllning i 1 m med randinflödets volym som extra regn (fri kant, stängda ingångar, stängd sida), förberäknat inflöde (`tid_area_manning`, magasin ur statisk fyllning i 1 m och 4 m), 2D-lösaren med randinflöde i en nedskalad värld (8 m, eftersom 2D i 1 m inte hinner 1 800 s av regnet på 10 min), test med ett nytt hus, nedströms med en påhittad vall och 2D:s nivårandvillkor. Avsnitt 6 i `bench/tillrinning/README.md`, resultat i `bench/tillrinning/forenklat.json`.
 Mätt (116 kontrollpunkter, facit = 1 500 m uppströms; 2 kärnor, delad maskin, last 1,5–4,9): statiskt i dag 93,1 % inom ±0,10 m, volym −11,5 %, felet ligger inom 300 m från uppströmskanten (0–100 m: −79 % av vattnet). Inflödesvolym i punkt utan stängd kant: ingen förbättring (93,1 %, −11,4 %); med stängd kant för mycket vatten (`tid_area_manning` +44 till +53 %, magasin +14 till +19 %). `tid_area_manning` släpper in 125 457 m³ (33,7 % av regnet på 4,41 km², resten klipps vid regnets slut) mot 39 240 m³ (statisk med magasin) och 22 203 m³ (`grov_2d`). 2D 8 m: i dag 92,2 %, −9,0 %; `tid_area_manning` 88,8 %, +20,8 %; `grov_2d` (faktor 8/4/2) 93,1 %, +1,5 %, största underskattning −0,75 m; förberäknat `grov_2d` lika. Hus i rutan: `tid_area_manning`-inflödet identiskt; med sparat `grov_2d`-inflöde högst 3 mm skillnad mot omräknat. Nedströms vall: fri kant −0,59 m i en sänka (statisk), 2D:s nivårandvillkor tog bort det felet med känd nivå men tar bara en nivå per körning. Förberäkning `tid_area_manning` 48 s/2 159 MB; statiska projektkörningar 15–18 s/725–824 MB.

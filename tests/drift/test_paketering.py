@@ -511,7 +511,8 @@ def test_cx23_resursbudget_i_compose_och_prod_env() -> None:
 
     assert floden["mem_limit"] == "${FLODEN_MEM_LIMIT:-3g}"
     assert env["FLODEN_MAX_SAMTIDIGA_BERAKNINGAR"] == "${FLODEN_MAX_SAMTIDIGA_BERAKNINGAR:-2}"
-    assert env["FLODEN_JOBB_MAX_RAM_MB"] == "${FLODEN_JOBB_MAX_RAM_MB:-2200}"
+    # Tom: gränsen per jobb härleds ur minnesbudgeten (åtgärdsplan 2.2).
+    assert env["FLODEN_JOBB_MAX_RAM_MB"] == "${FLODEN_JOBB_MAX_RAM_MB:-}"
     assert env["FLODEN_JOBB_MAX_TID_S"] == "${FLODEN_JOBB_MAX_TID_S:-300}"
     assert env["FLODEN_MIN_LEDIG_DISK_MB"] == "${FLODEN_MIN_LEDIG_DISK_MB:-500}"
     assert env["FLODEN_TILLAT_UTAN_INLOGGNING"] == "${FLODEN_TILLAT_UTAN_INLOGGNING:-0}"

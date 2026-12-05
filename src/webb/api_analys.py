@@ -5,6 +5,7 @@ Innehåller bifurkation, intervall, ekologi, buller, luft, GYF, UTCI, tröskel o
 
 from __future__ import annotations
 
+import functools
 import heapq
 import json
 import math
@@ -73,6 +74,26 @@ from webb.resultatlager import (
 if TYPE_CHECKING:
     from webb.api import FlodenApiApp
     from webb.projektkalla import Projektkalla
+
+
+
+def _med_tung_plats(vad: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Analysen räknas i anropets tråd men tar en av serverns platser för tunga beräkningar
+    när indata är validerade (`FragaTjanst.plats_efter_validering`, åtgärdsplan 2.1): den köar
+    med körningarna, syns i `/api/halsa` och ger 503 med `Retry-After` om ingen plats blir
+    ledig i tid."""
+
+    def dekor(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(fn)
+        def med_plats(app: FlodenApiApp, *args: Any, **kwargs: Any) -> Any:
+            # Platsen tas först när analysen har validerat indata och börjar läsa underlaget
+            # (`fore_tung_berakning`): ett ogiltigt anrop får sitt fel utan att vänta.
+            with app.fragor.plats_efter_validering(vad):
+                return fn(app, *args, **kwargs)
+
+        return med_plats
+
+    return dekor
 
 
 def kor_bifurkation_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
@@ -149,11 +170,15 @@ def _tolka_intervall(
 
 
 def _ladda_analys_omrade(app: FlodenApiApp, omrade_id: str) -> _K1Markmodell | LaddatOmrade:
+    from webb.fragor import fore_tung_berakning
+
+    fore_tung_berakning()  # indata är validerade; platsen tas före inläsningen (2.1)
     if app.projekt.ar_projekt(omrade_id):
         return app.ladda_projektmodell(omrade_id)
     return app.ladda_omrade(omrade_id)
 
 
+@_med_tung_plats("intervallanalysen")
 def kor_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
     """Svar för `POST /api/analys/intervall`: monoton vattenintervallanalys med grenunion."""
     if not kropp_bytes.strip():
@@ -260,6 +285,7 @@ def kor_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any
     }
 
 
+@_med_tung_plats("SVF-intervallet")
 def kor_svf_intervall_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
     """Svar för `POST /api/analys/svf-intervall`: monotont SVF-intervall + 1D-horisontprofil."""
     if not kropp_bytes.strip():
@@ -1074,6 +1100,7 @@ def kor_luft_atgarder_celf(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, A
     }
 
 
+@_med_tung_plats("GYF-analysen")
 def hamta_gyf_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> dict[str, Any]:
     """Skrivlös `GET /api/analys/gyf`: Svensk GYF (U16, skiss) för `lasare`+."""
     from webb.gyf_utci import kor_gyf_analys, tolka_query_payload
@@ -1088,6 +1115,7 @@ def hamta_gyf_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> dict[
     )
 
 
+@_med_tung_plats("GYF-analysen")
 def kor_gyf_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
     """Svar för `POST /api/analys/gyf`: Svensk GYF (U16, skiss) med valfri före/efter."""
     from webb.gyf_utci import kor_gyf_analys, tolka_json_kropp
@@ -1162,6 +1190,7 @@ def hamta_troskel_bild(app: FlodenApiApp, query: Mapping[str, Sequence[str]]) ->
     )
 
 
+@_med_tung_plats("värmestressanalysen")
 def hamta_varmestress_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> dict[str, Any]:
     """Skrivlös `GET /api/analys/varmestress`: UTCI/T_mrt (U15, skiss) för `lasare`+."""
     from webb.gyf_utci import kor_varmestress_analys, tolka_query_payload
@@ -1192,6 +1221,7 @@ def hamta_varmestress_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) 
     )
 
 
+@_med_tung_plats("värmestressanalysen")
 def kor_varmestress_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
     """Svar för `POST /api/analys/varmestress`: UTCI/T_mrt (U15, skiss, verklig SVF)."""
     from webb.gyf_utci import kor_varmestress_analys, tolka_json_kropp
@@ -1263,6 +1293,7 @@ def exportera_cad(
     return status, {**huvud, **extra}, ut
 
 
+@_med_tung_plats("bulleranalysen")
 def kor_buller_skiss_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
     """`POST /api/analys/buller`: K21-skissanalys (`buller.nord2000`, alltid skiss)."""
     from webb.cad_buller_api import kor_buller_analys
