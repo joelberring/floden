@@ -668,7 +668,7 @@ def test_rapportjobbets_luftsteg_vantar_som_bakgrundsjobb(
     assert anrop == [{"ref": "luft-fraga", "kid": "k1", "projekt_id": "demo", "bakgrund": True}]
 
 
-# ------------------------------------------------------------------ testluckor (granskningen av #268)
+# ---------------------------------------------------------- testluckor (granskningen av #268)
 
 
 @pytest.mark.parametrize(
@@ -780,5 +780,37 @@ def test_andra_anropet_raknar_sjalv_nar_det_forsta_faller(
         assert u2["svar"][0]["status"] == "klar"
         assert u2["svar"][1] is False
         assert len(set(anrop)) == 2
+    finally:
+        t.stang()
+
+
+def test_laset_per_korningsid_tas_bort_efterat(tmp_path: Path) -> None:
+    """`_korningslas` växte med en nyckel `synkron:<id>` per synkront anrop. Nyckeln tas bort när
+    ingen håller eller väntar på den."""
+    t = _tjanst(tmp_path)
+    t.max_vantande_anrop = 0  # det andra anropet nedan får 503 direkt, också det städas
+    try:
+        for i in range(3):
+            t.kor_synkront(FRAGA, f"api-ekologi-las-{i}")
+        assert [k for k in t._korningslas if k.startswith("synkron:")] == []
+        hallen = threading.Event()
+        slapp = threading.Event()
+
+        def hall() -> None:
+            las = t._korningslas.get("synkron:api-ekologi-las-0") or t._las_for_nyckel(
+                "synkron:api-ekologi-las-0"
+            )
+            with las:
+                hallen.set()
+                slapp.wait(30)
+
+        trad, _ = _i_trad(hall)
+        assert hallen.wait(10)
+        with pytest.raises(fragor_mod.KoFullFel):
+            t.kor_synkront(FRAGA, "api-ekologi-las-0")
+        slapp.set()
+        trad.join(10)
+        t._korningslas.pop("synkron:api-ekologi-las-0", None)  # testets eget lås
+        assert [k for k in t._korningslas if k.startswith("synkron:")] == []
     finally:
         t.stang()

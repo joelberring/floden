@@ -554,6 +554,8 @@ class FragaTjanst:
         self._cache: ResultatCache | None = None
         self._lock = threading.RLock()
         self._korningslas: dict[str, threading.RLock] = {}
+        self._synk_id_anvandare: dict[str, int] = {}
+        """Hur många anrop som håller eller väntar på låset `synkron:<id>` (tas bort vid 0)."""
         self._korningar: dict[str, Korning] = {}
         self._ko_ordning: list[str] = []
         self._aktiva_korningar: set[str] = set()
@@ -737,6 +739,23 @@ class FragaTjanst:
                 las = threading.RLock()
                 self._korningslas[nyckel] = las
             return las
+
+    def _anvand_synk_id_las(self, nyckel: str) -> threading.RLock:
+        """Låset per körnings-id för synkrona körningar; räknar användarna (2.1, T6)."""
+        with self._lock:
+            self._synk_id_anvandare[nyckel] = self._synk_id_anvandare.get(nyckel, 0) + 1
+            return self._las_for_nyckel(nyckel)
+
+    def _slapp_synk_id_las(self, nyckel: str) -> None:
+        """Tar bort låset när ingen håller eller väntar på det, så att `_korningslas` inte växer
+        med ett lås per synkront anrop."""
+        with self._lock:
+            kvar = self._synk_id_anvandare.get(nyckel, 1) - 1
+            if kvar > 0:
+                self._synk_id_anvandare[nyckel] = kvar
+            else:
+                self._synk_id_anvandare.pop(nyckel, None)
+                self._korningslas.pop(nyckel, None)
 
     def _las_for_korning(self, korning_id: str) -> threading.RLock:
         """Per-körningslås så tung PNG/mosaik/byggnads-rendering inte blockerar andra körningar."""
@@ -1659,14 +1678,19 @@ class FragaTjanst:
         _kontrollera_id(korning_id, "körnings-id")
         # Ett anrop i taget per körnings-id: ett likadant anrop väntar och får sedan den första
         # körningens resultat, i stället för att radera mappen medan den räknar (2.1, T6).
-        id_las = self._las_for_nyckel(f"synkron:{korning_id}")
+        id_nyckel = f"synkron:{korning_id}"
+        id_las = self._anvand_synk_id_las(id_nyckel)
         vanta_s = self._effektiv_jobb_max_tid_s() + STANDARD_TUNG_PLATS_VANTA_S
         if bakgrund:
             vanta_s = BAKGRUND_VANTA_FAKTOR * self._effektiv_jobb_max_tid_s()
         fick_id = id_las.acquire(blocking=False)
-        if not fick_id:
-            with self._som_vantande(f"körningen {korning_id}", bakgrund=bakgrund):
-                fick_id = id_las.acquire(timeout=vanta_s)
+        try:
+            if not fick_id:
+                with self._som_vantande(f"körningen {korning_id}", bakgrund=bakgrund):
+                    fick_id = id_las.acquire(timeout=vanta_s)
+        finally:
+            if not fick_id:
+                self._slapp_synk_id_las(id_nyckel)
         if not fick_id:
             raise KoFullFel(
                 f"En likadan beräkning ({korning_id}) pågår redan och blev inte klar inom "
@@ -1723,6 +1747,7 @@ class FragaTjanst:
                     self._slapp_agarlas(korning_id)
         finally:
             id_las.release()
+            self._slapp_synk_id_las(id_nyckel)
         if k.status != "klar":
             raise FlodenWebbFel(f"Körningen {korning_id} misslyckades: {k.fel}", status_kod=500)
         return self._status(k), False
