@@ -240,6 +240,16 @@ def test_ai_steget_stannar_vid_sin_tidsgrans_och_rapporten_blir_klar_med_mall(v:
 # ---------------------------------------------------------------- (c) inte obegränsat
 
 
+class DyrLeverantor(Leverantor):
+    """Som `Leverantor`, men varje anrop kostar 4 200 token (ett tak på 10 000 nås i första rapporten)."""
+
+    def __call__(self, url: str, huvuden: Mapping[str, str], kropp: bytes, tidsgrans_s: float) -> tuple[int, bytes]:
+        status, data = super().__call__(url, huvuden, kropp, tidsgrans_s)
+        d = json.loads(data)
+        d["usage"] = {"input_tokens": 4000, "output_tokens": 200}
+        return status, json.dumps(d).encode()
+
+
 def test_samma_rapport_kan_inte_bestallas_obegransat(v: Varld, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FLODEN_RAPPORT_MAX_PER_TIMME", "2")
     s1, d1 = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", SKYFALL)
@@ -268,13 +278,12 @@ def test_ai_rapporter_har_en_grans_per_dygn_och_ett_tak_som_overlever_omstart(
     monkeypatch.setenv("FLODEN_AI_MAX_TOKEN_PER_DAG", "10000")
     monkeypatch.setenv("FLODEN_RAPPORT_AI_MAX_PER_DYGN", "2")
     _spara_nyckel(v)
-    lev = Leverantor()
+    lev = DyrLeverantor()
     v.app.rapportjobb.ai_skicka = lev
     slut = v.vanta(v.anna, v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", AI_KROPP)[1])
     assert slut["status"] == "klar" and slut["ai"]["tokens"]["in"] > 0, slut
-    anvant = slut["ai"]["tokens"]["in"] + slut["ai"]["tokens"]["ut"]
+    assert slut["ai"]["tokens"]["in"] + slut["ai"]["tokens"]["ut"] >= 10000
     # Servern startas om: taket i minnet är borta, men det som använts står i jobbfilerna.
-    monkeypatch.setenv("FLODEN_AI_MAX_TOKEN_PER_DAG", str(anvant))
     v.app = _ny_app(v)
     v.app.rapportjobb.ai_skicka = lev
     antal = len(lev.nycklar)
