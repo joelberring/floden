@@ -191,3 +191,90 @@ def test_forhandsgranskningens_baslinje_stammer_med_barnprocessen() -> None:
     )
     uppmatt = float(re.findall(r"[0-9.]+", ut.stdout)[-1])
     assert 0.85 * uppmatt <= korplan._BAS_RAM_MB, (korplan._BAS_RAM_MB, uppmatt)
+
+
+# ------------------------------------------------------------ för lite minne (granskningen av #268)
+
+
+def test_for_lite_minne_nekas_med_begriplig_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    server: dict[str, float | None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Negativ budget gav tidigare gränsen 1,0 MB och "överstiger gränsen 1.0 MB" i
+    förhandsgranskningen. Nu nekas tunga jobb med en text om serverns minne, och det loggas vid
+    start."""
+    server["grans"] = 1200.0
+    with caplog.at_level(logging.WARNING, logger="webb.fragor"):
+        t = _tjanst(tmp_path)
+    try:
+        assert any("räcker inte" in r.getMessage() for r in caplog.records)
+        with pytest.raises(fragor_mod.FlodenWebbFel) as fel:
+            t.forhandsgranska_fraga("vatten_a1_uppfyllnad")
+        text = str(fel.value)
+        assert "räcker inte" in text
+        assert "888 MB av 1200 MB" in text
+        assert "1.0 MB" not in text
+        with pytest.raises(fragor_mod.FlodenWebbFel) as fel2:
+            t.kor_synkront("vatten_a1_uppfyllnad", "for-lite-minne")
+        assert "räcker inte" in str(fel2.value)
+        mb = t.minnesbudget()
+        assert mb["budget_mb"] < 0
+        assert any("räcker inte" in v for v in mb["varningar"])
+    finally:
+        t.stang()
+
+
+def test_harledd_grans_star_i_forhandsgranskningens_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: dict[str, float | None]
+) -> None:
+    monkeypatch.setattr(fragor_mod, "MIN_JOBB_RAM_MB", 1.0)
+    server["grans"] = 888.0 + MARGINAL + 100.0  # budgeten 100 MB, under jobbets skattning
+    t = _tjanst(tmp_path)
+    try:
+        res = t.forhandsgranska_fraga("vatten_a1_uppfyllnad")
+        assert not res.godkand
+        ram_hinder = [h for h in res.hinder if "topp-RAM" in h]
+        assert ram_hinder and all("härledd ur serverns minnesbudget" in h for h in ram_hinder)
+    finally:
+        t.stang()
+
+
+def test_sankta_platser_loggas_vid_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    server: dict[str, float | None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "2")
+    with caplog.at_level(logging.INFO, logger="webb.fragor"):
+        t = _tjanst(tmp_path)
+    try:
+        assert t.platser.antal == 1
+        assert any(
+            "platser" in r.getMessage() and "2" in r.getMessage() and "1" in r.getMessage()
+            for r in caplog.records
+        ), [r.getMessage() for r in caplog.records]
+        assert t.minnesbudget()["varningar"] == []  # väntat på CX23, ingen varning i hälsan
+    finally:
+        t.stang()
+
+
+def test_minnesvaktens_fel_sager_att_gransen_ar_harledd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: dict[str, float | None]
+) -> None:
+    def dor(**_kw: object) -> None:
+        raise fragor_mod.SubprocMinneFel(
+            "Beräkningen krävde mer minne än serverns gräns (1468 MB).",
+            ursprunglig_typ="SubprocMinneFel",
+        )
+
+    monkeypatch.setattr(fragor_mod, "kor_fraga_i_barnprocess", dor)
+    t = _tjanst(tmp_path)
+    try:
+        with pytest.raises(fragor_mod.FlodenWebbFel) as fel:
+            t.kor_synkront("vatten_a1_uppfyllnad", "minnesvakten")
+        assert "härledd ur serverns minnesbudget" in str(fel.value)
+    finally:
+        t.stang()

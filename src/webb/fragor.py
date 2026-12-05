@@ -276,6 +276,10 @@ Uppmätt i verklig storlek (3 511 876 celler, `bench/verklig_storlek/matning_ana
 GYF före/efter 402 MB och UTCI med 180 riktningar före/efter 313 MB utöver processens 204 MB
 efter importerna. GYF:s celltak är 4 000 000 celler (UTCI nedsamplar till 360 000), så 402 MB
 skalat till taket blir 458 MB."""
+MIN_JOBB_RAM_MB = 300.0
+"""Lägsta gräns per jobb som är värd att köra mot: barnprocessen har ca 260 MB redan efter
+importerna (`karna.korplan._BAS_RAM_MB`). Blir den härledda gränsen lägre nekas tunga jobb med en
+text om serverns minne i stället för en gräns som ingenting ryms i (granskningen av #268)."""
 BAKGRUND_VANTA_FAKTOR = 4.0
 """Bakgrundsjobb (rapportjobbens luftsteg) och nästa jobb i en körning väntar på en plats högst
 så många gånger jobbets tidsgräns."""
@@ -572,6 +576,16 @@ class FragaTjanst:
         så många som containerns minnesbudget räcker till (2.2)."""
         for varning in self.minnesbudget()["varningar"]:
             _logg.warning("Minnesbudget: %s", varning)
+        if self.platser.antal < self._platser_begarda:
+            _, _, budget = self._budget_mb()
+            _logg.info(
+                "Minnesbudget: %d tunga platser i stället för begärda %d (budgeten %.0f MB räcker "
+                "till %d).",
+                self.platser.antal,
+                self._platser_begarda,
+                budget or 0.0,
+                self.platser.antal,
+            )
         self._synk_vantande = 0
         self._synk_pagaende = 0
         self._anrop_vantande = 0
@@ -1071,11 +1085,32 @@ class FragaTjanst:
         return max(1, min(self._platser_begarda, int(budget // per_jobb)))
 
     def _harledd_jobb_max_ram_mb(self) -> float:
-        """Gränsen per jobb utan `FLODEN_JOBB_MAX_RAM_MB`: budgeten nu delad på platserna."""
+        """Gränsen per jobb utan `FLODEN_JOBB_MAX_RAM_MB`: budgeten nu delad på platserna (kan
+        vara under `MIN_JOBB_RAM_MB`, även negativ; `_effektiv_jobb_max_ram_mb` nekar då)."""
         _, _, budget = self._budget_mb()
         if budget is None:
             return STANDARD_JOBB_MAX_RAM_MB
-        return max(1.0, round(budget / self.platser.antal, 1))
+        return round(budget / self.platser.antal, 1)
+
+    def _budget_forklaring(self) -> str:
+        """Hur den härledda gränsen per jobb är räknad, för feltexter."""
+        grans, rss, budget = self._budget_mb()
+        return (
+            f"containerns gräns {grans or 0.0:.0f} MB, varav huvudprocessen använder "
+            f"{rss or 0.0:.0f} MB av {grans or 0.0:.0f} MB, minus marginalen "
+            f"{MINNESMARGINAL_MB:.0f} MB och reserven för GYF/UTCI {LATT_RESERV_MB:.0f} MB ger "
+            f"{budget or 0.0:.0f} MB, delat på {self.platser.antal} plats(er)"
+        )
+
+    def _for_lite_minne_text(self) -> str:
+        grans, rss, _ = self._budget_mb()
+        return (
+            f"Serverns minne räcker inte för en tung beräkning just nu: huvudprocessen använder "
+            f"{rss or 0.0:.0f} MB av {grans or 0.0:.0f} MB (containerns gräns), och gränsen per "
+            f"jobb som härleds ur minnesbudgeten blir {self._harledd_jobb_max_ram_mb():.0f} MB, "
+            f"under minsta nivån {MIN_JOBB_RAM_MB:.0f} MB ({self._budget_forklaring()}). "
+            "Starta om servern eller ge containern mer minne."
+        )
 
     def _ram_kalla(self) -> str:
         if self.jobb_max_ram_mb != self._ram_vid_start:
@@ -1085,7 +1120,9 @@ class FragaTjanst:
             return "miljo" if raw is not None and raw.strip() else "harledd"
         return "miljo" if self._ram_uttrycklig else "harledd"
 
-    def _effektiv_jobb_max_ram_mb(self) -> float:
+    def _effektiv_jobb_max_ram_mb(self, *, kontrollera: bool = True) -> float:
+        """Gränsen per jobb. Med `kontrollera` nekas (HTTP 500 med förklaring) en härledd gräns
+        under `MIN_JOBB_RAM_MB`."""
         kalla = self._ram_kalla()
         if kalla == "satt":
             return self.jobb_max_ram_mb
@@ -1093,13 +1130,16 @@ class FragaTjanst:
             return las_jobb_max_ram_mb()
         if kalla == "miljo":
             return self.jobb_max_ram_mb
-        return self._harledd_jobb_max_ram_mb()
+        ram = self._harledd_jobb_max_ram_mb()
+        if kontrollera and ram < MIN_JOBB_RAM_MB:
+            raise FlodenWebbFel(self._for_lite_minne_text(), status_kod=500)
+        return ram
 
     def minnesbudget(self) -> dict[str, Any]:
         """Minnesbudgeten för `/api/halsa` (åtgärdsplan 2.2): gräns, huvudprocess, budget,
         platser och gräns per jobb, med varningar när uttryckliga värden inte går ihop."""
         grans, rss, budget = self._budget_mb()
-        ram = self._effektiv_jobb_max_ram_mb()
+        ram = self._effektiv_jobb_max_ram_mb(kontrollera=False)
         kalla = self._ram_kalla()
         platser = self.platser.antal
         varningar: list[str] = []
@@ -1123,6 +1163,8 @@ class FragaTjanst:
                     "(eller servern) innan RSS-vakten hinner. Sänk FLODEN_JOBB_MAX_RAM_MB eller "
                     "ta bort den, så härleds gränsen ur budgeten."
                 )
+        if kalla == "harledd" and budget is not None and budget > 0.0 and ram < MIN_JOBB_RAM_MB:
+            varningar.append(self._for_lite_minne_text())
         if budget is not None and budget <= 0.0:
             varningar.append(
                 f"Containerns gräns {grans:.0f} MB räcker inte ens till huvudprocessen "
@@ -1167,7 +1209,14 @@ class FragaTjanst:
         plan = self._planera(fraga)
         ram_grans = self._effektiv_jobb_max_ram_mb()
         tid_grans = self._effektiv_jobb_max_tid_s()
-        return forhandsgranska(plan, ram_grans_mb=ram_grans, tid_grans_s=tid_grans)
+        res = forhandsgranska(plan, ram_grans_mb=ram_grans, tid_grans_s=tid_grans)
+        if self._ram_kalla() == "harledd" and self._budget_mb()[2] is not None:
+            # Gränsen är inte satt av någon: säg varifrån den kommer (granskningen av #268).
+            not_ = f" (gränsen är härledd ur serverns minnesbudget: {self._budget_forklaring()})"
+            res = replace(
+                res, hinder=tuple(h + not_ if "topp-RAM" in h else h for h in res.hinder)
+            )
+        return res
 
     def _jobbko(self) -> Any:
         """Öppnar SQLite-pullkön `drift.jobbko.JobbKo` för opt-in `FLODEN_EXEKUTOR=jobbko` (K5)."""
@@ -1808,8 +1857,14 @@ class FragaTjanst:
             return
         except SubprocFel as exc:
             fel_typ = exc.ursprunglig_typ or type(exc).__name__
+            not_ = ""
+            if isinstance(exc, SubprocMinneFel) and self._ram_kalla() == "harledd":
+                not_ = (
+                    " (gränsen är härledd ur serverns minnesbudget: "
+                    f"{self._budget_forklaring()})"
+                )
             with self._lock:
-                k.status, k.slut, k.fel = "fel", _nu(), f"{fel_typ}: {exc}"
+                k.status, k.slut, k.fel = "fel", _nu(), f"{fel_typ}: {exc}{not_}"
                 k.plan = None
                 self._skriv_status(k)
             return
