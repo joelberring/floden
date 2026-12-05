@@ -21,7 +21,12 @@ import pytest
 
 from dagsljus.exempelkvarter import bygg_rutnat, byggnads_id, rektangel, skriv_k9
 from karna.analyslosare import hamta_losare
-from karna.jamfor import ICKE_RASTER_UTDATA, JamforFel, kor_jamforelse
+from karna.jamfor import (
+    ICKE_RASTER_UTDATA,
+    VALFRIA_RASTER_UTDATA,
+    JamforFel,
+    kor_jamforelse,
+)
 from karna.korplan import kor_utredning
 from karna.resultatcache import ResultatCache
 from karna.scenario import Andring
@@ -128,6 +133,8 @@ def test_skuggmask_jamfors_fore_efter_i_hela_korningen(kvarter: Any) -> None:
     ("analys", "utdata", "text"),
     [
         ("sol", "skuggmask_meta", "inte ett raster"),
+        ("sol", "soltimmar", r"ingen utdata 'soltimmar'\. Jämförbara utdata .*: skuggmask, "),
+        ("sol", "finns_inte", "ingen utdata 'finns_inte'"),
         ("vsc", "vsc", "inte ett raster"),
     ],
 )
@@ -220,3 +227,35 @@ def test_skuggmask_med_olika_klockslag_fore_och_efter_ger_fel(tmp_path: Path) ->
 def test_tabellen_over_icke_raster_stammer_med_losarnas_utdataroller() -> None:
     for losare, roller in ICKE_RASTER_UTDATA.items():
         assert set(roller) <= set(hamta_losare(losare).utdataroller), losare
+
+
+_VALFRIA_UTAN_RASTER = {"rannsten_flode"}
+"""Valfria utdata som inte är raster (vatten.2d:s geojson); de ska inte gå att jämföra."""
+
+
+def test_tabellen_over_valfria_raster_haller_takt_med_losarna() -> None:
+    """Varje valfri roll i tabellen hör till en registrerad lösare och står inte i dess
+    `utdataroller`; och varje roll som lösarmodulerna lägger till i `filer` i efterhand
+    (`filer["x"] = …`) är deklarerad, en valfri raster i tabellen eller känd icke-raster."""
+    import inspect
+    import re
+
+    from karna.analyslosare import lista_losare
+
+    for namn, roller in VALFRIA_RASTER_UTDATA.items():
+        los = hamta_losare(namn)
+        assert not set(roller) & set(los.utdataroller), namn
+        assert not set(roller) & set(ICKE_RASTER_UTDATA.get(namn, ())), namn
+    moduler: dict[str, set[str]] = {}
+    for los in lista_losare():
+        mod = inspect.getsourcefile(type(los))
+        assert mod is not None
+        kanda = moduler.setdefault(mod, set())
+        kanda |= set(los.utdataroller) | set(VALFRIA_RASTER_UTDATA.get(los.namn, ()))
+    for mod, kanda in moduler.items():
+        text = Path(mod).read_text(encoding="utf-8")
+        tillagda = set(re.findall(r'filer\["(\w+)"\]\s*=', text))
+        assert tillagda <= kanda | _VALFRIA_UTAN_RASTER, (
+            mod,
+            tillagda - kanda - _VALFRIA_UTAN_RASTER,
+        )

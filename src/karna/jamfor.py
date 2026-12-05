@@ -68,18 +68,40 @@ ICKE_RASTER_UTDATA: dict[str, tuple[str, ...]] = {
 Övriga roller i `utdataroller` är GeoTIFF, utom `skuggmask` som jämförs särskilt (se ovan)."""
 
 
-def jamforbar_utdata(losare: str, roll: str) -> str | None:
-    """`None` om rollen går att jämföra före/efter, annars en mening om varför inte.
+_OSAKER_DATA = ("osaker_data",)
+VALFRIA_RASTER_UTDATA: dict[str, tuple[str, ...]] = {
+    "dagsljus.horisont": _OSAKER_DATA,
+    "dagsljus.skuggmask_vid_klockslag": _OSAKER_DATA,
+    "dagsljus.soltimmar_fasad": _OSAKER_DATA,
+    "dagsljus.soltimmar_mark": _OSAKER_DATA,
+    "dagsljus.soltimmar_sammanhangande": _OSAKER_DATA,
+    "dagsljus.svf_mark": _OSAKER_DATA,
+    "dagsljus.vsc_fasad": _OSAKER_DATA,
+    "vatten.statisk_fyllning": ("slutsanka",),
+}
+"""Lösare -> GeoTIFF som lösaren skriver ibland men inte alltid (därför inte i `utdataroller`):
+`osaker_data.tif` när höjddata saknas (dagsljus), `slutsanka.tif` när slutna områden finns."""
 
-    Bara det som bevisligen inte är raster nekas. En roll utanför `utdataroller` kan vara en
-    valfri GeoTIFF som lösaren skriver ibland (t.ex. `slutsanka`, `osaker_data`); om den saknas
-    i körningen ger jämförelsen `JamforFel` med de roller som finns.
-    """
-    if roll in ICKE_RASTER_UTDATA.get(losare, ()):
-        return (
-            f"utdatan '{roll}' från '{losare}' är inte ett raster och kan inte jämföras före/efter"
-        )
-    return None
+
+def jamforbara_utdata(losare: str, utdataroller: tuple[str, ...]) -> tuple[str, ...]:
+    """De utdata från lösaren som går att jämföra före/efter (raster), i ordning."""
+    icke = ICKE_RASTER_UTDATA.get(losare, ())
+    valfria = VALFRIA_RASTER_UTDATA.get(losare, ())
+    return tuple(r for r in (*utdataroller, *valfria) if r not in icke)
+
+
+def jamforbar_utdata(losare: str, utdataroller: tuple[str, ...], roll: str) -> str | None:
+    """`None` om rollen går att jämföra före/efter, annars en mening om varför inte."""
+    jamforbara = jamforbara_utdata(losare, utdataroller)
+    if roll in jamforbara:
+        return None
+    orsak = (
+        f"utdatan '{roll}' är inte ett raster"
+        if roll in ICKE_RASTER_UTDATA.get(losare, ())
+        else f"lösaren har ingen utdata '{roll}'"
+    )
+    lista = ", ".join(jamforbara) if jamforbara else "inga"
+    return f"{orsak}. Jämförbara utdata för '{losare}': {lista}"
 
 
 def _utdatafil(j: Jobb, cache: ResultatCache, roll: str) -> Path:
