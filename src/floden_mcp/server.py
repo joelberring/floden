@@ -1803,15 +1803,14 @@ def _registrera_rapportverktyg(
                         raise RapportFel(str(exc)) from exc
                 korningar = [vald_id]
 
-        # R10: som webben (rapportjobb): en körning i ett projekt ska höra till rapportens projekt (eller vara
-        # demons, som följer med varje projekt). Prövas innan något sparas. En körning utan projekt (testsviten,
-        # äldre körningar) går som förut: med inloggning når bara superadmin dem (mellanvaran ovan).
+        # R10: som webben (rapportjobb: `projekt_for_korning(k) == projekt`): varje körning ska höra till
+        # rapportens projekt. Demokörningar går bara i demokvarteret, körningar utan projekt inte alls.
+        # Prövas innan något sparas.
         for kid_p in dict.fromkeys(str(k) for k in korningar):
-            p_kid = rapporter.tjanst.app.projekt_for_korning(kid_p)
-            if p_kid is not None and p_kid not in (projekt, PROJEKT_ID):
+            if rapporter.tjanst.app.projekt_for_korning(kid_p) != projekt:
                 raise RapportFel(
                     f"Körningen '{kid_p}' hör inte till projektet '{projekt}'. En rapport kan bara bygga på "
-                    "projektets egna körningar (eller demokörningarna); ange rätt projekt eller körning."
+                    "projektets egna körningar; ange rätt projekt eller körning."
                 )
 
         fragor_val = fragor

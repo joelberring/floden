@@ -152,10 +152,20 @@ def test_rapport_skapa_nekar_korning_fran_annat_projekt(
     text = r.content[0].text
     assert "demo-vatten" in text and "hör inte till projektet 'demokvarteret'" in text, text
     assert len(mcp.ok("rapport_hamta")["rapporter"]) == fore  # ingen halv rapport sparad
-    # En körning utan projekt (testsviten, äldre körningar) går som förut.
+    # En körning utan projekt (testsviten, äldre körningar) nekas, som i webben.
     monkeypatch.setattr(mcp.app, "projekt_for_korning", lambda kid: None)
-    assert mcp.ok("rapport_skapa", {"korningar": ["demo-vatten"]})["rapport_id"]
+    r = mcp.anropa("rapport_skapa", {"korningar": ["demo-vatten"]})
+    assert r.is_error and "hör inte till projektet 'demokvarteret'" in r.content[0].text, r.content[0].text
     monkeypatch.setattr(mcp.app, "projekt_for_korning", original)
+    # En demokörning (påhittade tal) går inte in i ett annat projekts rapport. Projektet klassas som öppet
+    # så att datapolicyn släpper fram anropet till verktyget.
+    from floden_mcp.dataklass import STANDARD_PROJEKTKLASSER, DataKlass, Policy
+
+    policy = Policy(projektklasser={**STANDARD_PROJEKTKLASSER, "projekt-q": DataKlass.OPPET})
+    monkeypatch.setattr(mcp, "server", bygg_server(mcp.tjanst, policy=policy, logg=mcp.logg, miljo={}))
+    r = mcp.anropa("rapport_skapa", {"projekt": "projekt-q", "korningar": ["demo-vatten"]})
+    assert r.is_error and "hör inte till projektet 'projekt-q'" in r.content[0].text, r.content[0].text
+    assert len(mcp.ok("rapport_hamta")["rapporter"]) == fore
     # Projektets egen (demo-)körning går som förut.
     assert mcp.ok("rapport_skapa", {"korningar": ["demo-vatten"]})["rapport_id"]
 
