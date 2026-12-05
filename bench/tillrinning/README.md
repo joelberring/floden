@@ -195,3 +195,8 @@ Det här bär mätningen **inte**:
 
 Möjliga mellanvägar som mätningen inte prövar: buffert efter `krav_buffert_m` per sida (bara
 uppströms), större celler i bufferten, eller tillrinningen som randinflöde (G2:s alternativ).
+
+## 6. P1b: förenklad tillrinning utanför projektrutan (pågår)
+
+Mätningen pågår (gren `p1b-randinflode`). Skripten är `bench/tillrinning/forenklat_*.py`; resultaten
+skrivs till `bench/tillrinning/forenklat.json`. Avsnittet skrivs färdigt när mätningen är klar.
