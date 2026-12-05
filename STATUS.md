@@ -77,10 +77,10 @@ test som föll före rättningen och går igenom nu.
   upptagen och asyncio-poolens storlek + 2 väntande `GET /api/analys/gyf`: `/api/halsa` svarar inom 1 s
   (före: timeout efter 10 s); ogiltiga GYF-, UTCI-, `intervall`- och `svf-intervall`-anrop får 400 inom 1 s
   (före: 503 efter väntan).
-- **2 Platsen per jobb, en kö (ägarens beslut 2026-12-05).** (a) En körning räknar ett jobb per
-  barnprocess (`ett_jobb`, returkod 75 = paus; i trådläget en paus i `on_jobb_klart`) och släpper platsen
-  mellan jobben; ett väntande anrop kommer in mellan dem (FIFO). Tids- och minnesgränsen gäller per jobb
-  (förut per körning i processläget). (b) GYF och UTCI mättes i verklig storlek (nedan). En första version
+- **2 Platsen lånas ut mellan jobben, en kö (ägarens beslut 2026-12-05).** (a) En körning lämnar platsen
+  mellan två jobb när någon väntar på den, så att ett väntande anrop kommer in emellan (FIFO). Första
+  versionen gjorde det med en barnprocess per jobb; den var för långsam och är ersatt (se "Rättat efter
+  omgranskningen" nedan). (b) GYF och UTCI mättes i verklig storlek (nedan). En första version
   av rättningen gav dem en egen lätt plats med 460 MB reserv i budgeten; **Joels beslut 2026-12-05: "GYF
   kan få vänta"**, så den togs bort igen (commit ovanpå): alla analyser i anropet (GYF, UTCI, ekologi,
   buller, `intervall`, `svf-intervall`, även via MCP) delar plats med kön, en kö, och ingen reserv dras av.
@@ -126,14 +126,44 @@ jobb nu) och falska GYF/UTCI/buller-funktioner anropar `fore_tung_berakning()` s
 beslut: testerna för den lätta platsen är ersatta av ett test att GYF/UTCI väntar på en upptagen plats och
 syns som köade i hälsan; negativ budget prövas med gränsen 1 100 MB.
 Öppet:
-- En barnprocess per jobb kostar uppstart (importerna ca 0,8 s här, plus planeringen) per nytt jobb.
-  Körningar med många rutor blir något långsammare; inte mätt på servern.
-- Tids- och minnesgränsen gäller nu per jobb i processläget: en körning med flera jobb kan ta längre total tid
-  än 300 s. Avsiktligt (namnet `FLODEN_JOBB_MAX_TID_S`, `docs/VALIDERING.md` "körtid per jobb"), men en ändring.
+- Uppdateringstimern (`deploy/floden-auto-uppdatera.sh`) väntar högst 900 s på pågående körningar
+  (oförändrat). En körning som lånar ut platsen mellan jobben tar längre total tid än sin räknetid, så en lång
+  flerjobbskörning kan avbrytas av en uppdatering; de klara jobben ligger kvar i cachen.
+- **Känd kvarstående risk (L8):** `svf-intervall` (uppmätt topp 2 158 MB i verklig storlek, ca 1 500 MB utöver
+  markmodellen) räknas i huvudprocessen under en tung plats men utanför gränsen per jobb och barnprocessens
+  vakt. På CX23 (budget ca 1 928 MB) kan den spränga containerns minne. Den nekas inte i förhandsgranskningen.
 - Gränsen två väntande anrop är vald efter asyncio-poolen på 2 vCPU (6 trådar) så att hälsan alltid får en
   tråd; vektorlagrens egen semafor (2) och andra tunga POST (2) tar också trådar ur samma pool, som förut.
-- Analyserna i anropet (`svf-intervall` ca 1,5 GB) räknas fortfarande i huvudprocessen utan barnprocessens
-  vakt (L8), som i första omgången.
+
+Rättat efter omgranskningen (2026-12-05, `granskning-268b`):
+- **Prestanda.** En barnprocess per jobb gjorde flerjobbskörningar 2–4 gånger långsammare (import och
+  planering per jobb, barnets cache delades inte). Nu: **ett barn per körning** som behåller sitt minne. Väntar
+  någon på platsen och ryms barnets vilominne lägger föräldern ut en flagga; barnet skriver status `paus` efter
+  nästa nyräknade jobb (när fler återstår) och väntar på klartecken. Föräldern släpper platsen, ställer körningen
+  sist i kön (biljett, FIFO) och övervakar barnet under tiden (minnesvakten gäller). Väntan räknas inte som
+  körtid: tidsgränsen gäller körningens räknetid som på `4bbe08f`; den mjuka gränsen (A10) räknas i barnet på
+  räknetiden. Utan väntande blir det ingen paus. I trådläget pausar `kor_utredning` bara när någon väntar.
+- **Vilominne.** Uppmätt RSS hos ett vilande barn: 239–364 MB i demokvarterets dagsljus (35 pauser), 318 MB i
+  verklig storlek (skyfall + VSC, 3,5 M celler; skyfallsjobbets topp 793 MB). Medan platsen är utlånad dras
+  barnets RSS av budgeten (den som lånar får en så mycket lägre härledd gräns), och platsen lånas bara ut om
+  budgeten minus vilominnet räcker till `MIN_JOBB_RAM_MB` per plats (uttrycklig gräns: platser × gränsen).
+- **Falskt fel från en annan process.** `_tid_overskriden` räknar från senaste framsteget (`framsteg.json`,
+  som barnet skriver vid varje jobb och föräldern förnyar var 5:e s under paus), inte från starten. En pausad
+  körning visar `ko_plats`, så webbens väntan (status, framsteg, köplats) ser en ändring vid paus och fortsättning:
+  längsta tid utan ändring blir ett jobb eller en utlåning (högst ca 300 s) mot webbens 7 min.
+- Mätt (samma maskin, samma belastning, tom cache, `exekutor=process`): demokvarterets dagsljus (54 jobb)
+  4bbe08f 24,9 s, 54f72ef 108,5 s, nu 25,0 s.
+  Röktestet med kall cache och nybyggd `data/demo`, efter varandra på samma maskin: nu 142,0 s totalt
+  (`forslag-sol-datum` 14,9 s, `-sammanhangande` 15,9 s, `-vsc` 3,9 s, `-klockslag` 6,8 s) mot `4bbe08f`
+  143,4 s (13,9 / 15,9 / 3,7 / 6,8 s); båda 17 godkända, förväntat fel bara T1, felkod 0. Granskarens 170 s och
+  16 / 19 / 8 s på `4bbe08f` mättes under annan belastning; jämförelsen ovan är gjord under samma.
+- E2-filerna 10 varv: 41 av 41 varje gång. `tests/webb/test_e1_*.py` och `test_subproc_stabilitet` 22,
+  `tests/drift` + `test_e3_korplan_a9_a10` 76 (1 överhoppat), `tests/floden_mcp` 145 (MCP-testet för
+  "upptagen" sätter nu en plats; med fyra platser fyllde testets plats inte kön efter "en kö"-ändringen).
+  `ruff` och `mypy src` rena.
+- Tester som föll före och går igenom nu: ett barn för hela körningen i `test_platsen_slapps_mellan_jobben`
+  (före: 2 barn), `test_annan_process_dommer_inte_en_korning_som_vantar_mellan_jobben` (före: `fel`),
+  `test_pausad_korning_visar_platsen_i_kon` (före: ingen `ko_plats`); nytt test för vilominnet i budgeten.
 ## 2026-12-04 – Snabbskiss i webbläsaren, etapp 1 – Riktningar som buffert, pass, provet i verklig storlek
 Gjort (gren `wgpu-etapp1`, bara `webb/src/gpu`, `webb/src/prov`, skuggartesterna i Python och dokumentation):
 - `dagsljus_horisont.wgsl` anropar ingen trigonometrisk funktion: riktningsvektorer och tan(solhöjd) räknas i f64 i

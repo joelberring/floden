@@ -643,8 +643,10 @@ räknas i anropet). Servern räknar därför med en budget:
   räcker till (budgeten delat med gränsen per jobb, eller med 2 200 MB när gränsen härleds), och
   minst ett. Det bestäms när servern startar. Kön, alla synkrona analysanrop (ekologi, GYF, UTCI,
   buller, `intervall`, `svf-intervall`, även via MCP) och rapportens luftsteg delar på platserna:
-  en kö (åtgärdsplan 2.1; Joels beslut 2026-12-05, "GYF kan få vänta"). En körning släpper sin plats efter varje jobb (en barnprocess per jobb), så
-  att väntande anrop kommer in mellan jobben; tids- och minnesgränsen gäller per jobb.
+  en kö (åtgärdsplan 2.1; Joels beslut 2026-12-05, "GYF kan få vänta"). Väntar någon på platsen lånar en körning ut den mellan
+  två jobb: barnprocessen (en per körning) vilar med sitt minne kvar, och vilominnet dras av budgeten medan
+  platsen är utlånad (lånas bara ut om det ryms). Väntan räknas inte som körtid. En lång körning kan därför
+  pågå längre än `FLODEN_JOBB_MAX_TID_S` i väggtid; uppdateringstimern väntar ändå högst 900 s.
 - **Väntan:** ett anrop väntar högst jobbets tidsgräns + 20 s (320 s) på en plats, annars 503 med
   `Retry-After: 10`. Högst två anrop väntar samtidigt; fler får 503 med
   `Retry-After: 30` direkt, så att väntande anrop aldrig tar trådarna som `/api/halsa` behöver.

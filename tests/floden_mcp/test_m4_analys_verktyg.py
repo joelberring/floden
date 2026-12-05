@@ -393,6 +393,7 @@ def test_mcp_gyf_och_utci_vantar_pa_platsen_och_svarar_upptagen(
     stack.mcp.app.kartverktyg.projektrot = geo.proj_rot
     fragor = stack.mcp.app.fragor
     fragor.tung_plats_vanta_s = 0.2
+    fragor.platser.satt_antal(1)  # en plats, som på CX23: testets plats fyller den
     tagen = threading.Event()
     slapp = threading.Event()
 
