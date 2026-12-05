@@ -65,6 +65,139 @@ Mätt (lokalt, Linux 2 kärnor, Python 3.13, delad maskin, `FLODEN_TIDSFAKTOR=4`
 Nästa: Joel tar bort `FLODEN_JOBB_MAX_RAM_MB=2200` ur `/srv/floden/.env` om raden finns och kontrollerar
 `minnesbudget` i `/api/halsa` (`platser: 1`, tom `varningar`), se `docs/DRIFT.md` "Minnesbudget". Oberoende
 granskning (A12). Paket 2.3 (webben) görs i #263.
+## 2026-12-04 – Snabbskiss i webbläsaren, etapp 1 – Riktningar som buffert, pass, provet i verklig storlek
+Gjort (gren `wgpu-etapp1`, bara `webb/src/gpu`, `webb/src/prov`, skuggartesterna i Python och dokumentation):
+- `dagsljus_horisont.wgsl` anropar ingen trigonometrisk funktion: riktningsvektorer och tan(solhöjd) räknas i f64 i
+  den nya `webb/src/gpu/dagsljusLayout.ts` (som serverns `_komponenter`, nollning under 1e-12) och skickas som
+  buffertar (ny bindning 5; `SolPunkt` = hojd_rad, ex, ey, tan_hojd). SVF-termen är 1 / (1 + tan² h).
+- `Params` är 48 byte: `z_max` för exakt tidig avbrytning (strålen slutar när (z_max − z0) / (t · cell) ≤ hittills
+  största lutning), `rad_start`/`rad_antal` för pass. `planeraPass` delar fältet i block av rader (högst 2e9 strålsteg
+  per pass, räknat utan tidig avbrytning); ett inskickat kommando per block, `onSubmittedWorkDone` emellan.
+- Kontroller: fältet mot **enhetens** buffertgräns (WebGPU:s förval 128 MiB när gränsen inte redovisas; `ryms()` på
+  provsidan begränsas nu också av förvalet), tidsgräns mellan passen (förval 180 s), förlorad enhet (`device.lost`)
+  och slut på grafikminne (felomfånget `out-of-memory`), alla med svenska fel; buffertarna frigörs alltid.
+- `dagsljusReferens`: skuggarens algoritm i f64 på processorn (stickprov och tester). `gpuGemensam.ts`: gränssnitt,
+  flaggor och `medFelkontroll` utan WGSL-import, så att motorns delar testas med `node --test`.
+- Provsidan: knappen *Kör verklig storlek*: påhittat område 1 874 × 1 874 m byggt i klienten (`verkligStorlek.ts`),
+  sökavstånd 686 celler, 64 riktningar, solbanan från provfallet `dagsljus-kvarter300`; visar tid (första och upp till
+  två tidtagna), pass, buffertar, enhetens gränser och avvikelse i 256 celler mot `dagsljusReferens`. Inget nytt API.
+Mätt (på processorn; inget är mätt på grafikkort här):
+- Skuggarens stegning i f32 med riktningar från processorn mot serverns f64-facit (`dagsljus-kvarter300`, K = 64):
+  största SVF-fel 3,5e-7, medel 4,6e-8. Nytt test `test_svf_tal_grafikkortets_trigonometrifel_pa_kvarter300` föll på
+  den gamla skuggaren (största fel 0,0156 vid trigonometrifel 1e-5) och går igenom nu; likaså
+  `test_skuggaren_anropar_ingen_trigonometri` och de två första testerna i `dagsljusLayout.test.ts`.
+- Låtsasenhet som kör skuggarens logik pass för pass: samma fält som referensen i alla 1 020 celler (SVF < 1e-6,
+  soltimmar lika). Tidig avbrytning ändrar inte resultatet (samma lutning i alla prövade celler och riktningar).
+- Verklig storlek i Node 22 (delad molnmaskin): området byggs på 0,29 s; referensen för 256 celler tar 0,59 s;
+  SVF-riktningarna för stickprovet tar 0,18 s med tidig avbrytning mot 0,50 s utan (samma resultat). Passplanen ger
+  375 pass för 1 874 × 1 874 och 2 pass för provfallet 300 × 300 (efter granskningen: 469 pass om 4 rader, se nedan).
+- `cd webb && npm ci && npm test`: 617 av 617; `npm run build` (typkontroll och bygge) grönt. Python:
+  `tests/benchmark/test_shaderport.py` och `tests/test_wgsl_referens.py` 12 av 12; `ruff check` och `ruff format`
+  rena. `tests/e2e_req/test_tier2_boundaries.py` har samma fyra fel som före ändringen (miljön).
+Öppet: tid och fel på riktiga grafikkort (Joels Mac och jobbdatorn) via provsidan; passbudgeten 2e9 är en skattning.
+Webbläsarens egen gräns för en lång körning är inte prövad. Etapp 2–5 väntar på Joels beslut (K51 m.m.).
+Nästa: Joel kör *Kör dagsljus* och *Kör verklig storlek* på `#/prov/webgpu` och laddar ned JSON.
+Rättat efter granskning (PR #266, godkänd med anmärkningar):
+- **Granskarens huvudpoäng: inget test kör själva WGSL-koden.** Testerna prövar en Python-översättning av skuggaren,
+  en TypeScript-referens, en låtsasenhet och skuggarens struktur (bindningar, `Params`, ingen trigonometri). Om WGSL-koden
+  gör det översättningen gör är alltså **obekräftat tills Joel kört provsidan på ett riktigt grafikkort**.
+  Förslag (inte byggt): ett pytest som kompilerar och kör `dagsljus_horisont.wgsl` med wgpu-py på en mjukvaruadapter
+  (Mesa lavapipe) och jämför med `benchmark.provfall.dagsljus_facit` på ett litet fält. Stödet finns redan i
+  `gemensamt.gpu.hamta_wgpu_enhet(tillat_mjukvara=True)` (används av buller och luft), och testet hoppas över utan
+  wgpu, som `tests/luft/test_wgpu_lbm.py`. Men wgpu-py finns inte som beroende i `pyproject.toml` och inte i den här
+  miljön, och CI-jobbet skulle behöva wgpu-py och lavapipe: det är nya beroenden och kräver beslut.
+- Ett avvisat `onSubmittedWorkDone` (förlorat kort innan `device.lost` löst) ger nu det svenska felet
+  ("Grafikkortet förlorades (…)") i stället för webbläsarens text; nytt fall i `dagsljusLayout.test.ts`.
+- Provsidans inledning säger vilka prov som har serverfacit (dagsljus 300 × 300 m och vatten 2D) och att provet i
+  verklig storlek jämförs med ett stickprov på processorn.
+- Arbetsgruppen är 16 × 4 i stället för 8 × 8, och `planeraPass` tar multiplar av 4 rader (`ARBETSGRUPP_Y`): verklig
+  storlek blir 469 pass om 4 rader utan tomma trådar i stället för pass om 5–6 rader där en del av 8 × 8-gruppen stod
+  tom. Ett test kontrollerar att `@workgroup_size` och konstanterna stämmer.
+- Provet i verklig storlek ger webbläsaren en bildruta innan det synkrona bygget och stickprovet, så att
+  statustexten syns.
+- Mätt efter: `npm test` 634 av 634 (efter sammanslagningen med `main`), `npm run build` grönt, Python-testerna för
+  skuggaren 12 av 12, `ruff` rent.
+
+## 2026-12-04 – Snabbskiss i webbläsaren, steg A – Plan och orsaken till SVF-avvikelsen
+Gjort: `docs/SNABBSKISS-PLAN.md` (indata, storlek, spärr för öppna data, reservväg, märkning, serverändringar,
+kontrakt och etapper för att köra `WebGpuDagsljusMotor` på riktiga projekt). Joels beslut 2026-12-04 införd överst i
+`docs/BESLUT.md`; tre öppna beslut i `docs/VANTAR-PA-JOEL.md` avsnitt 6. `bench/webgpu_svf/kanslighet.py` emulerar
+skuggarens stegning i f32 på CPU. Steg B (inkoppling i webben) är **inte** byggt: inget befintligt API lämnar ut
+lösarens ytmodell för demokvarteret, så det kräver ett nytt API och kontrakt (K51), som Joel ska besluta om.
+Mätt (`PYTHONPATH=src python bench/webgpu_svf/kanslighet.py`, provfallet `dagsljus-kvarter300`, K = 64):
+- Skuggarens algoritm i exakt f32 mot serverns f64-facit: största SVF-fel 3,6e-7 (0 celler > 0,01).
+- Brus 1e-5 på riktningsvektorn: största fel 0,016, 162 celler > 0,01; brus 4,9e-4 (WGSL:s gräns för `sin`/`cos`):
+  0,016, 220 celler. Med diagonalsnäpp: 1,8e-6 (0 celler) resp. 0,012 (2 celler).
+- Störning riktning för riktning (±1e-4 i ex eller ey, tillfälligt skript ur samma funktioner, inte incheckat): 45°, 135°, 225° och 315° står för 98–115 celler > 0,005 var; övriga
+  riktningar högst 2 celler. Orsaken till 0,0126 är alltså hörnträffar i diagonalerna när grafikkortets `sin`/`cos`
+  skiljer |ex| och |ey| åt, inte f32-avrundning, antal riktningar eller kantbehandling. Slutsatsen om Macens
+  grafikkort är dragen ur mönstret, inte mätt på det.
+- Ingen kod i `src/` eller `webb/` ändrad. Dokumenttesterna (`tests/e2e_req/test_tier1_features.py`, `test_tier2_boundaries.py`,
+  `tests/floden/test_e6_cli_och_ordning.py`, `tests/rapport/test_k7_webbflode_namnare_och_sk05.py`) har samma 22 fel före och
+  efter ändringen i den här miljön (bl.a. saknad `webb/node_modules` och `dist`); `tests/benchmark/test_shaderport.py` och
+  `tests/test_wgsl_referens.py` gröna; `ruff`, `ruff format` och `mypy` rena för skriptet.
+Öppet: K51-beslutet; höjddata för stängda projekt når redan webbläsaren via 3D-vyn och kartans byggnader (planens
+punkt 3); åtgärden för SVF (riktningar som buffert) är föreslagen, inte gjord.
+Nästa: etapp 1 i planen (bara `webb/src/gpu` och provsidan) kan göras utan beslut; etapp 2–3 efter K51.
+## 2026-12-04 – Etapp 2, paket 2.3 – Webben: ett ekologianrop åt gången, nya försök vid 503, tidsgräns och Avbryt för analysanropen (W5, W8)
+Gjort: bara klienten (`webb/src`). Ny modul `flode/analysvantan.ts` som återanvänder reglerna i `flode/vantan.ts`
+(`efterFel`: växande väntetid 2 s, dubblas, högst 20 s, 6 försök; tidsgränsen 7 min = `STANDARD_STILLA_GRANS_MS`).
+`korAnalys`: ett 503 ger nytt försök efter den växande väntetiden men aldrig kortare än serverns `Retry-After`; ber
+servern om mer än 60 s ges upp direkt ("Servern är upptagen och ber om längre väntan än 60 s … Försök igen senare."),
+panelen visar "Servern är upptagen med andra beräkningar. Väntar på ledig plats (försök n av
+6) …" i stället för fel, och efter 6 försök ges upp med "Servern var upptagen … vid 6 försök i rad … Försök igen om en
+stund." Andra fel (även 502/504, där servern kan ha börjat räkna) visas direkt som förut. Tidsgränsen 7 min gäller hela
+väntan (alla försök och pauser tillsammans): ett pågående anrop avbryts när den är slut, och en paus som skulle gå förbi
+den ger upp direkt. Avbryt via `AbortSignal` till `fetch`; Avbryt bryter också väntan mellan två försök. `ApiFel` bär `vantaMs` (ur
+`Retry-After`, sekunder eller HTTP-datum) och `lasJson` tar det ur svaret. W5: `hamtaEkologiAnalys` håller ett anrop
+åt gången (`ettAnropAtGangen`): samma parametrar medan ett anrop pågår ger samma löfte, andra parametrar (t.ex. källbyte
+till "Ditt förslag") avbryter det förra; ett avslutat anrop cachas inte. Kopplat i de fyra analysväntorna: ekologi
+(`arbetsyta.ts`, `arbetsyta-html.ts`), GYF och UTCI (`gyf-utci.ts`), luftskiss (`arbetsyta-karta.ts`, `luftflik.ts`),
+var och en med raden "Beräknar …"/"Väntar på ledig plats …", knappen Avbryt och en synlig not: under väntan på ledig
+plats "Avbryt slutar vänta på ledig plats; servern har inte börjat räkna.", under ett pågående anrop "Avbryt slutar
+bara vänta här; analysen kan fortsätta på servern." Ett nytt GYF-, UTCI- eller luftskissanrop avbryter det förra i
+samma panel. Städning: GYF och UTCI avbryter sin väntan när panelen lämnas (`opts.signal`), luftskissen när kartdelen
+avslutas, och ekologins anrop avbryts och dess återanrop släpps när arbetsytan stängs. Inga kontrakt,
+inget i `src/`, `webb/src/gpu` eller steg 3. `PLAN.md`: kort tabell för åtgärdsplanen per etapp.
+Mätt: `flode/analysvantan.test.ts` (12 tester i första versionen, 17 efter granskningen). Mot koden före ändringen: 11 föll, 1 gick igenom (ett avslutat
+ekologianrop cachas inte; regressionsskydd). Mutationsprov, var och en fälls: Retry-After ignoreras (1 föll), ingen
+återanvändning av pågående ekologianrop (1), förra anropet avbryts inte (1), nya försök även vid 502 (1), Avbryt ger
+vanligt fel (1), Avbryt bryter inte väntan på ledig plats (1, via testets tidsgräns 5 s), ingen tidsgräns i fetch
+(test 6 föll på sin tidsgräns och de följande avbröts). `npm test` 617 av 617, `npm run typecheck` 0 fel, `npm run build` klart.
+Granskning (PR #263, rättat i samma gren): (1) test att ett avvisat ekologianrop släpps så att samma parametrar
+startar ett nytt serveranrop; (2) `Retry-After` över 60 s ger upp direkt med besked i stället för att kortas, test för
+taket och för `Retry-After` som HTTP-datum; (3) en gemensam tidsgräns för hela väntan; (4) städning när panelen eller
+arbetsytan lämnas; (5) Avbryt-noten säger bara det som stämmer; (6) testerna för gränsen för antal försök och för att
+det förra anropet avbryts har egna gränser och faller rent. Mutationsprov, var och en faller rent på ett test (inga
+avbrutna): rensning bara vid lyckat anrop (`lofte.then(slapp, () => {})`), inget besked över taket, taket kortar
+väntan, tidsgräns per försök, ingen gräns för antal försök, förra anropet avbryts inte, samma not i båda lägena.
+`npm test` 622 av 622, typkontroll 0 fel, build klart.
+Webbläsare (Playwright, headless Chromium 1440×900, `floden demo` + `floden webb --server asgi` lokalt, 503 med
+`Retry-After: 1` för de två första ekologi- och GYF-anropen via nätverksavlyssning): med ändringen 3 anrop vardera
+(vid 0; 2,7; 6,7 s respektive 0; 3,0; 7,0 s), GYF-panelen visade "Väntar på ledig plats (försök 2 av 6) …", sedan
+resultat utan fel, 0 sidfel. Före ändringen (`main`-bygget): 1 anrop vardera och felet "Servern kör redan maximalt antal
+samtidiga beräkningar …" i ekologipanelen. UTCI med 503 och `Retry-After: 30` på varje anrop: "Väntar på ledig plats
+(försök 1 av 6) …", Avbryt gav beskedet direkt efter 1 anrop och knappen Beräkna var aktiv.
+Öppet:
+- Dubbelstarten i evidens 3 (två överlappande ekologianrop) är bara visad i enhetstest. I demokvarteret tar ett
+  ekologianrop 0,2–1 s och ämnesbyte fram och tillbaka gav tre anrop efter varandra (inte samtidigt) både före och
+  efter ändringen; ett avslutat anrop cachas medvetet inte.
+- Avbryt och ett avbrutet ekologianrop stänger bara förbindelsen; om servern avbryter barnprocessen när förbindelsen
+  bryts är inte prövat (W5 åtgärd 3, serverdelen; etapp 2.1).
+- `GET /api/analys/ekologi` går i dag inte genom semaforen (W5) och får därför inget 503 förrän etapp 2.1 är inne;
+  klienten är redo för det.
+- När ekologi har en vy visas inte väntraden i panelen (samma som "Beräknar …" före ändringen); den syns i läget utan vy.
+- Luftskissen är inte prövad i webbläsare (kräver väglänkar med ÅDT); täcks av enhetstest av panelen och källtextkontroll.
+- Gränserna (6 försök, 2 s bas, 7 min för hela väntan, `Retry-After` högst 60 s) är valda efter paket 1.4 och serverns
+  `Retry-After` 2–5 s, inte mätta i drift. Städningen när panelen eller arbetsytan lämnas är kontrollerad i källtexten,
+  inte i webbläsare.
+Nästa: oberoende granskning; prova mot servern när etapp 2.1 låter GET-analyserna gå genom samma grind.
+## 2026-12-04 – Åtgärdsplanen paket 0.6 – mål, gränser och frysning av bredden (agent e0-6-granser)
+
+Gjort: (1) `docs/BESLUT.md`: ny rad "Mål och gränser: förfina, inte bredda" (Joels beslut 2026-12-04) som ersätter `A13` (gränser för snabbhet, kraft och precision i tidiga skeden). `A13` bor i `docs/VALIDERING.md`, inte som rad i BESLUT.md; där står en markering "Ersatt 2026-12-04" och de gamla tabellerna är orörda. (2) Frysning av bredden: rad i `docs/BESLUT.md` och nytt avsnitt i `AGENTS.md` (undantag spår B och C). (3) Hänvisningar i kommentarer (inga tal ändrade) i `tools/validera_radiance.py`, `tools/jamfor_smhi_skyfall.py` och `tests/validering/test_e4_radiance_och_lika_mot_lika.py`.
+Mätt: bara dokument och kommentarer; resultat och kontrakt oförändrade. ruff och tester som läser BESLUT.md/AGENTS.md/VALIDERING.md körda, se PR.
+Öppet: tester och verktyg prövar fortfarande A13:s gamla gränser (±0,05 m, median ≤ 0,05 m; VSC MAE ≤ 1,5, p95 ≤ 3,5, |bias| ≤ 1,0; direktsol p95 ≤ 0,50 h): `tests/validering/test_e4_radiance_och_lika_mot_lika.py`, `tests/verktyg/test_jamfor_smhi_skyfall.py` (`--krav-godkand`, MIKE 21-delen), `tests/e2e/test_e2e_rapport_trafik_validering.py`, `tools/validera_radiance.py`, `tools/jamfor_smhi_skyfall.py`, granskningspaketets JSON och README. Samordnaren tar med Joel hur de byts.
+Nästa: nya gränser i verktyg och tester genom eget beslut.
 
 ## 2026-12-04 – Etapp 1, paket 1.1–1.3 – Körningarnas livscykel (K1, K4, W1, W3, W11)
 Gjort (tre commits, en PR, gren `e1-1-livscykel`):
@@ -1693,3 +1826,9 @@ Nästa: Joel väljer mellan smal spalt (och längre underlag) och nuvarande tät
 - **0.3 Utgångsläge.** Hela testsviten i CI på `main` @ `e06659c` (körning 2026-12-04 08:41 UTC), alla jobb gröna. Godkända / överhoppade per jobb: rapport-och-mcp 464 / 0; webb 868 / 2; buller 1 115 / 61; kommuner 112 / 0; luft-dagsljus-ekologi 445 / 4; surrogat 171 / 2; karna-och-ovrigt 873 / 2; vatten-och-rust 674 / 1 och 1 136 / 40; e2e-svit 207 / 9; webbklienten 572 / 0. Inga fel.
 - **0.5 Bullerbeslutet.** Joels beslut 2026-12-04 (skissrapporter för buller och 3D-luft är öppna, med tvingande brasklapp; metoden är skiss och inte Nord2000-konform) är inskrivet i `docs/BESLUT.md`. Anmärkningen för `buller.nord2000` i `data/mcp/metodstatus.toml` och två rader i `data/om/floden.toml` sa "rapportläget är spärrat" och är rättade; `docs/OM-FLODEN.md` och `webb/src/om/data.generated.ts` är omgenererade.
 - Inte rättat: `docs/buller/k21.md` och `docs/VANTAR-PA-JOEL.md` säger fortfarande `rapport_sparrad = True` (etapp 7, städning).
+
+## 2026-12-04 – P1 (G2) – Mätning: tillrinning uppströms i skyfallet (agent, grenen `p1-matning`)
+Gjort: Bara mätning, inga lösare, kontrakt eller beslut ändrade. Nytt mätfall `bench/tillrinning/`: samma påhittade område som `bench/verklig_storlek` (1 874 × 1 874 m, 3 511 876 celler) med 1 500 m påhittad omgivning (lutning uppåt mot norr och väster, brus, 120 sänkor), K1-mosaik 10 × 10 rutor om 500 m. Skyfallet (statisk fyllning och dynamik) räknat kallt på serverns barnprocessväg med fokus = området + 0, 100, 500 och 1 500 m, bara uppströms (`upp`) och runt om (`runt`). README avsnitt 1 visar med rader var bufferten tas fram (`geografi/mappa.py` 252–287, 946–961, `max_buffert_m` 1 500) och var den faller bort (`kommuner/projekt.py` 584: `vatten_ruta` = avgränsning + `kontext_m` 100 m; `karna/inbyggda.py` 1268–1313 beskär till fokus; celltaket 4,5 M celler). Underlag för Joels beslut i README avsnitt 5.
+Mätt (2 kärnor, 8 GB, delad maskin med last 2,5–5,8, inte servern; syntetiskt fall): `0` statisk 15 s/827 MB, dynamik 23 s/724 MB. `upp100`/`runt100` ryms (3,9/4,3 M celler, ≤ 38 s, ≤ 965 MB). Alla varianter från 500 m stoppas av celltaket 4,5 M; utan gräns: `upp500` 25 s/1 231 MB (statisk), `runt1500` 118 s/4 263 MB (statisk) och 205 s/3 288 MB (dynamik). Ingen nådde 300 s. Resultat i området mot `0` (statisk = dynamik, cell för cell): +100 m ger volym +4,4–5,7 %, maxdjup +0,13 m; +500 m volym +13,0–14,3 %, maxdjup +0,25 m, upp till +1,0 m i enstaka celler nära uppströmskanten; 1 500 m ger här inget utöver 500 m (44 m³). Geografins egen tillrinningsfunktion ger `krav_buffert_m` 1 626 m och `nar_kanten` för fallet. `ruff check bench/tillrinning` och `mypy bench/tillrinning` rena (`ruff check src tests tools bench` har ett gammalt fel i `bench/buller/helkedja.py`, inte rört). Inga tester finns för bench.
+Öppet: att effekten planar ut efter 500 m beror på den påhittade omgivningens magasin och gäller inte allmänt; tider är inte mätta på servern och bara en–två gånger per fall; korplanens förhandsgranskning räknar inte med celltaket (godkände fall som sedan stoppades) och skattar tiden 4–6 gånger för högt.
+Nästa: Joel beslutar hur långt uppströms (README avsnitt 5); därefter mäta om på servern och gärna på en verklig sluttning (Masthugget/Guldheden).

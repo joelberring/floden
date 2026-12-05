@@ -2,7 +2,7 @@
  * Steg 2 · Karta & analys: den sammanhållna arbetsytan som förenar Nuläge, Redigera förslag,
  * Efter, Skillnad, Svep och 3D på samma karta.
  */
-import { hamtaEkologiAnalys, hamtaProjekt, hamtaResultat, lasJson, type EkologiAnalysFraga } from "../api.ts";
+import { avbrytEkologiAnalys, hamtaEkologiAnalys, hamtaProjekt, hamtaResultat, lasJson, type EkologiAnalysFraga } from "../api.ts";
 import { ApiFel } from "../apifel.ts";
 import type { ResultatSvar } from "../fragor-typer.ts";
 import { fordrojd } from "../karta/fordrojning.ts";
@@ -111,7 +111,7 @@ export {
 
 /** Delegerad klickselektor i arbetsytan (Steg 2). */
 export const ARBETSYTA_KLICK_SELEKTOR =
-  "[data-lage],[data-amne],[data-kalla],[data-vy],[data-lager-val],[data-eko-lager],[data-vektor-knapp],[data-regn-forval],[data-regn-eget],[data-skyfall-metod],[data-regn-berakningstyp],[data-regn-regntyp],[data-forlust-profil],[data-troskel-cm],[data-troskel-lage],[data-sol-lage],[data-sol-datum],[data-sol-brukstid],[data-grundkarta],[data-grundkarta-vaxla],[data-dock-flik],[data-sektion-handling],[data-tid-handling],[data-hv],[data-friyta-roll],[data-v],[data-mark-delta],[data-cad-lage],[data-ekologi-checklista-export],#ar-luft-skiss-kor,#rs-osakerhet,#ar-kor-nulage,#ar-tom-kor-nulage,#ar-kor-forslag,#ar-kor-alla,#ar-kor-avbryt,#ar-kor-fortsatt,#ar-resultat-igen,#ar-rita-forslag,#ar-skikt-vaxla,#ar-tecken-vaxla,#ar-sanka-stang,#ar-panel-vaxla,#ar-mat-knapp,#ar-sektion-knapp,#ar-las-centrum,#ar-redigera-3d-knapp,#ar-redigera-3d-stang,#ar-riv-knapp,#ar-in,#ar-ut,#ar-anpassa,#ar-spara";
+  "[data-lage],[data-amne],[data-kalla],[data-vy],[data-lager-val],[data-eko-lager],[data-vektor-knapp],[data-regn-forval],[data-regn-eget],[data-skyfall-metod],[data-regn-berakningstyp],[data-regn-regntyp],[data-forlust-profil],[data-troskel-cm],[data-troskel-lage],[data-sol-lage],[data-sol-datum],[data-sol-brukstid],[data-grundkarta],[data-grundkarta-vaxla],[data-dock-flik],[data-sektion-handling],[data-tid-handling],[data-hv],[data-friyta-roll],[data-v],[data-mark-delta],[data-cad-lage],[data-ekologi-checklista-export],#ar-luft-skiss-kor,#rs-osakerhet,#ar-kor-nulage,#ar-tom-kor-nulage,#ar-kor-forslag,#ar-kor-alla,#ar-kor-avbryt,#ar-kor-fortsatt,#ar-eko-avbryt,#ar-luft-skiss-avbryt,#ar-resultat-igen,#ar-rita-forslag,#ar-skikt-vaxla,#ar-tecken-vaxla,#ar-sanka-stang,#ar-panel-vaxla,#ar-mat-knapp,#ar-sektion-knapp,#ar-las-centrum,#ar-redigera-3d-knapp,#ar-redigera-3d-stang,#ar-riv-knapp,#ar-in,#ar-ut,#ar-anpassa,#ar-spara";
 
 export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: ArbetsLage = "nulage"): Avslutbar {
   const t = tillstandFor(projekt);
@@ -135,6 +135,8 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   let ekoLagerVal: "stromtathet" | "kansighet" = "stromtathet";
   let ekologiFel: string | null = null;
   let ekologiLaddar = false;
+  /** "Väntar på ledig plats …" medan servern nekar ekologianropet med 503 (W8). */
+  let ekologiVantText: string | null = null;
   let ekologiSeq = 0;
   let aktivtVarmelager: VarmestressLagerRef | null = null;
   let aktivtBullerlager: BullerLagerRef | null = null;
@@ -146,6 +148,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   let luftSkissSvar: LuftSkissAnalysSvar | null = null;
   let luftSkissLaddar = false;
   let luftSkissFel: string | null = null;
+  let luftSkissVantText: string | null = null;
   let ekologiSkrivbordData: ProjektEkologiSkrivbordApiSvar | null = null;
   let ekologiSkrivbordLagerVal: Record<EkologiSkrivbordLagerId, boolean> = standardSkrivbordLagerVal(null, null);
   let ekologiSkrivbordLaddar = false;
@@ -617,6 +620,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       if (patch.svar !== undefined) luftSkissSvar = patch.svar;
       if (patch.laddar !== undefined) luftSkissLaddar = patch.laddar;
       if (patch.fel !== undefined) luftSkissFel = patch.fel;
+      if (patch.vantText !== undefined) luftSkissVantText = patch.vantText;
     },
     hamtaVisaTak: () => visaTak, hamtaVisaVattenUnder: () => visaVattenUnder, hamtaVisaFlodeUnder: () => visaFlodeUnder,
     hamtaRasterOpacitet: () => rasterOpacitetVal, hamtaOverfall: () => overfall,
@@ -890,14 +894,14 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         inne.innerHTML = luftUtanVyHtml({
           pagar, korningText: t.korning?.text ?? "", vaderLuftData, luftEmissionsVal, luftSkissSvar,
           antalValda: (bullerKontroller?.valdaTrafikLankar() ?? []).length,
-          luftSkissLaddar, luftSkissFel, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"),
+          luftSkissLaddar, luftSkissFel, luftSkissVantText, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"),
         });
         return;
       }
       if (amne === "ekologi") {
         const ekoHtml = ekologiUtanVyHtml({
           info, harUnderlag: harEkologiUnderlag(info), natverkLista, valtNatverk, ekologi, ekologiFel,
-          ekologiLaddar, underlag: underlag(), ekoLagerHtml, dpcHtml,
+          ekologiLaddar, ekologiVantText, underlag: underlag(), ekoLagerHtml, dpcHtml,
         });
         if (ekoHtml !== null) {
           inne.innerHTML = ekoHtml;
@@ -928,7 +932,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         las: lasKartanForAmne(amne, vy, kartLageForAnalys(), info?.paahittat !== false),
         lageIdag: kalla === "lage", vaderLuftData, luftEmissionsVal, luftSkissSvar,
         antalValda: (bullerKontroller?.valdaTrafikLankar() ?? []).length,
-        luftSkissLaddar, luftSkissFel, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"),
+        luftSkissLaddar, luftSkissFel, luftSkissVantText, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"),
       });
       return;
     }
@@ -997,6 +1001,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     ekoLagerVal = "stromtathet";
     ekologiFel = null;
     ekologiLaddar = false;
+    ekologiVantText = null;
     const ekoNr = ++ekologiSeq;
     if (ny) {
       // Felet visas som fel med Försök igen, inte som "Inga beräknade resultat" (W9).
@@ -1042,12 +1047,19 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
           ...(kalla === "ritat" && t.scenario ? { scenario: t.scenario.slug } : {}),
         };
         try {
-          eko = await hamtaEkologiAnalys<EkologiMedLager>(ekoFraga);
+          eko = await hamtaEkologiAnalys<EkologiMedLager>(ekoFraga, {
+            vidVantan: (text) => {
+              if (nr !== seq || ekoNr !== ekologiSeq || avslutad) return;
+              ekologiVantText = text;
+              ritaAnalysPanel();
+            },
+          });
         } catch (e) {
           ekoFel = e instanceof Error ? e.message : String(e);
         }
         if (nr !== seq || ekoNr !== ekologiSeq || avslutad) return;
         ekologiLaddar = false;
+        ekologiVantText = null;
         ekologi = eko;
         ekologiFel = ekoFel;
         if ((lage === "efter" || lage === "skillnad" || lage === "svep") && !harEfter()) lage = "nulage";
@@ -1126,6 +1138,8 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     ritaAnalysPanel();
   });
   avbryt.push(avlyssnaKorning);
+  // Stängs arbetsytan slutar ekologiväntan (paket 2.3): anropet avbryts och återanropet släpps.
+  avbryt.push(avbrytEkologiAnalys);
 
   // ---------- Mät- och sektionsverktyg ----------
   synkaMatOchBullerLinje = (): void => {
@@ -1199,6 +1213,15 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     // Väntan på en beräkning (W1, W10) och nytt försök att hämta resultatet (W9).
     if (m.id === "ar-kor-avbryt") {
       avbrytVantan(t);
+      return;
+    }
+    // Avbryt på de synkrona analysanropen (paket 2.3): slutar vänta, panelen visar beskedet.
+    if (m.id === "ar-eko-avbryt") {
+      avbrytEkologiAnalys();
+      return;
+    }
+    if (m.id === "ar-luft-skiss-avbryt") {
+      karta.avbrytLuftSkiss();
       return;
     }
     if (m.id === "ar-kor-fortsatt") {

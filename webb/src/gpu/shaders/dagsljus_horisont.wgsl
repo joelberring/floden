@@ -1,6 +1,12 @@
 // Floden – WebGPU compute shader för dagsljus: horisontprofil, SVF och soltimmar.
 // Speglar `src/dagsljus/horisont.py` (Amanatides–Woo i f32, en tråd per cell).
 //
+// Riktningsvektorerna (SVF-riktningar och solpositioner) räknas i f64 på processorn och kommer som
+// buffertar, liksom tan(solhöjden). Skuggaren anropar ingen trigonometrisk funktion: SVF-termen
+// cos^2(h) = 1 / (1 + tan^2 h) och "solen syns" = tan(solhöjd) > tan(h). Hörnträffarna i diagonalerna
+// beror alltså inte på grafikkortets sin/cos (`webb/src/gpu/dagsljusLayout.ts`, `docs/SNABBSKISS-PLAN.md` punkt 2).
+// Fältet räknas i block av rader (`rad_start`, `rad_antal`), ett inskickat kommando per block.
+//
 // Minnesbudget: 512×512 @ 1 m = 1 MB för z_m + 1 MB för utdata (körs på alla laptop-GPU:er).
 
 struct Params {
@@ -11,12 +17,18 @@ struct Params {
     cell_m: f32,
     rmax_celler: f32,
     steg_h: f32,
-    _pad: f32,
+    z_max: f32,        // högsta höjden i fältet: strålen avbryts när inget hinder kan höja horisonten
+    rad_start: u32,    // första raden i det här passet
+    rad_antal: u32,    // antal rader i passet
+    _pad0: u32,
+    _pad1: u32,
 };
 
 struct SolPunkt {
     hojd_rad: f32,
-    azimut_rad: f32,
+    ex: f32,           // riktningsvektor mot solen (kolumn-led, öster +)
+    ey: f32,           // (rad-led, norr = -)
+    tan_hojd: f32,     // tan(hojd_rad), räknad på processorn
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -24,18 +36,19 @@ struct SolPunkt {
 @group(0) @binding(2) var<storage, read> solbanor: array<SolPunkt>;   // (n_solsteg)
 @group(0) @binding(3) var<storage, read_write> svf_ut: array<f32>;    // (ny * nx)
 @group(0) @binding(4) var<storage, read_write> soltimmar_ut: array<f32>; // (ny * nx)
+@group(0) @binding(5) var<storage, read> riktningar: array<vec2<f32>>; // (n_riktningar) (ex, ey)
 
-const PI: f32 = 3.14159265358979323846;
-const TWO_PI: f32 = 6.28318530717958647692;
 const AXEL_NOLL: f32 = 1e-6;
 const T_MIN: f32 = 1e-5;
 
-// Horisontvinkel (rad) i en azimutriktning phi (0 = norr, medurs) via Amanatides–Woo.
-fn horisont_riktning(r0: i32, c0: i32, z0: f32, phi: f32) -> f32 {
+// Horisontens lutning tan(h) >= 0 i riktningen (ex, ey) via Amanatides–Woo.
+// (ex, ey) = (sin phi, -cos phi) för azimuten phi (0 = norr, medurs), räknad på processorn;
+// rad 0 = norr -> norr är -y.
+fn horisont_lutning(r0: i32, c0: i32, z0: f32, ex_in: f32, ey_in: f32) -> f32 {
     let nx_i = i32(params.nx);
     let ny_i = i32(params.ny);
-    var ex = sin(phi);
-    var ey = -cos(phi); // rad 0 = norr -> norr är -y i radindex
+    var ex = ex_in;
+    var ey = ey_in;
     if (abs(ex) < AXEL_NOLL) { ex = 0.0; }
     if (abs(ey) < AXEL_NOLL) { ey = 0.0; }
 
@@ -63,6 +76,12 @@ fn horisont_riktning(r0: i32, c0: i32, z0: f32, phi: f32) -> f32 {
         if (t > params.rmax_celler) {
             break;
         }
+        // Tidig avbrytning (exakt): senare celler har t >= detta t och dz <= z_max - z0, så deras
+        // lutning kan inte överstiga taket. Samma uttryck som lutningen nedan, så avrundningen är monoton.
+        let namnare = max(t, T_MIN) * params.cell_m;
+        if ((params.z_max - z0) / namnare <= max_lutning) {
+            break;
+        }
         let lhs: f32 = select(1e30, fx * aey, ex != 0.0);
         let rhs: f32 = select(1e30, fy * aex, ey != 0.0);
         let tie_tol = 1e-5 * max(lhs, rhs);
@@ -83,31 +102,32 @@ fn horisont_riktning(r0: i32, c0: i32, z0: f32, phi: f32) -> f32 {
         let z_hinder = z_m[u32(ci) * params.nx + u32(cj)];
         let dz = z_hinder - z0;
         if (dz > 0.0) {
-            let lutning = dz / (max(t, T_MIN) * params.cell_m);
+            let lutning = dz / namnare;
             max_lutning = max(max_lutning, lutning);
         }
     }
-    return atan(max_lutning);
+    return max_lutning;
 }
 
-@compute @workgroup_size(8, 8, 1)
+// 16 x 4 trådar: passen är ofta bara några rader höga (`planeraPass` tar multiplar av 4 rader).
+@compute @workgroup_size(16, 4, 1)
 fn berakna_svf_och_soltimmar(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= params.nx || gid.y >= params.ny) {
+    let rad = gid.y + params.rad_start;
+    if (gid.x >= params.nx || gid.y >= params.rad_antal || rad >= params.ny) {
         return;
     }
-    let idx = gid.y * params.nx + gid.x;
+    let idx = rad * params.nx + gid.x;
     let z0 = z_m[idx];
-    let r0 = i32(gid.y);
+    let r0 = i32(rad);
     let c0 = i32(gid.x);
 
-    // 1. SVF = (1/K) * sum(cos^2(h_k))
+    // 1. SVF = (1/K) * sum(cos^2(h_k)), cos^2(h) = 1 / (1 + tan^2(h))
     var svf_sum: f32 = 0.0;
     let k_f = f32(params.n_riktningar);
     for (var k: u32 = 0u; k < params.n_riktningar; k = k + 1u) {
-        let phi = TWO_PI * f32(k) / k_f;
-        let h = horisont_riktning(r0, c0, z0, phi);
-        let ch = cos(h);
-        svf_sum = svf_sum + ch * ch;
+        let r = riktningar[k];
+        let m = horisont_lutning(r0, c0, z0, r.x, r.y);
+        svf_sum = svf_sum + 1.0 / (1.0 + m * m);
     }
     svf_ut[idx] = svf_sum / k_f;
 
@@ -116,8 +136,8 @@ fn berakna_svf_och_soltimmar(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var s: u32 = 0u; s < params.n_solsteg; s = s + 1u) {
         let sp = solbanor[s];
         if (sp.hojd_rad > 0.0) {
-            let h_sol = horisont_riktning(r0, c0, z0, sp.azimut_rad);
-            if (sp.hojd_rad > h_sol) {
+            let m_sol = horisont_lutning(r0, c0, z0, sp.ex, sp.ey);
+            if (sp.tan_hojd > m_sol) {
                 sol_antal = sol_antal + 1u;
             }
         }

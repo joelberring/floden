@@ -6,6 +6,7 @@ import type { ProvTillgang } from "./provtillgang.ts";
 import { TILLGANG_TEXT } from "./provtillgang.ts";
 import type { WebGpuStatus } from "./webgpuStatus.ts";
 import { SKISSLAGE_TEXT } from "./benchmarkFormat.ts";
+import { VERKLIG_RIKTNINGAR, VERKLIG_RMAX_CELLER, VERKLIG_STICKPROV } from "./verkligStorlek.ts";
 
 export interface ProvFallInfo {
   id: string;
@@ -34,6 +35,20 @@ export interface ProvResultatRad {
   serverMs: number | null;
 }
 
+/** Uppgifter om provet i verklig storlek (inget serverfacit; stickprov mot f64 på processorn). */
+export interface VerkligInfo {
+  nx: number;
+  ny: number;
+  rmaxCeller: number;
+  nRiktningar: number;
+  antalPass: number;
+  buffrarMb: number;
+  stickprov: number;
+  /** Enhetens gränser (de som gäller för körningen, inte adapterns). */
+  granser: Readonly<Record<string, number>>;
+  referensMs: number;
+}
+
 export interface ProvTillstand {
   tillgang: ProvTillgang | "laddar";
   webgpu: WebGpuStatus | "laddar";
@@ -46,6 +61,8 @@ export interface ProvTillstand {
   fel: string | null;
   upprepningar: number;
   toleranser: Readonly<Record<string, number>>;
+  /** Senaste provet i verklig storlek, eller null. Valfritt så att äldre tillstånd fungerar. */
+  verklig?: VerkligInfo | null;
 }
 
 export function esc(t: string): string {
@@ -108,6 +125,28 @@ function resultatTabell(rader: readonly ProvResultatRad[]): string {
     </table>`;
 }
 
+function verkligAvsnitt(v: VerkligInfo | null | undefined): string {
+  const forklaring = `<p>Ett påhittat område på 1 874 × 1 874 m med 1 m-celler (3 511 876 celler), byggt i
+    webbläsaren: kvarter med 6–42 m höga lameller på kuperad mark. Stockholms förval för sökavståndet
+    (60 m / tan 5°, ${VERKLIG_RMAX_CELLER} celler), ${VERKLIG_RIKTNINGAR} riktningar och solbanan från provfallet ovan.
+    Servern har inget facit i den här storleken; avvikelsen mäts i ${VERKLIG_STICKPROV} utvalda celler mot samma
+    algoritm i f64 på processorn. Körningen delas i pass så att inget enskilt pass blir långt.</p>`;
+  if (!v) return forklaring;
+  const granser = Object.entries(v.granser)
+    .map(([k, x]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(String(x))}</td></tr>`)
+    .join("");
+  return `${forklaring}
+    <table class="prov-tabell" data-prov="verklig">
+      <tbody>
+        <tr><th scope="row">Fält</th><td>${v.nx} × ${v.ny} celler, sökavstånd ${v.rmaxCeller} celler, ${v.nRiktningar} riktningar</td></tr>
+        <tr><th scope="row">Pass</th><td>${v.antalPass}</td></tr>
+        <tr><th scope="row">Buffertar</th><td>${talText(v.buffrarMb)} MB (beräknat)</td></tr>
+        <tr><th scope="row">Stickprov</th><td>${v.stickprov} celler, referensen tog ${talText(v.referensMs)} ms på processorn</td></tr>
+        ${granser || `<tr><th scope="row">Enhetens gränser</th><td>webbläsaren redovisar dem inte; WebGPU:s förval gäller</td></tr>`}
+      </tbody>
+    </table>`;
+}
+
 export function provSidaHtml(t: ProvTillstand): string {
   const rubrik = `<h1 class="etikett prov-rubrik">Prov i webbläsaren: WebGPU</h1>`;
   if (t.tillgang === "laddar") return `<section class="prov">${rubrik}<p>Laddar …</p></section>`;
@@ -131,7 +170,9 @@ export function provSidaHtml(t: ProvTillstand): string {
       ${rubrik}
       <p class="prov-skiss" role="note"><strong>Skissläge.</strong> ${esc(SKISSLAGE_TEXT)}</p>
       <p>Skuggarna <code>dagsljus_horisont.wgsl</code> och <code>vatten_2d.wgsl</code> körs här på ditt grafikkort i f32.
-        Samma fall räknas på servern i f64 (facit). Sidan visar skillnaden och tiden, och du kan ladda ned
+        Proven <em>Kör dagsljus</em> (300 × 300 m) och <em>Kör vatten 2D</em> räknas också på servern i f64, och det är
+        facit. Provet i verklig storlek (avsnitt 4) har inget serverfacit: där jämförs ett stickprov med samma
+        algoritm i f64 på processorn. Sidan visar skillnaden och tiden, och du kan ladda ned
         resultatet som JSON (<code>floden-benchmark/v1</code>, källa webbläsare).</p>
       <h2 class="etikett">1. WebGPU</h2>
       ${webgpuAvsnitt(t.webgpu)}
@@ -147,6 +188,7 @@ export function provSidaHtml(t: ProvTillstand): string {
         <button type="button" class="knapp" data-prov="kor-dagsljus"${dis}>Kör dagsljus</button>
         <button type="button" class="knapp" data-prov="kor-vatten"${dis}>Kör vatten 2D</button>
         <button type="button" class="knapp knapp-svart" data-prov="kor-alla"${dis}>Kör alla</button>
+        <button type="button" class="knapp" data-prov="kor-verklig"${dis}>Kör verklig storlek</button>
         <button type="button" class="knapp" data-prov="ladda-ned">Ladda ned JSON</button>
       </div>
       ${t.pagar ? `<p class="prov-pagar" role="status">${esc(t.pagar)}</p>` : ""}
@@ -154,5 +196,7 @@ export function provSidaHtml(t: ProvTillstand): string {
       ${problem ? `<ul class="prov-problem">${problem}</ul>` : ""}
       <h2 class="etikett">3. Resultat</h2>
       ${resultatTabell(t.resultat)}
+      <h2 class="etikett">4. Verklig storlek</h2>
+      ${verkligAvsnitt(t.verklig)}
     </section>`;
 }
