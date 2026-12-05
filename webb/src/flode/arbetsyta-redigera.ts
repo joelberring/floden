@@ -634,8 +634,9 @@ export function skapaRedigeraKontroller(ctx: RedigeraKontext): RedigeraKontrolle
     if (kontrollTimer !== null) window.clearTimeout(kontrollTimer);
     kontrollTimer = null;
     if (t.dok.tom()) {
+      // Ett tomt förslag sparas inte; det senast sparade får inte räknas i dess ställe (W13).
       ritaSparStatus();
-      return Boolean(t.scenario);
+      return false;
     }
     const namnFalt = el<HTMLInputElement>("ar-namn");
     if (!namnFalt.value.trim()) {
