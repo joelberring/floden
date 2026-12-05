@@ -636,7 +636,7 @@
         ],
         "varningar": [],
         "atgarder": [
-          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 10–14 skattas 219 s och 1019 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar)."
+          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 10–14 skattas 219 s och 1019 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar). Eller räkna i en egen fråga (K20, MCP:s fraga_skapa) med parametern cellstorlek_m = 2; cellstorleken går inte att ändra i webben."
         ],
         "tid_s": 544.644,
         "ram_mb": 1742.49,
