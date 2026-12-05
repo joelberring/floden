@@ -117,6 +117,15 @@ def registrera(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         ),
     )
     stada.add_argument(
+        "--rapport-rot",
+        type=Path,
+        default=None,
+        help=(
+            "Rapportmappen vid --alla (förval [webb] rapportmapp; "
+            "projekt-rotens rapporter/ läses alltid)."
+        ),
+    )
+    stada.add_argument(
         "--max-gb",
         type=float,
         default=None,
@@ -195,6 +204,7 @@ def kor(args: argparse.Namespace) -> int:
                     cache_rot=args.cache_rot,
                     projekt_rot=args.projekt_rot,
                     demo_rot=args.demo_rot,
+                    rapport_rot=args.rapport_rot,
                     max_gb=args.max_gb,
                     max_alder_dagar=args.max_alder_dagar,
                     grace_minuter=args.grace_minuter,

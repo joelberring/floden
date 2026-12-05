@@ -257,3 +257,62 @@ def test_rapportmapp_ur_konfig_och_miljo(tmp_path: Path) -> None:
     assert k2.rapport_rot == tmp_path
     k3 = las_lokal_disk_konfig(None, miljo={})
     assert k3.rapport_rot is None and k3.projekt_rot == Path("data/lokal")
+
+
+def test_ingen_rapportmapp_varnar_i_handlaget(tmp_path: Path) -> None:
+    """Granskning punkt 3: rapporter på annan plats skyddas inte, men städaren varnar."""
+    cache_rot = tmp_path / "cache"
+    projekt_rot = tmp_path / "lokal"
+    projekt_rot.mkdir()
+    a = _skapa_korning(cache_rot, "a", ts=GAMMAL)
+    konfig = LokalDiskKonfig(cache_rot=cache_rot, projekt_rot=projekt_rot)
+    res = stada_lokal_disk(konfig, torrkor=True, nu_ts=NU)
+    assert any("Ingen rapportmapp hittades" in v for v in res.varningar), res.varningar
+    assert res.planerade == ("webb/korningar/a",)
+    assert a.is_dir()
+
+
+def test_ingen_rapportmapp_i_automatlaget_raderar_inga_korningar(tmp_path: Path) -> None:
+    """Automatisk städning utan läsbar rapportmapp: konservativt, inga körningar raderas."""
+    from drift.auto_stadare import las_auto_stadare_konfig
+
+    cache_rot = tmp_path / "cache"
+    projekt_rot = tmp_path / "lokal"
+    projekt_rot.mkdir()
+    a = _skapa_korning(cache_rot, "a", ts=GAMMAL)
+    auto = las_auto_stadare_konfig(
+        None, miljo={}, cache_rot=cache_rot, projekt_rot=projekt_rot, demo_rot=tmp_path / "x"
+    )
+    assert auto.disk_konfig.kraver_rapportmapp is True
+    res = stada_lokal_disk(auto.disk_konfig, torrkor=False, nu_ts=NU)
+    assert a.is_dir()
+    assert res.per_kategori["korningar"]["antal_raderade"] == 0
+    assert any("raderar inga körningar" in v for v in res.varningar)
+    # När rapportmappen finns städas oskyddade körningar som förut.
+    (projekt_rot / "rapporter").mkdir()
+    res2 = stada_lokal_disk(auto.disk_konfig, torrkor=False, nu_ts=NU)
+    assert not a.exists()
+    assert not any("Ingen rapportmapp" in v for v in res2.varningar)
+
+
+def test_automatisk_stadning_loggar_varningstexterna(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Granskning punkt 2: varningarna och antalet rapportskyddade körningar syns i loggen."""
+    import logging
+
+    from drift.auto_stadare import AutoDiskStadare
+
+    cache_rot, rapporter, konfig = _miljo(tmp_path)
+    _skapa_korning(cache_rot, "a", ts=GAMMAL)
+    _skapa_korning(cache_rot, "b", ts=GAMMAL)
+    (rapporter / "r-000000000009").mkdir()
+    (rapporter / "r-000000000009" / "rapport.json").write_bytes(b"\xff\xfe trasig")
+    stadare = AutoDiskStadare(konfig, stadare_fn=lambda k: stada_lokal_disk(k, nu_ts=NU))
+    with caplog.at_level(logging.INFO, logger="drift.auto_stadare"):
+        res = stadare.kor_ett_svep()
+    assert res is not None
+    assert (cache_rot / "webb" / "korningar" / "a").is_dir()
+    text = caplog.text
+    assert "av rapport: 2" in text
+    assert "Oläsbar fil (rapport r-000000000009); alla körningar skyddas." in text

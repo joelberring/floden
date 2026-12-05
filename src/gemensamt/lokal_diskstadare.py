@@ -98,6 +98,8 @@ class LokalDiskKonfig:
     aktuell_lager_version: str | None = None
     rapport_rot: Path | None = None
     """Rapportmappen (`[webb] rapportmapp`). `projekt_rot/rapporter` läses alltid också."""
+    kraver_rapportmapp: bool = False
+    """Sant i den automatiska städningen: hittas ingen läsbar rapportmapp skyddas alla körningar."""
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.max_gb) or self.max_gb <= 0.0:
@@ -210,6 +212,7 @@ def las_lokal_disk_konfig(
     aktuell_lager_version: str | None = None,
     anvand_standard_rotter: bool = True,
     rapport_rot: Path | None = None,
+    kraver_rapportmapp: bool = False,
 ) -> LokalDiskKonfig:
     """Läser konfiguration för lokal diskstädning ur argument, miljövariabler och `config.toml`.
 
@@ -297,6 +300,7 @@ def las_lokal_disk_konfig(
         projekt_rot=vald_projekt_rot,
         demo_rot=vald_demo_rot,
         rapport_rot=vald_rapport_rot,
+        kraver_rapportmapp=kraver_rapportmapp,
         max_gb=_float_val(max_gb, "FLODEN_LOKAL_DISK_MAX_GB", "max_gb", STANDARD_MAX_GB),
         mal_andel=_float_val(
             mal_andel, "FLODEN_LOKAL_DISK_MAL_ANDEL", "mal_andel", STANDARD_MAL_ANDEL
@@ -657,6 +661,7 @@ def _samla_rapportskydd(konfig: LokalDiskKonfig, befintliga: Mapping[str, str]) 
     ids: set[str] = set()
     varn: list[str] = []
     skydda_alla = False
+    hittad = False
     for rrot in _rapportrotter(konfig):
         if rrot.is_symlink():
             varn.append("Rapportmappen är en symlänk; alla körningar skyddas.")
@@ -670,7 +675,9 @@ def _samla_rapportskydd(konfig: LokalDiskKonfig, befintliga: Mapping[str, str]) 
             continue
         filer: list[tuple[Path, str]] = []
         try:
-            for post in sorted(rrot.iterdir(), key=lambda p: p.name):
+            poster = sorted(rrot.iterdir(), key=lambda p: p.name)
+            hittad = True
+            for post in poster:
                 if post.name == "jobb" and post.is_dir() and not post.is_symlink():
                     filer.extend(
                         (f, f"rapportjobb {f.stem}")
@@ -709,6 +716,21 @@ def _samla_rapportskydd(konfig: LokalDiskKonfig, befintliga: Mapping[str, str]) 
                     f"(trasig referens): {', '.join(saknas[:5])}"
                     + (" …" if len(saknas) > 5 else "")
                 )
+    if not hittad and not skydda_alla and befintliga:
+        sokta = ", ".join(str(p) for p in _rapportrotter(konfig)) or "(ingen angiven)"
+        if konfig.kraver_rapportmapp:
+            varn.append(
+                f"Ingen rapportmapp hittades (sökt i: {sokta}); den automatiska städningen "
+                "raderar inga körningar förrän rapportmappen finns eller anges "
+                "(FLODEN_LOKAL_DISK_RAPPORT_ROT eller [webb] rapportmapp)."
+            )
+            skydda_alla = True
+        else:
+            varn.append(
+                f"Ingen rapportmapp hittades (sökt i: {sokta}); körningar som rapporter på "
+                "annan plats pekar på skyddas inte. Ange rapportmappen med --rapport-rot, "
+                "FLODEN_LOKAL_DISK_RAPPORT_ROT eller [webb] rapportmapp."
+            )
     return _Rapportskydd(frozenset(ids), skydda_alla, tuple(varn))
 
 
