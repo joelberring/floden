@@ -162,11 +162,16 @@ def _bygg_vagsegment_fran_projekt_trafik(
         "bortfiltrerade_saknar_geometri": saknar_geometri,
     }
     if not valda:
+        # Serverns skäl (t.ex. att geografin saknar trafiklager) följer med felet (L7).
+        varningar = " ".join(
+            str(v).strip() for v in (trafik.get("varningar") or []) if str(v).strip()
+        )
         raise FlodenFel(
             "Projektets klippta trafiklager saknar kompletta väglänkar med ÅDT, hastighet och "
             f"tung andel (i utsnitt: {len(features)} länkar; saknar ÅDT: {saknar_adt}, "
             f"hastighet: {saknar_hastighet}, tung andel: {saknar_andel_tung}). "
-            "Ange 'vagsegment' uttryckligen eller komplettera trafikuppgifterna i projektet.",
+            + (f"Skäl: {varningar} " if varningar else "")
+            + "Ange 'vagsegment' uttryckligen eller komplettera trafikuppgifterna i projektet.",
             "fel_indata",
         )
     return valda, urval

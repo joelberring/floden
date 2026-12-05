@@ -6,6 +6,7 @@
  *
  * Alla symboler för trafiktabellen återexporteras från `./bullerflik.ts` för full bakåtkompatibilitet.
  */
+import { lasarSparr } from "./roll.ts";
 import type { Utbredning } from "../fragor-typer.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
@@ -72,6 +73,8 @@ export interface TrafikTabellOpts {
   laddar?: boolean;
   sparar?: boolean;
   fel?: string | null;
+  /** Rollen läsare (W12): Spara trafikuppgifter är avstängd. */
+  lasare?: boolean;
 }
 
 /** URL för projektets klickbara väglänkar (`GET` / `POST /api/projekt/<id>/trafik`). */
@@ -377,7 +380,7 @@ export function trafikTabellHtml(opts: TrafikTabellOpts): string {
           </table>
           </div>
           <div class="ar-bl-trafik-atgarder">
-            <button type="button" class="flode-knapp liten" id="ar-bl-spara-trafik"${opts.sparar ? " disabled" : ""}>${opts.sparar ? "Sparar …" : "Spara trafikuppgifter"}</button>
+            <button type="button" class="flode-knapp liten" id="ar-bl-spara-trafik"${opts.lasare ? lasarSparr(true) : opts.sparar ? " disabled" : ""}>${opts.sparar ? "Sparar …" : "Spara trafikuppgifter"}</button>
           </div>
         </div>`
       : "";

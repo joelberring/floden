@@ -3,6 +3,7 @@
  * för Steg 2 · Karta & analys (arbetsyta).
  * Inga direkta webbläsar-/WebGL-beroenden: fullt importbar direkt i Node 24.
  */
+import { LASARE_TEXT } from "./roll.ts";
 import { lasJson } from "../api.ts";
 import type { ResultatSvar } from "../fragor-typer.ts";
 import type { BifurkationsPunktPost, ProjektInfo } from "../karta/kartapi.ts";
@@ -59,7 +60,7 @@ import {
 import { aktuellGrundkarta, tillampaGrundkarta, type GrundkartaVal } from "./grundkartval.ts";
 import type { GyfUtciKontroller, PlatsensVaderUtciInfo } from "./gyf-utci.ts";
 import { arPagaende } from "./korning.ts";
-import { LUFT_AMNE, type EmissionsKallaVal, type LuftSkissAnalysSvar } from "./luftflik.ts";
+import { LUFT_AMNE, trafikSaknasText, type EmissionsKallaVal, type LuftSkissAnalysSvar } from "./luftflik.ts";
 import type { MatVerktyg } from "./matverktyg.ts";
 import { flaskhalsPunkter, type Amne, type Underlag } from "./nyckeltal.ts";
 import { osakerhetTal, overfallRader, type OsakerhetSvar } from "./osakerhet.ts";
@@ -354,6 +355,8 @@ export function hanteraLuftOchEkologiSkrivbordChange(
     ritaAnalysPanel: () => void;
     ritaEkologiSkrivbord: () => void;
     synkaEkologiSkrivbordKarta: () => void;
+    /** Sant för rollen läsare (W12): importen skickas inte. */
+    hamtaLasare?: () => boolean;
   },
 ): boolean {
   if (m instanceof HTMLInputElement && m.name === "ar-luft-emissionskalla") {
@@ -402,6 +405,11 @@ export function hanteraLuftOchEkologiSkrivbordChange(
     const fil = m.files?.[0];
     m.value = "";
     if (!fil) return true;
+    if (ctx.hamtaLasare?.()) {
+      ctx.sattEkologiSkrivbordFel(LASARE_TEXT);
+      ctx.ritaEkologiSkrivbord();
+      return true;
+    }
     const check = valideraFaltlagerFil(fil.name, fil.size);
     if (!check.ok) {
       ctx.sattEkologiSkrivbordFel(check.fel);
@@ -637,6 +645,8 @@ export function laddaProjektTillaggslager(ctx: {
   bullerKontroller: BullerKontroller | null;
   gyfUtciKontroller: GyfUtciKontroller;
   sattTrafikLankar: (v: TrafikLank[]) => void;
+  /** Skälet till att trafikdata saknas (L7), eller null. */
+  sattTrafikSaknas?: (text: string | null) => void;
   sattVaderLuftData: (v: ProjektVaderLuftApiSvar) => void;
   sattEkologiSkrivbord: (
     data: ProjektEkologiSkrivbordApiSvar,
@@ -653,6 +663,8 @@ export function laddaProjektTillaggslager(ctx: {
       if (ctx.arAvslutad()) return;
       const lankar = tolkaProjektTrafikGeoJson(svar);
       ctx.sattTrafikLankar(lankar);
+      ctx.sattTrafikSaknas?.(trafikSaknasText(svar));
+      if (ctx.hamtaAmne() === LUFT_AMNE) ctx.ritaAnalysPanel();
       ctx.bullerKontroller?.sattTrafikLankar(lankar);
       ctx.synkaTrafikKarta();
     })
