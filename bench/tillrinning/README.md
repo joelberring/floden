@@ -517,7 +517,7 @@ tabellen är mätt efter det.
 | Per projekt: kärnans väg, tak 150 m (K20-fråga, `kor_fraga_i_barnprocess`) | 4 104 676 | 21 s | 1 120 MB | ja |
 
 Celltaket räknar hela den omslutande rektangeln, också cellerna utanför den hydrologiska rutan (som
-bara är utlopp). Förberäkningen på disk: 5 byte per cell plus en nodtabell (`huvud`: ca 100 MB).
+bara är utlopp). Förberäkningen på disk: 12 byte per cell plus en nodtabell (`huvud`: 137 MB).
 
 ### Kärnans väg och förvalet
 
