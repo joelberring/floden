@@ -77,13 +77,14 @@ test som föll före rättningen och går igenom nu.
   upptagen och asyncio-poolens storlek + 2 väntande `GET /api/analys/gyf`: `/api/halsa` svarar inom 1 s
   (före: timeout efter 10 s); ogiltiga GYF-, UTCI-, `intervall`- och `svf-intervall`-anrop får 400 inom 1 s
   (före: 503 efter väntan).
-- **2 Platsen per jobb, lätta analyser för sig (ägarens beslut 2026-12-05).** (a) En körning räknar ett
-  jobb per barnprocess (`ett_jobb`, returkod 75 = paus; i trådläget en paus i `on_jobb_klart`) och släpper
-  platsen mellan jobben; ett väntande anrop kommer in mellan dem (FIFO). Tids- och minnesgränsen gäller
-  per jobb (förut per körning i processläget). (b) GYF och UTCI uppmätta i verklig storlek (nedan) är lätta
-  och har en egen plats (en i taget) som inte väntar på körningarna; 460 MB hålls undan för den i
-  budgeten (`LATT_RESERV_MB`). Ekologi, buller, `intervall` och `svf-intervall` delar plats med kön.
-  (c) Ett anrop väntar högst jobbets tidsgräns + 20 s (320 s) på en tung plats, 60 s på den lätta.
+- **2 Platsen per jobb, en kö (ägarens beslut 2026-12-05).** (a) En körning räknar ett jobb per
+  barnprocess (`ett_jobb`, returkod 75 = paus; i trådläget en paus i `on_jobb_klart`) och släpper platsen
+  mellan jobben; ett väntande anrop kommer in mellan dem (FIFO). Tids- och minnesgränsen gäller per jobb
+  (förut per körning i processläget). (b) GYF och UTCI mättes i verklig storlek (nedan). En första version
+  av rättningen gav dem en egen lätt plats med 460 MB reserv i budgeten; **Joels beslut 2026-12-05: "GYF
+  kan få vänta"**, så den togs bort igen (commit ovanpå): alla analyser i anropet (GYF, UTCI, ekologi,
+  buller, `intervall`, `svf-intervall`, även via MCP) delar plats med kön, en kö, och ingen reserv dras av.
+  (c) Ett anrop väntar högst jobbets tidsgräns + 20 s (320 s) på en plats.
 - **3 Rapportjobbets luftsteg** anropar `kor_synkront(..., bakgrund=True)`: väntar upp till 4 × jobbets
   tidsgräns och räknas inte mot gränsen för väntande anrop (före: `KoFullFel` efter 60 s, jobbet `fel`).
 - **4 För lite minne.** Härledd gräns per jobb under `MIN_JOBB_RAM_MB` (300 MB) ger "Serverns minne räcker
@@ -104,14 +105,13 @@ Mätt (2026-12-05, samma slags maskin, 2 kärnor, Python 3.13, delad med andra a
 - GYF och UTCI i verklig storlek (3 511 876 celler, hela rutan utan projektform, barnprocess under vakten,
   `matning_analys.py --analyser gyf utci gyf_fore_efter utci_k180_fore_efter`): GYF 2,0 s / topp 510 MB,
   GYF före/efter 2,1 s / 606 MB, UTCI 2,0 s / 403 MB, UTCI 180 riktningar före/efter 11,9 s / 517 MB; RSS efter
-  importerna 204 MB. Reserven 460 MB = 402 MB (GYF före/efter utöver importerna) skalat till GYF:s celltak
-  4 M celler. En mätning per fall. CX23: gränsen per jobb blir 3 072 − 888 − 256 − 460 = 1 468 MB (förut 1 928);
-  skyfallet i verklig storlek (uppmätt 793 MB) ryms.
+  importerna 204 MB. En mätning per fall. Mätningen står kvar som underlag; GYF och UTCI delar ändå plats
+  med körningarna (Joels beslut). CX23: gränsen per jobb är som i första omgången 3 072 − 888 − 256 ≈ 1 928 MB.
 - Klient och server: webbklienten (`analysvantan.ts`) ger ett analysanrop 7 min totalt, högst 6 försök, och
   väntar `max(2, 4, 8, 16, 20 s; Retry-After)` mellan dem. Normalfallet, ett jobb på upp till 300 s pågår: anropet
   får platsen när jobbet är klart, i första försöket (väntan högst 320 s), och har minst 100 s kvar för själva
-  analysen (`svf-intervall` 60 s, `intervall` 20 s i verklig storlek). GYF/UTCI väntar inte på jobbet alls.
-  Klienten är oförändrad.
+  analysen (`svf-intervall` 60 s, `intervall` 20 s i verklig storlek). GYF bakom ett jobb på 300 s: högst
+  320 s väntan + högst 2,1 s (UTCI 11,9 s) räkning, inom 420 s i ett försök. Klienten är oförändrad.
 - `test_e2_1_en_ko.py` och `test_e2_2_minnesbudget.py` med `FLODEN_TIDSFAKTOR=4`: 10 varv, 40 godkända varje
   gång (ca 42 s). `tests/floden_mcp` 145, `tests/rapport` 320, `tests/drift` + `test_e3_korplan_a9_a10` 76 (1
   överhoppat). `ruff` och `mypy src` (452 filer) rena.
@@ -122,15 +122,14 @@ Mätt (2026-12-05, samma slags maskin, 2 kärnor, Python 3.13, delad med andra a
   tog 25,09 s mot gränsen 25 s med belastningen ca 3 på 2 kärnor (andra agenter); ensam efteråt (belastning 0)
   godkänt, 2 av 2. Buller väntar inte på något här; rättningen ändrar inte analysen.
 Ändrade tester från första omgången (följder av rättningen): räkningen av barnprocesser i två tester (en per
-jobb nu), den uttryckliga gränsen 900 → 700 MB i `test_e2_2` (två jobb om 900 MB ryms inte längre bredvid
-reserven), och falska GYF/UTCI/buller-funktioner anropar `fore_tung_berakning()` som de riktiga.
+jobb nu) och falska GYF/UTCI/buller-funktioner anropar `fore_tung_berakning()` som de riktiga. Efter Joels
+beslut: testerna för den lätta platsen är ersatta av ett test att GYF/UTCI väntar på en upptagen plats och
+syns som köade i hälsan; negativ budget prövas med gränsen 1 100 MB.
 Öppet:
 - En barnprocess per jobb kostar uppstart (importerna ca 0,8 s här, plus planeringen) per nytt jobb.
   Körningar med många rutor blir något långsammare; inte mätt på servern.
 - Tids- och minnesgränsen gäller nu per jobb i processläget: en körning med flera jobb kan ta längre total tid
   än 300 s. Avsiktligt (namnet `FLODEN_JOBB_MAX_TID_S`, `docs/VALIDERING.md` "körtid per jobb"), men en ändring.
-- `intervall` (20 s och ca 480 MB i verklig storlek, mest inläsningen av markmodellen) är kvar på den tunga
-  platsen; den kan flyttas till den lätta om ägaren vill, då med större reserv.
 - Gränsen två väntande anrop är vald efter asyncio-poolen på 2 vCPU (6 trådar) så att hälsan alltid får en
   tråd; vektorlagrens egen semafor (2) och andra tunga POST (2) tar också trådar ur samma pool, som förut.
 - Analyserna i anropet (`svf-intervall` ca 1,5 GB) räknas fortfarande i huvudprocessen utan barnprocessens

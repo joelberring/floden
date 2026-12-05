@@ -130,7 +130,8 @@ rutan (före och efter räknas). UTCI nedsamplar rutan till högst 360 000 celle
 | UTCI (16 riktningar) | 2,0 s | 0,9 s | 204 MB | 403 MB |
 | UTCI 180 riktningar, före/efter | 11,9 s | 11,0 s | 204 MB | 517 MB |
 
-GYF och UTCI är lätta: högst 12 s och högst ca 400 MB utöver processen efter importerna. De har
-därför en egen plats (en i taget) som inte väntar på körningarna, och 460 MB hålls undan för den i
-minnesbudgeten (402 MB skalat till GYF:s celltak 4 M celler). En mätning per fall, delad maskin.
+GYF och UTCI tar högst 12 s och högst ca 400 MB utöver processen efter importerna. En mätning per
+fall, delad maskin. De delar ändå plats med körningarna och de övriga analyserna (en kö; Joels beslut
+2026-12-05, "GYF kan få vänta"): i normalfallet väntar de högst ett jobb (320 s) och räknar sedan
+några sekunder, inom webbklientens 7 min.
 

@@ -329,20 +329,15 @@ def test_samtidiga_forsta_anrop_ser_alla_losare(monkeypatch: pytest.MonkeyPatch)
 
 
 def _hall_platserna(t: FragaTjanst) -> tuple[threading.Event, threading.Thread]:
-    """Håller alla platser (tunga och lätta) i en annan tråd tills händelsen sätts."""
+    """Håller platserna i en annan tråd tills händelsen sätts."""
     slapp = threading.Event()
     tagna = threading.Event()
 
     def hall() -> None:
-        platser = [t.platser, getattr(t, "latta_platser", None)]
-        for p in platser:
-            if p is not None:
-                assert p.ta(5.0)
+        assert t.platser.ta(5.0)
         tagna.set()
         slapp.wait(120)
-        for p in platser:
-            if p is not None:
-                p.slapp()
+        t.platser.slapp()
 
     trad = threading.Thread(target=hall, daemon=True)
     trad.start()
@@ -382,8 +377,6 @@ def test_vantande_get_analyser_tar_inte_tradarna_fran_halsan(
     monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
     app = _app(tmp_path)
     app.fragor.tung_plats_vanta_s = 60.0
-    if hasattr(app.fragor, "latt_plats_vanta_s"):
-        app.fragor.latt_plats_vanta_s = 60.0
     inne = threading.Event()
     slapp = threading.Event()
 
@@ -443,8 +436,6 @@ def test_ogiltigt_anrop_far_sitt_fel_utan_att_vanta(
     monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
     app = _app(tmp_path)
     app.fragor.tung_plats_vanta_s = 3.0
-    if hasattr(app.fragor, "latt_plats_vanta_s"):
-        app.fragor.latt_plats_vanta_s = 3.0
     slapp, trad = _hall_platserna(app.fragor)
     try:
         t0 = time.monotonic()
@@ -522,19 +513,21 @@ def test_platsen_slapps_mellan_jobben(
     ("sokvag", "namn"),
     [("/api/analys/gyf", "kor_gyf_analys"), ("/api/analys/varmestress", "kor_varmestress_analys")],
 )
-def test_gyf_och_utci_vantar_inte_pa_tunga_berakningar(
+def test_gyf_och_utci_vantar_pa_upptagen_plats_och_syns_i_kon(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sokvag: str, namn: str
 ) -> None:
-    """GYF och UTCI är uppmätt lätta (`bench/verklig_storlek/matning_analys.json`): de har en egen
-    plats och blockeras inte av en lång körning på den tunga platsen."""
+    """Joels beslut 2026-12-05 ("GYF kan få vänta"): en kö. GYF och UTCI delar plats med
+    körningarna, väntar på en upptagen plats, syns som köade i hälsan och räknar när den släpps."""
     from webb import gyf_utci
 
     monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
     app = _app(tmp_path)
-    app.fragor.tung_plats_vanta_s = 0.5
+    app.fragor.tung_plats_vanta_s = 30.0
+    sett: list[dict[str, int]] = []
 
     def falsk(*_a: Any, **_kw: Any) -> dict[str, Any]:
         fragor_mod.fore_tung_berakning()
+        sett.append(app.fragor.ko_status())
         return {}
 
     monkeypatch.setattr(gyf_utci, namn, falsk)
@@ -544,44 +537,21 @@ def test_gyf_och_utci_vantar_inte_pa_tunga_berakningar(
         with app.fragor.tung_plats("en lång körning"):
             slapp.wait(60)
 
-    trad, _ = _i_trad(hall_tung)
+    hallare, _ = _i_trad(hall_tung)
     try:
         time.sleep(0.2)
-        assert app.fragor.ko_status()["pagaende"] == 1
-        assert _post(app, sokvag, {"omrade_id": "A1_enkel_sanka"}) == 200
+        trad, ut = _i_trad(lambda: _post(app, sokvag, {"omrade_id": "A1_enkel_sanka"}))
+        time.sleep(0.5)
+        assert sett == []  # väntar
+        ko = app.halsa()["ko"]
+        assert ko["koade"] == 1 and ko["pagaende"] == 1
+        slapp.set()
+        trad.join(30 * TIDSFAKTOR)
+        assert ut.get("svar") == 200, ut
+        assert sett == [{"koade": 0, "pagaende": 1, "max_ko": app.fragor.max_ko}]
     finally:
         slapp.set()
-        trad.join(10)
-        app.fragor.stang()
-
-
-def test_latta_analyser_raknas_en_i_taget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from webb import gyf_utci
-
-    app = _app(tmp_path)
-    rakna = Samtidighet()
-    sett: list[dict[str, int]] = []
-
-    def falsk(*_a: Any, **_kw: Any) -> dict[str, Any]:
-        fragor_mod.fore_tung_berakning()
-        with rakna:
-            sett.append(app.fragor.ko_status())
-            time.sleep(0.5)
-        return {}
-
-    monkeypatch.setattr(gyf_utci, "kor_gyf_analys", falsk)
-    monkeypatch.setattr(gyf_utci, "kor_varmestress_analys", falsk)
-    try:
-        tradar = [
-            _i_trad(lambda: _post(app, "/api/analys/gyf", {"omrade_id": "A1_enkel_sanka"})),
-            _i_trad(lambda: _post(app, "/api/analys/varmestress", {"omrade_id": "A1_enkel_sanka"})),
-        ]
-        for trad, _ in tradar:
-            trad.join(60)
-        assert [ut.get("svar") for _, ut in tradar] == [200, 200]
-        assert rakna.max == 1
-        assert sett and all(s["pagaende"] == 1 for s in sett)
-    finally:
+        hallare.join(10)
         app.fragor.stang()
 
 
@@ -683,9 +653,9 @@ def test_get_gyf_och_varmestress_tar_platsen(
 ) -> None:
     from webb import gyf_utci
 
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
     app = _app(tmp_path)
     app.fragor.tung_plats_vanta_s = 0.2
-    app.fragor.latt_plats_vanta_s = 0.2
 
     def falsk(*_a: Any, **_kw: Any) -> dict[str, Any]:
         fragor_mod.fore_tung_berakning()

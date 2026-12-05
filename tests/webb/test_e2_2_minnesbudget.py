@@ -47,23 +47,7 @@ def _tjanst(tmp: Path) -> FragaTjanst:
     )
 
 
-MARGINAL = fragor_mod.MINNESMARGINAL_MB + fragor_mod.LATT_RESERV_MB
-"""Marginalen och reserven för den lätta platsen (GYF/UTCI, uppmätt) dras båda av budgeten."""
-
-
-def test_latta_platsens_reserv_dras_av_budgeten(
-    tmp_path: Path, server: dict[str, float | None]
-) -> None:
-    t = _tjanst(tmp_path)
-    try:
-        mb = t.minnesbudget()
-        assert mb["latt_reserv_mb"] == fragor_mod.LATT_RESERV_MB >= 400.0
-        assert mb["budget_mb"] == pytest.approx(
-            3072.0 - 888.0 - fragor_mod.MINNESMARGINAL_MB - fragor_mod.LATT_RESERV_MB
-        )
-        assert t._effektiv_jobb_max_ram_mb() == pytest.approx(mb["budget_mb"])
-    finally:
-        t.stang()
+MARGINAL = fragor_mod.MINNESMARGINAL_MB
 
 
 def test_driftens_varden_ger_ett_jobb_i_taget_och_varning(
@@ -111,12 +95,11 @@ def test_uttrycklig_mindre_grans_ger_tva_platser_utan_varning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: dict[str, float | None]
 ) -> None:
     monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "2")
-    # 2 × 700 MB ryms i 3 072 − 888 MB minus marginalen och reserven för GYF/UTCI (1 468 MB).
-    monkeypatch.setenv("FLODEN_JOBB_MAX_RAM_MB", "700")
+    monkeypatch.setenv("FLODEN_JOBB_MAX_RAM_MB", "900")
     t = _tjanst(tmp_path)
     try:
         assert t.platser.antal == 2
-        assert t._effektiv_jobb_max_ram_mb() == 700.0
+        assert t._effektiv_jobb_max_ram_mb() == 900.0
         assert t.minnesbudget()["varningar"] == []
     finally:
         t.stang()
@@ -205,7 +188,7 @@ def test_for_lite_minne_nekas_med_begriplig_text(
     """Negativ budget gav tidigare gränsen 1,0 MB och "överstiger gränsen 1.0 MB" i
     förhandsgranskningen. Nu nekas tunga jobb med en text om serverns minne, och det loggas vid
     start."""
-    server["grans"] = 1200.0
+    server["grans"] = 1100.0
     with caplog.at_level(logging.WARNING, logger="webb.fragor"):
         t = _tjanst(tmp_path)
     try:
@@ -214,7 +197,7 @@ def test_for_lite_minne_nekas_med_begriplig_text(
             t.forhandsgranska_fraga("vatten_a1_uppfyllnad")
         text = str(fel.value)
         assert "räcker inte" in text
-        assert "888 MB av 1200 MB" in text
+        assert "888 MB av 1100 MB" in text
         assert "1.0 MB" not in text
         with pytest.raises(fragor_mod.FlodenWebbFel) as fel2:
             t.kor_synkront("vatten_a1_uppfyllnad", "for-lite-minne")

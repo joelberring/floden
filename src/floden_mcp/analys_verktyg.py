@@ -221,7 +221,7 @@ def registrera_analysverktyg(
             payload["tillagg"] = tillagg
         try:
             # En av serverns platser för tunga beräkningar, som i webben (åtgärdsplan 2.1).
-            with tjanst.app.fragor.plats_efter_validering("GYF-analysen", latt=True):
+            with tjanst.app.fragor.plats_efter_validering("GYF-analysen"):
                 svar = kor_gyf_analys(
                     tjanst.app.kartverktyg,
                     tjanst.app.projekt,
@@ -291,7 +291,7 @@ def registrera_analysverktyg(
             if v is not None:
                 payload[k] = v
         try:
-            with tjanst.app.fragor.plats_efter_validering("värmestressanalysen", latt=True):
+            with tjanst.app.fragor.plats_efter_validering("värmestressanalysen"):
                 svar = kor_varmestress_analys(
                     tjanst.app.kartverktyg,
                     tjanst.app.projekt,

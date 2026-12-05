@@ -77,20 +77,18 @@ if TYPE_CHECKING:
 
 
 
-def _med_tung_plats(
-    vad: str, *, latt: bool = False
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+def _med_tung_plats(vad: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Analysen räknas i anropets tråd men tar en av serverns platser för tunga beräkningar
     när indata är validerade (`FragaTjanst.plats_efter_validering`, åtgärdsplan 2.1): den köar
     med körningarna, syns i `/api/halsa` och ger 503 med `Retry-After` om ingen plats blir
-    ledig i tid. `latt`: den lätta platsen, för analyser som är uppmätt lätta (GYF, UTCI)."""
+    ledig i tid."""
 
     def dekor(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
         def med_plats(app: FlodenApiApp, *args: Any, **kwargs: Any) -> Any:
             # Platsen tas först när analysen har validerat indata och börjar läsa underlaget
             # (`fore_tung_berakning`): ett ogiltigt anrop får sitt fel utan att vänta.
-            with app.fragor.plats_efter_validering(vad, latt=latt):
+            with app.fragor.plats_efter_validering(vad):
                 return fn(app, *args, **kwargs)
 
         return med_plats
@@ -1102,7 +1100,7 @@ def kor_luft_atgarder_celf(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, A
     }
 
 
-@_med_tung_plats("GYF-analysen", latt=True)
+@_med_tung_plats("GYF-analysen")
 def hamta_gyf_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> dict[str, Any]:
     """Skrivlös `GET /api/analys/gyf`: Svensk GYF (U16, skiss) för `lasare`+."""
     from webb.gyf_utci import kor_gyf_analys, tolka_query_payload
@@ -1117,7 +1115,7 @@ def hamta_gyf_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> dict[
     )
 
 
-@_med_tung_plats("GYF-analysen", latt=True)
+@_med_tung_plats("GYF-analysen")
 def kor_gyf_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
     """Svar för `POST /api/analys/gyf`: Svensk GYF (U16, skiss) med valfri före/efter."""
     from webb.gyf_utci import kor_gyf_analys, tolka_json_kropp
@@ -1192,7 +1190,7 @@ def hamta_troskel_bild(app: FlodenApiApp, query: Mapping[str, Sequence[str]]) ->
     )
 
 
-@_med_tung_plats("värmestressanalysen", latt=True)
+@_med_tung_plats("värmestressanalysen")
 def hamta_varmestress_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> dict[str, Any]:
     """Skrivlös `GET /api/analys/varmestress`: UTCI/T_mrt (U15, skiss) för `lasare`+."""
     from webb.gyf_utci import kor_varmestress_analys, tolka_query_payload
@@ -1223,7 +1221,7 @@ def hamta_varmestress_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) 
     )
 
 
-@_med_tung_plats("värmestressanalysen", latt=True)
+@_med_tung_plats("värmestressanalysen")
 def kor_varmestress_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
     """Svar för `POST /api/analys/varmestress`: UTCI/T_mrt (U15, skiss, verklig SVF)."""
     from webb.gyf_utci import kor_varmestress_analys, tolka_json_kropp

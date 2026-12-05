@@ -381,7 +381,7 @@ def test_mcp_gyf_och_utci_vantar_pa_platsen_och_svarar_upptagen(
     demo: Demo, miljo: Miljo, tmp_path: Path
 ) -> None:
     """Åtgärdsplan 2.1 (granskningen av #268, punkt 5 och 7): MCP:s `analys_gyf` och `analys_utci`
-    tar samma lätta plats som webbens GYF/UTCI. Är den upptagen svarar verktyget begripligt att
+    tar samma plats som webbens GYF/UTCI och körningarna. Är den upptagen svarar verktyget begripligt att
     servern är upptagen och när man kan försöka igen, i stället för ett rått fel."""
     import threading
 
@@ -392,12 +392,12 @@ def test_mcp_gyf_och_utci_vantar_pa_platsen_och_svarar_upptagen(
     stack.mcp.app.kartverktyg.geomapp = geo.geo_rot
     stack.mcp.app.kartverktyg.projektrot = geo.proj_rot
     fragor = stack.mcp.app.fragor
-    fragor.latt_plats_vanta_s = 0.2
+    fragor.tung_plats_vanta_s = 0.2
     tagen = threading.Event()
     slapp = threading.Event()
 
     def hall() -> None:
-        with fragor.tung_plats("testet", latt=True):
+        with fragor.tung_plats("testet"):
             tagen.set()
             slapp.wait(60)
 
