@@ -275,3 +275,56 @@ def test_rapport_utdrag_for_en_rapport_i_serverns_storlek() -> None:
     assert "resonemang" in ut["sidindelning"]["kortade"]
     hel = server_mod._rapport_utdrag(d, "resonemang", None, None, None)  # noqa: SLF001
     assert hel["resonemang"] == d["resonemang"]
+
+
+# ------------------------------------------------------------------ R4: halv rapport märks och exporteras inte
+
+
+def test_auto_pastaenden_forkontroll_lagger_inte_till_nagot(mcp: Mcp, monkeypatch: pytest.MonkeyPatch) -> None:
+    import rapport.webbflode as wf
+
+    original = wf.pastaenden_for
+
+    def _med_okand_mottagare(rt: Any, r: Any) -> list[Any]:
+        kws = [dict(k) for k in original(rt, r)]
+        kws[-1]["mottagare"] = "finns_ej"
+        return kws
+
+    monkeypatch.setattr(wf, "pastaenden_for", _med_okand_mottagare)
+    r = mcp.anropa("rapport_skapa", {"korningar": ["demo-vatten"], "auto_pastaenden": True})
+    assert r.is_error
+    text = r.content[0].text
+    rid = re.search(r"Rapporten (r-[0-9a-f]{12})", text)
+    assert rid is not None and "OFULLSTÄNDIG" in text and "finns_ej" in text, text
+    assert "Inget påstående lades till" in text and "Exportkontrollen stoppar" in text, text
+    assert mcp.ok("rapport_hamta", {"rapport_id": rid.group(1)})["pastaenden"] == []
+    e = mcp.anropa("rapport_exportera", {"rapport_id": rid.group(1), "format": "pdf"})
+    assert e.is_error and "export_stoppad" in e.content[0].text, e.content[0].text
+
+
+def test_auto_pastaenden_som_faller_halvvags_marks_och_exporteras_inte(
+    mcp: Mcp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rapport.pastaende import PastaendeFel
+    from rapport.skissrapport import RapportTjanst
+
+    original = RapportTjanst.lagg_till_pastaende
+    antal = {"n": 0}
+
+    def _faller_pa_tredje(self: Any, *a: Any, **k: Any) -> Any:
+        antal["n"] += 1
+        if antal["n"] == 3:
+            raise PastaendeFel("påhittat fel i tredje påståendet")
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(RapportTjanst, "lagg_till_pastaende", _faller_pa_tredje)
+    r = mcp.anropa("rapport_skapa", {"korningar": ["demo-vatten"], "auto_pastaenden": True})
+    monkeypatch.setattr(RapportTjanst, "lagg_till_pastaende", original)
+    assert r.is_error
+    text = r.content[0].text
+    rid = re.search(r"Rapporten (r-[0-9a-f]{12})", text)
+    assert rid is not None and "OFULLSTÄNDIG" in text and "2 av" in text, text
+    assert "Exportkontrollen stoppar" in text, text
+    assert len(mcp.ok("rapport_hamta", {"rapport_id": rid.group(1)})["pastaenden"]) == 2
+    e = mcp.anropa("rapport_exportera", {"rapport_id": rid.group(1), "format": "pdf"})
+    assert e.is_error and "export_stoppad" in e.content[0].text, e.content[0].text

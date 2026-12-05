@@ -1851,18 +1851,68 @@ def _registrera_rapportverktyg(
             ai_resonemang and not r.pastaenden and auto_pastaenden is not False
         )
         if vill_auto:
+            from rapport.belaggskalla import HELA_OMRADET_NAMN, PROJEKTOMRADE_NAMN
             from rapport.webbflode import pastaenden_for
 
+            ofullstandig = (
+                f"Rapporten {r.rapport_id} skapades men är OFULLSTÄNDIG: de automatiska påståendena kunde "
+                "inte läggas till ({orsak})."
+            )
+
+            def _saknas_text() -> str:
+                r_nu = rapporter.hamta(r.rapport_id)
+                besvarade = {p.fraga_id for p in r_nu.pastaenden}
+                saknas = [f for f in r_nu.fragor if f not in besvarade]
+                if saknas:
+                    return (
+                        f" Exportkontrollen stoppar den tills frågorna {', '.join(saknas)} har påståenden "
+                        "(pastaende_lagg_till), eller skapa rapporten på nytt."
+                    )
+                return (
+                    " Varje fråga har minst ett påstående, så exportkontrollen ser den inte som ofullständig: "
+                    "granska påståendena (rapport_hamta) innan export, eller skapa rapporten på nytt."
+                )
+            # Förkontroll (R4): räkna fram alla påståenden och pröva frågor och mottagare innan något läggs
+            # till, så att ett känt fel inte lämnar en halv rapport.
             try:
-                for kw in pastaenden_for(rapporter, r):
+                kws = list(pastaenden_for(rapporter, r))
+            except (PastaendeFel, RapportFel, ValueError) as exc:
+                raise RapportFel(
+                    ofullstandig.format(orsak=_feltext(exc, type(exc).__name__))
+                    + " Inget påstående lades till."
+                    + _saknas_text()
+                ) from exc
+            namn_r = set(r.mottagare_per_namn) | {PROJEKTOMRADE_NAMN, HELA_OMRADET_NAMN}
+            brister: list[str] = []
+            for kw in kws:
+                if kw.get("fraga_id") not in r.fragor:
+                    brister.append(f"frågan {kw.get('fraga_id')} ingår inte i rapporten")
+                mott_kw = kw.get("mottagare")
+                if mott_kw and mott_kw not in namn_r:
+                    brister.append(f"mottagaren '{mott_kw}' finns inte i rapporten")
+                for bl in kw.get("belagg") or ():
+                    adr = bl if isinstance(bl, str) else str(bl.get("adress", ""))
+                    delar = adr.split(".")
+                    if delar[0] == "omrade" and len(delar) > 1 and delar[1] not in namn_r:
+                        brister.append(f"mottagaren '{delar[1]}' i belägget {adr} finns inte i rapporten")
+            if brister:
+                raise RapportFel(
+                    ofullstandig.format(orsak="; ".join(dict.fromkeys(brister)))
+                    + " Inget påstående lades till."
+                    + _saknas_text()
+                )
+            tillagda = 0
+            try:
+                for kw in kws:
                     rapporter.lagg_till_pastaende(
                         r.rapport_id, forfattare="referensflode", av=tillstand.session_id, **kw
                     )
+                    tillagda += 1
             except (PastaendeFel, RapportFel, ValueError) as exc:
-                # R4: rapporten är redan sparad; säg vilken så att den går att rätta eller ta bort.
                 raise RapportFel(
-                    f"Rapporten {r.rapport_id} skapades, men de automatiska påståendena kunde inte läggas "
-                    f"till: {_feltext(exc, type(exc).__name__)}"
+                    ofullstandig.format(orsak=_feltext(exc, type(exc).__name__))
+                    + f" {tillagda} av {len(kws)} påståenden lades till."
+                    + _saknas_text()
                 ) from exc
         ai_status: dict[str, Any] | None = None
         if ai_resonemang:
