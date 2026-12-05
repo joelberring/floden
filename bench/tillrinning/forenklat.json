@@ -3,6 +3,7 @@
     "facit": "statisk_upp1500",
     "kontrollpunkter": 116,
     "fonster_m": 15,
+    "cell_m": 1,
     "djupklasser_m": [
       0.1,
       0.3,
@@ -15,6 +16,8 @@
         "andel_ratt_djupklass": 0.966,
         "medianfel_m": 0.0,
         "medelfel_m": -0.035,
+        "punkter_med_fel_minst_1cm": 8,
+        "medianfel_bland_dem_m": -0.491,
         "storsta_underskattning_m": -0.892,
         "storsta_overskattning_m": 0.0,
         "punkter_for_lite_over_10cm": 8,
@@ -253,12 +256,1736 @@
           }
         ]
       },
+      "statisk_upp100": {
+        "punkter": 116,
+        "andel_inom_10cm": 0.966,
+        "andel_ratt_djupklass": 0.974,
+        "medianfel_m": 0.0,
+        "medelfel_m": -0.018,
+        "punkter_med_fel_minst_1cm": 5,
+        "medianfel_bland_dem_m": -0.376,
+        "storsta_underskattning_m": -0.892,
+        "storsta_overskattning_m": 0.0,
+        "punkter_for_lite_over_10cm": 4,
+        "punkter_for_mycket_over_10cm": 0,
+        "max_djup_m": 2.634,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 231123.7,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": -7.6,
+        "celler_for_grunda_over_10cm": 80188,
+        "celler_for_djupa_over_10cm": 0,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": -13649.0,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 42422
+          },
+          "100-300m": {
+            "volymfel_m3": -4997.2,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 34460
+          },
+          "300-700m": {
+            "volymfel_m3": -419.9,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 3306
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.565,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.634,
+            "fel_m": -0.118
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 0.758,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.678,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.014,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 1.163,
+            "fel_m": -0.062
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "vastra_kanten_1402",
+            "rad": 1402,
+            "kol": 20,
+            "facit_m": 0.892,
+            "variant_m": 0.0,
+            "fel_m": -0.892
+          },
+          {
+            "punkt": "vastra_kanten_1030",
+            "rad": 1030,
+            "kol": 20,
+            "facit_m": 0.736,
+            "variant_m": 0.051,
+            "fel_m": -0.685
+          },
+          {
+            "punkt": "vastra_kanten_286",
+            "rad": 286,
+            "kol": 20,
+            "facit_m": 0.377,
+            "variant_m": 0.001,
+            "fel_m": -0.376
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.634,
+            "fel_m": -0.118
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 1.163,
+            "fel_m": -0.062
+          },
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "rad": 1533,
+            "kol": 1811,
+            "facit_m": 0.173,
+            "variant_m": 0.173,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          }
+        ]
+      },
+      "statisk_upp500": {
+        "punkter": 116,
+        "andel_inom_10cm": 1.0,
+        "andel_ratt_djupklass": 1.0,
+        "medianfel_m": 0.0,
+        "medelfel_m": 0.0,
+        "punkter_med_fel_minst_1cm": 0,
+        "medianfel_bland_dem_m": 0.0,
+        "storsta_underskattning_m": 0.0,
+        "storsta_overskattning_m": 0.0,
+        "punkter_for_lite_over_10cm": 0,
+        "punkter_for_mycket_over_10cm": 0,
+        "max_djup_m": 2.752,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 250145.5,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": -0.0,
+        "celler_for_grunda_over_10cm": 195,
+        "celler_for_djupa_over_10cm": 0,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": -44.3,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 195
+          },
+          "100-300m": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 0
+          },
+          "300-700m": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 0
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.565,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.752,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 0.758,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.678,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.014,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 1.225,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "rad": 1533,
+            "kol": 1811,
+            "facit_m": 0.173,
+            "variant_m": 0.173,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_03",
+            "rad": 1747,
+            "kol": 1119,
+            "facit_m": 0.169,
+            "variant_m": 0.169,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_04",
+            "rad": 1769,
+            "kol": 498,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_06",
+            "rad": 1264,
+            "kol": 849,
+            "facit_m": 0.558,
+            "variant_m": 0.558,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_07",
+            "rad": 1632,
+            "kol": 352,
+            "facit_m": 1.048,
+            "variant_m": 1.048,
+            "fel_m": 0.0
+          }
+        ]
+      },
+      "statisk_runt1500": {
+        "punkter": 116,
+        "andel_inom_10cm": 0.991,
+        "andel_ratt_djupklass": 1.0,
+        "medianfel_m": 0.0,
+        "medelfel_m": 0.002,
+        "punkter_med_fel_minst_1cm": 2,
+        "medianfel_bland_dem_m": 0.111,
+        "storsta_underskattning_m": 0.0,
+        "storsta_overskattning_m": 0.125,
+        "punkter_for_lite_over_10cm": 0,
+        "punkter_for_mycket_over_10cm": 1,
+        "max_djup_m": 2.752,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 253065.7,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": 1.1,
+        "celler_for_grunda_over_10cm": 0,
+        "celler_for_djupa_over_10cm": 12221,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": 2.9,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 0
+          },
+          "100-300m": {
+            "volymfel_m3": 545.1,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 0
+          },
+          "300-700m": {
+            "volymfel_m3": 364.2,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 0
+          },
+          "700-slutm": {
+            "volymfel_m3": 1963.8,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 12221
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.565,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.752,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 0.758,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.678,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.014,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 1.225,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "rutnat_1093_1718",
+            "rad": 1093,
+            "kol": 1718,
+            "facit_m": 1.928,
+            "variant_m": 2.052,
+            "fel_m": 0.125
+          },
+          {
+            "punkt": "sanka_47",
+            "rad": 1778,
+            "kol": 324,
+            "facit_m": 1.058,
+            "variant_m": 1.154,
+            "fel_m": 0.096
+          },
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_01",
+            "rad": 1533,
+            "kol": 1811,
+            "facit_m": 0.173,
+            "variant_m": 0.173,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_03",
+            "rad": 1747,
+            "kol": 1119,
+            "facit_m": 0.169,
+            "variant_m": 0.169,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_04",
+            "rad": 1769,
+            "kol": 498,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          }
+        ]
+      },
+      "A_rep": {
+        "punkter": 116,
+        "andel_inom_10cm": 0.931,
+        "andel_ratt_djupklass": 0.966,
+        "medianfel_m": 0.0,
+        "medelfel_m": -0.035,
+        "punkter_med_fel_minst_1cm": 8,
+        "medianfel_bland_dem_m": -0.491,
+        "storsta_underskattning_m": -0.892,
+        "storsta_overskattning_m": 0.0,
+        "punkter_for_lite_over_10cm": 8,
+        "punkter_for_mycket_over_10cm": 0,
+        "max_djup_m": 2.502,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 221340.4,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": -11.5,
+        "celler_for_grunda_over_10cm": 88158,
+        "celler_for_djupa_over_10cm": 0,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": -18348.4,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 50392
+          },
+          "100-300m": {
+            "volymfel_m3": -9710.1,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 34460
+          },
+          "300-700m": {
+            "volymfel_m3": -791.0,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 3306
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.565,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.502,
+            "fel_m": -0.25
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 0.758,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.12,
+            "fel_m": -0.557
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.014,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 0.799,
+            "fel_m": -0.425
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "vastra_kanten_1402",
+            "rad": 1402,
+            "kol": 20,
+            "facit_m": 0.892,
+            "variant_m": 0.0,
+            "fel_m": -0.892
+          },
+          {
+            "punkt": "vastra_kanten_1030",
+            "rad": 1030,
+            "kol": 20,
+            "facit_m": 0.736,
+            "variant_m": 0.0,
+            "fel_m": -0.736
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.12,
+            "fel_m": -0.557
+          },
+          {
+            "punkt": "vastra_kanten_100",
+            "rad": 100,
+            "kol": 20,
+            "facit_m": 1.58,
+            "variant_m": 1.022,
+            "fel_m": -0.557
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 0.799,
+            "fel_m": -0.425
+          },
+          {
+            "punkt": "vastra_kanten_286",
+            "rad": 286,
+            "kol": 20,
+            "facit_m": 0.377,
+            "variant_m": 0.001,
+            "fel_m": -0.376
+          },
+          {
+            "punkt": "norra_kanten_100",
+            "rad": 20,
+            "kol": 100,
+            "facit_m": 0.256,
+            "variant_m": 0.0,
+            "fel_m": -0.256
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.502,
+            "fel_m": -0.25
+          }
+        ]
+      },
+      "C_tam": {
+        "punkter": 116,
+        "andel_inom_10cm": 0.931,
+        "andel_ratt_djupklass": 0.966,
+        "medianfel_m": 0.0,
+        "medelfel_m": -0.035,
+        "punkter_med_fel_minst_1cm": 8,
+        "medianfel_bland_dem_m": -0.48,
+        "storsta_underskattning_m": -0.892,
+        "storsta_overskattning_m": 0.0,
+        "punkter_for_lite_over_10cm": 8,
+        "punkter_for_mycket_over_10cm": 0,
+        "max_djup_m": 2.502,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 221682.9,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": -11.4,
+        "celler_for_grunda_over_10cm": 88158,
+        "celler_for_djupa_over_10cm": 0,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": -18202.0,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 50392
+          },
+          "100-300m": {
+            "volymfel_m3": -9514.0,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 34460
+          },
+          "300-700m": {
+            "volymfel_m3": -791.0,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 3306
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.565,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.502,
+            "fel_m": -0.25
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 0.758,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.144,
+            "fel_m": -0.534
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.014,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 0.799,
+            "fel_m": -0.425
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "vastra_kanten_1402",
+            "rad": 1402,
+            "kol": 20,
+            "facit_m": 0.892,
+            "variant_m": 0.0,
+            "fel_m": -0.892
+          },
+          {
+            "punkt": "vastra_kanten_1030",
+            "rad": 1030,
+            "kol": 20,
+            "facit_m": 0.736,
+            "variant_m": 0.0,
+            "fel_m": -0.736
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.144,
+            "fel_m": -0.534
+          },
+          {
+            "punkt": "vastra_kanten_100",
+            "rad": 100,
+            "kol": 20,
+            "facit_m": 1.58,
+            "variant_m": 1.046,
+            "fel_m": -0.534
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 0.799,
+            "fel_m": -0.425
+          },
+          {
+            "punkt": "vastra_kanten_286",
+            "rad": 286,
+            "kol": 20,
+            "facit_m": 0.377,
+            "variant_m": 0.001,
+            "fel_m": -0.376
+          },
+          {
+            "punkt": "norra_kanten_100",
+            "rad": 20,
+            "kol": 100,
+            "facit_m": 0.256,
+            "variant_m": 0.0,
+            "fel_m": -0.256
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.502,
+            "fel_m": -0.25
+          }
+        ]
+      },
+      "C_tam_hela": {
+        "punkter": 116,
+        "andel_inom_10cm": 0.931,
+        "andel_ratt_djupklass": 0.966,
+        "medianfel_m": 0.0,
+        "medelfel_m": -0.035,
+        "punkter_med_fel_minst_1cm": 8,
+        "medianfel_bland_dem_m": -0.48,
+        "storsta_underskattning_m": -0.892,
+        "storsta_overskattning_m": 0.0,
+        "punkter_for_lite_over_10cm": 8,
+        "punkter_for_mycket_over_10cm": 0,
+        "max_djup_m": 2.502,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 221683.0,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": -11.4,
+        "celler_for_grunda_over_10cm": 88158,
+        "celler_for_djupa_over_10cm": 0,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": -18201.8,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 50392
+          },
+          "100-300m": {
+            "volymfel_m3": -9514.0,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 34460
+          },
+          "300-700m": {
+            "volymfel_m3": -791.0,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 3306
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.565,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.502,
+            "fel_m": -0.25
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 0.758,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.144,
+            "fel_m": -0.534
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.014,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 0.799,
+            "fel_m": -0.425
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "vastra_kanten_1402",
+            "rad": 1402,
+            "kol": 20,
+            "facit_m": 0.892,
+            "variant_m": 0.0,
+            "fel_m": -0.892
+          },
+          {
+            "punkt": "vastra_kanten_1030",
+            "rad": 1030,
+            "kol": 20,
+            "facit_m": 0.736,
+            "variant_m": 0.0,
+            "fel_m": -0.736
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.144,
+            "fel_m": -0.534
+          },
+          {
+            "punkt": "vastra_kanten_100",
+            "rad": 100,
+            "kol": 20,
+            "facit_m": 1.58,
+            "variant_m": 1.046,
+            "fel_m": -0.534
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 0.799,
+            "fel_m": -0.425
+          },
+          {
+            "punkt": "vastra_kanten_286",
+            "rad": 286,
+            "kol": 20,
+            "facit_m": 0.377,
+            "variant_m": 0.001,
+            "fel_m": -0.376
+          },
+          {
+            "punkt": "norra_kanten_100",
+            "rad": 20,
+            "kol": 100,
+            "facit_m": 0.256,
+            "variant_m": 0.0,
+            "fel_m": -0.256
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.502,
+            "fel_m": -0.25
+          }
+        ]
+      },
+      "E_mag": {
+        "punkter": 116,
+        "andel_inom_10cm": 0.931,
+        "andel_ratt_djupklass": 0.966,
+        "medianfel_m": 0.0,
+        "medelfel_m": -0.033,
+        "punkter_med_fel_minst_1cm": 8,
+        "medianfel_bland_dem_m": -0.447,
+        "storsta_underskattning_m": -0.892,
+        "storsta_overskattning_m": 0.0,
+        "punkter_for_lite_over_10cm": 8,
+        "punkter_for_mycket_over_10cm": 0,
+        "max_djup_m": 2.509,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 221946.2,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": -11.3,
+        "celler_for_grunda_over_10cm": 88158,
+        "celler_for_djupa_over_10cm": 0,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": -18082.6,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 50392
+          },
+          "100-300m": {
+            "volymfel_m3": -9385.9,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 34460
+          },
+          "300-700m": {
+            "volymfel_m3": -775.1,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 3306
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.565,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.509,
+            "fel_m": -0.244
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 0.758,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.209,
+            "fel_m": -0.469
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.014,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 0.799,
+            "fel_m": -0.425
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "vastra_kanten_1402",
+            "rad": 1402,
+            "kol": 20,
+            "facit_m": 0.892,
+            "variant_m": 0.0,
+            "fel_m": -0.892
+          },
+          {
+            "punkt": "vastra_kanten_1030",
+            "rad": 1030,
+            "kol": 20,
+            "facit_m": 0.736,
+            "variant_m": 0.0,
+            "fel_m": -0.736
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.209,
+            "fel_m": -0.469
+          },
+          {
+            "punkt": "vastra_kanten_100",
+            "rad": 100,
+            "kol": 20,
+            "facit_m": 1.58,
+            "variant_m": 1.11,
+            "fel_m": -0.469
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 0.799,
+            "fel_m": -0.425
+          },
+          {
+            "punkt": "vastra_kanten_286",
+            "rad": 286,
+            "kol": 20,
+            "facit_m": 0.377,
+            "variant_m": 0.001,
+            "fel_m": -0.376
+          },
+          {
+            "punkt": "norra_kanten_100",
+            "rad": 20,
+            "kol": 100,
+            "facit_m": 0.256,
+            "variant_m": 0.0,
+            "fel_m": -0.256
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.509,
+            "fel_m": -0.244
+          }
+        ]
+      },
       "A_ing": {
         "punkter": 116,
         "andel_inom_10cm": 0.94,
         "andel_ratt_djupklass": 0.966,
         "medianfel_m": 0.0,
         "medelfel_m": 0.011,
+        "punkter_med_fel_minst_1cm": 7,
+        "medianfel_bland_dem_m": 0.155,
         "storsta_underskattning_m": -0.892,
         "storsta_overskattning_m": 1.127,
         "punkter_for_lite_over_10cm": 2,
@@ -503,6 +2230,8 @@
         "andel_ratt_djupklass": 0.974,
         "medianfel_m": 0.0,
         "medelfel_m": 0.021,
+        "punkter_med_fel_minst_1cm": 8,
+        "medianfel_bland_dem_m": 0.171,
         "storsta_underskattning_m": -0.225,
         "storsta_overskattning_m": 1.131,
         "punkter_for_lite_over_10cm": 1,
@@ -741,500 +2470,14 @@
           }
         ]
       },
-      "E_mag_ing": {
-        "punkter": 116,
-        "andel_inom_10cm": 0.905,
-        "andel_ratt_djupklass": 0.94,
-        "medianfel_m": 0.0,
-        "medelfel_m": 0.04,
-        "storsta_underskattning_m": -0.892,
-        "storsta_overskattning_m": 1.406,
-        "punkter_for_lite_over_10cm": 1,
-        "punkter_for_mycket_over_10cm": 10,
-        "max_djup_m": 2.745,
-        "max_djup_facit_m": 2.752,
-        "volym_m3": 284455.2,
-        "volym_facit_m3": 250189.9,
-        "volymfel_procent": 13.7,
-        "celler_for_grunda_over_10cm": 20410,
-        "celler_for_djupa_over_10cm": 74561,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 28414.6,
-            "volym_facit_m3": 23275.9,
-            "celler_fel_over_10cm": 79711
-          },
-          "100-300m": {
-            "volymfel_m3": 5880.3,
-            "volym_facit_m3": 40086.3,
-            "celler_fel_over_10cm": 15260
-          },
-          "300-700m": {
-            "volymfel_m3": -29.5,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 0
-          },
-          "700-slutm": {
-            "volymfel_m3": 0.0,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 0
-          }
-        },
-        "sankor_inom_300m_fran_uppstromskant": [
-          {
-            "punkt": "sanka_00",
-            "rad": 184,
-            "kol": 1388,
-            "facit_m": 0.347,
-            "variant_m": 0.347,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_02",
-            "rad": 125,
-            "kol": 937,
-            "facit_m": 0.0,
-            "variant_m": 0.0,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_05",
-            "rad": 164,
-            "kol": 1692,
-            "facit_m": 0.0,
-            "variant_m": 0.0,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_15",
-            "rad": 1030,
-            "kol": 141,
-            "facit_m": 0.565,
-            "variant_m": 0.565,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_22",
-            "rad": 787,
-            "kol": 296,
-            "facit_m": 0.0,
-            "variant_m": 0.0,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_26",
-            "rad": 53,
-            "kol": 462,
-            "facit_m": 0.579,
-            "variant_m": 0.579,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_27",
-            "rad": 185,
-            "kol": 937,
-            "facit_m": 0.7,
-            "variant_m": 0.7,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_28",
-            "rad": 593,
-            "kol": 202,
-            "facit_m": 2.752,
-            "variant_m": 2.745,
-            "fel_m": -0.008
-          },
-          {
-            "punkt": "sanka_29",
-            "rad": 111,
-            "kol": 1445,
-            "facit_m": 0.758,
-            "variant_m": 0.758,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_32",
-            "rad": 77,
-            "kol": 43,
-            "facit_m": 1.678,
-            "variant_m": 1.904,
-            "fel_m": 0.226
-          },
-          {
-            "punkt": "sanka_34",
-            "rad": 1653,
-            "kol": 224,
-            "facit_m": 0.248,
-            "variant_m": 0.248,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_42",
-            "rad": 883,
-            "kol": 143,
-            "facit_m": 0.487,
-            "variant_m": 0.487,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_43",
-            "rad": 1031,
-            "kol": 227,
-            "facit_m": 1.135,
-            "variant_m": 1.135,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_53",
-            "rad": 665,
-            "kol": 203,
-            "facit_m": 0.014,
-            "variant_m": 0.014,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_56",
-            "rad": 176,
-            "kol": 26,
-            "facit_m": 1.225,
-            "variant_m": 1.876,
-            "fel_m": 0.652
-          },
-          {
-            "punkt": "sanka_57",
-            "rad": 56,
-            "kol": 876,
-            "facit_m": 0.352,
-            "variant_m": 0.352,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_58",
-            "rad": 1115,
-            "kol": 298,
-            "facit_m": 0.417,
-            "variant_m": 0.417,
-            "fel_m": 0.0
-          }
-        ],
-        "storsta_fel_punkter": [
-          {
-            "punkt": "norra_kanten_658",
-            "rad": 20,
-            "kol": 658,
-            "facit_m": 0.0,
-            "variant_m": 1.406,
-            "fel_m": 1.406
-          },
-          {
-            "punkt": "norra_kanten_1030",
-            "rad": 20,
-            "kol": 1030,
-            "facit_m": 0.0,
-            "variant_m": 1.115,
-            "fel_m": 1.115
-          },
-          {
-            "punkt": "vastra_kanten_1402",
-            "rad": 1402,
-            "kol": 20,
-            "facit_m": 0.892,
-            "variant_m": 0.0,
-            "fel_m": -0.892
-          },
-          {
-            "punkt": "sanka_56",
-            "rad": 176,
-            "kol": 26,
-            "facit_m": 1.225,
-            "variant_m": 1.876,
-            "fel_m": 0.652
-          },
-          {
-            "punkt": "vastra_kanten_286",
-            "rad": 286,
-            "kol": 20,
-            "facit_m": 0.377,
-            "variant_m": 1.029,
-            "fel_m": 0.652
-          },
-          {
-            "punkt": "vastra_kanten_472",
-            "rad": 472,
-            "kol": 20,
-            "facit_m": 0.0,
-            "variant_m": 0.43,
-            "fel_m": 0.43
-          },
-          {
-            "punkt": "vastra_kanten_1030",
-            "rad": 1030,
-            "kol": 20,
-            "facit_m": 0.736,
-            "variant_m": 1.096,
-            "fel_m": 0.36
-          },
-          {
-            "punkt": "norra_kanten_1216",
-            "rad": 20,
-            "kol": 1216,
-            "facit_m": 0.0,
-            "variant_m": 0.235,
-            "fel_m": 0.235
-          }
-        ]
-      },
-      "E_mag4_ing": {
-        "punkter": 116,
-        "andel_inom_10cm": 0.905,
-        "andel_ratt_djupklass": 0.94,
-        "medianfel_m": 0.0,
-        "medelfel_m": 0.04,
-        "storsta_underskattning_m": -0.892,
-        "storsta_overskattning_m": 1.406,
-        "punkter_for_lite_over_10cm": 1,
-        "punkter_for_mycket_over_10cm": 10,
-        "max_djup_m": 2.748,
-        "max_djup_facit_m": 2.752,
-        "volym_m3": 284550.2,
-        "volym_facit_m3": 250189.9,
-        "volymfel_procent": 13.7,
-        "celler_for_grunda_over_10cm": 20410,
-        "celler_for_djupa_over_10cm": 74562,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 28415.0,
-            "volym_facit_m3": 23275.9,
-            "celler_fel_over_10cm": 79714
-          },
-          "100-300m": {
-            "volymfel_m3": 5961.0,
-            "volym_facit_m3": 40086.3,
-            "celler_fel_over_10cm": 15258
-          },
-          "300-700m": {
-            "volymfel_m3": -15.7,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 0
-          },
-          "700-slutm": {
-            "volymfel_m3": 0.0,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 0
-          }
-        },
-        "sankor_inom_300m_fran_uppstromskant": [
-          {
-            "punkt": "sanka_00",
-            "rad": 184,
-            "kol": 1388,
-            "facit_m": 0.347,
-            "variant_m": 0.347,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_02",
-            "rad": 125,
-            "kol": 937,
-            "facit_m": 0.0,
-            "variant_m": 0.0,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_05",
-            "rad": 164,
-            "kol": 1692,
-            "facit_m": 0.0,
-            "variant_m": 0.0,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_15",
-            "rad": 1030,
-            "kol": 141,
-            "facit_m": 0.565,
-            "variant_m": 0.565,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_22",
-            "rad": 787,
-            "kol": 296,
-            "facit_m": 0.0,
-            "variant_m": 0.0,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_26",
-            "rad": 53,
-            "kol": 462,
-            "facit_m": 0.579,
-            "variant_m": 0.579,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_27",
-            "rad": 185,
-            "kol": 937,
-            "facit_m": 0.7,
-            "variant_m": 0.7,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_28",
-            "rad": 593,
-            "kol": 202,
-            "facit_m": 2.752,
-            "variant_m": 2.748,
-            "fel_m": -0.004
-          },
-          {
-            "punkt": "sanka_29",
-            "rad": 111,
-            "kol": 1445,
-            "facit_m": 0.758,
-            "variant_m": 0.758,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_32",
-            "rad": 77,
-            "kol": 43,
-            "facit_m": 1.678,
-            "variant_m": 1.903,
-            "fel_m": 0.226
-          },
-          {
-            "punkt": "sanka_34",
-            "rad": 1653,
-            "kol": 224,
-            "facit_m": 0.248,
-            "variant_m": 0.248,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_42",
-            "rad": 883,
-            "kol": 143,
-            "facit_m": 0.487,
-            "variant_m": 0.487,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_43",
-            "rad": 1031,
-            "kol": 227,
-            "facit_m": 1.135,
-            "variant_m": 1.135,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_53",
-            "rad": 665,
-            "kol": 203,
-            "facit_m": 0.014,
-            "variant_m": 0.014,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_56",
-            "rad": 176,
-            "kol": 26,
-            "facit_m": 1.225,
-            "variant_m": 1.876,
-            "fel_m": 0.652
-          },
-          {
-            "punkt": "sanka_57",
-            "rad": 56,
-            "kol": 876,
-            "facit_m": 0.352,
-            "variant_m": 0.352,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_58",
-            "rad": 1115,
-            "kol": 298,
-            "facit_m": 0.417,
-            "variant_m": 0.417,
-            "fel_m": 0.0
-          }
-        ],
-        "storsta_fel_punkter": [
-          {
-            "punkt": "norra_kanten_658",
-            "rad": 20,
-            "kol": 658,
-            "facit_m": 0.0,
-            "variant_m": 1.406,
-            "fel_m": 1.406
-          },
-          {
-            "punkt": "norra_kanten_1030",
-            "rad": 20,
-            "kol": 1030,
-            "facit_m": 0.0,
-            "variant_m": 1.115,
-            "fel_m": 1.115
-          },
-          {
-            "punkt": "vastra_kanten_1402",
-            "rad": 1402,
-            "kol": 20,
-            "facit_m": 0.892,
-            "variant_m": 0.0,
-            "fel_m": -0.892
-          },
-          {
-            "punkt": "sanka_56",
-            "rad": 176,
-            "kol": 26,
-            "facit_m": 1.225,
-            "variant_m": 1.876,
-            "fel_m": 0.652
-          },
-          {
-            "punkt": "vastra_kanten_286",
-            "rad": 286,
-            "kol": 20,
-            "facit_m": 0.377,
-            "variant_m": 1.029,
-            "fel_m": 0.652
-          },
-          {
-            "punkt": "vastra_kanten_472",
-            "rad": 472,
-            "kol": 20,
-            "facit_m": 0.0,
-            "variant_m": 0.43,
-            "fel_m": 0.43
-          },
-          {
-            "punkt": "vastra_kanten_1030",
-            "rad": 1030,
-            "kol": 20,
-            "facit_m": 0.736,
-            "variant_m": 1.097,
-            "fel_m": 0.36
-          },
-          {
-            "punkt": "norra_kanten_1216",
-            "rad": 20,
-            "kol": 1216,
-            "facit_m": 0.0,
-            "variant_m": 0.235,
-            "fel_m": 0.235
-          }
-        ]
-      },
       "C_tam_ing": {
         "punkter": 116,
         "andel_inom_10cm": 0.871,
         "andel_ratt_djupklass": 0.914,
         "medianfel_m": 0.0,
         "medelfel_m": 0.092,
+        "punkter_med_fel_minst_1cm": 16,
+        "medianfel_bland_dem_m": 0.688,
         "storsta_underskattning_m": -0.892,
         "storsta_overskattning_m": 2.27,
         "punkter_for_lite_over_10cm": 1,
@@ -1473,12 +2716,506 @@
           }
         ]
       },
+      "C_tam_sida": {
+        "punkter": 116,
+        "andel_inom_10cm": 0.862,
+        "andel_ratt_djupklass": 0.922,
+        "medianfel_m": 0.0,
+        "medelfel_m": 0.105,
+        "punkter_med_fel_minst_1cm": 19,
+        "medianfel_bland_dem_m": 0.386,
+        "storsta_underskattning_m": 0.0,
+        "storsta_overskattning_m": 2.272,
+        "punkter_for_lite_over_10cm": 0,
+        "punkter_for_mycket_over_10cm": 16,
+        "max_djup_m": 3.138,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 383749.3,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": 53.4,
+        "celler_for_grunda_over_10cm": 717,
+        "celler_for_djupa_over_10cm": 218929,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": 86779.6,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 115513
+          },
+          "100-300m": {
+            "volymfel_m3": 41222.0,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 73501
+          },
+          "300-700m": {
+            "volymfel_m3": 4056.6,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 20149
+          },
+          "700-slutm": {
+            "volymfel_m3": 1501.2,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 10483
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.582,
+            "fel_m": 0.017
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 3.138,
+            "fel_m": 0.386
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 1.023,
+            "fel_m": 0.265
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 2.526,
+            "fel_m": 0.848
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.183,
+            "fel_m": 0.169
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 2.498,
+            "fel_m": 1.274
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "norra_kanten_658",
+            "rad": 20,
+            "kol": 658,
+            "facit_m": 0.0,
+            "variant_m": 2.272,
+            "fel_m": 2.272
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 2.498,
+            "fel_m": 1.274
+          },
+          {
+            "punkt": "vastra_kanten_286",
+            "rad": 286,
+            "kol": 20,
+            "facit_m": 0.377,
+            "variant_m": 1.651,
+            "fel_m": 1.274
+          },
+          {
+            "punkt": "norra_kanten_1030",
+            "rad": 20,
+            "kol": 1030,
+            "facit_m": 0.0,
+            "variant_m": 1.122,
+            "fel_m": 1.122
+          },
+          {
+            "punkt": "vastra_kanten_472",
+            "rad": 472,
+            "kol": 20,
+            "facit_m": 0.0,
+            "variant_m": 1.052,
+            "fel_m": 1.052
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 2.526,
+            "fel_m": 0.848
+          },
+          {
+            "punkt": "norra_kanten_100",
+            "rad": 20,
+            "kol": 100,
+            "facit_m": 0.256,
+            "variant_m": 1.104,
+            "fel_m": 0.848
+          },
+          {
+            "punkt": "vastra_kanten_100",
+            "rad": 100,
+            "kol": 20,
+            "facit_m": 1.58,
+            "variant_m": 2.427,
+            "fel_m": 0.848
+          }
+        ]
+      },
+      "E_mag_ing": {
+        "punkter": 116,
+        "andel_inom_10cm": 0.905,
+        "andel_ratt_djupklass": 0.94,
+        "medianfel_m": 0.0,
+        "medelfel_m": 0.04,
+        "punkter_med_fel_minst_1cm": 11,
+        "medianfel_bland_dem_m": 0.36,
+        "storsta_underskattning_m": -0.892,
+        "storsta_overskattning_m": 1.406,
+        "punkter_for_lite_over_10cm": 1,
+        "punkter_for_mycket_over_10cm": 10,
+        "max_djup_m": 2.745,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 284455.2,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": 13.7,
+        "celler_for_grunda_over_10cm": 20410,
+        "celler_for_djupa_over_10cm": 74561,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": 28414.6,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 79711
+          },
+          "100-300m": {
+            "volymfel_m3": 5880.3,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 15260
+          },
+          "300-700m": {
+            "volymfel_m3": -29.5,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 0
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.565,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.745,
+            "fel_m": -0.008
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 0.758,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.904,
+            "fel_m": 0.226
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.014,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 1.876,
+            "fel_m": 0.652
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "norra_kanten_658",
+            "rad": 20,
+            "kol": 658,
+            "facit_m": 0.0,
+            "variant_m": 1.406,
+            "fel_m": 1.406
+          },
+          {
+            "punkt": "norra_kanten_1030",
+            "rad": 20,
+            "kol": 1030,
+            "facit_m": 0.0,
+            "variant_m": 1.115,
+            "fel_m": 1.115
+          },
+          {
+            "punkt": "vastra_kanten_1402",
+            "rad": 1402,
+            "kol": 20,
+            "facit_m": 0.892,
+            "variant_m": 0.0,
+            "fel_m": -0.892
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 1.876,
+            "fel_m": 0.652
+          },
+          {
+            "punkt": "vastra_kanten_286",
+            "rad": 286,
+            "kol": 20,
+            "facit_m": 0.377,
+            "variant_m": 1.029,
+            "fel_m": 0.652
+          },
+          {
+            "punkt": "vastra_kanten_472",
+            "rad": 472,
+            "kol": 20,
+            "facit_m": 0.0,
+            "variant_m": 0.43,
+            "fel_m": 0.43
+          },
+          {
+            "punkt": "vastra_kanten_1030",
+            "rad": 1030,
+            "kol": 20,
+            "facit_m": 0.736,
+            "variant_m": 1.096,
+            "fel_m": 0.36
+          },
+          {
+            "punkt": "norra_kanten_1216",
+            "rad": 20,
+            "kol": 1216,
+            "facit_m": 0.0,
+            "variant_m": 0.235,
+            "fel_m": 0.235
+          }
+        ]
+      },
       "E_mag_sida": {
         "punkter": 116,
         "andel_inom_10cm": 0.905,
         "andel_ratt_djupklass": 0.948,
         "medianfel_m": 0.0,
         "medelfel_m": 0.05,
+        "punkter_med_fel_minst_1cm": 13,
+        "medianfel_bland_dem_m": 0.242,
         "storsta_underskattning_m": -0.007,
         "storsta_overskattning_m": 1.409,
         "punkter_for_lite_over_10cm": 0,
@@ -1717,12 +3454,260 @@
           }
         ]
       },
+      "E_mag4_ing": {
+        "punkter": 116,
+        "andel_inom_10cm": 0.905,
+        "andel_ratt_djupklass": 0.94,
+        "medianfel_m": 0.0,
+        "medelfel_m": 0.04,
+        "punkter_med_fel_minst_1cm": 11,
+        "medianfel_bland_dem_m": 0.36,
+        "storsta_underskattning_m": -0.892,
+        "storsta_overskattning_m": 1.406,
+        "punkter_for_lite_over_10cm": 1,
+        "punkter_for_mycket_over_10cm": 10,
+        "max_djup_m": 2.748,
+        "max_djup_facit_m": 2.752,
+        "volym_m3": 284550.2,
+        "volym_facit_m3": 250189.9,
+        "volymfel_procent": 13.7,
+        "celler_for_grunda_over_10cm": 20410,
+        "celler_for_djupa_over_10cm": 74562,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": 28415.0,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 79714
+          },
+          "100-300m": {
+            "volymfel_m3": 5961.0,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 15258
+          },
+          "300-700m": {
+            "volymfel_m3": -15.7,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 0
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "sankor_inom_300m_fran_uppstromskant": [
+          {
+            "punkt": "sanka_00",
+            "rad": 184,
+            "kol": 1388,
+            "facit_m": 0.347,
+            "variant_m": 0.347,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_02",
+            "rad": 125,
+            "kol": 937,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_05",
+            "rad": 164,
+            "kol": 1692,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_15",
+            "rad": 1030,
+            "kol": 141,
+            "facit_m": 0.565,
+            "variant_m": 0.565,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_22",
+            "rad": 787,
+            "kol": 296,
+            "facit_m": 0.0,
+            "variant_m": 0.0,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_26",
+            "rad": 53,
+            "kol": 462,
+            "facit_m": 0.579,
+            "variant_m": 0.579,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_27",
+            "rad": 185,
+            "kol": 937,
+            "facit_m": 0.7,
+            "variant_m": 0.7,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_28",
+            "rad": 593,
+            "kol": 202,
+            "facit_m": 2.752,
+            "variant_m": 2.748,
+            "fel_m": -0.004
+          },
+          {
+            "punkt": "sanka_29",
+            "rad": 111,
+            "kol": 1445,
+            "facit_m": 0.758,
+            "variant_m": 0.758,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.678,
+            "variant_m": 1.903,
+            "fel_m": 0.226
+          },
+          {
+            "punkt": "sanka_34",
+            "rad": 1653,
+            "kol": 224,
+            "facit_m": 0.248,
+            "variant_m": 0.248,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_42",
+            "rad": 883,
+            "kol": 143,
+            "facit_m": 0.487,
+            "variant_m": 0.487,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_43",
+            "rad": 1031,
+            "kol": 227,
+            "facit_m": 1.135,
+            "variant_m": 1.135,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_53",
+            "rad": 665,
+            "kol": 203,
+            "facit_m": 0.014,
+            "variant_m": 0.014,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 1.876,
+            "fel_m": 0.652
+          },
+          {
+            "punkt": "sanka_57",
+            "rad": 56,
+            "kol": 876,
+            "facit_m": 0.352,
+            "variant_m": 0.352,
+            "fel_m": 0.0
+          },
+          {
+            "punkt": "sanka_58",
+            "rad": 1115,
+            "kol": 298,
+            "facit_m": 0.417,
+            "variant_m": 0.417,
+            "fel_m": 0.0
+          }
+        ],
+        "storsta_fel_punkter": [
+          {
+            "punkt": "norra_kanten_658",
+            "rad": 20,
+            "kol": 658,
+            "facit_m": 0.0,
+            "variant_m": 1.406,
+            "fel_m": 1.406
+          },
+          {
+            "punkt": "norra_kanten_1030",
+            "rad": 20,
+            "kol": 1030,
+            "facit_m": 0.0,
+            "variant_m": 1.115,
+            "fel_m": 1.115
+          },
+          {
+            "punkt": "vastra_kanten_1402",
+            "rad": 1402,
+            "kol": 20,
+            "facit_m": 0.892,
+            "variant_m": 0.0,
+            "fel_m": -0.892
+          },
+          {
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.225,
+            "variant_m": 1.876,
+            "fel_m": 0.652
+          },
+          {
+            "punkt": "vastra_kanten_286",
+            "rad": 286,
+            "kol": 20,
+            "facit_m": 0.377,
+            "variant_m": 1.029,
+            "fel_m": 0.652
+          },
+          {
+            "punkt": "vastra_kanten_472",
+            "rad": 472,
+            "kol": 20,
+            "facit_m": 0.0,
+            "variant_m": 0.43,
+            "fel_m": 0.43
+          },
+          {
+            "punkt": "vastra_kanten_1030",
+            "rad": 1030,
+            "kol": 20,
+            "facit_m": 0.736,
+            "variant_m": 1.097,
+            "fel_m": 0.36
+          },
+          {
+            "punkt": "norra_kanten_1216",
+            "rad": 20,
+            "kol": 1216,
+            "facit_m": 0.0,
+            "variant_m": 0.235,
+            "fel_m": 0.235
+          }
+        ]
+      },
       "E_mag4_sida": {
         "punkter": 116,
         "andel_inom_10cm": 0.905,
         "andel_ratt_djupklass": 0.948,
         "medianfel_m": 0.0,
         "medelfel_m": 0.05,
+        "punkter_med_fel_minst_1cm": 13,
+        "medianfel_bland_dem_m": 0.242,
         "storsta_underskattning_m": -0.004,
         "storsta_overskattning_m": 1.409,
         "punkter_for_lite_over_10cm": 0,
@@ -1960,250 +3945,6 @@
             "fel_m": 0.226
           }
         ]
-      },
-      "C_tam_sida": {
-        "punkter": 116,
-        "andel_inom_10cm": 0.862,
-        "andel_ratt_djupklass": 0.922,
-        "medianfel_m": 0.0,
-        "medelfel_m": 0.105,
-        "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 2.272,
-        "punkter_for_lite_over_10cm": 0,
-        "punkter_for_mycket_over_10cm": 16,
-        "max_djup_m": 3.138,
-        "max_djup_facit_m": 2.752,
-        "volym_m3": 383749.3,
-        "volym_facit_m3": 250189.9,
-        "volymfel_procent": 53.4,
-        "celler_for_grunda_over_10cm": 717,
-        "celler_for_djupa_over_10cm": 218929,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 86779.6,
-            "volym_facit_m3": 23275.9,
-            "celler_fel_over_10cm": 115513
-          },
-          "100-300m": {
-            "volymfel_m3": 41222.0,
-            "volym_facit_m3": 40086.3,
-            "celler_fel_over_10cm": 73501
-          },
-          "300-700m": {
-            "volymfel_m3": 4056.6,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 20149
-          },
-          "700-slutm": {
-            "volymfel_m3": 1501.2,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 10483
-          }
-        },
-        "sankor_inom_300m_fran_uppstromskant": [
-          {
-            "punkt": "sanka_00",
-            "rad": 184,
-            "kol": 1388,
-            "facit_m": 0.347,
-            "variant_m": 0.347,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_02",
-            "rad": 125,
-            "kol": 937,
-            "facit_m": 0.0,
-            "variant_m": 0.0,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_05",
-            "rad": 164,
-            "kol": 1692,
-            "facit_m": 0.0,
-            "variant_m": 0.0,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_15",
-            "rad": 1030,
-            "kol": 141,
-            "facit_m": 0.565,
-            "variant_m": 0.582,
-            "fel_m": 0.017
-          },
-          {
-            "punkt": "sanka_22",
-            "rad": 787,
-            "kol": 296,
-            "facit_m": 0.0,
-            "variant_m": 0.0,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_26",
-            "rad": 53,
-            "kol": 462,
-            "facit_m": 0.579,
-            "variant_m": 0.579,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_27",
-            "rad": 185,
-            "kol": 937,
-            "facit_m": 0.7,
-            "variant_m": 0.7,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_28",
-            "rad": 593,
-            "kol": 202,
-            "facit_m": 2.752,
-            "variant_m": 3.138,
-            "fel_m": 0.386
-          },
-          {
-            "punkt": "sanka_29",
-            "rad": 111,
-            "kol": 1445,
-            "facit_m": 0.758,
-            "variant_m": 1.023,
-            "fel_m": 0.265
-          },
-          {
-            "punkt": "sanka_32",
-            "rad": 77,
-            "kol": 43,
-            "facit_m": 1.678,
-            "variant_m": 2.526,
-            "fel_m": 0.848
-          },
-          {
-            "punkt": "sanka_34",
-            "rad": 1653,
-            "kol": 224,
-            "facit_m": 0.248,
-            "variant_m": 0.248,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_42",
-            "rad": 883,
-            "kol": 143,
-            "facit_m": 0.487,
-            "variant_m": 0.487,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_43",
-            "rad": 1031,
-            "kol": 227,
-            "facit_m": 1.135,
-            "variant_m": 1.135,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_53",
-            "rad": 665,
-            "kol": 203,
-            "facit_m": 0.014,
-            "variant_m": 0.183,
-            "fel_m": 0.169
-          },
-          {
-            "punkt": "sanka_56",
-            "rad": 176,
-            "kol": 26,
-            "facit_m": 1.225,
-            "variant_m": 2.498,
-            "fel_m": 1.274
-          },
-          {
-            "punkt": "sanka_57",
-            "rad": 56,
-            "kol": 876,
-            "facit_m": 0.352,
-            "variant_m": 0.352,
-            "fel_m": 0.0
-          },
-          {
-            "punkt": "sanka_58",
-            "rad": 1115,
-            "kol": 298,
-            "facit_m": 0.417,
-            "variant_m": 0.417,
-            "fel_m": 0.0
-          }
-        ],
-        "storsta_fel_punkter": [
-          {
-            "punkt": "norra_kanten_658",
-            "rad": 20,
-            "kol": 658,
-            "facit_m": 0.0,
-            "variant_m": 2.272,
-            "fel_m": 2.272
-          },
-          {
-            "punkt": "sanka_56",
-            "rad": 176,
-            "kol": 26,
-            "facit_m": 1.225,
-            "variant_m": 2.498,
-            "fel_m": 1.274
-          },
-          {
-            "punkt": "vastra_kanten_286",
-            "rad": 286,
-            "kol": 20,
-            "facit_m": 0.377,
-            "variant_m": 1.651,
-            "fel_m": 1.274
-          },
-          {
-            "punkt": "norra_kanten_1030",
-            "rad": 20,
-            "kol": 1030,
-            "facit_m": 0.0,
-            "variant_m": 1.122,
-            "fel_m": 1.122
-          },
-          {
-            "punkt": "vastra_kanten_472",
-            "rad": 472,
-            "kol": 20,
-            "facit_m": 0.0,
-            "variant_m": 1.052,
-            "fel_m": 1.052
-          },
-          {
-            "punkt": "sanka_32",
-            "rad": 77,
-            "kol": 43,
-            "facit_m": 1.678,
-            "variant_m": 2.526,
-            "fel_m": 0.848
-          },
-          {
-            "punkt": "norra_kanten_100",
-            "rad": 20,
-            "kol": 100,
-            "facit_m": 0.256,
-            "variant_m": 1.104,
-            "fel_m": 0.848
-          },
-          {
-            "punkt": "vastra_kanten_100",
-            "rad": 100,
-            "kol": 20,
-            "facit_m": 1.58,
-            "variant_m": 2.427,
-            "fel_m": 0.848
-          }
-        ]
       }
     }
   },
@@ -2224,6 +3965,8 @@
         "andel_ratt_djupklass": 0.94,
         "medianfel_m": 0.0,
         "medelfel_m": -0.043,
+        "punkter_med_fel_minst_1cm": 12,
+        "medianfel_bland_dem_m": -0.324,
         "storsta_underskattning_m": -0.951,
         "storsta_overskattning_m": 0.019,
         "punkter_for_lite_over_10cm": 9,
@@ -2468,6 +4211,8 @@
         "andel_ratt_djupklass": 0.914,
         "medianfel_m": 0.0,
         "medelfel_m": 0.05,
+        "punkter_med_fel_minst_1cm": 18,
+        "medianfel_bland_dem_m": 0.17,
         "storsta_underskattning_m": -0.753,
         "storsta_overskattning_m": 2.103,
         "punkter_for_lite_over_10cm": 1,
@@ -2712,6 +4457,8 @@
         "andel_ratt_djupklass": 0.957,
         "medianfel_m": 0.0,
         "medelfel_m": 0.007,
+        "punkter_med_fel_minst_1cm": 14,
+        "medianfel_bland_dem_m": 0.006,
         "storsta_underskattning_m": -0.753,
         "storsta_overskattning_m": 0.841,
         "punkter_for_lite_over_10cm": 3,
@@ -2956,6 +4703,8 @@
         "andel_ratt_djupklass": 0.957,
         "medianfel_m": 0.0,
         "medelfel_m": 0.007,
+        "punkter_med_fel_minst_1cm": 14,
+        "medianfel_bland_dem_m": -0.006,
         "storsta_underskattning_m": -0.753,
         "storsta_overskattning_m": 0.841,
         "punkter_for_lite_over_10cm": 3,
@@ -3200,6 +4949,8 @@
         "andel_ratt_djupklass": 0.948,
         "medianfel_m": 0.0,
         "medelfel_m": 0.008,
+        "punkter_med_fel_minst_1cm": 14,
+        "medianfel_bland_dem_m": -0.021,
         "storsta_underskattning_m": -0.753,
         "storsta_overskattning_m": 0.841,
         "punkter_for_lite_over_10cm": 3,
@@ -3438,41 +5189,43 @@
           }
         ]
       },
-      "B8": {
+      "E8": {
         "punkter": 116,
-        "andel_inom_10cm": 1.0,
-        "andel_ratt_djupklass": 1.0,
+        "andel_inom_10cm": 0.931,
+        "andel_ratt_djupklass": 0.957,
         "medianfel_m": 0.0,
-        "medelfel_m": 0.0,
-        "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.0,
-        "punkter_for_lite_over_10cm": 0,
-        "punkter_for_mycket_over_10cm": 0,
-        "max_djup_m": 2.447,
+        "medelfel_m": 0.007,
+        "punkter_med_fel_minst_1cm": 14,
+        "medianfel_bland_dem_m": -0.006,
+        "storsta_underskattning_m": -0.753,
+        "storsta_overskattning_m": 0.841,
+        "punkter_for_lite_over_10cm": 3,
+        "punkter_for_mycket_over_10cm": 5,
+        "max_djup_m": 2.387,
         "max_djup_facit_m": 2.447,
-        "volym_m3": 307163.6,
+        "volym_m3": 311706.6,
         "volym_facit_m3": 307163.6,
-        "volymfel_procent": 0.0,
-        "celler_for_grunda_over_10cm": 0,
-        "celler_for_djupa_over_10cm": 0,
+        "volymfel_procent": 1.5,
+        "celler_for_grunda_over_10cm": 631,
+        "celler_for_djupa_over_10cm": 688,
         "fel_per_avstand_fran_uppstromskant": {
           "0-100m": {
-            "volymfel_m3": 0.0,
+            "volymfel_m3": 6896.3,
             "volym_facit_m3": 33250.8,
-            "celler_fel_over_10cm": 0
+            "celler_fel_over_10cm": 1082
           },
           "100-300m": {
-            "volymfel_m3": 0.0,
+            "volymfel_m3": -2221.6,
             "volym_facit_m3": 51837.9,
-            "celler_fel_over_10cm": 0
+            "celler_fel_over_10cm": 237
           },
           "300-700m": {
-            "volymfel_m3": 0.0,
+            "volymfel_m3": -133.7,
             "volym_facit_m3": 104778.1,
             "celler_fel_over_10cm": 0
           },
           "700-slutm": {
-            "volymfel_m3": 0.0,
+            "volymfel_m3": 2.1,
             "volym_facit_m3": 117296.8,
             "celler_fel_over_10cm": 0
           }
@@ -3516,7 +5269,7 @@
             "kol": 296,
             "facit_m": 0.071,
             "variant_m": 0.071,
-            "fel_m": 0.0
+            "fel_m": -0.0
           },
           {
             "punkt": "sanka_26",
@@ -3532,31 +5285,31 @@
             "kol": 937,
             "facit_m": 0.713,
             "variant_m": 0.713,
-            "fel_m": 0.0
+            "fel_m": -0.0
           },
           {
             "punkt": "sanka_28",
             "rad": 593,
             "kol": 202,
             "facit_m": 2.447,
-            "variant_m": 2.447,
-            "fel_m": 0.0
+            "variant_m": 2.387,
+            "fel_m": -0.059
           },
           {
             "punkt": "sanka_29",
             "rad": 111,
             "kol": 1445,
             "facit_m": 0.716,
-            "variant_m": 0.716,
-            "fel_m": 0.0
+            "variant_m": 0.71,
+            "fel_m": -0.006
           },
           {
             "punkt": "sanka_32",
             "rad": 77,
             "kol": 43,
             "facit_m": 1.822,
-            "variant_m": 1.822,
-            "fel_m": 0.0
+            "variant_m": 1.717,
+            "fel_m": -0.105
           },
           {
             "punkt": "sanka_34",
@@ -3572,7 +5325,7 @@
             "kol": 143,
             "facit_m": 0.288,
             "variant_m": 0.288,
-            "fel_m": 0.0
+            "fel_m": -0.0
           },
           {
             "punkt": "sanka_43",
@@ -3580,7 +5333,7 @@
             "kol": 227,
             "facit_m": 1.048,
             "variant_m": 1.048,
-            "fel_m": 0.0
+            "fel_m": -0.0
           },
           {
             "punkt": "sanka_53",
@@ -3588,23 +5341,23 @@
             "kol": 203,
             "facit_m": 0.052,
             "variant_m": 0.052,
-            "fel_m": 0.0
+            "fel_m": -0.0
           },
           {
             "punkt": "sanka_56",
             "rad": 176,
             "kol": 26,
             "facit_m": 1.322,
-            "variant_m": 1.322,
-            "fel_m": 0.0
+            "variant_m": 1.55,
+            "fel_m": 0.229
           },
           {
             "punkt": "sanka_57",
             "rad": 56,
             "kol": 876,
             "facit_m": 0.381,
-            "variant_m": 0.381,
-            "fel_m": 0.0
+            "variant_m": 0.382,
+            "fel_m": 0.001
           },
           {
             "punkt": "sanka_58",
@@ -3617,68 +5370,68 @@
         ],
         "storsta_fel_punkter": [
           {
-            "punkt": "sanka_00",
-            "rad": 184,
-            "kol": 1388,
-            "facit_m": 0.337,
-            "variant_m": 0.337,
-            "fel_m": 0.0
+            "punkt": "norra_kanten_658",
+            "rad": 20,
+            "kol": 658,
+            "facit_m": 0.212,
+            "variant_m": 1.053,
+            "fel_m": 0.841
           },
           {
-            "punkt": "sanka_01",
-            "rad": 1533,
-            "kol": 1811,
-            "facit_m": 0.269,
-            "variant_m": 0.269,
-            "fel_m": 0.0
+            "punkt": "vastra_kanten_1402",
+            "rad": 1402,
+            "kol": 20,
+            "facit_m": 0.885,
+            "variant_m": 0.132,
+            "fel_m": -0.753
           },
           {
-            "punkt": "sanka_02",
-            "rad": 125,
-            "kol": 937,
-            "facit_m": 0.083,
-            "variant_m": 0.083,
-            "fel_m": 0.0
+            "punkt": "norra_kanten_1030",
+            "rad": 20,
+            "kol": 1030,
+            "facit_m": 0.049,
+            "variant_m": 0.454,
+            "fel_m": 0.405
           },
           {
-            "punkt": "sanka_03",
-            "rad": 1747,
-            "kol": 1119,
-            "facit_m": 0.243,
-            "variant_m": 0.243,
-            "fel_m": 0.0
+            "punkt": "vastra_kanten_286",
+            "rad": 286,
+            "kol": 20,
+            "facit_m": 0.362,
+            "variant_m": 0.709,
+            "fel_m": 0.347
           },
           {
-            "punkt": "sanka_04",
-            "rad": 1769,
-            "kol": 498,
-            "facit_m": 0.036,
-            "variant_m": 0.036,
-            "fel_m": 0.0
+            "punkt": "sanka_56",
+            "rad": 176,
+            "kol": 26,
+            "facit_m": 1.322,
+            "variant_m": 1.55,
+            "fel_m": 0.229
           },
           {
-            "punkt": "sanka_05",
-            "rad": 164,
-            "kol": 1692,
-            "facit_m": 0.032,
-            "variant_m": 0.032,
-            "fel_m": 0.0
+            "punkt": "vastra_kanten_1030",
+            "rad": 1030,
+            "kol": 20,
+            "facit_m": 0.706,
+            "variant_m": 0.897,
+            "fel_m": 0.191
           },
           {
-            "punkt": "sanka_06",
-            "rad": 1264,
-            "kol": 849,
-            "facit_m": 0.694,
-            "variant_m": 0.694,
-            "fel_m": 0.0
+            "punkt": "sanka_32",
+            "rad": 77,
+            "kol": 43,
+            "facit_m": 1.822,
+            "variant_m": 1.717,
+            "fel_m": -0.105
           },
           {
-            "punkt": "sanka_07",
-            "rad": 1632,
-            "kol": 352,
-            "facit_m": 1.11,
-            "variant_m": 1.11,
-            "fel_m": 0.0
+            "punkt": "vastra_kanten_100",
+            "rad": 100,
+            "kol": 20,
+            "facit_m": 1.743,
+            "variant_m": 1.639,
+            "fel_m": -0.104
           }
         ]
       }
@@ -3701,6 +5454,8 @@
         "andel_ratt_djupklass": 0.94,
         "medianfel_m": 0.0,
         "medelfel_m": -0.043,
+        "punkter_med_fel_minst_1cm": 12,
+        "medianfel_bland_dem_m": -0.324,
         "storsta_underskattning_m": -0.951,
         "storsta_overskattning_m": 0.019,
         "punkter_for_lite_over_10cm": 9,
@@ -3945,6 +5700,8 @@
         "andel_ratt_djupklass": 0.957,
         "medianfel_m": 0.0,
         "medelfel_m": 0.007,
+        "punkter_med_fel_minst_1cm": 14,
+        "medianfel_bland_dem_m": -0.006,
         "storsta_underskattning_m": -0.753,
         "storsta_overskattning_m": 0.841,
         "punkter_for_lite_over_10cm": 3,
@@ -4189,6 +5946,8 @@
         "andel_ratt_djupklass": 0.957,
         "medianfel_m": 0.0,
         "medelfel_m": 0.007,
+        "punkter_med_fel_minst_1cm": 14,
+        "medianfel_bland_dem_m": -0.006,
         "storsta_underskattning_m": -0.753,
         "storsta_overskattning_m": 0.841,
         "punkter_for_lite_over_10cm": 3,
@@ -4446,6 +6205,8 @@
         "andel_ratt_djupklass": 1.0,
         "medianfel_m": 0.0,
         "medelfel_m": -0.006,
+        "punkter_med_fel_minst_1cm": 2,
+        "medianfel_bland_dem_m": -0.357,
         "storsta_underskattning_m": -0.59,
         "storsta_overskattning_m": 0.0,
         "punkter_for_lite_over_10cm": 2,
@@ -4690,6 +6451,8 @@
         "andel_ratt_djupklass": 1.0,
         "medianfel_m": 0.0,
         "medelfel_m": -0.004,
+        "punkter_med_fel_minst_1cm": 1,
+        "medianfel_bland_dem_m": -0.494,
         "storsta_underskattning_m": -0.494,
         "storsta_overskattning_m": 0.0,
         "punkter_for_lite_over_10cm": 1,
@@ -4947,6 +6710,8 @@
         "andel_ratt_djupklass": 0.983,
         "medianfel_m": 0.0,
         "medelfel_m": -0.005,
+        "punkter_med_fel_minst_1cm": 6,
+        "medianfel_bland_dem_m": -0.045,
         "storsta_underskattning_m": -0.231,
         "storsta_overskattning_m": -0.0,
         "punkter_for_lite_over_10cm": 2,
@@ -5191,6 +6956,8 @@
         "andel_ratt_djupklass": 0.991,
         "medianfel_m": 0.0,
         "medelfel_m": -0.003,
+        "punkter_med_fel_minst_1cm": 1,
+        "medianfel_bland_dem_m": -0.322,
         "storsta_underskattning_m": -0.322,
         "storsta_overskattning_m": -0.0,
         "punkter_for_lite_over_10cm": 1,
@@ -5435,6 +7202,8 @@
         "andel_ratt_djupklass": 0.991,
         "medianfel_m": 0.0,
         "medelfel_m": -0.003,
+        "punkter_med_fel_minst_1cm": 6,
+        "medianfel_bland_dem_m": -0.02,
         "storsta_underskattning_m": -0.227,
         "storsta_overskattning_m": 0.035,
         "punkter_for_lite_over_10cm": 1,
@@ -6352,6 +8121,72 @@
           },
           "matdatum": "2026-12-05T08:13:51+00:00",
           "lage": "utan_grans",
+          "forsok": 1
+        }
+      ]
+    },
+    "2d_D8f4": {
+      "namn": "2d_D8f4",
+      "kommando": [
+        "forenklat_2d.py",
+        "--variant",
+        "D8f4",
+        "--cell-m",
+        "8"
+      ],
+      "matningar": [
+        {
+          "utfall": "ok",
+          "vaggtid_s": 203.8,
+          "cpu_s": 207.7,
+          "vagg_per_cpu": 0.98,
+          "topp_rss_mb_sampling": 410.3,
+          "maxrss_mb_barn_kumulativ": 396.5,
+          "belastning_fore": [
+            2.26,
+            3.2,
+            3.33
+          ],
+          "fel": null,
+          "gransar": {
+            "tid_s": 300.0,
+            "ram_mb": 2200.0
+          },
+          "matdatum": "2026-12-05T08:17:23+00:00",
+          "lage": "server",
+          "forsok": 1
+        }
+      ]
+    },
+    "2d_E8": {
+      "namn": "2d_E8",
+      "kommando": [
+        "forenklat_2d.py",
+        "--variant",
+        "E8",
+        "--cell-m",
+        "8"
+      ],
+      "matningar": [
+        {
+          "utfall": "ok",
+          "vaggtid_s": 135.7,
+          "cpu_s": 156.3,
+          "vagg_per_cpu": 0.87,
+          "topp_rss_mb_sampling": 224.9,
+          "maxrss_mb_barn_kumulativ": 396.5,
+          "belastning_fore": [
+            3.22,
+            3.13,
+            3.27
+          ],
+          "fel": null,
+          "gransar": {
+            "tid_s": 300.0,
+            "ram_mb": 2200.0
+          },
+          "matdatum": "2026-12-05T08:19:39+00:00",
+          "lage": "server",
           "forsok": 1
         }
       ]

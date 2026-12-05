@@ -196,7 +196,237 @@ Det här bär mätningen **inte**:
 Möjliga mellanvägar som mätningen inte prövar: buffert efter `krav_buffert_m` per sida (bara
 uppströms), större celler i bufferten, eller tillrinningen som randinflöde (G2:s alternativ).
 
-## 6. P1b: förenklad tillrinning utanför projektrutan (pågår)
+## 6. P1b: kan tillrinningen utanför projektrutan förenklas? (2026-12-05)
 
-Mätningen pågår (gren `p1b-randinflode`). Skripten är `bench/tillrinning/forenklat_*.py`; resultaten
-skrivs till `bench/tillrinning/forenklat.json`. Avsnittet skrivs färdigt när mätningen är klar.
+Fråga från Joel: för att räkna rätt behövs hela avrinningsområdet uppströms och helst det som händer
+nedströms. Går det att förenkla en bit utanför projektområdet utan att tappa för mycket, eller
+förberäkna för hela geografin så att projekten slipper räkna allt?
+
+Det här är **bara en mätning**. Inga lösare, kontrakt eller beslut är ändrade. Skripten anropar
+befintliga lösare och funktioner direkt (`bench/tillrinning/forenklat_*.py`), resultaten står i
+`bench/tillrinning/forenklat.json`.
+
+### Kort svar (för det här påhittade fallet)
+
+- **Felet i dag sitter nära uppströmskanten.** Utan omgivning (dagens beteende) saknas 79 % av vattnet
+  i de 100 m närmast norra/västra kanten och 24 % i 100–300 m. Längre in än 700 m är det inget fel alls.
+- **Inget av de förenklade sätten blev lika bra som att räkna 500 m omgivning på riktigt** (P1: exakt
+  samma djup som 1 500 m). De förenklade sätten antingen ändrar nästan ingenting eller ger för mycket
+  vatten nära kanten.
+- **`tid_area_manning` ger för mycket vatten** när det finns sänkor uppströms: den skickar in 3–7 gånger
+  mer vatten än metoderna som räknar med magasin (3,2 gånger den statiska magasinsvarianten, 6,6 gånger `grov_2d` i 8 m), eftersom den inte räknar med att sänkorna uppströms håller kvar
+  vatten. I 2D blev volymen i området 21 % för stor.
+- **`grov_2d` ger rätt mängd vatten in** (volymen i området +1,5 %), men inte rätt djup nära kanten:
+  andelen kontrollpunkter inom ±0,10 m blev nästan densamma som i dag (93 % mot 92 %). Felet byter
+  tecken på några ställen (största underskattning −0,75 m, största överskattning +0,84 m).
+- **Förberäkning fungerar tekniskt**: inflödet räknat en gång och sparat gav samma resultat (inom 3 mm)
+  som om det räknats om efter att ett hus lagts in i projektrutan. Men det förberäknade inflödet blir
+  aldrig bättre än metoden det kommer från (punkten ovan).
+- **Nedströms**: en fri kant kan ge för lite vatten när något dämmer nedströms. Med en påhittad vall
+  40 m söder om rutan blev en sänka 96 m från södra kanten 0,59 m för grund i dag. 2D-lösaren har ett
+  randvillkor för fast vattennivå som tog bort just det felet när nivån var känd, men bara en nivå per
+  körning. Statisk fyllning har inget sådant randvillkor.
+
+### Vad som är mätt
+
+**Fallet** är P1:s påhittade fall (samma indata, kontrollerat: dagens körning här gav exakt samma djup
+som P1:s, största skillnad 0,000 m). Projektrutan är 1 874 × 1 874 m i 1 m-celler; omgivningen lutar in
+mot rutan från norr och väster och har 120 sänkor och 2 m mjuka ojämnheter. Regn: Stockholms förval
+(Stockholmsregn 2024, 100 år, 6 h, klimatfaktor 1,4, 84,4 mm), takvatten på, ingen avtappning.
+
+**Två spår**, eftersom randinflöde i dag bara finns i 2D-lösaren:
+
+1. **Statisk fyllning i 1 m** (det projektens skyfall använder; P1 visade att dynamiken ger samma maxdjup
+   här). Facit B = P1:s `upp1500` (1 500 m omgivning uppströms). Randinflödet kan inte ges till statisk
+   fyllning, så dess **volym** lades som extra regn i ingångscellen (det går med befintlig kod: regnet kan
+   vara ett raster). Projektrutans kant är fritt utlopp i sänkgrafen, så volymen lades en cell in och
+   prövades med och utan stängd kant (kanten höjd 100 m: bara i ingångscellerna, som 2D-lösaren gör,
+   eller längs hela norra och västra sidan).
+2. **2D-lösaren i en nedskalad värld med 8 m-celler.** 2D i 1 m går inte att mäta här: för projektrutan
+   (3,5 M celler, Rust-kärnan) hann de första 1 800 s av regnets 21 600 s inte bli klara på 10 min.
+   Grovt uppskattat (inte mätt) tar hela regnet 11–18 h på den här maskinen. Därför räknas alla
+   2D-varianter på samma 8 m-rutnät (medelhöjd per 8 × 8 celler, inget takvatten, inga brytlinjer).
+   Facit B8 = samma 2D-lösare med 1 472 m omgivning uppströms. Det jämför randvillkoren, inte hur
+   bra 2D är i 1 m.
+
+**Kontrollpunkter**: 116 punkter: de 60 sänkorna i området (flera nära uppströmskanten), ett rutnät 6 × 6
+över hela rutan och 10 + 10 punkter 20 m från norra och västra kanten. I varje punkt jämförs största
+djupet inom ±15 m (8 m-världen: ±16 m). Djupklasser: under 0,1 / 0,1–0,3 / 0,3–0,5 / över 0,5 m.
+Medianfelet över alla punkter är 0,000 m för alla varianter (de flesta punkterna påverkas inte alls),
+därför visar tabellen medianfelet bland punkterna med minst 1 cm fel (med tecken: minus = för lite vatten).
+
+**Maskin**: molnsandlåda med 2 kärnor (Intel Xeon 2,1 GHz), 8 GB RAM, Python 3.13, commit `59cba77`.
+**Delad med andra agenter** som körde tester: belastningen var 1,5–4,9 på 2 kärnor. Varje variant kördes
+kallt i en egen barnprocess med serverns gränser vaktade (300 s, 2 200 MB RSS, samplat var 0,1 s) och
+utan gräns om den stoppades (`forenklat_matning.py`). Samma 2D-körning tog 78 s vid låg last och 128 s
+vid hög; B8 tog 258 s en gång och 429 s en annan. Tiderna är alltså osäkra, särskilt i 2D. Celltaket för
+sänkgrafen (4,5 M celler) gäller kärnans väg; de statiska varianterna här har 3,5 M celler i projektkörningen.
+
+### Resultat: statisk fyllning, 1 m (facit B = `upp1500`)
+
+| Variant | Tid | Toppminne | Ryms på basservern | Inom ±0,10 m | Rätt djupklass | Medianfel (punkter ≥ 1 cm) | Största underskattning | Volymfel i området |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| A: i dag, bara rutan, fri kant | 16 s | 725 MB | ja | 93,1 % | 96,6 % | −0,49 m (8 st) | −0,89 m | −11,5 % |
+| B: facit, 1 500 m uppströms (P1) | 57 s | 2 297 MB | nej (celltak och RAM) | 100 % | 100 % | – | – | 0 |
+| P1 `upp100` (100 m uppströms) | 18 s | 901 MB | ja | 96,6 % | 97,4 % | −0,38 m (5 st) | −0,89 m | −7,6 % |
+| P1 `upp500` (500 m uppströms) | 25 s | 1 231 MB | nej (celltak) | 100 % | 100 % | – | 0 | 0,0 % |
+| C: `tid_area_manning`-volym, fri kant | 16 s + förberäkning | 769 MB | ja | 93,1 % | 96,6 % | −0,48 m (8 st) | −0,89 m | −11,4 % |
+| C: samma, stängda ingångsceller | 15 s + förberäkning | 791 MB | ja | 87,1 % | 91,4 % | +0,69 m (16 st) | −0,89 m | +44,0 % |
+| C: samma, stängd norra och västra sida | 17 s + förberäkning | 798 MB | ja | 86,2 % | 92,2 % | +0,39 m (19 st) | 0,00 m | +53,4 % |
+| E: förberäknad med magasin, stängda ingångar | 17 s + förberäkning | 812 MB | ja | 90,5 % | 94,0 % | +0,36 m (11 st) | −0,89 m | +13,7 % |
+| E: förberäknad med magasin, stängd sida | 15 s + förberäkning | 824 MB | ja | 90,5 % | 94,8 % | +0,24 m (13 st) | −0,01 m | +18,8 % |
+| A med stängda ingångar, inget inflöde | 18 s | 785 MB | ja | 94,0 % | 96,6 % | +0,16 m (7 st) | −0,89 m | −0,9 % |
+| A med stängd sida, inget inflöde | 16 s | 791 MB | ja | 94,0 % | 97,4 % | +0,17 m (8 st) | −0,23 m | +3,9 % |
+
+Förberäkningarna (görs en gång, `forenklat_inflode.py`, `forenklat_magasin.py`):
+
+| Förberäkning | Tid | Toppminne | Ryms på basservern |
+|---|---:|---:|---|
+| `tid_area_manning` för 11,4 M celler omgivning (1 m) | 48 s | 2 159 MB | knappt (98 % av 2 200 MB) |
+| Magasin ur facit B: B själv (57 s, 2 297 MB) + fördelning på ingångar | 57 + 13 s | 2 297 MB | nej (B ryms inte) |
+| Magasin ur egen statisk fyllning på 4 m + fördelning | 15 s | 1 662 MB | ja |
+
+E med magasin räknat på 4 m gav nästan samma resultat som med facit B (13,7 % och 19,0 % volymfel mot 13,7 % och 18,8 %, samma andelar i punkterna).
+
+### Resultat: 2D-lösaren, nedskalad till 8 m (facit B8 = 1 472 m uppströms)
+
+| Variant | Tid | Toppminne | Ryms på basservern | Inom ±0,10 m | Rätt djupklass | Medianfel (punkter ≥ 1 cm) | Största underskattning | Volymfel i området |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| A8: bara rutan, öppna ränder | 128 s (78 s vid låg last) | 198 MB | ja | 92,2 % | 94,0 % | −0,32 m (12 st) | −0,95 m | −9,0 % |
+| B8: facit | 258–429 s | 449 MB | nej (tidsgränsen slog till under last) | 100 % | 100 % | – | – | 0 |
+| C8: randinflöde `tid_area_manning` | 174 s | 458 MB | ja | 88,8 % | 91,4 % | +0,17 m (18 st) | −0,75 m | +20,8 % |
+| D8: randinflöde `grov_2d`, faktor 8 (yttre 64 m) | 172 s (yttre 10 s) | 451 MB | ja | 93,1 % | 95,7 % | +0,01 m (14 st) | −0,75 m | +1,5 % |
+| D8: `grov_2d`, faktor 4 (yttre 32 m) | 204 s (yttre 45–48 s) | 410 MB | ja | 93,1 % | 95,7 % | −0,01 m (14 st) | −0,75 m | +1,5 % |
+| D8: `grov_2d`, faktor 2 (yttre 16 m) | 471 s (yttre 348 s) | 397 MB | nej (tid) | 93,1 % | 94,8 % | −0,02 m (14 st) | −0,75 m | +1,5 % |
+| E8: förberäknat `grov_2d` (faktor 4) läst från fil | 136 s (läsning 0,1 s) | 225 MB | ja | 93,1 % | 95,7 % | −0,01 m (14 st) | −0,75 m | +1,5 % |
+
+D8 faktor 2 mättes inte med vakten (bara en direkt körning). Den yttre `grov_2d`-körningen går alltid i
+Python (inte Rust), eftersom den behöver se flödet varje tidssteg. Grovt uppskattat (inte mätt) skulle
+faktor 4 i den riktiga 1 m-världen (0,71 M grova celler) ta flera timmar.
+
+### Var felen sitter
+
+Dagens beteende (statiskt, volym i band efter avstånd från närmaste uppströmskant): 0–100 m: −18 348 av
+23 276 m³ (−79 %); 100–300 m: −9 710 av 40 086 m³ (−24 %); 300–700 m: −791 m³ (−1 %); längre in: 0.
+2D (8 m) ser likadant ut: −54 % och −18 % i de två första banden. De förenklade varianterna flyttar felet
+men tar inte bort det: med `grov_2d` blir 0–100 m-bandet +21 % och 100–300 m −4 %. De största felen i
+punkter ligger inom 300 m från norra eller västra kanten (sänka 32, 56 och kantpunkterna).
+
+Varför förenklingarna inte räcker här: mycket av skillnaden mellan i dag och facit beror inte på
+vatten som rinner in, utan på att sänkor som skärs av rutans kant töms ut över kanten i dag. Ett
+inflöde i en punkt fyller inte dem. Stänger man kanten fylls de, men då också till en högre nivå än i
+verkligheten där terrängen fortsätter.
+
+### Förberäkning och ett ändrat hus
+
+Ett påhittat hus (40 × 25 m) lades i den svacka 120 m från norra kanten där tillrinningen höjer vattnet mest.
+
+- `tid_area_manning`: inflödet räknat med huset är **identiskt** med inflödet utan (alla 85 punkter, alla
+  tidssteg). Den yttre delen behöver inte räknas om.
+- `grov_2d` (8 m): inflödet ändras lite när huset finns (−1,3 % volym, största skillnad 0,09 m³/s i en
+  punkt), eftersom den yttre körningen också räknar över rutan. Projektkörningen med huset och det
+  **sparade** inflödet (utan hus) skiljer sig högst **3 mm** från körningen med omräknat inflöde; ingen cell
+  mer än 1 cm. Huset självt ändrar 339 celler mer än 1 cm i facit. Båda förenklingarna ger 1,54 m vid
+  huset mot facits 1,86 m.
+- Kostnad per projektkörning med förberäkning: samma som i dag plus läsning av filen (0,1 s, 5,5 MB JSON
+  för 85 punkter i 1 m). Engångskostnaden: se tabellerna.
+
+### Volymkontroll av randinflödet
+
+- `tid_area_manning` (1 m, 1 500 m uppströms): ytan som rinner till rutan är 4,41 km² (ingångar med minst
+  500 m²). Regnet på den är 372 420 m³. Inflödad volym fram till regnets slut: 125 457 m³ (33,7 %).
+  Inga förluster är inställda (ingen avtappning eller infiltration i förvalet), så hela skillnaden är
+  vatten som enligt gångtiden når rutan efter regnets slut och därför klipps bort. Uppströms magasin
+  räknas inte alls. 88 567 m³ kommer in från norr och 36 890 m³ från väster.
+- I 2D går inflödet ihop exakt: `rand_in_m3` = planerad volym (C8: 145 670,8 m³; D8 faktor 4: 22 202,8 m³),
+  volymfel ≤ 2·10⁻¹⁴.
+- `grov_2d` (8 m): 22 203 m³ kommer in på 6 h, alltså 5,7 % av regnet på den uppströms ytan (4,64 km²).
+  Resten ligger kvar i sänkorna uppströms eller rinner ut åt andra håll.
+- Magasin ur statisk fyllning: regn på ytan 396 888 m³, kvar i sänkorna 398 066 m³; fördelat per ingång
+  och avrundat uppåt till 0 där mer ligger kvar än det regnat (402 av 1 796 ingångar) blir inflödet
+  39 240 m³. Att mer ligger kvar än det regnat visar att flödesfältet (D8) och sänkgrafen inte delar upp
+  ytan exakt lika; fördelningen per ingång är därför ungefärlig.
+
+Alla tre säger samma sak: i det här fallet håller omgivningens sänkor kvar det mesta av regnet, och
+`tid_area_manning` (som inte räknar med det) skickar in för mycket.
+
+### Nedströms (F)
+
+En påhittad vall, 2 m hög och 10 m bred, 30–40 m söder om rutan över hela bredden (`forenklat_nedstroms.py`).
+
+| Variant | Inom ±0,10 m | Största underskattning | Volymfel i området |
+|---|---:|---:|---:|
+| Statisk, i dag (fri kant) mot facit med 500 m nedströms och vall | 98,3 % | −0,59 m (sänka 47, 96 m från södra kanten) | −4,4 % |
+| Statisk, 500 m nedströms utan vall | 99,1 % | −0,49 m | −3,2 % |
+| 2D 8 m, i dag (öppna ränder) mot facit med 512 m nedströms och vall | 98,3 % | −0,23 m | −2,6 % |
+| 2D 8 m, fast nivå som randvillkor på den dämda sträckan | 99,1 % | −0,23 m (en annan punkt) | −1,4 % |
+
+Det finns ett befintligt sätt att ge nivå nedströms: 2D-lösarens `recipient_mask` med
+`recipient_vattenniva_rh2000_m`. Det prövades med nivån hämtad ur facit (21,41 m på den längsta dämda
+sträckan av södra kanten): sänka 47 fick 1,683 m mot facits 1,648 m (i dag 1,417 m). Begränsningar:
+bara **en** nivå per körning (här fanns två dämda sträckor med 11,7 och 21,4 m, bara den ena kunde ges),
+nivån gäller hela regnet från start (konservativt), och med recipient går 2D-lösaren i Python, inte Rust
+(248 s här). Statisk fyllning har bara `recipient_mask` som utlopp utan nivå: där saknas randvillkoret.
+
+### Vad mätningen inte bär
+
+- **Fallet är påhittat.** Hur mycket vatten som når rutan beror helt på hur mycket omgivningens påhittade
+  sänkor och ojämnheter håller kvar. I en brant hårdgjord sluttning utan sänkor blir `tid_area_manning`
+  troligen mycket bättre (det är just magasinet den saknar) och felet i dag större. Det är inte prövat.
+- **2D är mätt på 8 m, inte 1 m.** Slutsatserna om randvillkoren i 2D gäller den nedskalade världen.
+- **Två planerade tilläggsfall är inte gjorda**: en vall eller viadukt uppströms som stänger inne vatten,
+  och flack terräng där vattnet kan gå åt två håll. Huvudfallets 120 sänkor uppströms prövar ändå samma
+  svaghet som det första (magasin uppströms).
+- Tider och minne är mätta en gång per variant på en delad maskin, inte på servern.
+- `vatten.dynamik` (sänkgrafens dynamik) är inte körd med inflöde; P1 visade att den ger samma maxdjup som
+  statisk fyllning i det här fallet.
+
+### Vad som skulle behöva byggas för att koppla in en förenkling i projektens skyfall
+
+Randinflöde finns i dag **bara i 2D-lösaren** (`vatten.2d`, parametern `uppstroms_inflode`). Projektens
+skyfall använder statisk fyllning och sänkgrafens dynamik, som beskär allt vid `fokus` (fri kant).
+
+1. **Inflöde i sänkgrafen**: en källterm per cell (volym eller hydrograf) i `statisk_fyllning` och
+   `vatten.dynamik`, plus stängd kant där vattnet kommer in. Mätningen här visar att det inte räcker med
+   volymen: utan stängd kant rinner den ut igen, med stängd kant blir det för mycket vatten nära kanten.
+2. **Om 2D ska användas i projekten**: 2D i 1 m ryms inte för en ruta av den här storleken (uppskattat
+   11–18 h; webbens 2D-gräns är 250 000 celler). Den yttre `grov_2d`-körningen går bara i Python.
+3. **Kärnans egen väg till randinflödet** (`_extrahera_uppstroms_for_k21`) bygger den yttre mosaiken av
+   rutor som inte tillhör projektet och skriver sedan in projektfönstret. Delar av projektets egna rutor
+   utanför `fokus` blir då tomma (NaN). I det här fallet är det ett 126 m brett band längs norra sidan (mellan
+   rutan och omgivningen uppströms, så inget vatten från norr kan passera) och längs östra sidan. Det är läst i
+   koden, inte kört; mätningen här byggde den yttre mosaiken själv. Det behöver rättas innan vägen används.
+4. `grov_2d` faller tyst tillbaka till faktor 1 om projektfönstret inte ligger på hela grova celler
+   (`extrahera_uppstroms_inflode`); här valdes fönstret så att det inte hände.
+5. En sparad förberäkning per geografi (inflöde per projekt eller magasin per geografi) är ett nytt
+   lagrat format, alltså ett kontraktsbeslut (`docs/DATAKONTRAKT.md`).
+
+### Beslut för Joel
+
+1. **Riktning**: fortsätta med större omgivning på riktigt (P1: 500 m uppströms gav facit, men kräver
+   högre celltak eller bara uppströms sidor, 1,2 GB och 25 s här) eller utveckla förenklat randinflöde
+   (punkterna ovan). Den här mätningen ger inget stöd för att randinflöde i dag är bättre än +100–500 m
+   riktig omgivning för det här fallet.
+2. **Om randinflöde utvecklas**: bara en metod som räknar med magasin uppströms (`grov_2d` eller en
+   förberäknad statisk fyllning) gav rimlig volym här. `tid_area_manning` gav 3–7 gånger mer inflöde än de metoderna.
+   Ska den användas där det finns sänkor uppströms?
+3. **Förberäkning per geografi**: tekniskt möjlig (ett ändrat hus krävde ingen omräkning), men ett nytt
+   lagrat format. Värt att bygga först när en metod som ger rätt djup nära kanten finns.
+4. **Nedströms**: ska projekt ha en liten omgivning även nedströms, eller ska en nivå kunna anges?
+   Den fria kanten gav här upp till 0,59 m för lite vatten med ett dämmande hinder 40 m nedströms.
+
+### Köra om
+
+```
+PYTHONPATH=src python bench/tillrinning/generera.py            # som P1, data/ (inte i git)
+PYTHONPATH=src python bench/tillrinning/matning.py             # P1 (facit B och A)
+PYTHONPATH=src python bench/tillrinning/forenklat_inflode.py --yttre upp1500 [--hus]
+PYTHONPATH=src python bench/tillrinning/forenklat_magasin.py --kalla B   # och --kalla grov4
+PYTHONPATH=src python bench/tillrinning/forenklat_statisk.py --variant E_mag_ing   # osv
+PYTHONPATH=src python bench/tillrinning/forenklat_2d.py --variant D8f4 --cell-m 8  # A8 B8 C8 D8f8 D8f2 E8, *_hus
+PYTHONPATH=src python bench/tillrinning/forenklat_nedstroms.py --variant Sned_vall # Sned F8ned F8ned_vall F8niva
+PYTHONPATH=src python bench/tillrinning/forenklat_matning.py --steg statisk         # tid och minne, kallt
+PYTHONPATH=src python bench/tillrinning/forenklat_jamfor.py                         # jämförelsen mot facit
+```
+
+Rust-kärnorna (`rust/tvad_karna`, `rust/sankgraf_karna`) ska vara byggda.

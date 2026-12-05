@@ -103,6 +103,8 @@ def jamfor_en(d: NDArray[np.float64], f: NDArray[np.float64], punkter: list[dict
         "andel_ratt_djupklass": round(float(np.mean([p["ratt_klass"] for p in pf])), 3),
         "medianfel_m": round(float(np.median(fel)), 3),
         "medelfel_m": round(float(np.mean(fel)), 3),
+        "punkter_med_fel_minst_1cm": int((np.abs(fel) >= 0.01).sum()),
+        "medianfel_bland_dem_m": round(float(np.median(fel[np.abs(fel) >= 0.01])), 3) if (np.abs(fel) >= 0.01).any() else 0.0,
         "storsta_underskattning_m": round(float(fel.min()), 3),
         "storsta_overskattning_m": round(float(fel.max()), 3),
         "punkter_for_lite_over_10cm": int((fel < -0.10).sum()),
@@ -149,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         ut["varianter"][v] = jamfor_en(d, f, punkter, a.cell_m)
         r = ut["varianter"][v]
         print(f"{v:28s} inom10cm={r['andel_inom_10cm']:.3f} klass={r['andel_ratt_djupklass']:.3f} "
-              f"median={r['medianfel_m']:+.3f} vol={r['volymfel_procent']:+.1f}% "
+              f"median={r['medianfel_m']:+.3f} n1cm={r['punkter_med_fel_minst_1cm']} med1cm={r['medianfel_bland_dem_m']:+.3f} vol={r['volymfel_procent']:+.1f}% "
               f"under={r['storsta_underskattning_m']:+.3f} over={r['storsta_overskattning_m']:+.3f}")  # fmt: skip
     data = json.loads(JSON_UT.read_text(encoding="utf-8")) if JSON_UT.is_file() else {}
     data[a.nyckel] = ut
