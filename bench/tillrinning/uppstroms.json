@@ -1,0 +1,155 @@
+{
+  "jamforelse": {
+    "huvud": {
+      "i dag": {
+        "andel_inom_10cm": 0.931,
+        "andel_ratt_djupklass": 0.966,
+        "medianfel_m": 0.0,
+        "punkter_med_fel_minst_1cm": 8,
+        "medianfel_bland_dem_m": -0.491,
+        "storsta_underskattning_m": -0.892,
+        "storsta_overskattning_m": 0.0,
+        "volymfel_procent": -11.5,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": -18348.4,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 50392
+          },
+          "100-300m": {
+            "volymfel_m3": -9710.1,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 34460
+          },
+          "300-700m": {
+            "volymfel_m3": -791.0,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 3306
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "punkter_mer_an_en_klass_for_lag": 3,
+        "storsta_cellfel_m": 0.995,
+        "facit": "huvud_facit",
+        "variant": "statisk_0"
+      },
+      "500 m riktig omgivning": {
+        "andel_inom_10cm": 1.0,
+        "andel_ratt_djupklass": 1.0,
+        "medianfel_m": 0.0,
+        "punkter_med_fel_minst_1cm": 0,
+        "medianfel_bland_dem_m": 0.0,
+        "storsta_underskattning_m": 0.0,
+        "storsta_overskattning_m": 0.0,
+        "volymfel_procent": -0.0,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": -44.3,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 195
+          },
+          "100-300m": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 0
+          },
+          "300-700m": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 0
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "punkter_mer_an_en_klass_for_lag": 0,
+        "storsta_cellfel_m": 0.299,
+        "facit": "huvud_facit",
+        "variant": "statisk_upp500"
+      },
+      "metoden": {
+        "andel_inom_10cm": 1.0,
+        "andel_ratt_djupklass": 1.0,
+        "medianfel_m": 0.0,
+        "punkter_med_fel_minst_1cm": 2,
+        "medianfel_bland_dem_m": 0.016,
+        "storsta_underskattning_m": 0.0,
+        "storsta_overskattning_m": 0.016,
+        "volymfel_procent": 0.1,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": 319.7,
+            "volym_facit_m3": 23275.9,
+            "celler_fel_over_10cm": 0
+          },
+          "100-300m": {
+            "volymfel_m3": 41.5,
+            "volym_facit_m3": 40086.3,
+            "celler_fel_over_10cm": 0
+          },
+          "300-700m": {
+            "volymfel_m3": -0.0,
+            "volym_facit_m3": 83049.6,
+            "celler_fel_over_10cm": 0
+          },
+          "700-slutm": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 103778.1,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "punkter_mer_an_en_klass_for_lag": 0,
+        "storsta_cellfel_m": 0.016,
+        "facit": "huvud_facit",
+        "variant": "huvud_metod"
+      },
+      "metoden utan inflöde (bara hydrologisk ruta)": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/huvud_metod_utan_inflode.tif'"
+      }
+    },
+    "huvud_hus": {
+      "i dag, med hus": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/huvud_hus_facit.tif'"
+      },
+      "metoden, med hus (kaskaden ej omräknad)": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/huvud_hus_facit.tif'"
+      }
+    },
+    "vall_upp": {
+      "i dag": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/vall_upp_facit.tif'"
+      },
+      "500 m riktig omgivning": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/vall_upp_facit.tif'"
+      },
+      "metoden": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/vall_upp_facit.tif'"
+      }
+    },
+    "flack": {
+      "i dag": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/flack_facit.tif'"
+      },
+      "500 m riktig omgivning": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/flack_facit.tif'"
+      },
+      "metoden": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/flack_facit.tif'"
+      }
+    },
+    "vall_ned": {
+      "i dag": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/vall_ned_facit.tif'"
+      },
+      "metoden": {
+        "saknas": "[Errno 2] No such file or directory: '/home/claude/wt-p1c/bench/tillrinning/data/resultat/vall_ned_facit.tif'"
+      }
+    }
+  }
+}
