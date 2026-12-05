@@ -66,6 +66,72 @@ Mätt (lokalt, Linux 2 kärnor, Python 3.13, delad maskin, `FLODEN_TIDSFAKTOR=4`
 Nästa: Joel tar bort `FLODEN_JOBB_MAX_RAM_MB=2200` ur `/srv/floden/.env` om raden finns och kontrollerar
 `minnesbudget` i `/api/halsa` (`platser: 1`, tom `varningar`), se `docs/DRIFT.md` "Minnesbudget". Oberoende
 granskning (A12). Paket 2.3 (webben) görs i #263.
+
+Rättat efter granskning (2026-12-05, PR #268 underkänd; ny författare, samma gren). Varje punkt har ett
+test som föll före rättningen och går igenom nu.
+- **1 (blockerande) Väntande anrop tog hälsans trådar.** Högst två anrop (HTTP och MCP) väntar samtidigt
+  på en plats (`STANDARD_MAX_VANTANDE_ANROP`); fler får 503 med `Retry-After: 30` direkt. Det gäller också
+  väntan på ett likadant anrop (samma körnings-id). Analyserna i anropet tar platsen först när indata är
+  validerade och inläsningen börjar (`fore_tung_berakning()` i `_ladda_analys_omrade` och
+  `_ladda_projekt_geometri`), så ett ogiltigt anrop får 400 direkt. Test med riktig uvicorn-server: en plats
+  upptagen och asyncio-poolens storlek + 2 väntande `GET /api/analys/gyf`: `/api/halsa` svarar inom 1 s
+  (före: timeout efter 10 s); ogiltiga GYF-, UTCI-, `intervall`- och `svf-intervall`-anrop får 400 inom 1 s
+  (före: 503 efter väntan).
+- **2 Platsen per jobb, lätta analyser för sig (ägarens beslut 2026-12-05).** (a) En körning räknar ett
+  jobb per barnprocess (`ett_jobb`, returkod 75 = paus; i trådläget en paus i `on_jobb_klart`) och släpper
+  platsen mellan jobben; ett väntande anrop kommer in mellan dem (FIFO). Tids- och minnesgränsen gäller
+  per jobb (förut per körning i processläget). (b) GYF och UTCI uppmätta i verklig storlek (nedan) är lätta
+  och har en egen plats (en i taget) som inte väntar på körningarna; 460 MB hålls undan för den i
+  budgeten (`LATT_RESERV_MB`). Ekologi, buller, `intervall` och `svf-intervall` delar plats med kön.
+  (c) Ett anrop väntar högst jobbets tidsgräns + 20 s (320 s) på en tung plats, 60 s på den lätta.
+- **3 Rapportjobbets luftsteg** anropar `kor_synkront(..., bakgrund=True)`: väntar upp till 4 × jobbets
+  tidsgräns och räknas inte mot gränsen för väntande anrop (före: `KoFullFel` efter 60 s, jobbet `fel`).
+- **4 För lite minne.** Härledd gräns per jobb under `MIN_JOBB_RAM_MB` (300 MB) ger "Serverns minne räcker
+  inte … huvudprocessen använder X MB av Y MB …" (HTTP 500) i förhandsgranskningen och körningen, i
+  `minnesbudget.varningar` och i loggen vid start (före: gränsen 1,0 MB och "överstiger gränsen 1.0 MB").
+  När gränsen är härledd säger förhandsgranskningens RAM-hinder och minnesvaktens fel det. Sänkt antal
+  platser loggas vid start (info; ingen varning i hälsan, det är väntat på CX23).
+- **5 Testluckor:** MCP-omslagen (`analys_gyf`/`analys_utci`), `GET` GYF/värmestress, köad körning som väntar
+  på upptagen plats (`ta(None)` → `ta(0.0)`), andra anropet räknar själv när det första med samma id faller,
+  negativ budget. Strykprov (omslagen på `GET` GYF och värmestress, `ta(0.0)`, villkoret `status == "klar"`
+  vid återanvändning, MCP-omslaget för GYF): varje strykning gav ett fallande test.
+- **6** Låset `synkron:<id>` räknar sina användare och tas bort ur `_korningslas` vid 0 (även när anropet
+  får 503).
+- **7 MCP vid upptagen server:** 503 blir felkoden `upptagen` med "Servern är upptagen, försök igen om N s.
+  (…)" (N = `Retry-After`), inte `http_503`. `analys_gyf` och `analys_utci` kan få det (de fick aldrig 503
+  förut); `analys_luft_skiss` tar ingen plats och får ingen ny 503.
+Mätt (2026-12-05, samma slags maskin, 2 kärnor, Python 3.13, delad med andra agenter):
+- GYF och UTCI i verklig storlek (3 511 876 celler, hela rutan utan projektform, barnprocess under vakten,
+  `matning_analys.py --analyser gyf utci gyf_fore_efter utci_k180_fore_efter`): GYF 2,0 s / topp 510 MB,
+  GYF före/efter 2,1 s / 606 MB, UTCI 2,0 s / 403 MB, UTCI 180 riktningar före/efter 11,9 s / 517 MB; RSS efter
+  importerna 204 MB. Reserven 460 MB = 402 MB (GYF före/efter utöver importerna) skalat till GYF:s celltak
+  4 M celler. En mätning per fall. CX23: gränsen per jobb blir 3 072 − 888 − 256 − 460 = 1 468 MB (förut 1 928);
+  skyfallet i verklig storlek (uppmätt 793 MB) ryms.
+- Klient och server: webbklienten (`analysvantan.ts`) ger ett analysanrop 7 min totalt, högst 6 försök, och
+  väntar `max(2, 4, 8, 16, 20 s; Retry-After)` mellan dem. Normalfallet, ett jobb på upp till 300 s pågår: anropet
+  får platsen när jobbet är klart, i första försöket (väntan högst 320 s), och har minst 100 s kvar för själva
+  analysen (`svf-intervall` 60 s, `intervall` 20 s i verklig storlek). GYF/UTCI väntar inte på jobbet alls.
+  Klienten är oförändrad.
+- `test_e2_1_en_ko.py` och `test_e2_2_minnesbudget.py` med `FLODEN_TIDSFAKTOR=4`: 10 varv, 40 godkända varje
+  gång (ca 42 s). `tests/floden_mcp` 145, `tests/rapport` 320, `tests/drift` + `test_e3_korplan_a9_a10` 76 (1
+  överhoppat). `ruff` och `mypy src` (452 filer) rena.
+- Röktestet med nybyggd `data/demo`: 17 godkända, 0 underkända, förväntat fel bara T1, felkod 0, 385 s,
+  toppminne 592 MB (`ekologi-samtidigt` 3 försök utan krock).
+- `tests/webb` i sin helhet: se nästa commit (körs).
+Ändrade tester från första omgången (följder av rättningen): räkningen av barnprocesser i två tester (en per
+jobb nu), den uttryckliga gränsen 900 → 700 MB i `test_e2_2` (två jobb om 900 MB ryms inte längre bredvid
+reserven), och falska GYF/UTCI/buller-funktioner anropar `fore_tung_berakning()` som de riktiga.
+Öppet:
+- En barnprocess per jobb kostar uppstart (importerna ca 0,8 s här, plus planeringen) per nytt jobb.
+  Körningar med många rutor blir något långsammare; inte mätt på servern.
+- Tids- och minnesgränsen gäller nu per jobb i processläget: en körning med flera jobb kan ta längre total tid
+  än 300 s. Avsiktligt (namnet `FLODEN_JOBB_MAX_TID_S`, `docs/VALIDERING.md` "körtid per jobb"), men en ändring.
+- `intervall` (20 s och ca 480 MB i verklig storlek, mest inläsningen av markmodellen) är kvar på den tunga
+  platsen; den kan flyttas till den lätta om ägaren vill, då med större reserv.
+- Gränsen två väntande anrop är vald efter asyncio-poolen på 2 vCPU (6 trådar) så att hälsan alltid får en
+  tråd; vektorlagrens egen semafor (2) och andra tunga POST (2) tar också trådar ur samma pool, som förut.
+- Analyserna i anropet (`svf-intervall` ca 1,5 GB) räknas fortfarande i huvudprocessen utan barnprocessens
+  vakt (L8), som i första omgången.
 ## 2026-12-04 – Snabbskiss i webbläsaren, etapp 1 – Riktningar som buffert, pass, provet i verklig storlek
 Gjort (gren `wgpu-etapp1`, bara `webb/src/gpu`, `webb/src/prov`, skuggartesterna i Python och dokumentation):
 - `dagsljus_horisont.wgsl` anropar ingen trigonometrisk funktion: riktningsvektorer och tan(solhöjd) räknas i f64 i
