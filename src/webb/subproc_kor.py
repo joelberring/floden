@@ -19,6 +19,7 @@ så att:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -37,11 +38,13 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 STANDARD_JOBB_MAX_RAM_MB = 2200.0
 STANDARD_JOBB_MAX_TID_S = 300.0
 STANDARD_POLL_INTERVALL_S = 0.15
+PAUS_PULS_S = 5.0
+"""Hur ofta föräldern förnyar statusfilens tid medan barnet väntar på plats mellan jobben."""
 STANDARD_AVSLUT_GRACE_S = 1.5
 STANDARD_DISK_VARNING_GB = 8.0
 DISK_VARNING_GB_ENV = "FLODEN_DISK_VARNING_GB"
@@ -102,30 +105,55 @@ class SubprocResultat:
     returkod: int
     topp_rss_mb: float | None
     kortid_s: float
-    pausad: bool = False
-    """Barnet räknade ett jobb och pausade före nästa (`ett_jobb`, åtgärdsplan 2.1)."""
-
-
-PAUS_RETURKOD = 75
-"""Barnets returkod när det pausar efter ett jobb (`ett_jobb`); framsteget har status `paus`."""
 
 
 class PausEfterJobb(Exception):  # noqa: N818 - en signal, inget fel
     """Kastas efter ett nyräknat jobb när fler jobb återstår (`paus_efter_nytt_jobb`)."""
 
 
-def paus_efter_nytt_jobb(plan: Any, cache: Any) -> Callable[[Any, int, int], None]:
-    """`on_jobb_klart` för `kor_utredning` som pausar körningen efter varje nyräknat jobb när fler
-    jobb återstår att räkna, så att platsen kan släppas mellan jobben (ägarens beslut 2026-12-05).
-    Det klara jobbet ligger redan i cachen (A10); nästa varv räknar bara de återstående."""
+def _fler_jobb_kvar(plan: Any, cache: Any, nr: int) -> bool:
+    return any(not (j.i_cache or cache.finns("jobb", j.nyckel)) for j in plan.jobb[nr:])
+
+
+def paus_efter_nytt_jobb(
+    plan: Any, cache: Any, vill_pausa: Callable[[], bool]
+) -> Callable[[Any, int, int], None]:
+    """`on_jobb_klart` för `kor_utredning` i trådläget: pausar körningen efter ett nyräknat jobb
+    när fler jobb återstår och `vill_pausa()` (någon väntar på platsen), så att platsen kan
+    släppas mellan jobben (ägarens beslut 2026-12-05). Det klara jobbet ligger redan i cachen
+    (A10); nästa varv räknar bara de återstående."""
 
     def efter_jobb(jobb: Any, nr: int, _totalt: int) -> None:
-        if jobb.i_cache:
+        if jobb.i_cache or not vill_pausa():
             return
-        if any(not (j.i_cache or cache.finns("jobb", j.nyckel)) for j in plan.jobb[nr:]):
+        if _fler_jobb_kvar(plan, cache, nr):
             raise PausEfterJobb(jobb.etikett)
 
     return efter_jobb
+
+
+class PausStyrning(Protocol):
+    """Förälderns sida av en paus mellan jobben i en barnprocess (åtgärdsplan 2.1).
+
+    Barnet behåller sitt minne mellan jobben. Finns `flagga` när ett jobb blir klart och fler
+    återstår skriver barnet status `paus` (med `paus_nr`) och väntar tills `klartecken` innehåller
+    samma nummer. Under tiden har föräldern släppt platsen (`slapp`) och väntar på den igen
+    (`forsok_ta`) utan att det räknas som körtid."""
+
+    flagga: Path
+    klartecken: Path
+
+    def onskas(self, rss_mb: float | None) -> bool:
+        """Sant när någon väntar på platsen och barnets vilominne ryms i budgeten."""
+
+    def slapp(self, rss_mb: float | None) -> None:
+        """Släpper platsen och ställer körningen sist i kön."""
+
+    def forsok_ta(self) -> bool:
+        """Sant när körningen har fått platsen igen (får kasta om väntan blir för lång)."""
+
+    def avbryt(self) -> None:
+        """Städar en påbörjad väntan (anropas alltid när övervakningen slutar)."""
 
 
 def _nu_iso() -> str:
@@ -548,6 +576,7 @@ def overvaka_barnprocess(
     status_fil: Path | None = None,
     extra_env: Mapping[str, str] | None = None,
     avslut_grace_s: float = STANDARD_AVSLUT_GRACE_S,
+    paus: PausStyrning | None = None,
 ) -> SubprocResultat:
     """Startar och övervakar en barnprocess med aktiv RSS- och tidsgräns.
 
@@ -558,6 +587,9 @@ def overvaka_barnprocess(
       `SubprocDodadFel`, och går den inte att läsa `SubprocMinneFel` med "troligen" (T5).
     * Anropas `hanterare.avbryt_alla()` avslutas barnprocessen rent utan zombie och
       `SubprocAvbrutenFel` kastas.
+    * Med `paus` (se `PausStyrning`) kan barnet vänta mellan jobben medan platsen lånas ut;
+      väntetiden räknas inte mot `max_tid_s`, och statusfilens tid förnyas under väntan så att
+      andra processer ser att körningen lever. Minnesvakten gäller även under väntan.
     """
     if not math.isfinite(max_ram_mb) or max_ram_mb <= 0.0:
         raise ValueError(f"max_ram_mb måste vara > 0, fick {max_ram_mb!r}.")
@@ -575,6 +607,12 @@ def overvaka_barnprocess(
     t0 = time.monotonic()
     topp_rss_mb: float | None = None
     stderr_svans = ""
+    pausad_sedan: float | None = None
+    paus_nr = 0
+    senaste_puls = 0.0
+    if paus is not None:
+        paus.flagga.unlink(missing_ok=True)
+        paus.klartecken.unlink(missing_ok=True)
 
     with tempfile.TemporaryFile(mode="w+b") as stderr_fil:
         proc = subprocess.Popen(
@@ -601,14 +639,45 @@ def overvaka_barnprocess(
                     _avsluta_process(proc, grace_s=avslut_grace_s)
                     raise SubprocAvbrutenFel("Körningen avbröts när servern stoppades.")
 
-                forflutet = time.monotonic() - t0
+                rss_mb = process_rss_mb(proc.pid, inkl_barn=True)
+                if paus is not None and status_fil is not None:
+                    nu = time.monotonic()
+                    if pausad_sedan is None:
+                        if paus.onskas(rss_mb):
+                            paus.flagga.touch()
+                            post = las_framsteg(status_fil)
+                            nr = post.get("paus_nr") if post is not None else None
+                            if (
+                                post is not None
+                                and post.get("status") == "paus"
+                                and isinstance(nr, int)
+                                and nr > paus_nr
+                            ):
+                                paus_nr = nr
+                                pausad_sedan = nu
+                                senaste_puls = nu
+                                paus.slapp(rss_mb)
+                        else:
+                            paus.flagga.unlink(missing_ok=True)
+                    if pausad_sedan is not None:
+                        if paus.forsok_ta():
+                            paus.flagga.unlink(missing_ok=True)
+                            _skriv_json_atomiskt(paus.klartecken, {"paus_nr": paus_nr})
+                            t0 += nu - pausad_sedan  # väntan på plats är ingen körtid
+                            pausad_sedan = None
+                        elif nu - senaste_puls >= PAUS_PULS_S:
+                            # Andra processer dömer en körning efter senaste framsteg (2.1).
+                            with contextlib.suppress(OSError):
+                                os.utime(status_fil)
+                            senaste_puls = nu
+
+                forflutet = time.monotonic() - t0 if pausad_sedan is None else 0.0
                 if forflutet >= max_tid_s:
                     _avsluta_process(proc, grace_s=avslut_grace_s)
                     raise SubprocTimeoutFel(
                         f"Beräkningen överskred serverns tidsgräns ({max_tid_s:g} s) och avbröts."
                     )
 
-                rss_mb = process_rss_mb(proc.pid, inkl_barn=True)
                 if rss_mb is not None:
                     topp_rss_mb = rss_mb if topp_rss_mb is None else max(topp_rss_mb, rss_mb)
                     if rss_mb > max_ram_mb:
@@ -619,7 +688,7 @@ def overvaka_barnprocess(
                             "Välj en mindre avgränsning eller färre analyser."
                         )
 
-                kvar = max(0.01, min(poll_intervall_s, max_tid_s - (time.monotonic() - t0)))
+                kvar = max(0.01, min(poll_intervall_s, max_tid_s - forflutet))
                 try:
                     rc = proc.wait(timeout=kvar)
                     break
@@ -630,6 +699,10 @@ def overvaka_barnprocess(
                 _avsluta_process(proc, grace_s=avslut_grace_s)
             raise
         finally:
+            if paus is not None:
+                paus.avbryt()
+                paus.flagga.unlink(missing_ok=True)
+                paus.klartecken.unlink(missing_ok=True)
             if hanterare is not None:
                 hanterare.avregistrera(proc)
             else:
@@ -644,10 +717,6 @@ def overvaka_barnprocess(
     status_data = las_framsteg(status_fil) if status_fil is not None else None
     if rc == 0:
         return SubprocResultat(returkod=0, topp_rss_mb=topp_rss_mb, kortid_s=kortid_s)
-    if rc == PAUS_RETURKOD and status_data is not None and status_data.get("status") == "paus":
-        return SubprocResultat(
-            returkod=rc, topp_rss_mb=topp_rss_mb, kortid_s=kortid_s, pausad=True
-        )
 
     if status_data is not None and status_data.get("status") == "fel":
         fel_typ = str(status_data.get("fel_typ") or "SubprocFel")
@@ -746,14 +815,14 @@ def kor_fraga_i_barnprocess(
     extra_env: Mapping[str, str] | None = None,
     fraga_kalla: Path | None = None,
     plan_nyckel: str | None = None,
-    ett_jobb: bool = False,
+    paus: PausStyrning | None = None,
 ) -> SubprocResultat:
     """Kör en K20-frågefil i en isolerad barnprocess med enbart JSON-serialiserbara sökvägar.
 
     Med `fraga_kalla` är `fraga_fil` körningens låsta kopia av frågan, och relativa sökvägar i
     den läses relativt `fraga_kalla`. Med `plan_nyckel` faller barnprocessen om planen den får
-    fram inte är den som beställdes (1.2, K4). Med `ett_jobb` räknar barnet ett nytt jobb och
-    pausar (`SubprocResultat.pausad`) om fler återstår; anropa igen för nästa (2.1)."""
+    fram inte är den som beställdes (1.2, K4). Med `paus` kan barnet vänta mellan jobben medan
+    föräldern lånar ut platsen (`PausStyrning`, 2.1); barnet och dess minne lever kvar."""
     fraga_abs = Path(fraga_fil).resolve()
     cache_abs = Path(cachemapp).resolve()
     ut_abs = Path(utmapp).resolve()
@@ -777,8 +846,9 @@ def kor_fraga_i_barnprocess(
         spec_payload["fraga_kalla"] = str(Path(fraga_kalla).resolve())
     if plan_nyckel is not None:
         spec_payload["plan_nyckel"] = str(plan_nyckel)
-    if ett_jobb:
-        spec_payload["ett_jobb"] = True
+    if paus is not None:
+        spec_payload["paus_flagga"] = str(Path(paus.flagga).resolve())
+        spec_payload["paus_klartecken"] = str(Path(paus.klartecken).resolve())
     fd, tmp_spec = tempfile.mkstemp(
         prefix=".subproc_spec_", suffix=".json", dir=str(status_abs.parent)
     )
@@ -796,11 +866,12 @@ def kor_fraga_i_barnprocess(
             hanterare=hanterare,
             status_fil=status_abs,
             extra_env=extra_env,
+            paus=paus,
         )
     finally:
         spec_fil.unlink(missing_ok=True)
 
-    if not resultat.pausad and not (ut_abs / "sammanstallning.json").is_file():
+    if not (ut_abs / "sammanstallning.json").is_file():
         raise SubprocFel(
             "Beräkningsprocessen avslutades utan att skriva sammanstallning.json.",
             returkod=resultat.returkod,
@@ -831,6 +902,7 @@ def _kor_spec_fil(spec_fil: Path) -> int:
         aktuellt_jobb: str | None = None,
         fel_typ: str | None = None,
         fel_meddelande: str | None = None,
+        paus_nr: int | None = None,
     ) -> None:
         # K6: utan angivna tal gäller senast skrivna framsteg, så att en felpost behåller
         # antalet jobb som redan ligger klara i cachen i stället för att visa 0.
@@ -845,6 +917,8 @@ def _kor_spec_fil(spec_fil: Path) -> int:
         }
         if aktuellt_jobb is not None:
             post["aktuellt_jobb"] = aktuellt_jobb
+        if paus_nr is not None:
+            post["paus_nr"] = paus_nr
         if fel_typ is not None:
             post["fel_typ"] = fel_typ
         if fel_meddelande is not None:
@@ -911,18 +985,18 @@ def _kor_spec_fil(spec_fil: Path) -> int:
         cache.bind_plan(plan)
         totalt = len(plan.jobb)
         _skriv_status("kor", klara=cache.antal_klara(), totalt=totalt)
-        try:
+        if spec.get("paus_flagga"):
             kor_utredning(
                 fraga,
                 cache,
                 utmapp,
                 plan=plan,
-                tidsgrans_s=tidsgrans_s,
-                on_jobb_klart=paus_efter_nytt_jobb(plan, cache) if spec.get("ett_jobb") else None,
+                on_jobb_klart=_paus_mellan_jobb(
+                    plan, cache, spec, tidsgrans_s, lambda st, **kw: _skriv_status(st, **kw)
+                ),
             )
-        except PausEfterJobb:
-            _skriv_status("paus", klara=cache.antal_klara(), totalt=totalt)
-            return PAUS_RETURKOD
+        else:
+            kor_utredning(fraga, cache, utmapp, plan=plan, tidsgrans_s=tidsgrans_s)
         _skriv_status("klar", klara=totalt, totalt=totalt)
         return 0
     except MemoryError as exc:
@@ -939,6 +1013,57 @@ def _kor_spec_fil(spec_fil: Path) -> int:
             fel_meddelande=str(exc),
         )
         return 1
+
+
+def _paus_mellan_jobb(
+    plan: Any,
+    cache: Any,
+    spec: Mapping[str, Any],
+    tidsgrans_s: float | None,
+    skriv_status: Callable[..., None],
+) -> Callable[[Any, int, int], None]:
+    """Barnets `on_jobb_klart` med paus (`PausStyrning`): efter ett nyräknat jobb, när fler
+    återstår och föräldern har lagt ut flaggan, skrivs status `paus` och barnet väntar på
+    klartecknet. Den mjuka tidsgränsen (A10) räknas här på körtiden utan väntan."""
+    from karna.korplan import TidsgransFel
+
+    flagga = Path(str(spec["paus_flagga"]))
+    klartecken = Path(str(spec["paus_klartecken"]))
+    t_start = time.monotonic()
+    vantat_s = 0.0
+    nr = 0
+
+    def efter_jobb(jobb: Any, idx: int, totalt: int) -> None:
+        nonlocal vantat_s, nr
+        if jobb.i_cache or not _fler_jobb_kvar(plan, cache, idx):
+            return
+        korttid = time.monotonic() - t_start - vantat_s
+        if tidsgrans_s is not None and korttid >= tidsgrans_s:
+            klara = sum(1 for j in plan.jobb if j.i_cache or cache.finns("jobb", j.nyckel))
+            raise TidsgransFel(
+                f"Körningen nådde tidsgränsen ({korttid:.2f} s >= {tidsgrans_s:.2f} s) efter jobb "
+                f"{idx}/{totalt} ({jobb.etikett}). {klara} av {totalt} jobb är redan sparade i "
+                "resultatcachen; starta om för att bara räkna de återstående jobben.",
+                sparade_jobb=klara,
+                totalt_jobb=totalt,
+                forfluten_s=korttid,
+                tidsgrans_s=tidsgrans_s,
+                avbrutet_jobb=plan.jobb[idx].etikett,
+            )
+        if not flagga.exists():
+            return
+        nr += 1
+        t_paus = time.monotonic()
+        skriv_status("paus", paus_nr=nr)
+        while True:
+            post = las_framsteg(klartecken)
+            if post is not None and post.get("paus_nr") == nr:
+                break
+            time.sleep(0.02)
+        vantat_s += time.monotonic() - t_paus
+        skriv_status("kor")
+
+    return efter_jobb
 
 
 def _bygg_vektor_barnkommando(spec_fil: Path) -> list[str]:
@@ -1125,8 +1250,9 @@ if __name__ == "__main__":
 
 __all__ = [
     "BARN_TRAD_ENV",
-    "PAUS_RETURKOD",
+    "PAUS_PULS_S",
     "PausEfterJobb",
+    "PausStyrning",
     "STANDARD_AVSLUT_GRACE_S",
     "STANDARD_JOBB_MAX_RAM_MB",
     "STANDARD_JOBB_MAX_TID_S",

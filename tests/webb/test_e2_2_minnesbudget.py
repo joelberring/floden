@@ -261,3 +261,21 @@ def test_minnesvaktens_fel_sager_att_gransen_ar_harledd(
         assert "härledd ur serverns minnesbudget" in str(fel.value)
     finally:
         t.stang()
+
+
+def test_vilande_barns_minne_raknas_in_i_budgeten(
+    tmp_path: Path, server: dict[str, float | None]
+) -> None:
+    """Ett barn som vilar mellan jobb medan platsen är utlånad behåller sitt minne (uppmätt
+    239–364 MB i demokvarterets dagsljus, 318 MB i verklig storlek). Platsen lånas bara ut om
+    det ryms, och medan det vilar dras det av budgeten för den som lånar."""
+    t = _tjanst(tmp_path)
+    try:
+        budget = 3072.0 - 888.0 - MARGINAL
+        assert t._vilominne_ryms(400.0)
+        assert not t._vilominne_ryms(budget - fragor_mod.MIN_JOBB_RAM_MB + 1.0)
+        t._vilande_rss_mb["k"] = 400.0
+        assert t.minnesbudget()["budget_mb"] == pytest.approx(budget - 400.0)
+        assert t._effektiv_jobb_max_ram_mb() == pytest.approx(budget - 400.0)
+    finally:
+        t.stang()

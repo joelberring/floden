@@ -368,6 +368,41 @@ class TungaPlatser:
         self._lokal.djup = 1
         return True
 
+    def har_vantande(self) -> bool:
+        with self._cv:
+            return bool(self._vantande)
+
+    def ta_biljett(self) -> object:
+        """Ställer sig sist i kön utan att vänta; `forsok_biljett` tar platsen när det är dags."""
+        biljett = object()
+        with self._cv:
+            self._vantande.append(biljett)
+        return biljett
+
+    def forsok_biljett(self, biljett: object) -> bool:
+        with self._cv:
+            forst = bool(self._vantande) and self._vantande[0] is biljett
+            if not (forst and self._upptagna < self.antal):
+                return False
+            self._vantande.popleft()
+            self._upptagna += 1
+            self._cv.notify_all()
+        self._lokal.djup = 1
+        return True
+
+    def plats_i_kon(self, biljett: object) -> int | None:
+        with self._cv:
+            for i, b in enumerate(self._vantande):
+                if b is biljett:
+                    return i + 1
+        return None
+
+    def avbryt_biljett(self, biljett: object) -> None:
+        with self._cv:
+            if biljett in self._vantande:
+                self._vantande.remove(biljett)
+            self._cv.notify_all()
+
     def slapp(self) -> None:
         djup = int(getattr(self._lokal, "djup", 0))
         if djup <= 0:
@@ -377,6 +412,66 @@ class TungaPlatser:
             with self._cv:
                 self._upptagna -= 1
                 self._cv.notify_all()
+
+
+class _PlatsPaus:
+    """`PausStyrning` för en körnings barnprocess (åtgärdsplan 2.1, ägarens beslut 2026-12-05):
+    väntar någon på platsen och ryms barnets vilominne lånas platsen ut mellan två jobb."""
+
+    def __init__(self, tjanst: FragaTjanst, k: Korning, vanta_s: float | None) -> None:
+        self._tjanst = tjanst
+        self._k = k
+        self._vanta_s = vanta_s
+        self.flagga = k.mapp / ".paus.flagga"
+        self.klartecken = k.mapp / ".paus.klartecken"
+        self._biljett: object | None = None
+        self._sedan = 0.0
+
+    def onskas(self, rss_mb: float | None) -> bool:
+        t = self._tjanst
+        return t._nagon_vantar_pa_plats() and t._vilominne_ryms(rss_mb)  # noqa: SLF001
+
+    def slapp(self, rss_mb: float | None) -> None:
+        t = self._tjanst
+        with t._lock:  # noqa: SLF001
+            t._vilande_rss_mb[self._k.korning_id] = float(rss_mb or 0.0)  # noqa: SLF001
+        t.platser.slapp()
+        self._biljett = t.platser.ta_biljett()
+        self._sedan = time.monotonic()
+        with t._lock:  # noqa: SLF001
+            t._pauser[self._k.korning_id] = self  # noqa: SLF001
+
+    def plats_i_kon(self) -> int | None:
+        biljett = self._biljett
+        return None if biljett is None else self._tjanst.platser.plats_i_kon(biljett)
+
+    def forsok_ta(self) -> bool:
+        t = self._tjanst
+        if self._biljett is None:
+            return True
+        if t.platser.forsok_biljett(self._biljett):
+            self._biljett = None
+            self._glom_vila()
+            return True
+        if self._vanta_s is not None and time.monotonic() - self._sedan > self._vanta_s:
+            raise FlodenWebbFel(
+                f"Körningen {self._k.korning_id} fick ingen plats för nästa jobb inom "
+                f"{self._vanta_s:.0f} s; de klara jobben ligger kvar i cachen. Kör igen.",
+                status_kod=503,
+            )
+        return False
+
+    def avbryt(self) -> None:
+        if self._biljett is not None:
+            self._tjanst.platser.avbryt_biljett(self._biljett)
+            self._biljett = None
+        self._glom_vila()
+
+    def _glom_vila(self) -> None:
+        t = self._tjanst
+        with t._lock:  # noqa: SLF001
+            t._vilande_rss_mb.pop(self._k.korning_id, None)  # noqa: SLF001
+            t._pauser.pop(self._k.korning_id, None)  # noqa: SLF001
 
 
 class KoFullFel(FlodenWebbFel):
@@ -562,6 +657,9 @@ class FragaTjanst:
         self._mapp_stampel = -1
         self._subproc = SubprocHanterare()
         self._exekutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floden-kor")
+        self._vilande_rss_mb: dict[str, float] = {}
+        """Minne hos barnprocesser som vilar mellan jobb medan platsen är utlånad (per körning)."""
+        self._pauser: dict[str, _PlatsPaus] = {}
         self._ram_uttrycklig = _ram_uttrycklig(jobb_max_ram_mb)
         self._platser_uttryckliga = _platser_uttryckliga(max_samtidiga_berakningar)
         self._platser_begarda = las_max_samtidiga_berakningar(max_samtidiga_berakningar)
@@ -696,6 +794,21 @@ class FragaTjanst:
             with self._lock:
                 self._synk_pagaende -= 1
                 self._uppdatera_ko_snapshot()
+
+    def _nagon_vantar_pa_plats(self) -> bool:
+        return self.platser.har_plats() and self.platser.har_vantande()
+
+    def _vilominne_ryms(self, rss_mb: float | None) -> bool:
+        """Ryms ett pausat barns minne (`rss_mb`) bredvid den som lånar platsen? Utan känd
+        containergräns: ja. Med härledd gräns: budgeten minus vilande barn delat på platserna
+        ska nå `MIN_JOBB_RAM_MB`. Med uttrycklig gräns: platserna × gränsen ska rymmas."""
+        _, _, budget = self._budget_mb()
+        if budget is None:
+            return True
+        kvar = budget - (rss_mb or 0.0)
+        if self._ram_kalla() == "harledd":
+            return kvar / self.platser.antal >= MIN_JOBB_RAM_MB
+        return kvar >= self.platser.antal * self._effektiv_jobb_max_ram_mb(kontrollera=False)
 
     def _byt_plats_mellan_jobb(self, k: Korning, vanta_s: float | None) -> None:
         """Släpper platsen efter ett jobb och väntar på den igen i tur och ordning, så att anrop
@@ -1067,15 +1180,16 @@ class FragaTjanst:
 
     # ------------------------------------------------------------------ minnesbudget (2.2, K3)
 
-    @staticmethod
-    def _budget_mb() -> tuple[float | None, float | None, float | None]:
+    def _budget_mb(self) -> tuple[float | None, float | None, float | None]:
         """(containerns gräns, huvudprocessens RSS, budget för tunga jobb) i MB. Budgeten är
-        gränsen minus huvudprocessens minne och `MINNESMARGINAL_MB`; `None` utan känd gräns."""
+        gränsen minus huvudprocessens minne, `MINNESMARGINAL_MB` och minnet hos barn som vilar
+        mellan jobb medan de lånat ut platsen (`_PlatsPaus`); `None` utan känd gräns."""
         grans = cgroup_minne_grans_mb()
         rss = process_rss_mb()
         if grans is None:
             return None, rss, None
-        return grans, rss, grans - (rss or 0.0) - MINNESMARGINAL_MB
+        vilande = sum(self._vilande_rss_mb.values())
+        return grans, rss, grans - (rss or 0.0) - MINNESMARGINAL_MB - vilande
 
     def _platser_for_budget(self) -> int:
         """Så många av de begärda platserna som budgeten räcker till, minst en."""
@@ -1353,7 +1467,12 @@ class FragaTjanst:
             self._disk_stampel[k.korning_id] = stampel
 
     def _tid_overskriden(self, k: Korning) -> str | None:
-        """Besked om körningen har stått som `kor` längre än jobbgränsen plus marginal."""
+        """Besked om körningen har stått utan framsteg längre än jobbgränsen plus marginal.
+
+        Räknas från senaste tecknet på liv: körningens start eller senaste skrivningen av
+        `framsteg.json` (barnet skriver vid varje jobb, ägaren förnyar filens tid medan körningen
+        väntar på plats mellan jobben). En frisk körning med många jobb, eller en som väntar,
+        döms alltså inte efter sin totala tid (granskningen av #268)."""
         if k.status != "kor" or not k.start:
             return None
         try:
@@ -1362,12 +1481,16 @@ class FragaTjanst:
             return None
         if start.tzinfo is None:
             start = start.replace(tzinfo=UTC)
+        senast = start
+        with contextlib.suppress(OSError):
+            andrad = datetime.fromtimestamp((k.mapp / "framsteg.json").stat().st_mtime, UTC)
+            senast = max(senast, andrad)
         grans_s = self._effektiv_jobb_max_tid_s() + float(self.KOR_MARGINAL_S)
-        gatt_s = (datetime.now(UTC) - start).total_seconds()
+        gatt_s = (datetime.now(UTC) - senast).total_seconds()
         if gatt_s <= grans_s:
             return None
         return (
-            f"Körningen har stått som pågående i {gatt_s:.0f} s, längre än tidsgränsen "
+            f"Körningen har stått utan framsteg i {gatt_s:.0f} s, längre än tidsgränsen "
             f"{grans_s:.0f} s (jobbgränsen plus marginal), och räknas som misslyckad. "
             "Starta körningen igen."
         )
@@ -1815,27 +1938,23 @@ class FragaTjanst:
                         status_kod=500,
                     )
                 kopia = k.fragekopia
-                # En barnprocess per jobb (`ett_jobb`): den pausar efter ett nytt jobb när fler
-                # återstår, och platsen släpps innan nästa barn startar (gränserna per jobb).
-                while True:
-                    res = kor_fraga_i_barnprocess(
-                        fraga_fil=kopia if kopia is not None else fraga_fil,
-                        fraga_kalla=fraga_fil if kopia is not None else None,
-                        plan_nyckel=k.plan_nyckel if kopia is not None else None,
-                        cachemapp=self.cachemapp,
-                        utmapp=k.utmapp,
-                        status_fil=k.mapp / "framsteg.json",
-                        max_ram_mb=self._effektiv_jobb_max_ram_mb(),
-                        max_tid_s=self._effektiv_jobb_max_tid_s(),
-                        hanterare=self._subproc,
-                        ett_jobb=True,
-                    )
-                    if not getattr(res, "pausad", False):
-                        break
-                    self._byt_plats_mellan_jobb(k, mellan_jobb_vanta_s)
+                # Ett barn per körning, som behåller sitt minne mellan jobben. Väntar någon på
+                # platsen pausar barnet efter ett jobb och platsen lånas ut (`_PlatsPaus`).
+                kor_fraga_i_barnprocess(
+                    fraga_fil=kopia if kopia is not None else fraga_fil,
+                    fraga_kalla=fraga_fil if kopia is not None else None,
+                    plan_nyckel=k.plan_nyckel if kopia is not None else None,
+                    cachemapp=self.cachemapp,
+                    utmapp=k.utmapp,
+                    status_fil=k.mapp / "framsteg.json",
+                    max_ram_mb=self._effektiv_jobb_max_ram_mb(),
+                    max_tid_s=self._effektiv_jobb_max_tid_s(),
+                    hanterare=self._subproc,
+                    paus=_PlatsPaus(self, k, mellan_jobb_vanta_s),
+                )
             else:
                 cache = self.cache()
-                efter_jobb = paus_efter_nytt_jobb(plan, cache)
+                efter_jobb = paus_efter_nytt_jobb(plan, cache, self._nagon_vantar_pa_plats)
                 while True:
                     tidsgrans_s = inre_tidsgrans_s(self._effektiv_jobb_max_tid_s())
                     try:
@@ -1932,7 +2051,18 @@ class FragaTjanst:
         if status == "ko":
             ut["ko_plats"] = ko_plats
             ut["ko_langd"] = ko_langd
+        elif status == "kor":
+            # Pausad mellan två jobb medan platsen är utlånad (2.1): platsen i kön syns, så att
+            # webbens väntan ser en ändring och inte räknar pausen som stillastående.
+            plats = self._plats_i_kon_mellan_jobb(k.korning_id)
+            if plats is not None:
+                ut["ko_plats"] = plats
         return ut
+
+    def _plats_i_kon_mellan_jobb(self, korning_id: str) -> int | None:
+        with self._lock:
+            paus = self._pauser.get(korning_id)
+        return None if paus is None else paus.plats_i_kon()
 
     def korning_status(self, korning_id: str) -> dict[str, Any]:
         return self._status(self._hamta(korning_id))

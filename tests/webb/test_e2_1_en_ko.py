@@ -114,9 +114,8 @@ def test_tva_synkrona_med_samma_id_krockar_inte(
     assert "fel" not in u2, u2.get("fel")
     assert u1["svar"][0]["status"] == "klar"
     assert u2["svar"][0]["status"] == "klar"
-    # Den andra fick den första körningens resultat i stället för att räkna om: bara den första
-    # körningens barn (ett per jobb, två jobb) startades.
-    assert rakna.anrop == 2
+    # Den andra fick den första körningens resultat i stället för att räkna om.
+    assert rakna.anrop == 1
     assert u2["svar"][1] is True
 
 
@@ -153,12 +152,22 @@ def test_synkron_och_koad_korning_delar_taket(
     ursprunglig = fragor_mod.kor_fraga_i_barnprocess
     rakna = Samtidighet()
     forsta_inne = threading.Event()
+    aktiva: list[Path] = []
+    andras_status: list[Any] = []
 
     def kor(**kw: Any) -> Any:
-        with rakna:
-            forsta_inne.set()
-            time.sleep(1.0)
-            return ursprunglig(**kw)
+        # Startar ett barn medan ett annat lever ska det andra vila mellan jobb (status `paus`).
+        andras_status.extend(
+            (fragor_mod.las_framsteg(f) or {}).get("status") for f in list(aktiva)
+        )
+        aktiva.append(Path(kw["status_fil"]))
+        try:
+            with rakna:
+                forsta_inne.set()
+                time.sleep(1.0)
+                return ursprunglig(**kw)
+        finally:
+            aktiva.remove(Path(kw["status_fil"]))
 
     monkeypatch.setattr(fragor_mod, "kor_fraga_i_barnprocess", kor)
     try:
@@ -174,9 +183,10 @@ def test_synkron_och_koad_korning_delar_taket(
             assert time.monotonic() < slut
             time.sleep(0.05)
         assert t.korning_status(s["korning_id"])["status"] == "klar"
-        # Ett barn per jobb; körningarna delar cache, så antalet beror på ordningen.
-        assert rakna.anrop >= 2
-        assert rakna.max == 1
+        assert rakna.anrop == 2  # ett barn per körning
+        # Den köade körningens barn vilade mellan två jobb (platsen utlånad) när det synkrona
+        # anropets barn startade; de räknade aldrig samtidigt.
+        assert andras_status in ([], ["paus"]), andras_status
         assert mitt_i["pagaende"] == 1 and mitt_i["koade"] == 1
     finally:
         t.stang()
@@ -453,10 +463,11 @@ def test_ogiltigt_anrop_far_sitt_fel_utan_att_vanta(
 
 
 @pytest.mark.parametrize(
-    ("exekutor", "namn"), [("process", "kor_fraga_i_barnprocess"), ("trad", "kor_utredning")]
+    ("exekutor", "namn", "varv"),
+    [("process", "kor_fraga_i_barnprocess", 1), ("trad", "kor_utredning", 2)],
 )
 def test_platsen_slapps_mellan_jobben(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exekutor: str, namn: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exekutor: str, namn: str, varv: int
 ) -> None:
     """Ägarens beslut 2026-12-05: en köad körning släpper platsen efter varje jobb, så att ett
     väntande synkront anrop kommer in mellan jobben i stället för efter hela körningen."""
@@ -504,7 +515,9 @@ def test_platsen_slapps_mellan_jobben(
         assert t.korning_status(s["korning_id"])["status"] == "klar"
         # Det synkra anropet fick platsen efter första jobbet, medan körningen pågick.
         assert sett == {"status": "kor", "barn": 1}
-        assert len(barn) == 2  # ett varv (barnprocess eller `kor_utredning`) per jobb
+        # Processläget: ett barn för hela körningen, som väntade mellan jobben. Trådläget: ett
+        # nytt varv i `kor_utredning` efter pausen.
+        assert len(barn) == varv
     finally:
         t.stang()
 
@@ -783,4 +796,99 @@ def test_laset_per_korningsid_tas_bort_efterat(tmp_path: Path) -> None:
         t._korningslas.pop("synkron:api-ekologi-las-0", None)  # testets eget lås
         assert [k for k in t._korningslas if k.startswith("synkron:")] == []
     finally:
+        t.stang()
+
+
+def test_annan_process_dommer_inte_en_korning_som_vantar_mellan_jobben(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Omgranskningen av #268: en annan instans dömde en frisk körning `fel` efter jobbgränsen +
+    marginalen räknat från körningens start. Nu räknas den från senaste framsteget, och ägaren
+    förnyar framsteget medan körningen väntar på plats mellan jobben."""
+    from webb import subproc_kor
+
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
+    monkeypatch.setattr(subproc_kor, "PAUS_PULS_S", 0.5)
+    a = _tjanst(tmp_path)
+    b = FragaTjanst(
+        rot=REPO,
+        fragemappar=[REPO / "exempel" / "fragor"],
+        cachemapp=tmp_path / "cache",
+        korningsmapp=tmp_path / "korningar",
+        exekutor="process",
+        jobb_max_tid_s=3.0,
+    )
+    b.KOR_MARGINAL_S = 0.0  # type: ignore[misc]
+    ursprunglig = fragor_mod.kor_fraga_i_barnprocess
+    barnet_startat = threading.Event()
+
+    def kor(**kw: Any) -> Any:
+        barnet_startat.set()
+        return ursprunglig(**kw)
+
+    monkeypatch.setattr(fragor_mod, "kor_fraga_i_barnprocess", kor)
+    lanat = threading.Event()
+
+    def lana() -> None:
+        with a.tung_plats("en analys mellan jobben"):
+            lanat.set()
+            time.sleep(7.0)
+
+    try:
+        s = a.starta_korning(FRAGA)
+        assert barnet_startat.wait(30 * TIDSFAKTOR)
+        trad, _ = _i_trad(lana)
+        assert lanat.wait(60 * TIDSFAKTOR)  # körningen vilar mellan jobben
+        time.sleep(4.5)  # längre än b:s jobbgräns + marginal sedan körningens start
+        assert b.korning_status(s["korning_id"])["status"] == "kor"
+        trad.join(30)
+        slut = time.monotonic() + 120 * TIDSFAKTOR
+        while a.korning_status(s["korning_id"])["status"] in ("ko", "kor"):
+            assert time.monotonic() < slut
+            time.sleep(0.05)
+        assert a.korning_status(s["korning_id"])["status"] == "klar"
+    finally:
+        b.stang()
+        a.stang()
+
+
+def test_pausad_korning_visar_platsen_i_kon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Medan körningen vilar mellan jobben syns dess plats i kön (`ko_plats`), så att webbens väntan
+    (status, framsteg, köplats) ser en ändring och inte räknar pausen som stillastående."""
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
+    t = _tjanst(tmp_path)
+    ursprunglig = fragor_mod.kor_fraga_i_barnprocess
+    barnet_startat = threading.Event()
+
+    def kor(**kw: Any) -> Any:
+        barnet_startat.set()
+        return ursprunglig(**kw)
+
+    monkeypatch.setattr(fragor_mod, "kor_fraga_i_barnprocess", kor)
+    lanat = threading.Event()
+    slapp = threading.Event()
+
+    def lana() -> None:
+        with t.tung_plats("en analys mellan jobben"):
+            lanat.set()
+            slapp.wait(30)
+
+    try:
+        s = t.starta_korning(FRAGA)
+        assert barnet_startat.wait(30 * TIDSFAKTOR)
+        trad, _ = _i_trad(lana)
+        assert lanat.wait(60 * TIDSFAKTOR)
+        st = t.korning_status(s["korning_id"])
+        assert st["status"] == "kor" and st["ko_plats"] == 1
+        slapp.set()
+        trad.join(30)
+        slut = time.monotonic() + 120 * TIDSFAKTOR
+        while t.korning_status(s["korning_id"])["status"] in ("ko", "kor"):
+            assert time.monotonic() < slut
+            time.sleep(0.05)
+        assert "ko_plats" not in t.korning_status(s["korning_id"])
+    finally:
+        slapp.set()
         t.stang()
