@@ -1208,5 +1208,45 @@
       "vaster": 0.0
     },
     "nan_utanfor_egna_rutor": 0
+  },
+  "skalning": {
+    "n600_ruta200": {
+      "falt_celler": 360000,
+      "noder": 53872,
+      "lov": 32540,
+      "rotsankor": 11208,
+      "overforingar": 34751,
+      "tid_sankgraf_och_fyllning_hela_s": 3.0,
+      "tid_forbered_s": 0.3,
+      "maxrss_efter_forbered_mb": 257.9,
+      "ruta_celler": 40000,
+      "noder_i_skarvad_graf": 7304,
+      "yttre_lovdelar": 738,
+      "tid_skarvning_s": 0.4,
+      "tid_projekt_s": 0.4,
+      "maxrss_totalt_mb": 267.0,
+      "cellfel_min_m": 0.0,
+      "cellfel_max_m": 0.0,
+      "stangda": 14
+    },
+    "n1500_ruta500": {
+      "falt_celler": 2250000,
+      "noder": 339186,
+      "lov": 204131,
+      "rotsankor": 69076,
+      "overforingar": 268102,
+      "tid_sankgraf_och_fyllning_hela_s": 20.0,
+      "tid_forbered_s": 3.7,
+      "maxrss_efter_forbered_mb": 1197.4,
+      "ruta_celler": 250000,
+      "noder_i_skarvad_graf": 41476,
+      "yttre_lovdelar": 2024,
+      "tid_skarvning_s": 3.1,
+      "tid_projekt_s": 3.3,
+      "maxrss_totalt_mb": 1291.1,
+      "cellfel_min_m": 0.0,
+      "cellfel_max_m": 0.0,
+      "stangda": 17
+    }
   }
 }
