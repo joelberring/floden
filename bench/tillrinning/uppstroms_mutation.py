@@ -13,6 +13,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src" / "sankgraf" / "uppstroms.py"
+KARNA = REPO / "src" / "karna" / "inbyggda.py"
 MUTATIONER = {
     "overfall_utifran_bort": ("            extra[mal_id] = extra.get(mal_id, 0.0) + v_\n", "            pass\n"),
     "i_rutan_dubbelt": ("            & ~i_rutan_rot[kalla_rot]\n", ""),
@@ -26,18 +27,22 @@ MUTATIONER = {
     ),
     "delning": ("    nyckel = np.where(in_rutan, slut_o, -1 - ct_o.ravel())", "    nyckel = -1 - ct_o.ravel()"),
     "utokning": ("        extra |= nya\n", "        break\n"),
+    "utlopp_genom_rutan": ("    sel_f = kand_f & ((ct_of0 >= 0) | in_rutan)", "    sel_f = kand_f & (ct_of0 >= 0)"),
+    "aterkommande_utlopp": ("        utlopp = nedstroms[r_] | ((ov_rot[r_] <= w) & ~aterv[r_])", "        utlopp = nedstroms[r_] | (ov_rot[r_] <= w)"),
+    "k1_kontroll": ("        uppstroms.kontrollera_k1(rutor)\n", ""),
 }
 TESTER = ["tests/sankgraf/test_uppstroms.py", "tests/karna/test_uppstroms_p1c.py"]
 
 
 def main(argv: list[str]) -> int:
-    orig = SRC.read_text(encoding="utf-8")
     valda = {k: v for k, v in MUTATIONER.items() if not argv or k in argv}
     overlevande = []
     for namn, (a, b) in valda.items():
+        fil = KARNA if namn == "k1_kontroll" else SRC
+        orig = fil.read_text(encoding="utf-8")
         if a not in orig:
             raise SystemExit(f"Mutationen {namn} hittar inte sin rad.")
-        SRC.write_text(orig.replace(a, b, 1), encoding="utf-8")
+        fil.write_text(orig.replace(a, b, 1), encoding="utf-8")
         try:
             r = subprocess.run(
                 [sys.executable, "-m", "pytest", "-q", "-x", *TESTER, "-p", "no:cacheprovider"],
@@ -45,7 +50,7 @@ def main(argv: list[str]) -> int:
                 env={"PYTHONPATH": str(REPO / "src"), "PATH": "/usr/local/bin:/usr/bin:/bin"},
             )  # fmt: skip
         finally:
-            SRC.write_text(orig, encoding="utf-8")
+            fil.write_text(orig, encoding="utf-8")
         rad = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-200:]
         print(f"{namn} -> {rad}", flush=True)
         if r.returncode == 0:

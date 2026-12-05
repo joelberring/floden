@@ -249,3 +249,47 @@ def test_sankt_troskel_pa_kanten_fangar_vatten_som_forut_rann_genom_rutan(
     _, res = _metod(f, z1, prc, regn, utoka=True)
     fel = _fel(f, z1, prc, res)
     assert float(fel.min()) > -1e-4 and float(fel.max()) < 1e-4
+
+
+def _svep_falt(
+    seed: int, n: int = 160
+) -> tuple[np.ndarray, np.ndarray, tuple[int, int, int, int], float]:
+    """Nedskalat slumpfält som i granskarens svep: lutning, brus, skålar, ett förslag i rutan."""
+    rng = np.random.default_rng(seed)
+    rr, cc = np.meshgrid(np.arange(n) + 0.5, np.arange(n) + 0.5, indexing="ij")
+    lutning = float(rng.choice([0.0, 0.003, 0.01, 0.03]))
+    z = 30 - lutning * rr + 0.001 * np.sin(0.7 * cc + 1.3 * rr) + rng.normal(0, 0.002, (n, n))
+    for _ in range(8):
+        r_, c_ = rng.uniform(8, n - 8, 2)
+        rad, d = rng.uniform(4, 14), rng.uniform(0.3, 1.6)
+        z -= d * np.clip(1 - (np.hypot(rr - r_, cc - c_) / rad) ** 2, 0, None)
+    r0, c0 = (int(x) for x in rng.integers(30, n - 70, 2))
+    prc = (r0, r0 + 40, c0, c0 + 40)
+    z1 = z.copy()
+    typ = int(rng.integers(0, 4))
+    if typ == 0:
+        a, b = (int(x) for x in rng.integers(0, 28, 2))
+        z1[r0 + a : r0 + a + 12, c0 + b : c0 + b + 12] += rng.uniform(0.3, 1.5)
+    elif typ == 1:
+        a = int(rng.integers(0, 36))
+        z1[r0 + a : r0 + a + 3, c0 : c0 + 40] -= rng.uniform(0.2, 0.8)
+    elif typ == 2:
+        a = int(rng.integers(2, 36))
+        z1[r0 + a : r0 + a + 2, c0 : c0 + 40] += rng.uniform(0.5, 2.0)
+    else:
+        z1[r0 : r0 + 2, c0 : c0 + 40] -= rng.uniform(0.3, 1.0)
+        z1[r0 + 38 : r0 + 40, c0 : c0 + 40] -= rng.uniform(0.3, 1.0)
+    regn = float(rng.choice([0.04, 0.08, 0.15]))
+    return z.astype(np.float32), z1.astype(np.float32), prc, regn
+
+
+@pytest.mark.parametrize("seed", range(16))
+def test_slumpsvep_aldrig_for_lite_vatten_utan_varning(tmp_path: Path, seed: int) -> None:
+    """Granskarens svep, nedskalat: inget fält får ge mer än 0,05 m för lite vatten i någon cell
+    utan att metoden varnar."""
+    z0, z1, prc, regn = _svep_falt(seed)
+    f = _forb(tmp_path, z0, regn)
+    sk, res = _metod(f, z1, prc, regn, utoka=True)
+    fel = _fel(f, z1, prc, res)
+    varningar = sk.efter_fyllning(res.nod_volym_m3, res.ut_m3)["varningar"]
+    assert float(fel.min()) > -0.05 or varningar
