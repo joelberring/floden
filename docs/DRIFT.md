@@ -652,7 +652,7 @@ räknas i anropet). Servern räknar därför med en budget:
   `minnesbudget.varningar`. Värdena används ändå (gränsen per jobb), men antalet platser sänks.
 - Utan känd containergräns (t.ex. lokalt utan `mem_limit`) gäller värdena som förut:
   `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` platser och `2200` MB per jobb.
-- Förhandsgranskningen räknar med att en barnprocess har ca `225` MB redan vid start
+- Förhandsgranskningen räknar med att en barnprocess har ca `260` MB redan vid start (uppmätt 205 MB lokalt med Python 3.13, 282 MB i CI med 3.12)
   (`_BAS_RAM_MB` i `src/karna/korplan.py`, tidigare `24` MB).
 
 **Joel på servern:** står `FLODEN_JOBB_MAX_RAM_MB=2200` i `/srv/floden/.env` (Profil A tidigare),

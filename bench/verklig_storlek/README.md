@@ -74,7 +74,7 @@ Vad tabellen visar:
 - **Ekologi** stoppas av fläckgränsen 120. Med gränsen höjd tar det 20 s. Tidsskattningen är 1,6 gånger
   för hög, men minnesskattningen är 10 gånger för låg (44 mot 452 MB).
 - Minnet för de lätta ämnena (378–452 MB) är till största delen barnprocessens baslinje efter importerna.
-  Förhandsgranskningen räknade med 24 MB (`_BAS_RAM_MB`, fynd K3); sedan åtgärdsplan 2.2 225 MB.
+  Förhandsgranskningen räknade med 24 MB (`_BAS_RAM_MB`, fynd K3); sedan åtgärdsplan 2.2 260 MB.
 
 Mätningen är kall: varje körning startar en ny barnprocess med tom cache (också tom horisontcache), och
 det finns ingen förberäknad `horisont/` bredvid `k1/`. Sol räknar horisonten bara för de riktningar som

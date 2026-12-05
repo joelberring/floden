@@ -165,7 +165,7 @@ def test_rss_vakt_dodar_minneshungrig_barnprocess_och_webbprocessen_lever_vidare
 ) -> None:
     """Riktig barnprocess som allokerar > 300 MB dödas av RSS-vakten; `/api/halsa` ger 200 OK.
 
-    Gränsen ligger över förhandsgranskningens baslinje för en barnprocess (225 MB sedan
+    Gränsen ligger över förhandsgranskningens baslinje för en barnprocess (260 MB sedan
     åtgärdsplan 2.2), annars nekas frågan innan barnet startar."""
     monkeypatch.setenv("FLODEN_EXEKUTOR", "process")
     monkeypatch.setenv("FLODEN_JOBB_MAX_RAM_MB", "300")

@@ -24,7 +24,7 @@ Gjort (två commits, en PR, gren `e2-1-ko`):
   (budgeten nu delat på platserna; ca 1 928 MB på CX23). Uttryckliga värden gäller; går de inte ihop loggas
   `Minnesbudget: …` vid start och de står i `/api/halsa` under det nya fältet `minnesbudget.varningar`
   (`ko` oförändrat). Utan känd containergräns är allt som förut. `docker-compose.prod.yml`:
-  `FLODEN_JOBB_MAX_RAM_MB` tom som förval. `_BAS_RAM_MB` 24 → 225 MB. Vektorlagrens barnprocess får samma
+  `FLODEN_JOBB_MAX_RAM_MB` tom som förval. `_BAS_RAM_MB` 24 → 260 MB. Vektorlagrens barnprocess får samma
   gräns per jobb. `docs/DRIFT.md`: avsnittet "Minnesbudget", profil A/B och fälten i hälsan.
 Mätt (lokalt, Linux 2 kärnor, Python 3.13, delad maskin, `FLODEN_TIDSFAKTOR=4`):
 - `intervall`/`svf-intervall` på mätfallet i verklig storlek (3 511 876 celler), i barnprocess under vakten
@@ -33,7 +33,8 @@ Mätt (lokalt, Linux 2 kärnor, Python 3.13, delad maskin, `FLODEN_TIDSFAKTOR=4`
   `svf-intervall` 59,5 s (inläsning 12,2 s, analysen 45,7 s), toppminne **2 158 MB**: ca 1 500 MB utöver
   markmodellen, i servern i huvudprocessen. RSS efter importer 202–203 MB. En mätning per analys, utan förslag.
 - Barnprocessens baslinje: 204–206 MB efter importerna (`webb.subproc_kor`, `karna.korplan`,
-  `karna.inbyggda`, `vatten.losare`, `dagsljus.floden_losare`), toppminne 225 MB för `vatten_a1_uppfyllnad`.
+  `karna.inbyggda`, `vatten.losare`, `dagsljus.floden_losare`), toppminne 225 MB för `vatten_a1_uppfyllnad`; i CI (Python 3.12) 282 MB efter
+  importerna. `_BAS_RAM_MB` = 260 MB; testet kräver minst 85 % av det uppmätta (först 225 MB, som föll i CI).
 - Före rättningen (på `2c9b1e1`): `test_e2_1_en_ko.py` 9/9 föll (bl.a. T6 återskapad: "FileNotFoundError …
   raderad av en annan körning"; `pagaende` 0 under en synkron körning; största samtidighet 2 med taket 1;
   GYF/UTCI/buller med `pagaende` 0); lösartestet föll med "Registrerade: (inga)". `test_e2_2_minnesbudget.py`

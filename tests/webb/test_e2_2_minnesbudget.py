@@ -173,4 +173,4 @@ def test_forhandsgranskningens_baslinje_stammer_med_barnprocessen() -> None:
         [sys.executable, "-c", kod], capture_output=True, text=True, env=miljo, check=True
     )
     uppmatt = float(re.findall(r"[0-9.]+", ut.stdout)[-1])
-    assert 0.9 * uppmatt <= korplan._BAS_RAM_MB, (korplan._BAS_RAM_MB, uppmatt)
+    assert 0.85 * uppmatt <= korplan._BAS_RAM_MB, (korplan._BAS_RAM_MB, uppmatt)

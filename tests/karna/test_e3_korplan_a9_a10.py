@@ -721,7 +721,7 @@ def test_forhandsgranska_dagsljus_skiljer_mosaikbuffert_fran_malfonster_och_hori
     assert per_id["svf"].uppskattat_celler == 250_000
     assert per_id["vsc"].uppskattat_celler == 250_000
     # Gränserna gäller minnet utöver barnprocessens baslinje (24 MB när testet skrevs, uppmätta
-    # 225 MB sedan åtgärdsplan 2.2).
+    # 260 MB sedan åtgärdsplan 2.2).
     bas = korplan_mod._BAS_RAM_MB
     assert per_id["sol"].uppskattad_ram_mb - bas < 400.0 - 24.0
     assert per_id["vsc"].uppskattad_ram_mb - bas < 250.0 - 24.0

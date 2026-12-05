@@ -413,7 +413,7 @@ def test_e2e_oom_sigkill_och_ramvakt_i_barnprocess_och_aterhamtning(
     """SIGKILL-död och RSS-vaktsdöd i barnprocess påverkar aldrig webbprocessen;
     `/api/halsa` förblir `200 OK` (0 PII) och nästa riktiga K20-jobb lyckas i samma tjänst."""
     monkeypatch.setenv("FLODEN_EXEKUTOR", "process")
-    # Över förhandsgranskningens baslinje för en barnprocess (225 MB sedan åtgärdsplan 2.2).
+    # Över förhandsgranskningens baslinje för en barnprocess (260 MB sedan åtgärdsplan 2.2).
     monkeypatch.setenv("FLODEN_JOBB_MAX_RAM_MB", "300")
     monkeypatch.setenv("FLODEN_JOBB_MAX_TID_S", "30")
 
