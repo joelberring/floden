@@ -54,7 +54,7 @@ STANDARD_MAX_ROTTER = 5000
 """Högst så många yttre rotsänkor kopplas in; fler ger stängd kant och varning."""
 STANGD_HOJD_M = 1000.0
 """En stängd nod får en lodrät vägg så här hög ovanför tröskeln (vattnet stannar, varning)."""
-VARNING_UT_M3 = 1.0
+VARNING_UT_M3 = 0.1
 """Vatten (m³) som lämnar via en stängd kant innan det blir en varning."""
 
 _OKAND = -4
@@ -718,10 +718,26 @@ def skarva(
     ib_f = i_bbox.ravel()
     ct_of = ct_o.ravel()
 
-    def koda(cell: NDArray[Any]) -> NDArray[np.int64]:
+    ov_rot = nd["overfall"]
+    # Rotsänkor vars överfall (via mottagare) leder tillbaka till en inkopplad sänka.
+    aterv = vald_rot.copy()
+    giltig_m = mott_rot >= 0
+    for _ in range(256):
+        ny_a = aterv | (giltig_m & aterv[np.maximum(mott_rot, 0)])
+        if np.array_equal(ny_a, aterv):
+            break
+        aterv = ny_a
+
+    def koda(cell: NDArray[Any], w: NDArray[np.float64]) -> NDArray[np.int64]:
+        """Del-id, eller utlopp/okänd för en cell utanför de inkopplade delarna. En sänka som inte
+        är inkopplad är ett utlopp om den tar emot från en inkopplad sänka, eller om dess tröskel
+        ligger högst på kantens höjd och dess överfall inte leder tillbaka till en inkopplad sänka
+        (den kan då inte stiga över kanten och dämma tillbaka, och vattnet kommer inte tillbaka)."""
         d_ = del_o[cell]
         lov = ct_of[cell]
-        utanfor_kod = np.where(nedstroms[rot[np.maximum(lov, 0)]], _NEDSTROMS, _OKAND)
+        r_ = rot[np.maximum(lov, 0)]
+        utlopp = nedstroms[r_] | ((ov_rot[r_] <= w) & ~aterv[r_])
+        utanfor_kod = np.where(utlopp, _NEDSTROMS, _OKAND)
         return np.where(d_ >= 0, n_w + d_, np.where(lov < 0, HAV_NOD_ID, utanfor_kod))
 
     akt_of = akt_o.ravel()
@@ -731,9 +747,10 @@ def skarva(
         m_ = akt_of[ua] & akt_of[va] & ~(ib_f[ua] & ib_f[va]) & ~ruta_f[ua] & ~ruta_f[va]
         m_ &= (del_o[ua] >= 0) | (del_o[va] >= 0)
         ua, va = ua[m_], va[m_]
-        ka, kb2 = koda(ua), koda(va)
+        w_e = np.maximum(z_o.ravel()[ua], z_o.ravel()[va]).astype(np.float64)
+        ka, kb2 = koda(ua, w_e), koda(va, w_e)
         olika = ka != kb2
-        w_a.append(np.maximum(z_o.ravel()[ua], z_o.ravel()[va])[olika].astype(np.float64))
+        w_a.append(w_e[olika])
         a_a.append(ka[olika].astype(np.int64))
         b_a.append(kb2[olika].astype(np.int64))
         mot = np.where(
@@ -946,16 +963,19 @@ def skarva(
                     t = int(nd["barn"][t, 0])
             mal_id = -1
             # Delen av lövet där överfallet kommer in: tröskelcellen eller en granne till den.
+            z_of = z_o.ravel()
             oc = int(ov_cell[s_])
             if oc >= 0:
                 orr, occ = divmod(oc, gf_b)
+                # Vattnet rinner över tröskeln till den lägsta grannen på mottagarsidan.
+                bast_z = math.inf
                 for dr, dc in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)):
                     rr2, cc2 = orr + dr - o0, occ + dc - q0
                     if 0 <= rr2 < oh and 0 <= cc2 < ob:
                         c2 = rr2 * ob + cc2
-                        if ct_of[c2] == t and del_o[c2] >= 0:
+                        if ct_of[c2] == t and del_o[c2] >= 0 and float(z_of[c2]) < bast_z:
+                            bast_z = float(z_of[c2])
                             mal_id = n_w + int(del_o[c2])
-                            break
             if mal_id < 0:
                 kand_b = np.flatnonzero(bit_lov == t)
                 if kand_b.size:
