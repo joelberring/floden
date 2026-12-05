@@ -1,11 +1,11 @@
 # ruff: noqa: E501
 """P1c: kör metoden genom kärnans avstängda väg (K20-fråga med `uppstroms_*`) och jämför med prototypen.
 
-    PYTHONPATH=src python bench/tillrinning/uppstroms_karna.py --losare statisk --tak-m 150
-    PYTHONPATH=src python bench/tillrinning/uppstroms_karna.py --losare dynamik --tak-m 300 --celltak 6000000
+    PYTHONPATH=src python bench/tillrinning/uppstroms_karna.py --losare statisk
+    PYTHONPATH=src python bench/tillrinning/uppstroms_karna.py --losare dynamik
 
 Frågan körs som på servern (`webb.subproc_kor.kor_fraga_i_barnprocess`, 2 200 MB, 300 s, celltaket
-ur `--celltak`, förval serverns 4 500 000). Frågans `fokus` är projektrutan plus taket och en cell.
+ur `--celltak`, förval serverns 4 500 000). Frågans `fokus` är projektrutan plus en cell.
 Maxdjupet i projektrutan jämförs cell för cell med prototypens resultat (`data/p1c/huvud_metod*.npy`).
 """
 
@@ -35,10 +35,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("--losare", choices=("statisk", "dynamik"), required=True)
-    p.add_argument("--tak-m", type=float, default=300.0)
     p.add_argument("--celltak", type=int, default=4_500_000)
     a = p.parse_args(argv)
-    t = a.tak_m + 1.0
+    t = 1.0
     fokus = g.fokus_abs((-t, -t, g.SIDA_M + t, g.SIDA_M + t))
     ruta = g.fokus_abs((0.0, 0.0, g.SIDA_M, g.SIDA_M))
     los = {"statisk": "vatten.statisk_fyllning", "dynamik": "vatten.dynamik"}[a.losare]
@@ -55,12 +54,12 @@ bas = "{(g.DATA / 'k1').resolve()}"
 id = "a"
 losare = "{los}"
 fokus = [{', '.join(f'{v:.1f}' for v in fokus)}]
-parametrar = {{ idf = "stockholmsregn-2024", aterkomsttid_ar = 100, varaktighet_min = 360, klimatfaktor = 1.4, regntyp = "cds", takvatten = true, uppstroms_forberakning = "{(UT / 'huvud').resolve()}", uppstroms_projektruta = [{', '.join(f'{v:.1f}' for v in ruta)}], uppstroms_tak_m = {a.tak_m} }}
+parametrar = {{ idf = "stockholmsregn-2024", aterkomsttid_ar = 100, varaktighet_min = 360, klimatfaktor = 1.4, regntyp = "cds", takvatten = true, uppstroms_forberakning = "{(UT / 'huvud').resolve()}", uppstroms_projektruta = [{', '.join(f'{v:.1f}' for v in ruta)}] }}
 """, encoding="utf-8")
     env = {"FLODEN_MAX_SANKGRAF_CELLER": str(a.celltak)}
     os.environ.update(env)
     t0 = time.monotonic()
-    post: dict[str, object] = {"losare": los, "tak_m": a.tak_m, "celltak": a.celltak}
+    post: dict[str, object] = {"losare": los, "celltak": a.celltak}
     try:
         res = kor_fraga_i_barnprocess(fraga_fil=fraga, cachemapp=arbets / "cache", utmapp=arbets / "ut",
                                       status_fil=arbets / "s.json", max_ram_mb=2200.0, max_tid_s=300.0, extra_env=env)  # fmt: skip
@@ -72,7 +71,7 @@ parametrar = {{ idf = "stockholmsregn-2024", aterkomsttid_ar = 100, varaktighet_
     tif = sorted((arbets / "ut").rglob("max_djup.tif"))[0]
     z, geo = las_geotiff(tif)
     d = g.omrade_ur(z, geo).astype(np.float32)
-    ref = UT / ("huvud_metod" + (f"_tak{int(a.tak_m)}" if a.tak_m != 300.0 else "") + ".npy")
+    ref = UT / "huvud_metod.npy"
     if a.losare == "dynamik":
         ref = UT / "huvud_dyn_metod.npy"
     r = np.load(ref)
@@ -86,7 +85,8 @@ parametrar = {{ idf = "stockholmsregn-2024", aterkomsttid_ar = 100, varaktighet_
         post["uppstroms"] = mv.get("uppstroms")
     print(json.dumps(post, ensure_ascii=False))
     data = json.loads((HAR / "uppstroms.json").read_text(encoding="utf-8"))
-    data.setdefault("karna", {})[f"{a.losare}_tak{int(a.tak_m)}"] = post
+    data["karna"] = {k: v for k, v in data.get("karna", {}).items() if "_tak" not in k}
+    data["karna"][a.losare] = post
     (HAR / "uppstroms.json").write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return 0
 

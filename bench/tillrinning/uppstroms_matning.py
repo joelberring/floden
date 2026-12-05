@@ -28,9 +28,8 @@ STEG = {
     "forbered": [("forbered_huvud", PY + ["forbered", "--geografi", "huvud"])],
     "projekt": [
         ("projekt_huvud", PY + ["projekt", "--geografi", "huvud"]),
-        ("projekt_huvud_hus", PY + ["projekt", "--geografi", "huvud", "--hus"]),
+        ("projekt_huvud_hus", PY + ["projekt", "--geografi", "huvud", "--forslag", "hus"]),
         ("projekt_huvud_dynamik", PY + ["projekt", "--geografi", "huvud", "--dynamik"]),
-        ("projekt_huvud_tak150", PY + ["projekt", "--geografi", "huvud", "--tak-m", "150"]),
     ],
     "idag": [
         ("idag_statisk", PY + ["jamforelse", "--geografi", "huvud", "--fall", "idag"]),

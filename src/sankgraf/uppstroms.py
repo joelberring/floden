@@ -598,7 +598,7 @@ def skarva(
     q1 = min(gf_b, max(int(cc_s.max()) + 1 if cc_s.size else c1, c1) + 1)
     del rr_s, cc_s
     oh, ob = o1 - o0, q1 - q0
-    ct_o = np.asarray(ct_alla[o0:o1, q0:q1], dtype=np.int64)
+    ct_o = np.asarray(ct_alla[o0:o1, q0:q1], dtype=np.int32)
     z_o = np.asarray(f.z[o0:o1, q0:q1], dtype=np.float32)
     akt_o = np.asarray(f.aktiv[o0:o1, q0:q1], dtype=bool)
     ruta_o = np.zeros((oh, ob), dtype=bool)
@@ -606,9 +606,10 @@ def skarva(
     sel = (ct_o >= 0) & vald_lov[np.maximum(ct_o, 0)] & ~ruta_o
     n_o = oh * ob
     # Brantaste fallriktning (fyra grannar, strikt lägre, ordning N S V Ö som i sänkgrafen).
-    fall_till = np.arange(n_o, dtype=np.int64)
+    ityp = np.int32 if n_o < 2**31 - 1 else np.int64
+    fall_till = np.arange(n_o, dtype=ityp)
     bast = z_o.copy()
-    idx2 = np.arange(n_o, dtype=np.int64).reshape(oh, ob)
+    idx2: NDArray[Any] = np.arange(n_o, dtype=ityp).reshape(oh, ob)
     for (sa, sb) in (
         ((slice(1, None), slice(None)), (slice(None, -1), slice(None))),
         ((slice(None, -1), slice(None)), (slice(1, None), slice(None))),
@@ -643,7 +644,7 @@ def skarva(
     unika_n, bit_v = np.unique(nyckel[sel_idx], return_inverse=True)
     bit_v = bit_v.astype(np.int64)
     n_bit = int(unika_n.size)
-    del_o = np.full(n_o, -1, dtype=np.int64)
+    del_o: NDArray[Any] = np.full(n_o, -1, dtype=ityp)
     del_o[sel_idx] = bit_v
     bit_lov = ct_o.ravel()[np.where(unika_n >= 0, unika_n, 0)]
     bit_lov = np.where(unika_n >= 0, bit_lov, -1 - unika_n)
@@ -719,7 +720,7 @@ def skarva(
     ib_f = i_bbox.ravel()
     ct_of = ct_o.ravel()
 
-    def koda(cell: NDArray[np.int64]) -> NDArray[np.int64]:
+    def koda(cell: NDArray[Any]) -> NDArray[np.int64]:
         d_ = del_o[cell]
         lov = ct_of[cell]
         utanfor_kod = np.where(nedstroms[rot[np.maximum(lov, 0)]], _NEDSTROMS, _OKAND)
@@ -735,8 +736,8 @@ def skarva(
         ka, kb2 = koda(ua), koda(va)
         olika = ka != kb2
         w_a.append(np.maximum(z_o.ravel()[ua], z_o.ravel()[va])[olika].astype(np.float64))
-        a_a.append(ka[olika])
-        b_a.append(kb2[olika])
+        a_a.append(ka[olika].astype(np.int64))
+        b_a.append(kb2[olika].astype(np.int64))
         mot = np.where(
             ka == _OKAND, rot[np.maximum(ct_of[ua], 0)],
             np.where(kb2 == _OKAND, rot[np.maximum(ct_of[va], 0)], -1),
@@ -754,7 +755,7 @@ def skarva(
         kant_o[:, -1] = True
     kc = np.flatnonzero(kant_o.ravel() & (del_o >= 0) & ~ib_f)
     w_a.append(z_o.ravel()[kc].astype(np.float64))
-    a_a.append(n_w + del_o[kc])
+    a_a.append(n_w + del_o[kc].astype(np.int64))
     b_a.append(np.full(kc.size, HAV_NOD_ID, dtype=np.int64))
     m_a.append(np.full(kc.size, -1, dtype=np.int64))
     par_w = np.concatenate(w_a)

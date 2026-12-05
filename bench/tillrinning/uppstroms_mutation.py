@@ -1,24 +1,58 @@
-import subprocess, sys, shutil
-SRC='/home/claude/wt-p1c/src/sankgraf/uppstroms.py'
-orig=open(SRC).read()
-M={k:v for k,v in {
- 'overfall_utifran_bort': ("            extra[mal_id] = extra.get(mal_id, 0.0) + v_\n", "            pass\n"),
- 'i_rutan_dubbelt': ("            & ~i_rutan_rot[kalla_rot]\n", ""),
- 'mottagare_som_utlopp': ("        if m >= 0 and not vald_rot[m]:\n            nedstroms[m] = True\n", "        pass\n"),
- 'dynamik_graf': ("        return replace(graf, noder=noder)\n\n    def efter_fyllning", "        return graf\n\n    def efter_fyllning"),
- 'ram': ("    gp = _granspar(ram_ct, ram_akt, ram_z, kb_ram, anvand_rust)", "    gp = _granspar(ct2.astype(ct_typ), aktiv, eff_z, kb, anvand_rust)"),
- 'ut_celler': ("        ct[ut_celler] = np.where(ok, n_w + del_f[slut], HAV_NOD_ID)", "        ct[ut_celler] = HAV_NOD_ID"),
- 'ringkontroll': ("    if not np.array_equal(aktiv[ring], aF[ring]) or not np.array_equal(  # ringkontroll", "    if False and (not np.array_equal(aktiv[ring], aF[ring])) and not np.array_equal(  # ringkontroll"),
- 'delning': ("    nyckel = np.where(in_rutan, slut_o, -1 - ct_o.ravel())", "    nyckel = -1 - ct_o.ravel()"),
- 'utokning': ("        extra |= nya\n", "        break\n"),
-}.items() if k in sys.argv[1:] or len(sys.argv)==1}
-res={}
-for namn,(a,b) in M.items():
-    assert orig.count(a)>=1, namn
-    open(SRC,'w').write(orig.replace(a,b,1))
-    try:
-        r=subprocess.run([sys.executable,'-m','pytest','-q','-x','tests/sankgraf/test_uppstroms.py','tests/karna/test_uppstroms_p1c.py','-p','no:cacheprovider'],cwd='/home/claude/wt-p1c',capture_output=True,text=True,env={'PYTHONPATH':'/home/claude/wt-p1c/src','PATH':'/usr/local/bin:/usr/bin:/bin','HOME':'/root'},timeout=600)
-        last=r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-200:]
-    finally:
-        open(SRC,'w').write(orig)
-    res[namn]=last; print(namn,'->',last, flush=True)
+# ruff: noqa: E501
+"""P1c: mutationsprov. Stryker en del av metoden i taget i `src/sankgraf/uppstroms.py` och kör
+testerna; varje mutation ska fälla minst ett test. Filen återställs alltid.
+
+    PYTHONPATH=src python bench/tillrinning/uppstroms_mutation.py [namn ...]
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src" / "sankgraf" / "uppstroms.py"
+MUTATIONER = {
+    "overfall_utifran_bort": ("            extra[mal_id] = extra.get(mal_id, 0.0) + v_\n", "            pass\n"),
+    "i_rutan_dubbelt": ("            & ~i_rutan_rot[kalla_rot]\n", ""),
+    "mottagare_som_utlopp": ("        if m >= 0 and not vald_rot[m]:\n            nedstroms[m] = True\n", "        pass\n"),
+    "dynamik_graf": ("        return replace(graf, noder=noder)\n\n    def efter_fyllning", "        return graf\n\n    def efter_fyllning"),
+    "ram": ("    gp = _granspar(ram_ct, ram_akt, ram_z, kb_ram, anvand_rust)", "    gp = _granspar(ct2.astype(ct_typ), aktiv, eff_z, kb, anvand_rust)"),
+    "ut_celler": ("        ct[ut_celler] = np.where(ok, n_w + del_f[slut], HAV_NOD_ID)", "        ct[ut_celler] = HAV_NOD_ID"),
+    "ringkontroll": (
+        "    if not np.array_equal(aktiv[ring], aF[ring]) or not np.array_equal(  # ringkontroll",
+        "    if False and (not np.array_equal(aktiv[ring], aF[ring])) and not np.array_equal(  # ringkontroll",
+    ),
+    "delning": ("    nyckel = np.where(in_rutan, slut_o, -1 - ct_o.ravel())", "    nyckel = -1 - ct_o.ravel()"),
+    "utokning": ("        extra |= nya\n", "        break\n"),
+}
+TESTER = ["tests/sankgraf/test_uppstroms.py", "tests/karna/test_uppstroms_p1c.py"]
+
+
+def main(argv: list[str]) -> int:
+    orig = SRC.read_text(encoding="utf-8")
+    valda = {k: v for k, v in MUTATIONER.items() if not argv or k in argv}
+    overlevande = []
+    for namn, (a, b) in valda.items():
+        if a not in orig:
+            raise SystemExit(f"Mutationen {namn} hittar inte sin rad.")
+        SRC.write_text(orig.replace(a, b, 1), encoding="utf-8")
+        try:
+            r = subprocess.run(
+                [sys.executable, "-m", "pytest", "-q", "-x", *TESTER, "-p", "no:cacheprovider"],
+                cwd=REPO, capture_output=True, text=True, timeout=900,
+                env={"PYTHONPATH": str(REPO / "src"), "PATH": "/usr/local/bin:/usr/bin:/bin"},
+            )  # fmt: skip
+        finally:
+            SRC.write_text(orig, encoding="utf-8")
+        rad = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-200:]
+        print(f"{namn} -> {rad}", flush=True)
+        if r.returncode == 0:
+            overlevande.append(namn)
+    print("överlevande:", overlevande or "inga")
+    return 1 if overlevande else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
