@@ -121,6 +121,16 @@ class _Uppstroms:
         except UppstromsFel as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc
 
+    def kontrollera_k1(self, rutor: Sequence[Any]) -> None:
+        """Förberäkningens K1-rutor mot underlaget: rotmapparna för frågans rutor."""
+        from sankgraf.uppstroms import UppstromsFel, kontrollera_k1_rutor
+
+        rotter = sorted({Path(r.mapp).resolve().parent for r in rutor})
+        try:
+            self.k1_info = kontrollera_k1_rutor(self.f, rotter, self.prc)
+        except UppstromsFel as exc:
+            raise LosarFel(f"{self.namn}: {exc}") from exc
+
     def bygg(self, geo: Any, mark: Any, slag: Any, rec: Any, bryt: Any, opp: Any) -> Any:
         from sankgraf.uppstroms import UppstromsFel, skarva_med_utokning
 
@@ -140,11 +150,12 @@ class _Uppstroms:
         sk = self.sk
         if nod_volym_m3 is None:
             info = {k: v for k, v in sk.info.items() if k != "virtuella_lov"}
-            return {"uppstroms": {**info, "stangd_kant": list(sk.stangda), "noter": self.noter}}
+            return {"uppstroms": {**info, "stangd_kant": list(sk.stangda), "noter": self.noter,
+                                  **getattr(self, "k1_info", {})}}  # fmt: skip
         ef = sk.efter_fyllning(dict(nod_volym_m3), ut_m3)
         mv = {k: v for k, v in ef["matvarden"].items() if k != "virtuella_lov"}
         self._varn = ef["varningar"]
-        return {"uppstroms": {**mv, "noter": self.noter}}
+        return {"uppstroms": {**mv, "noter": self.noter, **getattr(self, "k1_info", {})}}
 
     def varningar(self) -> tuple[str, ...]:
         ut = list(getattr(self, "_varn", []))
@@ -1695,6 +1706,7 @@ def _bygg_sankgraf_for_rutor(
         _las_sammanfogade_rutor_med_recipient(namn, rutor)
     )
     if uppstroms is not None:
+        uppstroms.kontrollera_k1(rutor)
         glob_geo, glob_mark, glob_osak_ny, glob_slag, glob_rec = _beskar_mosaik_till_fokus(
             glob_geo, glob_mark, glob_osak, glob_slag, glob_rec, uppstroms.bbox_xy
         )

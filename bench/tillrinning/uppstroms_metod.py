@@ -218,6 +218,9 @@ def kor_projekt(geografi: str, forslag: str = "", dynamik: bool = False) -> dict
     rc = f.bbox(prc)
     x0, y0, x1, y1 = f.xy(*rc)
     m = _mosaik((x0 - g.E0_M, y0 - g.N0_M, x1 - g.E0_M, y1 - g.N0_M), geografi, forslag)
+    from sankgraf.uppstroms import kontrollera_k1_rutor
+
+    k1_info = kontrollera_k1_rutor(f, [g.DATA / "k1"], prc)
     t_las = time.perf_counter() - t0
     _, _, regn_mm = g.regn_serie()
     regn_m = regn_mm / 1000.0
@@ -243,7 +246,7 @@ def kor_projekt(geografi: str, forslag: str = "", dynamik: bool = False) -> dict
     np.save(UT / f"{namn}.npy", d)
     mv = {k: v for k, v in ef["matvarden"].items() if k != "virtuella_lov"}
     info = {"steg": "projekt", "variant": namn, "celler_utsnitt": int(sk.W.size), "celler_ruta": int(sk.W.sum()),
-            "noder": len(graf.noder), "uppstroms": mv, "varningar": ef["varningar"], "noter": noter, "dynamik": dyn_info,
+            "noder": len(graf.noder), "uppstroms": mv, "k1": k1_info, "varningar": ef["varningar"], "noter": noter, "dynamik": dyn_info,
             "tid_las_s": round(t_las, 1), "tid_skarvning_s": round(t_skarv, 1), "tid_graf_och_fyllning_s": round(t_fyll, 1),
             "volymbalans": {"in_m3": round(res.in_m3, 1), "lagrat_i_rutans_celler_m3": round(res.lagrat_m3, 1),
                             "ut_m3": round(res.ut_m3, 1)},

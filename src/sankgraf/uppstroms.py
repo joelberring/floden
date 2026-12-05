@@ -25,6 +25,7 @@ import hashlib
 import json
 import math
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -1029,3 +1030,49 @@ def skarva_med_utokning(
     sk.info["inkopplade_vid_behov"] = sorted(extra)
     return sk
 
+
+
+def kontrollera_k1_rutor(
+    f: Forberakning, k1_rotter: Sequence[Path], projekt_rc: tuple[int, int, int, int]
+) -> dict[str, Any]:
+    """Jämför förberäkningens K1-rutor (sha256 av `mark.tif`) med rutorna i projektets underlag.
+
+    Regel: varje K1-ruta som förberäkningen byggdes av måste finnas i någon av `k1_rotter` och ha
+    samma kontrollsumma, utom rutor som överlappar projektrutan (där får förslaget ändra marken; de
+    jämförs utanför projektrutan i ringen, se `skarva`). Saknade rutor eller avvikelser ger fel.
+    """
+    from gemensamt.hash import sha256_fil
+    from testsvit.k1_io import las_geotiff
+
+    summor: dict[str, str] = dict(f.meta.get("k1_kontrollsummor") or {})
+    if not summor:
+        raise UppstromsFel(
+            "Förberäkningen saknar kontrollsummor för K1-rutorna; den kan inte kontrolleras mot "
+            "projektets underlag och måste göras om."
+        )
+    x0, y0, x1, y1 = f.xy(*projekt_rc)
+    avvikande, saknade, overlappande = [], [], 0
+    for ruta_id, sha in sorted(summor.items()):
+        mapp = next(
+            (Path(r) / ruta_id for r in k1_rotter if (Path(r) / ruta_id / "mark.tif").is_file()),
+            None,
+        )
+        if mapp is None:
+            saknade.append(ruta_id)
+            continue
+        _, geo = las_geotiff(mapp / "mark.tif")
+        if geo.x_min < x1 and geo.x_max > x0 and geo.y_min < y1 and geo.y_max > y0:
+            overlappande += 1
+            continue
+        if sha256_fil(mapp / "mark.tif") != sha:
+            avvikande.append(ruta_id)
+    if saknade or avvikande:
+        raise UppstromsFel(
+            "Förberäkningen gäller en annan markmodell än projektets underlag: "
+            f"{len(avvikande)} K1-rutor har ändrats ({', '.join(avvikande[:5])}), "
+            f"{len(saknade)} saknas ({', '.join(saknade[:5])}). Gör om förberäkningen."
+        )
+    return {
+        "k1_rutor_kontrollerade": len(summor) - overlappande,
+        "k1_rutor_i_projektrutan": overlappande,
+    }

@@ -108,7 +108,13 @@ def _forbered(tmp: Path) -> Path:
     )
     res = statisk_fyllning(graf, REGN_MM / 1000.0)
     mapp = tmp / "forb"
-    forbered(graf, res.nod_niva_rh2000, REGN_MM / 1000.0, mapp, lagrat_m3=res.lagrat_m3)
+    from gemensamt.hash import sha256_fil
+
+    summor = {d.name: sha256_fil(d / "mark.tif") for d in sorted((tmp / "k1").iterdir())}
+    forbered(
+        graf, res.nod_niva_rh2000, REGN_MM / 1000.0, mapp, lagrat_m3=res.lagrat_m3,
+        k1_kontrollsummor=summor,
+    )  # fmt: skip
     return mapp
 
 
@@ -187,6 +193,22 @@ def test_karnans_vag_ger_modulens_resultat(tmp_path: Path) -> None:
     res = statisk_fyllning(sk.graf, sk.regn_raster(REGN_MM / 1000.0), extra_lov_m3=sk.extra_lov_m3)
     assert (geo_k.x_min, geo_k.y_max) == (geo.x_min, geo.y_max)
     assert np.array_equal(np.asarray(d_karna, dtype=np.float32), res.djup_m)
+
+
+def test_andrad_terrang_langt_fran_rutan_ger_fel(tmp_path: Path) -> None:
+    """Granskarens fall 4d: en K1-ruta långt från projektrutan ändras efter förberäkningen.
+    Bär: kontrollen av K1-rutornas kontrollsummor vid körning (före: −0,32 m utan varning)."""
+    inb.rensa_sankgraf_cache()
+    bas = _skapa_rutor(tmp_path)
+    mapp = _forbered(tmp_path)
+    fjarran = bas / f"mm_{int(X0)}_{int(Y0 + 2 * RUTA)}" / "mark.tif"
+    z, geo = las_geotiff(fjarran)
+    skriv_geotiff(fjarran, np.asarray(z, dtype=np.float32) - 0.5, x_min=geo.x_min,
+                  y_max=geo.y_max, pixelstorlek=1.0)  # fmt: skip
+    fokus = [PROJEKT[0] - 1, PROJEKT[1] - 1, PROJEKT[2] + 1, PROJEKT[3] + 1]
+    extra = {"uppstroms_forberakning": str(mapp), "uppstroms_projektruta": PROJEKT}
+    with pytest.raises(Exception, match="annan markmodell"):
+        _kor(tmp_path, bas, "vatten.statisk_fyllning", fokus, extra)
 
 
 @pytest.mark.xfail(
