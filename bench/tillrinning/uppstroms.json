@@ -935,22 +935,22 @@
       "matningar": [
         {
           "utfall": "ok",
-          "vaggtid_s": 34.1,
-          "cpu_s": 34.4,
-          "vagg_per_cpu": 0.99,
-          "topp_rss_mb_sampling": 1220.7,
-          "maxrss_mb_barn_kumulativ": 1220.5,
+          "vaggtid_s": 27.0,
+          "cpu_s": 27.6,
+          "vagg_per_cpu": 0.98,
+          "topp_rss_mb_sampling": 1109.2,
+          "maxrss_mb_barn_kumulativ": 1109.0,
           "belastning_fore": [
-            1.26,
-            1.51,
-            1.42
+            1.37,
+            1.4,
+            0.92
           ],
           "fel": null,
           "gransar": {
             "tid_s": 300.0,
             "ram_mb": 2200.0
           },
-          "matdatum": "2026-12-05T09:10:59+00:00",
+          "matdatum": "2026-12-05T17:14:10+00:00",
           "lage": "server",
           "forsok": 1
         }
@@ -968,22 +968,22 @@
       "matningar": [
         {
           "utfall": "ok",
-          "vaggtid_s": 34.6,
-          "cpu_s": 35.2,
-          "vagg_per_cpu": 0.98,
-          "topp_rss_mb_sampling": 1216.7,
-          "maxrss_mb_barn_kumulativ": 1220.5,
+          "vaggtid_s": 27.7,
+          "cpu_s": 27.7,
+          "vagg_per_cpu": 1.0,
+          "topp_rss_mb_sampling": 1092.6,
+          "maxrss_mb_barn_kumulativ": 1109.0,
           "belastning_fore": [
-            1.37,
-            1.51,
-            1.42
+            1.34,
+            1.39,
+            0.94
           ],
           "fel": null,
           "gransar": {
             "tid_s": 300.0,
             "ram_mb": 2200.0
           },
-          "matdatum": "2026-12-05T09:11:34+00:00",
+          "matdatum": "2026-12-05T17:14:38+00:00",
           "lage": "server",
           "forsok": 1
         }
@@ -1001,22 +1001,22 @@
       "matningar": [
         {
           "utfall": "ok",
-          "vaggtid_s": 38.4,
-          "cpu_s": 39.1,
-          "vagg_per_cpu": 0.98,
-          "topp_rss_mb_sampling": 1231.3,
-          "maxrss_mb_barn_kumulativ": 1231.0,
+          "vaggtid_s": 32.0,
+          "cpu_s": 32.1,
+          "vagg_per_cpu": 1.0,
+          "topp_rss_mb_sampling": 1093.1,
+          "maxrss_mb_barn_kumulativ": 1109.0,
           "belastning_fore": [
-            1.65,
-            1.57,
-            1.45
+            1.38,
+            1.39,
+            0.95
           ],
           "fel": null,
           "gransar": {
             "tid_s": 300.0,
             "ram_mb": 2200.0
           },
-          "matdatum": "2026-12-05T09:12:12+00:00",
+          "matdatum": "2026-12-05T17:15:10+00:00",
           "lage": "server",
           "forsok": 1
         }
@@ -1032,45 +1032,24 @@
       ],
       "matningar": [
         {
-          "utfall": "minnestak",
-          "vaggtid_s": 53.2,
-          "cpu_s": 53.3,
+          "utfall": "ok",
+          "vaggtid_s": 42.0,
+          "cpu_s": 41.9,
           "vagg_per_cpu": 1.0,
-          "topp_rss_mb_sampling": 2299.4,
-          "maxrss_mb_barn_kumulativ": 2301.2,
+          "topp_rss_mb_sampling": 2190.5,
+          "maxrss_mb_barn_kumulativ": 2266.5,
           "belastning_fore": [
-            1.72,
-            1.6,
-            1.47
+            1.8,
+            1.54,
+            1.04
           ],
           "fel": null,
           "gransar": {
             "tid_s": 300.0,
             "ram_mb": 2200.0
           },
-          "matdatum": "2026-12-05T09:13:08+00:00",
+          "matdatum": "2026-12-05T17:16:47+00:00",
           "lage": "server",
-          "forsok": 1
-        },
-        {
-          "utfall": "ok",
-          "vaggtid_s": 61.7,
-          "cpu_s": 62.2,
-          "vagg_per_cpu": 0.99,
-          "topp_rss_mb_sampling": 2335.3,
-          "maxrss_mb_barn_kumulativ": 2338.7,
-          "belastning_fore": [
-            2.12,
-            1.72,
-            1.51
-          ],
-          "fel": null,
-          "gransar": {
-            "tid_s": 3600.0,
-            "ram_mb": 5000.0
-          },
-          "matdatum": "2026-12-05T09:14:10+00:00",
-          "lage": "utan_grans",
           "forsok": 1
         }
       ]
@@ -1088,22 +1067,22 @@
       "matningar": [
         {
           "utfall": "ok",
-          "vaggtid_s": 14.9,
-          "cpu_s": 15.0,
-          "vagg_per_cpu": 0.99,
-          "topp_rss_mb_sampling": 743.6,
-          "maxrss_mb_barn_kumulativ": 751.2,
+          "vaggtid_s": 12.5,
+          "cpu_s": 12.4,
+          "vagg_per_cpu": 1.0,
+          "topp_rss_mb_sampling": 715.6,
+          "maxrss_mb_barn_kumulativ": 739.6,
           "belastning_fore": [
-            2.07,
-            1.77,
-            1.55
+            1.81,
+            1.51,
+            1.02
           ],
           "fel": null,
           "gransar": {
             "tid_s": 300.0,
             "ram_mb": 2200.0
           },
-          "matdatum": "2026-12-05T09:14:25+00:00",
+          "matdatum": "2026-12-05T17:15:47+00:00",
           "lage": "server",
           "forsok": 1
         }
@@ -1122,22 +1101,56 @@
       "matningar": [
         {
           "utfall": "ok",
-          "vaggtid_s": 17.7,
-          "cpu_s": 17.9,
-          "vagg_per_cpu": 0.98,
-          "topp_rss_mb_sampling": 736.7,
-          "maxrss_mb_barn_kumulativ": 754.6,
+          "vaggtid_s": 15.5,
+          "cpu_s": 15.5,
+          "vagg_per_cpu": 1.0,
+          "topp_rss_mb_sampling": 718.8,
+          "maxrss_mb_barn_kumulativ": 739.6,
           "belastning_fore": [
-            2.05,
-            1.79,
-            1.55
+            1.84,
+            1.52,
+            1.03
           ],
           "fel": null,
           "gransar": {
             "tid_s": 300.0,
             "ram_mb": 2200.0
           },
-          "matdatum": "2026-12-05T09:14:42+00:00",
+          "matdatum": "2026-12-05T17:16:03+00:00",
+          "lage": "server",
+          "forsok": 1
+        }
+      ]
+    },
+    "projekt_huvud_tak150": {
+      "namn": "projekt_huvud_tak150",
+      "kommando": [
+        "uppstroms_metod.py",
+        "projekt",
+        "--geografi",
+        "huvud",
+        "--tak-m",
+        "150"
+      ],
+      "matningar": [
+        {
+          "utfall": "ok",
+          "vaggtid_s": 25.2,
+          "cpu_s": 25.4,
+          "vagg_per_cpu": 0.99,
+          "topp_rss_mb_sampling": 983.7,
+          "maxrss_mb_barn_kumulativ": 1109.0,
+          "belastning_fore": [
+            1.5,
+            1.43,
+            0.98
+          ],
+          "fel": null,
+          "gransar": {
+            "tid_s": 300.0,
+            "ram_mb": 2200.0
+          },
+          "matdatum": "2026-12-05T17:15:35+00:00",
           "lage": "server",
           "forsok": 1
         }
