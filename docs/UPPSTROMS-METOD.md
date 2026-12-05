@@ -1,126 +1,153 @@
 # Uppströms och nedströms om projektrutan: metod P1c
 
 Status: **förslag med prototyp, avstängd som förval** (paket P1c i spår P, fynd G2). Mätningen står i
-`bench/tillrinning/README.md`, avsnitt 7. **Allt är visat på påhittade fall**, inte på någon verklig
-geografi.
+`bench/tillrinning/README.md`, avsnitt 7. Version 2 (2026-12-05), efter en oberoende granskning som
+underkände version 1 (se "Vad som ändrades efter granskningen").
+
+**Allt är visat på påhittade fall.** Facit är Flodens egen statiska fyllning (och dynamik) av hela
+geografin på en gång. Jämförelsen visar alltså att metoden ger *samma svar som att räkna allt*
+(konsistens), inte att svaret stämmer med verkligheten. Noggrannheten mot verkligheten är lika god
+eller dålig som Flodens sänkgraf i stort.
 
 ## Problemet i korthet
 
-Projektens skyfall räknas i dag i en rektangel: avgränsningen plus 100 m. Kanten är ett fritt utlopp.
-P1 och P1b visade på ett påhittat fall i verklig storlek att det ger för lite vatten nära
-uppströmskanten (volymen −11,5 %, 79 % av vattnet saknas i de 100 m närmast kanten). Felet har två
-orsaker: vatten från marken uppströms kommer inte in, och sänkor som skärs av kanten töms ut över den
-fast de i verkligheten fylls. Nedströms gör den fria kanten att dämning (till exempel bakom en vall)
-inte syns.
+Projektens skyfall räknas i dag i en rektangel: avgränsningen plus 100 m, med fritt utlopp vid kanten.
+P1 och P1b visade på ett påhittat fall att det ger för lite vatten nära uppströmskanten (volymen
+−11,5 %, upp till 1,0 m för lite i enskilda celler). Vatten utifrån kommer inte in, och sänkor som skärs
+av kanten töms över den. Nedströms syns inte dämning (till exempel bakom en vall).
 
 ## Metoden i fem meningar
 
-1. Hela geografin räknas en gång i full upplösning med den vanliga sänkgrafen och statiska
-   fyllningen, och för varje sänka sparas tröskel, största volym, nulägets vattennivå och alla
-   överfall mellan sänkor (hur många m³ som rinner från vilken sänka till vilken).
-2. Ett projekts beräkningsruta skärs hydrologiskt: avgränsningen plus 100 m, utvidgad med varje damm
-   som korsar kanten (nulägets vatten plus 0,3 m marginal) och med sänkor nedströms som släpper
-   tillbaka vatten in, inom ett tak (300 eller 150 m); cellerna utanför blir utlopp.
-3. Rutan räknas som i dag, men vattnet som enligt förberäkningen kommer utifrån läggs i den sänka
-   det rinner till: regnet på sänkans avrinningsområde utanför rutan och överfallen från sänkor
-   utanför.
-4. Är en damm större än taket stängs kanten där, och den avskurna delen räknas netto (inflödet dit
-   minus det som ligger kvar där på nulägets nivå); felet blir då hellre för mycket vatten än för lite.
-5. Ett ritat förslag ändrar bara rutan, så förberäkningen räknas inte om; i dynamiken läggs
-   vattnet utifrån in som extra avrinningsyta på samma sänka.
+1. Hela geografin räknas en gång i full upplösning med den vanliga sänkgrafen och statiska fyllningen,
+   och det sparas vilken sänka varje cell rinner till, cellernas höjd och vatten, sänkornas träd och
+   alla överfall mellan sänkor vid kommunens dimensionerande regn.
+2. Ett projekt räknar sin ruta (avgränsningen plus 100 m) i full upplösning som i dag, men kanten är
+   inte längre ett fritt utlopp: varje yttre sänka som rutan gränsar till kopplas in som noder utan
+   celler i rutans sänkgraf, med volymkurva ur förberäkningens celler.
+3. De yttre delarna delas efter var vattnet rinner in i rutan, och gränserna mellan delarna, rutan och
+   omgivningen räknas ur förberäkningens höjder; sedan byggs trädet med samma regel som sänkgrafen
+   (lägsta tröskel först), så att en damm utanför kan stiga med vattnet från rutan och dämma tillbaka in.
+4. Vattnet utifrån läggs på de yttre noderna: regnet på deras celler och överfallen från sänkor längre
+   bort, som inte påverkas av rutan; mottagare nedströms är utlopp, eftersom deras tröskel aldrig ligger
+   över den vattnet kom in över.
+5. Når vattnet en yttre sänka som inte var inkopplad stängs kanten där (vattnet stannar, mer vatten än
+   facit), det blir en varning med plats och volym, och sänkan kopplas in och allt räknas om (högst tre
+   varv); ett ritat förslag kräver aldrig att förberäkningen görs om.
 
-## Varför den håller (för statisk fyllning)
+## Varför den håller (för statisk fyllning och sänkgrafens dynamik)
 
-Statisk fyllning är fyll-och-spill på sänkornas träd. Skär man geografin längs en gräns som inte går
-genom någon damm beror vattnet i rutan på omvärlden bara genom två tal per sänka: regnet på dess
-avrinningsområde utanför rutan och överfallen in i den. Båda kan läsas ur en enda fyllning av hela
-geografin. Vatten rinner inte uppför, så ett förslag i rutan ändrar inte överfallen uppströms.
-Kontroll i förberedningen: överfallen ger exakt fyllningens magasin (alla fyra geografier, avvikelse
-0,0 m³).
+Sänkgrafen är ett träd av sänkor som slås ihop vid sina trösklar i stigande ordning (Kruskal på
+gränserna mellan avrinningsområden). Rutans celler kan ändras av ett förslag; allt utanför är
+oförändrat. Den skarvade grafen har samma gränser som hela geografins, utom inne i rutan där
+förslaget gäller: gränserna inne i rutan räknas ur rutans celler, gränserna utanför ur förberäkningens
+höjder. Trädet blir därför det som hela geografin skulle ge med förslaget, och fyll-och-spill på det
+är samma räkning. Det enda som tas ur nuläget är överfallen från sänkor som inte gränsar till rutan
+och inte har celler i den; de får sitt vatten uppifrån och kan inte påverkas av rutan, så länge rutans
+vatten inte når dem (då slår punkt 5 till).
 
-Två saker visade sig nödvändiga i mätningen och är med i metoden:
+Kontroll i förberedningen: överfallen ger exakt fyllningens magasin (alla mätfall, 0,0 m³ skillnad).
 
-- **Överfall på alla nivåer**, inte bara mellan rotsänkor. Inne i en stor sänka rinner vatten över
-  mellan syskon; i den flacka terrängen fyllde ett syskon utanför rutan ett syskon inne i den. Med
-  bara rötternas kaskad blev 97,4 % av punkterna rätt och felet negativt; med alla överfall 100 %.
-- **Dammar större än taket.** Utan stängd kant och nettoinflöde tömdes den avskurna dammen över kanten
-  (volym −2,2 %, en punkt −0,31 m). Med dem: +0,1 % och högst +0,016 m.
+## Resultat (påhittade fall, statisk fyllning, alla celler i projektrutan)
 
-## Resultat i korthet (påhittade fall, 116 kontrollpunkter, statisk fyllning)
+| Fall | I dag: andel celler inom ±0,10 m / cellfel | Metoden: andel inom ±0,10 m / cellfel min..max |
+|---|---|---|
+| Huvudfallet (1 500 m uppströms) | 97,5 % / ned till −1,00 m | 100 % / −0,0001..0,0000 m |
+| Med nytt hus (förberäkningen inte omräknad) | 97,5 % / ned till −1,00 m | 100 % / −0,0001..0,0000 m |
+| Vall uppströms | 97,4 % / ned till −0,98 m | 100 % / −0,0001..0,0000 m |
+| Flack terräng | 96,8 % / ned till −1,85 m | 100 % / −0,0001..0,0000 m |
+| Vall nedströms | 99,2 % / ned till −1,21 m | 100 % / 0,0000 m |
+| Vall nedströms, mur i rutan (vattnet ut på annat ställe) | 99,2 % / ned till −1,21 m | 100 % / 0,0000 m |
+| Vall nedströms, fyllning i rutan (dammen utanför stiger) | 99,3 % / −0,21..+0,10 m | 100 % / 0,0000 m |
+| Granskarens ränna (förslag höjer dammen utanför till 0,93–0,99 m) | – | 0,0000 m (test) |
+| Mur tvärs dalen, vattnet når en sänka som inte var inkopplad | – | med inkoppling 0,0000 m; utan: bara för mycket vatten, och varning (test) |
 
-| Fall | I dag: inom ±0,10 m / volym | 500 m riktig omgivning | Metoden tak 300 m | Metoden tak 150 m |
-|---|---|---|---|---|
-| Huvudfallet | 93,1 % / −11,5 % | 100 % / 0,0 % | 100 % / +0,1 %, högst +0,016 m | 100 % / +0,3 %, högst +0,035 m |
-| Med nytt hus (förberäkning ej omräknad) | 93,1 % / −11,9 % | – | 100 % / +0,1 %, högst +0,016 m | 100 % / +0,3 %, högst +0,035 m |
-| Vall uppströms | 92,2 % / −11,5 % | 100 % / 0,0 % | 100 % / 0,0 %, högst +0,017 m | 100 % / +0,1 %, högst +0,017 m |
-| Flack terräng | 90,5 % / −17,7 % | 96,6 % / −4,4 % | 100 % / 0,0 %, högst +0,010 m | 100 % / +0,3 %, högst +0,035 m (en punkt i fel klass) |
-| Vall nedströms | 98,3 % / −4,4 % | – | 100 % / 0,0 %, 0,000 m | samma |
-
-Metodens fel är i alla fall positiva (mer vatten än facit) utom en punkt med −0,002 m (flack, tak
-150 m). Ingen punkt är mer än en djupklass för låg. Medianfelet är 0,000 m. Riktningen vid huset: rätt
-tecken i 100 % av cellerna där facit ändras mer än 0,05 m (i dag 58,9 %). Dynamiken: samma maxdjup
-som statisk fyllning här, och tid till 0,1 m inom 5 min i alla 61 våta punkter (i dag var 4 punkter
-torra som är våta i facit och en kom 34 min för sent).
+Metodens största avvikelse i någon cell är 0,11 mm (för lite), troligen avrundning. Dynamiken
+(sänkgrafens, huvudfallet): samma maxdjup som facit i alla celler (största avvikelse 0,1 mm) och samma
+tid till 0,1 m i alla 61 våta kontrollpunkter. Riktning vid förslagen: rätt tecken på ändringen i 100 %
+av cellerna där facit ändras mer än 0,05 m (i dag 59–80 %).
 
 ## Vad som förberäknas per geografi (en gång per geografi och regn)
 
-Format i prototypen (`sankgraf.uppstroms.forbered`, `floden-uppstroms-forberakning/prototyp-1`, inte
+Format i prototypen (`sankgraf.uppstroms.forbered`, `floden-uppstroms-forberakning/prototyp-3`, inte
 ett kontrakt), en mapp per geografi:
 
 | Fil | Innehåll | Form |
 |---|---|---|
 | `ct.npy` | cell → lövsänka (−1 utlopp, −2 byggnad) | int32, geografins rutnät |
-| `z.npy` | markhöjd efter öppningar (RH 2000) | float32, rutnätet |
-| `vol.npy` | vatten per cell vid regnet (regn + takvatten, m³) | float32, rutnätet |
-| `noder.npz` | per nod: förälder, barn, tröskel, största volym, nulägets nivå, inflöde per löv, bottencell, rot, mottagande rot; alla överfall (från, till, m³) | små arrayer |
-| `meta.json` | format, rutnätets origo och cellstorlek, regnet (m), antal noder | JSON |
+| `z.npy` | markhöjd efter öppningar (RH 2000) | float32 |
+| `aktiv.npy` | aktiv mark (inte byggnad, höjd finns) | bool |
+| `vol.npy` | vatten per cell vid regnet (regn + takvatten), m³ | float32 |
+| `noder.npz` | per nod: förälder, barn, tröskel, nulägets nivå, mottagande löv, rot, tröskelcell; alla överfall (från, till, m³) | små arrayer |
+| `meta.json` | format, rutnät, regn, takvatten ja/nej, avtappning (0), förluster (inga), sha256 av höjd, aktiv mark och markslag, sha256 per K1-ruta (mark.tif) | JSON |
 
-Storlek: 12 byte per cell plus nodtabellen (påhittade `huvud`, 11,4 M celler: 137 MB). Kostnad:
-42–62 s och 2,19–2,34 GB för 11,4 M celler. **Det ryms inte säkert i ett jobb på basservern**
-(gräns 2 200 MB per jobb, och celltaket 4,5 M gäller sänkgrafen). Den behöver arbetaren, eller en
-uppdelning av geografin i delar som räknas i nedströmsordning med samma metod (inte byggd). En hel
-kommungeografi i 1 m (tiotals miljoner celler) har inte prövats.
+Storlek: 13 byte per cell plus nodtabellen. Kostnad (huvudfallet, 11,4 M celler): 40–43 s och
+2,19–2,37 GB, alltså **i eller över basserverns gräns per jobb (2 200 MB)**: förberedningen behöver
+arbetaren eller en uppdelning (inte byggd). Själva förberedningen efter sänkgrafen tar sekunder
+(339 000 noder: 3,7 s).
+
+**Ogiltigförklaring.** Förberäkningen gäller en markmodell och ett regn. Den görs om när geografins
+K1-rutor ändras (ny laser, ny baskarta, ändrade öppningar eller brytlinjer); kontrollsummorna per
+K1-ruta i `meta.json` gör det möjligt att se det. Vid varje projektkörning jämförs ringen av celler
+runt projektrutan med förberäkningen (höjd och aktiv mark, exakt); skiljer de sig blir det fel, inte
+ett tyst resultat (granskarens fall med terrängen förskjuten 3 rader stoppas). Ändringar längre bort än
+ringen upptäcks inte vid körningen; därför behövs regeln ovan (eller en kontroll av K1-rutornas
+kontrollsummor vid körningen, inte byggd).
+
+**Antaganden som kontrolleras vid körning** (`Forberakning.kontrollera`):
+
+- Fel: annat regn; annan cellstorlek; förberäkning utan takvatten när projektet räknar med takvatten
+  (takvattnet utanför rutan saknas annars); förberäkning med avtappning eller förluster (stöds inte);
+  brytlinjer utanför rutan (stöds inte i förberedningen).
+- Godtas med notering, eftersom det bevisligen ger mer vatten: projektet utan takvatten men
+  förberäkningen med; avtappning i projektet (ingen avtappning utanför rutan räknas).
 
 ## Vad som räknas per projekt
 
-1. Den hydrologiska rutan ur förberäkningen (under 1 s).
-2. K1-rutorna för rutans omslutande rektangel; cellerna utanför den hydrologiska rutan blir utlopp.
-3. Sänkgrafen och den statiska fyllningen som i dag, med inflödet utifrån lagt i bottencellerna.
+1. K1-rutorna för projektrutan plus en cell runt om (frågans `fokus`).
+2. Rutans egna avrinningsområden och gränser (som i dag), de yttre delarna och deras gränser ur
+   förberäkningen, trädet, volymkurvorna och vattnet utifrån.
+3. Statisk fyllning eller sänkgrafens dynamik som i dag, med vattnet utifrån på de yttre noderna
+   (`statisk_fyllning(..., extra_lov_m3=...)`, nytt valfritt argument; dynamiken via nodernas
+   avrinningsyta).
 
-Kostnad i huvudfallet: tak 150 m 21–25 s, 1,0–1,1 GB, 4,10 M celler (ryms); tak 300 m 27–32 s,
-1,1 GB, men 4,73 M celler, alltså **över celltaket 4,5 M**. I dag: 12,5 s, 0,72 GB.
+Kostnad i huvudfallet (barnprocess med serverns vakt): 10 s (dynamik 16 s), 1,48–1,49 GB, 3,52 M celler
+i rutnätet (under celltaket 4,5 M). I dag: 12 s (dynamik 15 s), 0,71–0,72 GB. Minnet går till att läsa
+förberäkningens celler för de yttre sänkorna; det växer med deras utbredning, inte med rutan.
 
-## Ett ritat förslag
+## Vad som ändrades efter granskningen
 
-Rutans sänkgraf byggs om med förslaget, som i dag; förberäkningen används oförändrad. Med P1b:s hus
-gav metoden samma noggrannhet som utan hus (högst +0,016 m mot facit räknat om med huset). Om ett
-förslag gör att en damm i rutan når kanten under vattenytan (läcker ut där den inte gjorde det i
-nuläget) räknar lösaren cellerna och varnar (`uppstroms.lacker_vid_kanten_celler`); det hände inte
-i något mätfall.
-
-## Nedströms
-
-En damm som korsar kanten tas med hel, så dämningen bakom en vall nära rutan kommer med; en sänka
-utanför som tar emot vatten från rutan och släpper det tillbaka in tas också med. Inget nytt
-randvillkor behövs i statisk fyllning. Med P1b:s vall 30–40 m nedströms: i dag −0,59 m i en sänka,
-metoden 0,000 m.
+- **Fel håll rättat.** Version 1 stängde kanten i dammar på nulägets nivå plus 0,3 m; ett förslag som
+  höjde en damm utanför rutan mer än så gav 0,24–0,32 m för lite vatten utan varning. Version 2 har
+  ingen sådan marginal: dammarna utanför är noder som stiger med vattnet (granskarens fält: 0,000 m).
+- Ingen vidgning av rutan, inget tak och ingen nettoräkning: de behövs inte när de yttre sänkorna är
+  noder. Celltaket klaras därför i huvudfallet (3,52 M celler mot 4,73 M förut).
+- Stängd kant bara där vattnet når en sänka som inte är inkopplad; mätvärdet `uppstroms.stangd_kant`
+  visar volym, tröskel och plats, och över 1 m³ blir det en varning. Den sänkan kopplas sedan in.
+- Förberäkningen bär kontrollsummor och antaganden; avvikelser ger fel (se ovan).
+- Felet mäts på alla celler, inte bara kontrollpunkterna.
+- Tester för varje del; ett mutationsprov (`bench/tillrinning/uppstroms_mutation.py`) stryker en del
+  i taget och visar att varje strykning fäller minst ett test.
 
 ## Kända svagheter
 
-- **Bara påhittade fall.** Världen har få och stora sänkor (200–320 noder på 11 km²), gräs utan hus
-  utanför rutan, blockregn och ingen avtappning. Hur metoden beter sig med verkliga höjdmodeller
-  (många små sänkor, broar, kulvertar) är inte prövat.
+- **Bara påhittade fall, och facit är Flodens egen modell.** Inget är prövat på verklig terräng.
 - **Ledningsnät saknas**, som i dag. Avtappning utanför rutan räknas inte (mer vatten in).
-- **Flack terräng.** Sänkgrafen skickar vattnet över den lägsta tröskeln. Förberäkningen måste göras
-  på samma höjdmodell och upplösning som projektet; en annan upplösning kan byta håll (inte prövat).
-- **Dammar större än taket** räknas med den avskurna delens magasin på nulägets nivå. Höjer ett förslag
-  nivån där blir det för mycket vatten; sänker det nivån, för lite (inte prövat).
-- **Regnet är en del av förberäkningen.** Ett annat regn kräver en ny förberäkning (överfallen
-  räknas om på sekunder om grafen sparas; det gör prototypen inte).
-- **Dynamik:** överfall utifrån kommer in direkt med regnet (för tidigt, åt det säkra hållet). Med
-  avtappning kan det ge för högt maxdjup; inte prövat.
+- **Flack terräng.** Sänkgrafen skickar vattnet över den lägsta tröskeln. Förberäkningen måste göras på
+  samma höjdmodell och upplösning som projektet; kontrollen av ringen fångar bara ändringar nära rutan.
+- **Delningen av yttre områden** följer brantaste lutningen (fyra grannar, strikt lägre). På plana
+  ytor som rinner in i rutan kan den skilja sig från sänkgrafens plattlogik; det har inte gett fel i
+  mätfallen men är inte bevisat.
+- **Överfall från sänkor långt bort** tas ur nuläget. Om vattnet från rutan når en sådan sänka hanteras
+  det genom stängd kant och inkoppling (punkt 5); fler än tre varv ger kvarstående stängd kant och
+  varning.
+- **Dynamiken**: överfall från sänkor långt bort kommer in med regnet (utan fördröjning, mer vatten
+  tidigt). Gav ingen skillnad i mätfallet; med avtappning är det inte prövat.
+- **Takvatten vid rutans kant**: tak vars vatten hamnar i ringen räknas både i förberäkningen och i
+  rutan (lite för mycket vatten). Inte mätt separat.
+- **Öppna recipienter** (`recipient.tif`) och brytlinjer utanför rutan stöds inte ännu (fel, inte tyst).
 - **2D-lösaren** omfattas inte.
-- **Celltaket** räknar hela rektangeln, också utloppscellerna utanför den hydrologiska rutan.
+- **Förberedningens minne**: 2,2–2,4 GB för 11 M celler; för en hel kommungeografi krävs arbetaren
+  eller uppdelning. Per projekt 1,5 GB här; det växer med de yttre sänkornas utbredning.
 
 ## E: bandet utan höjd i 2D-lösarens randinflöde
 
@@ -133,27 +160,30 @@ visar det och är markerat som förväntat fel.
 
 ## Beslut som behövs
 
-1. **Ska metoden utvecklas vidare mot verkliga geografier?** Nästa steg vore en verklig sluttning
-   (t.ex. Göteborgs exempelprojekt) med facit räknat på arbetaren. Mätningen bär inte mer än att
-   metoden gav facit på de fem påhittade fallen.
-2. **Nya parametrar i `vatten.statisk_fyllning` och `vatten.dynamik`** (finns i koden, avstängda;
+1. **Nya parametrar i `vatten.statisk_fyllning` och `vatten.dynamik`** (finns i koden, avstängda;
    additiva: utan dem är resultatet byte för byte som på `main`):
-   - `uppstroms_forberakning`: text, sökväg till förberäkningens mapp. Förval: saknas (= dagens beteende).
-     Borde bli en indataroll med kontrollsumma i manifestet i stället för en sökväg (ändrar K20/K0).
+   - `uppstroms_forberakning`: text, sökväg till förberäkningens mapp. Förval: saknas (= dagens
+     beteende). Bör bli en indataroll med kontrollsumma i manifestet i stället för en sökväg.
    - `uppstroms_projektruta`: `[x0, y0, x1, y1]` i EPSG:3011 (avgränsningen + 100 m). Krävs med den förra.
-   - `uppstroms_tak_m`: tal ≥ 0, förval 300. Med 300 m stoppas huvudfallet av celltaket; 150 m ryms.
-   - `uppstroms_marginal_m`: tal ≥ 0, förval 0,3.
-   - Kräver `persistens_faktor` utan värde och att frågans `fokus` omfattar projektrutan plus taket.
-   - Nya mätvärden i resultatet när vägen används: `uppstroms` (inflöde per slag i m³, kapade dammar,
-     celler i rutan, läckande kantceller). Additivt.
-3. **Nytt lagrat format per geografi** (tabellen ovan): ett nytt kontrakt i `docs/DATAKONTRAKT.md`
-   eller en del av geografins förberäkningar (`forberakningar` i manifestet). Inte additivt till
-   något befintligt kontrakt; det är ett nytt.
-4. **Var förberedningen körs:** arbetaren, eller en uppdelning per delområde (ej byggd). Den ryms inte
-   säkert i basserverns jobbgräns för 11 M celler.
-5. **Celltaket:** ska det räkna celler i den hydrologiska rutan (aktiva) i stället för hela
-   rektangeln? Då skulle även tak 300 m rymmas (3,79 M celler i rutan; inte prövat i kärnan). Annars förval tak 150 m.
-6. **Projektets fråga:** `kommuner.projekt._vatten_ruta` / `_fokus_for_skyfall` skulle sätta `fokus`
-   till projektrutan plus taket och parametrarna ovan. Inte ändrat.
-7. **E:** rätta bandet utan höjd i `_extrahera_uppstroms_for_k21` (ändrar 2D-resultat med
-   randinflöde; facit för 2D behöver tas om).
+   - Kräver `persistens_faktor` utan värde och att frågans `fokus` omfattar projektrutan plus en cell.
+   - Nytt mätvärde `uppstroms` i resultatet (inkopplade sänkor, vatten utifrån, stängd kant med volym,
+     noteringar) och nya varningar. Additivt.
+2. **Nytt valfritt argument `extra_lov_m3` i `sankgraf.fyllning.statisk_fyllning`** (förval None,
+   oförändrat). Additivt.
+3. **Nytt lagrat format per geografi** (tabellen ovan): ett nytt kontrakt i `docs/DATAKONTRAKT.md` eller
+   en del av geografins förberäkningar. Inte additivt till något befintligt kontrakt; ett nytt.
+4. **Regel för ogiltigförklaring** av förberäkningen när K1-rutorna ändras (förslag ovan), och om
+   kontrollsummorna per K1-ruta ska kontrolleras vid varje körning.
+5. **Var förberedningen körs:** arbetaren, eller uppdelning per delområde (ej byggd).
+6. **Projektets fråga:** `kommuner.projekt._fokus_for_skyfall` skulle sätta parametrarna och `fokus`
+   till projektrutan plus en cell. Inte ändrat.
+7. **E:** rätta bandet utan höjd i `_extrahera_uppstroms_for_k21` (ändrar 2D-resultat med randinflöde;
+   facit för 2D behöver tas om).
+
+### Återstår innan metoden slås på
+
+- **Prov på verklig terräng**: en öppen geografi (till exempel en av Göteborgs exempelgeografier) med
+  facit från dynamisk 2D, jämfört cell för cell, och med Flodens egen fyllning av hela geografin.
+  Det går inte att göra i den här miljön: geografin finns bara på servern.
+- Förberedning på arbetaren och mätning av minne och tid för en hel geografi.
+- Takvatten vid rutans kant, öppna recipienter och brytlinjer utanför rutan.

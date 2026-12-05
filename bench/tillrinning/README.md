@@ -431,123 +431,131 @@ PYTHONPATH=src python bench/tillrinning/forenklat_jamfor.py                     
 
 Rust-kärnorna (`rust/tvad_karna`, `rust/sankgraf_karna`) ska vara byggda.
 
-## 7. P1c: hydrologiskt skuren ruta och förberäknad sänkgrafkaskad (2026-12-05)
+## 7. P1c: förberäknad sänkgraf som yttre noder (version 2, 2026-12-05)
 
 Metoden står i `docs/UPPSTROMS-METOD.md`. Koden: `src/sankgraf/uppstroms.py` (avstängd som förval,
-nås bara med parametrarna `uppstroms_*` i `vatten.statisk_fyllning` och `vatten.dynamik`), prototypen
-och mätningen i `bench/tillrinning/uppstroms_*.py`, resultaten i `bench/tillrinning/uppstroms.json`.
+nås bara med parametrarna `uppstroms_forberakning` och `uppstroms_projektruta` i
+`vatten.statisk_fyllning` och `vatten.dynamik`), prototyp och mätning i `bench/tillrinning/uppstroms_*.py`,
+resultat i `bench/tillrinning/uppstroms.json`. Version 1 (hydrologiskt vidgad ruta med vägg och
+netto) underkändes av en oberoende granskare: när ett förslag höjde en damm utanför rutan mer än
+marginalen 0,3 m blev det 0,24–0,32 m för lite vatten utan varning. Version 2 ersätter den.
 
-**Allt nedan är visat på påhittade fall** (P1:s värld och tre ändringar av den). Ingen verklig
-geografi, inget ledningsnät, ingen avtappning, blockregn per cell (Stockholms förval, 84,4 mm).
+**Allt nedan är visat på påhittade fall, och facit är Flodens egen statiska fyllning (eller dynamik)
+av hela geografin på en gång**: det mäter att metoden ger samma svar som att räkna allt, inte att
+svaret stämmer med verkligheten. Inget ledningsnät, ingen avtappning, Stockholms förvalsregn (84,4 mm).
 
 ### Fallen
 
-- `huvud`: P1:s värld, geografi = projektrutan + 1 500 m uppströms. Facit = hela geografin på en gång
-  (= P1:s `upp1500`, kontrollerat: största skillnad 0,000 m).
-- `huvud` med hus: P1b:s påhittade hus i projektrutan; facit räknat om med huset, metoden med
-  nulägets förberäkning (inte omräknad).
-- `vall_upp`: en 3 m hög vall 60–70 m norr om rutan utan trumma (stänger inne vatten uppströms).
-- `flack`: terrängen norr om rutan (från 50 m) görs flack: grundlutningen bort och ojämnheterna en
-  tiondel. En stor sänka där står vattnet 9 mm under tröskeln; vattnet kan gå mot rutan eller bort.
-- `vall_ned`: P1b:s vall 30–40 m söder om rutan; geografi = rutan + 500 m nedströms (facit = P1b:s
-  `Sned_vall`, största skillnad 0,000 m).
+- `huvud`: P1:s värld, geografi = projektrutan + 1 500 m uppströms (facit = P1:s `upp1500`).
+- `huvud` + hus: P1b:s påhittade hus i rutan; facit räknat om med huset, metoden med nulägets förberäkning.
+- `vall_upp`: 3 m hög vall 60–70 m norr om rutan utan trumma (stänger inne vatten uppströms).
+- `flack`: terrängen norr om rutan flack (grundlutningen bort, ojämnheterna en tiondel).
+- `vall_ned`: P1b:s vall 30–40 m söder om rutan; geografi = rutan + 500 m nedströms (facit = P1b:s `Sned_vall`).
+- `vall_ned` + mur (granskarens typ "vattnet ut på annat ställe"): 3 m hög mur 5–8 m innanför södra
+  kanten, x 600–1 200 m.
+- `vall_ned` + fyllning (granskarens typ "nivån i yttre sänka ändras"): marken +1 m i ett 60 m brett
+  band längs södra kanten; vattnet som stod där trycks ut och höjer dammen bakom vallen.
 
-### Resultat: statisk fyllning, 116 kontrollpunkter (P1b:s mått)
+### Resultat: kontrollpunkter (116, P1b:s mått) och alla celler i projektrutan
 
 Medianfelet över alla punkter är 0,000 m i alla rader. "Fel ≥ 1 cm" = medianfel med tecken bland
-punkterna med minst 1 cm fel (antal). "> 1 klass för låg" = punkter mer än en djupklass för låga.
+punkterna med minst 1 cm fel (antal). Cellfel = metoden minus facit i varje cell i projektrutan.
 
-| Fall | Variant | Inom ±0,10 m | Rätt klass | > 1 klass för låg | Fel ≥ 1 cm | Största under / över | Volymfel | Största cellfel |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| huvud | i dag | 93,1 % | 96,6 % | 3 | −0,49 m (8) | −0,89 / 0,00 m | −11,5 % | 1,00 m |
-| huvud | 500 m riktig omgivning | 100 % | 100 % | 0 | – | 0 / 0 | 0,0 % | 0,30 m |
-| huvud | metoden, tak 300 m | 100 % | 100 % | 0 | +0,016 m (2) | 0 / +0,016 m | +0,1 % | 0,016 m |
-| huvud | metoden, tak 150 m | 100 % | 100 % | 0 | +0,035 m (2) | 0 / +0,035 m | +0,3 % | 0,035 m |
-| huvud | metoden, tak 100 m | 98,3 % | 99,1 % | 0 | +0,10 m (4) | 0 / +0,16 m | +1,9 % | 0,32 m |
-| huvud | bara hydrologisk ruta, inget inflöde | 96,6 % | 98,3 % | 1 | −0,26 m (5) | −0,35 / 0 m | −8,3 % | 0,35 m |
-| huvud + hus | i dag | 93,1 % | 96,6 % | 3 | −0,49 m (8) | −0,89 / 0 m | −11,9 % | 1,00 m |
-| huvud + hus | metoden, tak 300 m | 100 % | 100 % | 0 | +0,016 m (2) | 0 / +0,016 m | +0,1 % | 0,016 m |
-| huvud + hus | metoden, tak 150 m | 100 % | 100 % | 0 | +0,035 m (2) | 0 / +0,035 m | +0,3 % | 0,035 m |
-| vall_upp | i dag | 92,2 % | 95,7 % | 4 | −0,56 m (9) | −0,89 / 0 m | −11,5 % | 0,98 m |
-| vall_upp | 500 m riktig omgivning | 100 % | 100 % | 0 | – | 0 / 0 | 0,0 % | 0,00 m |
-| vall_upp | metoden, tak 300 m | 100 % | 100 % | 0 | – (0) | 0 / +0,003 m | 0,0 % | 0,017 m |
-| vall_upp | metoden, tak 150 m | 100 % | 100 % | 0 | +0,013 m (2) | 0 / +0,013 m | +0,1 % | 0,017 m |
-| flack | i dag | 90,5 % | 94,0 % | 5 | −0,56 m (11) | −1,09 / 0 m | −17,7 % | 1,85 m |
-| flack | 500 m riktig omgivning | 96,6 % | 97,4 % | 1 | −0,34 m (5) | −0,50 / 0 m | −4,4 % | 0,87 m |
-| flack | metoden, tak 300 m | 100 % | 100 % | 0 | +0,010 m (1) | 0 / +0,010 m | 0,0 % | 0,010 m |
-| flack | metoden, tak 150 m | 100 % | 99,1 % | 0 | +0,035 m (3) | −0,002 / +0,035 m | +0,3 % | 0,035 m |
-| vall_ned | i dag | 98,3 % | 100 % | 0 | −0,36 m (2) | −0,59 / 0 m | −4,4 % | 1,21 m |
-| vall_ned | metoden, tak 300 och 150 m | 100 % | 100 % | 0 | – | 0 / 0 | 0,0 % | 0,000 m |
+| Fall | Variant | Punkter inom ±0,10 m | Rätt klass | > 1 klass för låg | Fel ≥ 1 cm | Volymfel | Cellfel min / max | Celler < −0,05 m | Celler inom ±0,10 m |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| huvud | i dag | 93,1 % | 96,6 % | 3 | −0,491 m (8) | −11,5 % | −0,9954 / +0,0000 m | 94701 | 97,49 % |
+| huvud | 500 m riktig omgivning | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,2992 / +0,0000 m | 262 | 99,99 % |
+| huvud | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| huvud + hus | i dag, med hus | 93,1 % | 96,6 % | 3 | −0,491 m (8) | −11,9 % | −0,9954 / +0,0000 m | 94798 | 97,49 % |
+| huvud + hus | metoden, med hus (förberäkningen ej omräknad) | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| vall_upp | i dag | 92,2 % | 95,7 % | 4 | −0,557 m (9) | −11,5 % | −0,9842 / +0,0000 m | 100595 | 97,35 % |
+| vall_upp | 500 m riktig omgivning | 100,0 % | 100,0 % | 0 | +0,000 m (0) | +0,0 % | +0,0000 / +0,0000 m | 0 | 100,00 % |
+| vall_upp | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| flack | i dag | 90,5 % | 94,0 % | 5 | −0,557 m (11) | −17,7 % | −1,8539 / +0,0000 m | 120962 | 96,75 % |
+| flack | 500 m riktig omgivning | 96,6 % | 97,4 % | 1 | −0,339 m (5) | −4,4 % | −0,8684 / +0,0000 m | 43500 | 99,20 % |
+| flack | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| huvud, dynamik | i dag | 93,1 % | 96,6 % | 3 | −0,491 m (8) | −11,5 % | −0,9954 / +0,0000 m | 94701 | 97,49 % |
+| huvud, dynamik | 500 m riktig omgivning | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,2992 / +0,0000 m | 262 | 99,99 % |
+| huvud, dynamik | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| vall_ned | i dag | 98,3 % | 100,0 % | 0 | −0,357 m (2) | −4,4 % | −1,2113 / +0,0000 m | 29912 | 99,18 % |
+| vall_ned | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
+| vall_ned + mur | i dag, med mur | 98,3 % | 100,0 % | 0 | −0,358 m (2) | −4,2 % | −1,2113 / +0,0000 m | 28954 | 99,20 % |
+| vall_ned + mur | metoden, med mur | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
+| vall_ned + fyllning | i dag, med fyllning | 98,3 % | 100,0 % | 0 | −0,012 m (2) | −0,2 % | −0,2113 / +0,1024 m | 12649 | 99,31 % |
+| vall_ned + fyllning | metoden, med fyllning | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
 
-**Riktning** (huset, celler där facit ändras mer än 0,05 m: 21 208): i dag rätt tecken i 58,9 %,
-metoden 100 % (tak 300 och 150 m; största skillnad i ändringen 0,000 m).
+Metodens största avvikelse i någon cell är 0,11 mm (för lite). **Riktning** (rätt tecken på ändringen
+där facit ändras mer än 0,05 m): huset i dag 58,9 %, metoden 100 %; muren i dag 80,4 %, metoden 100 %;
+fyllningen i dag 75,3 %, metoden 100 %.
+
+**Små fält i testerna** (`tests/sankgraf/test_uppstroms.py`): granskarens ränna där förslaget breddar
+rännan så att dammen söder om rutan stiger (facit 0,93–0,99 m): metoden 0,000 m fel i alla celler;
+en mur tvärs en dal där vattnet når en skål uppströms som inte var inkopplad: utan inkoppling bara för
+mycket vatten (stängd kant) och en varning med volym, med inkoppling 0,000 m.
 
 ### Resultat: dynamik (`vatten.dynamik`, huvudfallet)
 
-Maxdjupet blir här samma som i statisk fyllning (blockregn, ingen avtappning), så tabellraderna är
-desamma som ovan (i dag 93,1 %, 500 m 100 %, metoden 100 %, största cellfel 0,016 m). Tid till 0,1 m
-i kontrollpunkterna (tidigaste inom ±15 m) mot facit:
+Maxdjup: se raden "huvud, dynamik" ovan. Tid till 0,1 m i kontrollpunkterna mot facit:
 
 | Variant | Våta i båda | Våta bara i facit | Medianfel | Senast / tidigast | Inom 5 min |
 |---|---:|---:|---:|---:|---:|
-| i dag | 57 | 4 | 0,0 min | +34,2 / −0,2 min | 98,2 % |
-| 500 m riktig omgivning | 61 | 0 | 0,0 min | +0,9 / −0,2 min | 100 % |
-| metoden (inflöde som extra yta) | 61 | 0 | 0,0 min | +0,9 / −1,5 min | 100 % |
-
-Dynamiken använder inflödet som extra avrinningsyta på lövet det rinner till (samma regnförlopp, rätt
-volym). Överfall från sänkor utanför kommer då för tidigt (åt det säkra hållet); här blev det högst
-1,5 min. Att koppla in de yttre sänkorna som egna noder (punkt 5 i metoden) behövdes inte i det här
-fallet och är inte byggt.
+| i dag | 57 | 4 | 0,0 min | 34,2 / -0,2 min | 98 % |
+| 500 m riktig omgivning | 61 | 0 | 0,0 min | 0,9 / -0,2 min | 100 % |
+| metoden | 61 | 0 | 0,0 min | 0,0 / 0,0 min | 100 % |
 
 ### Kostnad (barnprocess med serverns vakt: 300 s, 2 200 MB RSS)
 
-Mätt på molnsandlåda, 2 kärnor, 8 GB, delad med andra agenter (last 1,3–2,6). Rust-kärnan för
-sänkgrafen saknades en stund under arbetet (någon annan tog bort `target/`); den byggdes om och
-tabellen är mätt efter det.
+Molnsandlåda, 2 kärnor, 8 GB, delad med andra agenter (last 0,4–2,1); Rust-kärnan för sänkgrafen byggd.
 
-| Steg | Celler | Tid (CPU) | Toppminne | Ryms på basservern i dag? |
-|---|---:|---:|---:|---|
-| Per geografi: förberedning `huvud` (sänkgraf + fyllning + överfall, 11,4 M celler) | 11 383 876 | 42 s (42 s); tidigare 53–62 s | 2 190 MB; tidigare 2 299–2 335 MB | **Nej, inte säkert**: på gränsen 2 200 MB, och över celltaket 4,5 M (förberedningen går inte genom kärnan, så taket prövas inte här). Kräver arbetaren eller uppdelning. |
-| Per geografi: `vall_upp` / `flack` / `vall_ned` | 11,4 / 11,4 / 5,6 M | 57 / 50 / 24 s | 2 260 / 2 170 / 1 109 MB | Samma bedömning; `vall_ned` (5,6 M celler) ryms i minne men inte under celltaket. |
-| Per projekt: i dag, statisk / dynamik | 3 511 876 | 12,5 / 15,5 s | 716 / 719 MB | ja |
-| Per projekt: metoden tak 300 m, statisk | 4 734 976 (3 793 442 i rutan) | 27 s | 1 109 MB | **Nej: celltaket** (4,73 M > 4,5 M). Tid och minne ryms. |
-| Per projekt: metoden tak 300 m, med hus | 4 734 976 | 28 s | 1 093 MB | Nej: celltaket |
-| Per projekt: metoden tak 300 m, dynamik | 4 734 976 | 32 s | 1 093 MB | Nej: celltaket |
-| Per projekt: metoden tak 150 m, statisk | 4 104 676 (3 690 153 i rutan) | 25 s | 984 MB | **ja** (91 % av celltaket) |
-| Per projekt: kärnans väg, tak 150 m (K20-fråga, `kor_fraga_i_barnprocess`) | 4 104 676 | 21 s | 1 120 MB | ja |
+| Steg | Tid och toppminne | Ryms på basservern i dag? |
+|---|---|---|
+| Per geografi: förberedning `huvud` (11,4 M celler) | 39,5 s (CPU 40,7 s), 2190 MB (andra körningar 40–43 s, 2 190–2 370 MB) | **Nej, inte säkert**: på eller över 2 200 MB. Kräver arbetaren eller uppdelning. |
+| Per projekt: metoden, statisk | 10,1 s (CPU 10,4 s), 1484 MB | ja (3,52 M celler, under celltaket 4,5 M) |
+| Per projekt: metoden, med hus | 10,3 s (CPU 10,5 s), 1490 MB | ja |
+| Per projekt: metoden, dynamik | 15,7 s (CPU 16,0 s), 1487 MB | ja |
+| I dag, statisk / dynamik | 12,2 s (CPU 12,4 s), 708 MB / 14,8 s (CPU 15,3 s), 720 MB | ja |
 
-Celltaket räknar hela den omslutande rektangeln, också cellerna utanför den hydrologiska rutan (som
-bara är utlopp). Förberäkningen på disk: 12 byte per cell plus en nodtabell (`huvud`: 137 MB).
+Kärnans väg (`uppstroms_karna.py`, K20-fråga med parametrarna, `kor_fraga_i_barnprocess`, celltak
+4,5 M): statisk 10,7 s och dynamik 18,6 s, maxdjupet byte för byte lika med prototypens.
 
-### Kärnans väg och förvalet
+**Skalning** (`uppstroms_skalning.py`, påhittat brus, många små sänkor):
 
-- Kärnans väg (`uppstroms_karna.py`, K20-fråga med `uppstroms_*`) gav **samma maxdjup byte för byte**
-  som prototypen: statisk tak 150 m och 300 m, dynamik tak 300 m. Tak 300 m stoppades av celltaket
-  med serverns förval och kördes med `FLODEN_MAX_SANKGRAF_CELLER=6000000`.
-- Prototypen anropar samma modul; efter flytten till `src/` blev alla tidigare resultat byte för byte lika.
-- Förvalet (utan parametrarna) är oförändrat: `tests/karna/test_uppstroms_p1c.py` jämför maxdjupet med
+| Fält | Noder | Förberedning efter sänkgrafen | Projektruta | Skarvning + fyllning | Cellfel |
+|---|---:|---:|---|---:|---:|
+| 600 × 600 | 53872 | 0,3 s | 200 × 200 | 0,4 s | 0,0000 m |
+| 1 500 × 1 500 | 339186 | 3,7 s | 500 × 500 | 3,3 s | 0,0000 m |
+
+Slingorna över noder och överfall i Python tar inte märkbar tid vid 339 000 noder; minnet per projekt
+domineras av förberäkningens celler för de yttre sänkorna.
+
+### Förvalet och testerna
+
+- Utan parametrarna är förvalet oförändrat: `tests/karna/test_uppstroms_p1c.py` jämför maxdjupet med
   kontrollsummor tagna på `main` @ 8cd6aef.
+- `tests/sankgraf/test_uppstroms.py`: en test per del av metoden. `uppstroms_mutation.py` stryker en del i
+  taget (överfall utifrån, dubbelräkning av sänkor i rutan, mottagare som utlopp, dynamikens yta, ramen
+  runt utsnittet, cellerna som rinner ut ur rutan, kontrollen av markmodellen, delningen av yttre
+  områden, inkopplingen vid behov): alla nio fäller minst ett test.
 
 ### E: bandet utan höjd i `_extrahera_uppstroms_for_k21` (2D-lösarens randinflöde)
 
-Kört på P1:s värld med projektrutan som `fokus` (`uppstroms_e_band.py`; den yttre mosaiken fångas
-innan inflödet räknas): projektets 16 egna K1-rutor sträcker sig till 2 000 m men `fokus` till 1 874 m.
-**Alla 488 124 celler** i de egna rutorna utanför `fokus` saknar höjd (NaN) i den yttre mosaiken: ett
-126 m brett band längs norra och östra sidan. Inga celler utanför de egna rutorna saknar höjd. Vatten
-från norr kan alltså inte passera bandet. Misstanken från P1b stämmer. Felet är inte rättat (det
-ändrar 2D-resultat); testet `test_e_yttre_mosaiken_har_hojd_i_egna_rutor_utanfor_fokus` visar det
-och är markerat som förväntat fel.
+Kört på P1:s värld med projektrutan som `fokus` (`uppstroms_e_band.py`): projektets 16 egna K1-rutor
+sträcker sig till 2 000 m men `fokus` till 1 874 m. **Alla 488 124 celler** i de egna rutorna utanför
+`fokus` saknar höjd i den yttre mosaiken: ett 126 m brett band längs norra och östra sidan. Inte
+rättat (ändrar 2D-resultat); testet är markerat som förväntat fel.
 
 ### Köra om
 
 ```
 PYTHONPATH=src python bench/tillrinning/uppstroms_metod.py forbered --geografi huvud     # vall_upp flack vall_ned
-PYTHONPATH=src python bench/tillrinning/uppstroms_metod.py projekt --geografi huvud [--hus] [--dynamik] [--tak-m 150]
-PYTHONPATH=src python bench/tillrinning/uppstroms_metod.py jamforelse --geografi huvud --fall hus_facit   # idag hus_idag upp500 dyn_facit dyn_idag dyn_upp500
+PYTHONPATH=src python bench/tillrinning/uppstroms_metod.py projekt --geografi huvud [--forslag hus|mur|fyll] [--dynamik]
+PYTHONPATH=src python bench/tillrinning/uppstroms_metod.py jamforelse --geografi huvud --fall hus_facit   # idag hus_idag upp500 dyn_facit dyn_idag dyn_upp500; vall_ned: mur_facit mur_idag fyll_facit fyll_idag
 PYTHONPATH=src python bench/tillrinning/uppstroms_jamfor.py
 PYTHONPATH=src python bench/tillrinning/uppstroms_matning.py --steg projekt          # forbered idag
-PYTHONPATH=src python bench/tillrinning/uppstroms_karna.py --losare statisk --tak-m 150
+PYTHONPATH=src python bench/tillrinning/uppstroms_karna.py --losare statisk          # dynamik
+PYTHONPATH=src python bench/tillrinning/uppstroms_skalning.py --n 1500 --ruta 500
+PYTHONPATH=src python bench/tillrinning/uppstroms_mutation.py
 PYTHONPATH=src python bench/tillrinning/uppstroms_e_band.py
 ```
 
-Förutsätter `generera.py` och P1b:s data (`statisk_0`, `statisk_upp500`, `Sned_vall`).
+Förutsätter `generera.py` och P1:s och P1b:s data (`statisk_0`, `statisk_upp500`, `Sned_vall`).
