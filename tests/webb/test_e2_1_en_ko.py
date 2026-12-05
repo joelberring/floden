@@ -666,3 +666,119 @@ def test_rapportjobbets_luftsteg_vantar_som_bakgrundsjobb(
     with pytest.raises(Stopp):
         tjanst._kor_inre(post)
     assert anrop == [{"ref": "luft-fraga", "kid": "k1", "projekt_id": "demo", "bakgrund": True}]
+
+
+# ------------------------------------------------------------------ testluckor (granskningen av #268)
+
+
+@pytest.mark.parametrize(
+    ("sokvag", "namn"),
+    [
+        ("/api/analys/gyf?omrade_id=A1_enkel_sanka", "kor_gyf_analys"),
+        ("/api/analys/varmestress?omrade_id=A1_enkel_sanka", "kor_varmestress_analys"),
+    ],
+)
+def test_get_gyf_och_varmestress_tar_platsen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sokvag: str, namn: str
+) -> None:
+    from webb import gyf_utci
+
+    app = _app(tmp_path)
+    app.fragor.tung_plats_vanta_s = 0.2
+    app.fragor.latt_plats_vanta_s = 0.2
+
+    def falsk(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        fragor_mod.fore_tung_berakning()
+        return {}
+
+    monkeypatch.setattr(gyf_utci, namn, falsk)
+    slapp, trad = _hall_platserna(app.fragor)
+    try:
+        status, huvud, _ = app.hantera_forfragan("GET", sokvag, b"")
+        assert int(status) == 503
+        assert int(huvud["Retry-After"]) > 0
+    finally:
+        slapp.set()
+        trad.join(10)
+    try:
+        status, _, _ = app.hantera_forfragan("GET", sokvag, b"")
+        assert int(status) == 200
+    finally:
+        app.fragor.stang()
+
+
+def test_koad_korning_vantar_pa_upptagen_plats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
+    t = _tjanst(tmp_path)
+    ursprunglig = fragor_mod.kor_fraga_i_barnprocess
+    startade: list[float] = []
+
+    def kor(**kw: Any) -> Any:
+        startade.append(time.monotonic())
+        return ursprunglig(**kw)
+
+    monkeypatch.setattr(fragor_mod, "kor_fraga_i_barnprocess", kor)
+    slapp = threading.Event()
+
+    def hall() -> None:
+        with t.tung_plats("en annan beräkning"):
+            slapp.wait(60)
+
+    hallare, _ = _i_trad(hall)
+    try:
+        time.sleep(0.2)
+        s = t.starta_korning(FRAGA)
+        time.sleep(1.5)
+        assert startade == []
+        assert t.korning_status(s["korning_id"])["status"] == "ko"
+        slapp.set()
+        slut = time.monotonic() + 120 * TIDSFAKTOR
+        while t.korning_status(s["korning_id"])["status"] in ("ko", "kor"):
+            assert time.monotonic() < slut
+            time.sleep(0.05)
+        assert t.korning_status(s["korning_id"])["status"] == "klar"
+        assert startade
+    finally:
+        slapp.set()
+        hallare.join(10)
+        t.stang()
+
+
+def test_andra_anropet_raknar_sjalv_nar_det_forsta_faller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Två anrop med samma körnings-id: faller det första får det andra inte det första felet,
+    utan räknar själv när det fått låset."""
+    t = _tjanst(tmp_path)
+    ursprunglig = fragor_mod.kor_fraga_i_barnprocess
+    forsta_inne = threading.Event()
+    andra_vantar = threading.Event()
+    anrop: list[int] = []
+
+    def kor(**kw: Any) -> Any:
+        anrop.append(threading.get_ident())
+        if len(anrop) == 1:
+            forsta_inne.set()
+            andra_vantar.wait(30)
+            time.sleep(0.3)
+            raise fragor_mod.SubprocFel("påhittat fel i första anropet")
+        return ursprunglig(**kw)
+
+    monkeypatch.setattr(fragor_mod, "kor_fraga_i_barnprocess", kor)
+    try:
+        t1, u1 = _i_trad(lambda: t.kor_synkront(FRAGA, "api-ekologi-faller"))
+        assert forsta_inne.wait(30 * TIDSFAKTOR)
+        t2, u2 = _i_trad(lambda: t.kor_synkront(FRAGA, "api-ekologi-faller"))
+        time.sleep(0.3)
+        andra_vantar.set()
+        for trad in (t1, t2):
+            trad.join(120 * TIDSFAKTOR)
+        assert "påhittat fel" in str(u1.get("fel"))
+        assert "fel" not in u2, u2.get("fel")
+        assert u2["svar"][0]["status"] == "klar"
+        assert u2["svar"][1] is False
+        assert len(set(anrop)) == 2
+    finally:
+        t.stang()
