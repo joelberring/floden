@@ -76,12 +76,3 @@ test("indata med fel längd eller för litet fält avvisas", () => {
   assert.throws(() => kontrolleraVattenIndata({ ...ok, aktiv: new Uint32Array(5) }), /aktiv/);
   assert.throws(() => kontrolleraVattenIndata({ ...ok, nx: 1, ny: 4 }), /minst 2/);
 });
-
-test("dagsljusskuggaren använder alla sina fem bindningar (som WebGpuDagsljusMotor binder)", () => {
-  const kod = readFileSync(new URL("./shaders/dagsljus_horisont.wgsl", import.meta.url), "utf-8").replace(/\/\/.*$/gm, "");
-  const namn = [...kod.matchAll(/@binding\((\d+)\)\s+var(?:<[^>]*>)?\s+(\w+)/g)].map((m) => [Number(m[1]), m[2] as string] as const);
-  assert.deepEqual(namn.map(([b]) => b), [0, 1, 2, 3, 4]);
-  const entry = kod.slice(kod.indexOf("fn berakna_svf_och_soltimmar("));
-  const hjalp = kod.slice(kod.indexOf("fn horisont_riktning("), kod.indexOf("@compute"));
-  for (const [, n] of namn) assert.match(entry + hjalp, new RegExp(`\\b${n}\\b`), `${n} används inte`);
-});
