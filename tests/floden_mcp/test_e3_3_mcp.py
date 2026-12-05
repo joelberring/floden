@@ -218,3 +218,25 @@ def test_scenarioexemplet_gar_att_kora_for_ett_ritat_forslag(mcp: Mcp) -> None:
     best = mcp.ok("bestallning_skapa", {"syfte": "Pröva exemplet", "amnen": ["skyfall"], "scenario": exempel})
     r = mcp.anropa("rapport_skapa", {"korningar": ids, "bestallning_id": best["bestallning_id"]})
     assert not r.is_error, r.content[0].text
+
+
+def test_rapport_utdrag_for_en_rapport_i_serverns_storlek() -> None:
+    """Syntetiskt svar i storleken från servern (ca 230 000 tecken): det delade svaret ryms, och varje
+    fält finns kvar."""
+    d: dict[str, Any] = {
+        "rapport_id": "r-000000000000",
+        "pastaenden": [{"pastaende_id": f"p-{i:03d}", "fraga_id": f"SK-{i % 15:02d}", "text": "x" * 2500} for i in range(60)],
+        "handelser": [{"tid": "t", "handelse": "påstående tillagt", "detalj": "y" * 200} for i in range(200)],
+        "resonemang": {"kapitel": {"analys": [{"text": "z" * 30_000}]}, "version": 1},
+        "katalog": {"fragor": {f"SK-{i:02d}": {"fraga": "f" * 400} for i in range(60)}},
+        "sammanfattning": {"antal": 60},
+        "amne": "samlad",
+    }
+    assert _storlek(d) > 200_000
+    ut = server_mod._rapport_utdrag(d, None, None, None, None)  # noqa: SLF001
+    assert _storlek(ut) <= server_mod.RAPPORT_HAMTA_MAX_TECKEN
+    assert set(d) <= set(ut)
+    assert ut["pastaenden"] == d["pastaenden"][: len(ut["pastaenden"])] and ut["pastaenden"]
+    assert "resonemang" in ut["sidindelning"]["kortade"]
+    hel = server_mod._rapport_utdrag(d, "resonemang", None, None, None)  # noqa: SLF001
+    assert hel["resonemang"] == d["resonemang"]

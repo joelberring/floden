@@ -18,6 +18,7 @@ import contextlib
 import functools
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
@@ -110,6 +111,7 @@ med session_deklarera; det loggas i körloggen (korlogg_hamta).
 """
 
 _FEL_PREFIX = "[floden]"
+_logg = logging.getLogger(__name__)
 MAX_EXPORT_HAMTA_BYTE = 20 * 1024 * 1024
 _EXPORT_MIME: dict[str, str] = {
     "pdf": "application/pdf",
@@ -521,6 +523,17 @@ def bygg_server(
                 except (ValueError, TypeError) as exc:
                     msg = _feltext(exc, type(exc).__name__)
                     raise ToolError(f"Ogiltiga indata i {namn}: {msg}. {_FEL_PREFIX}fel_indata") from exc
+                except (ToolError, MCPError):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - R8: annars släpper SDK:n feltexten
+                    # SDK:n gör allt utom ToolError till "Error executing tool X" utan text. Klienten får
+                    # typen, en kort text utan sökvägar och hemligheter och en referens som står i serverns logg.
+                    ref = uuid.uuid4().hex[:12]
+                    _logg.exception("verktyget %s gav ett oväntat fel (felreferens %s)", namn, ref)
+                    raise ToolError(
+                        f"Oväntat fel i {namn}: {type(exc).__name__}: {_kort_ovantad_feltext(exc)} "
+                        f"(felreferens {ref}). {_FEL_PREFIX}ovantat_fel"
+                    ) from exc
                 if isinstance(svar, dict):
                     if namn in utan_projekt:
                         projekt_eff: str | None = None
@@ -1375,15 +1388,22 @@ def bygg_server(
     @verktyg(
         "vanta",
         "Väntar på att körningarna blir klara (högst tidsgrans_s sekunder, standard 45) och "
-        "returnerar status. Anropa igen om tidsgränsen nåddes.",
+        "returnerar status. Ange korning_ids (lista) eller korning_id (ett id, som i övriga verktyg). "
+        "Anropa igen om tidsgränsen nåddes.",
     )
     def vanta(
-        korning_ids: Annotated[list[str], Field(description="Körnings-id att vänta på.")],
+        korning_ids: Annotated[
+            list[str] | None, Field(description="Körnings-id att vänta på.")
+        ] = None,
         tidsgrans_s: Annotated[float, Field(description="Sekunder (0-600).")] = 45.0,
         modell: Modell = None,
         roll: Roll = None,
+        korning_id: Annotated[
+            str | None, Field(description="Ett körnings-id (samma som korning_ids=[korning_id]).")
+        ] = None,
     ) -> dict[str, Any]:
-        return tjanst.vanta(korning_ids, tidsgrans_s)
+        ids = list(dict.fromkeys([*(korning_ids or []), *([korning_id] if korning_id else [])]))
+        return tjanst.vanta(ids, tidsgrans_s)
 
     @verktyg(
         "jamfor",
@@ -1548,7 +1568,12 @@ def _registrera_rapportverktyg(
         ] = False,
         scenario: Annotated[
             dict[str, Any] | None,
-            Field(description="{'fore': 'bas', 'efter': ['hojd', 'nytt_hus']} (scenarionamn)."),
+            Field(
+                description="{'fore': 'fore', 'efter': ['ritat']} (scenarionamn) för ett ritat förslag "
+                "(scenario_skapa och kor). Demokörningarna (t.ex. demo-vatten) har i stället "
+                "{'fore': 'bas', 'efter': ['hojd', 'nytt_hus']}. Namnen ska stå i körningens jämförelser "
+                "(jamfor eller resultat_sammanfattning)."
+            ),
         ] = None,
         projekt: Projekt = PROJEKT_ID,
         modell: Modell = None,
@@ -1777,6 +1802,15 @@ def _registrera_rapportverktyg(
                         raise RapportFel(str(exc)) from exc
                 korningar = [vald_id]
 
+        # R10: som webben (rapportjobb): en körning ska höra till rapportens projekt (eller vara demons, som
+        # följer med varje projekt). Prövas innan något sparas.
+        for kid_p in dict.fromkeys(str(k) for k in korningar):
+            if rapporter.tjanst.app.projekt_for_korning(kid_p) not in (projekt, PROJEKT_ID):
+                raise RapportFel(
+                    f"Körningen '{kid_p}' hör inte till projektet '{projekt}'. En rapport kan bara bygga på "
+                    "projektets egna körningar (eller demokörningarna); ange rätt projekt eller körning."
+                )
+
         fragor_val = fragor
         if fragor_val is None and bestallning_id is None and amne_val == "samlad" and valda_delamnen:
             fragor_val = [
@@ -1785,6 +1819,15 @@ def _registrera_rapportverktyg(
                 if PREFIX_TILL_AMNE.get(f.id[:2]) in valda_delamnen
             ] or None
 
+        vill_auto_fore = auto_pastaenden is True or (ai_resonemang and auto_pastaenden is not False)
+        mottagare_val = list(mottagare or [])
+        if vill_auto_fore and projekt == PROJEKT_ID and amne_val in ("skyfall", "dagsljus", "samlad"):
+            # R4: demons referenspåståenden pekar på mottagaren 'garden'; samma mottagare som webbens jobb
+            # (`webbflode.mottagare_for`) läggs till om anroparen inte redan har den.
+            from rapport.webbflode import mottagare_for
+
+            namn_givna = {str(m.get("namn")) for m in mottagare_val if isinstance(m, Mapping)}
+            mottagare_val += [m for m in mottagare_for(True) if m["namn"] not in namn_givna]
         r = rapporter.skapa(
             projekt=projekt,
             amne=amne_val,
@@ -1795,7 +1838,7 @@ def _registrera_rapportverktyg(
             titel=titel,
             fragor=fragor_val,
             villkor=villkor,
-            mottagare=mottagare or [],
+            mottagare=mottagare_val,
             ai_stod=True,
             modell=modell or tillstand.modell,
             ansvarig_utredare=ansvarig_utredare,
@@ -1808,10 +1851,17 @@ def _registrera_rapportverktyg(
         if vill_auto:
             from rapport.webbflode import pastaenden_for
 
-            for kw in pastaenden_for(rapporter, r):
-                rapporter.lagg_till_pastaende(
-                    r.rapport_id, forfattare="referensflode", av=tillstand.session_id, **kw
-                )
+            try:
+                for kw in pastaenden_for(rapporter, r):
+                    rapporter.lagg_till_pastaende(
+                        r.rapport_id, forfattare="referensflode", av=tillstand.session_id, **kw
+                    )
+            except (PastaendeFel, RapportFel, ValueError) as exc:
+                # R4: rapporten är redan sparad; säg vilken så att den går att rätta eller ta bort.
+                raise RapportFel(
+                    f"Rapporten {r.rapport_id} skapades, men de automatiska påståendena kunde inte läggas "
+                    f"till: {_feltext(exc, type(exc).__name__)}"
+                ) from exc
         ai_status: dict[str, Any] | None = None
         if ai_resonemang:
             from rapport.aiklient import kor_ai_resonemang
@@ -2208,12 +2258,29 @@ def _registrera_rapportverktyg(
         "rapport_hamta",
         "Hämtar en rapport (K33): frågor, påståenden med ifyllda tal och belägg, kartor, metoder, "
         "kontroll och exporter. Utan rapport_id: listar rapporterna. Samma innehåll som resursen "
-        "floden://rapport/{rapport_id}.",
+        "floden://rapport/{rapport_id}, men en stor rapport delas upp: alla fält finns med, listorna "
+        "(t.ex. pastaenden, handelser) visar första sidan och stora avsnitt tas med i kort form; "
+        "fältet sidindelning säger vad som är kortat. Hämta resten med avsnitt (ett fält, t.ex. "
+        "'pastaenden', 'resonemang'), fraga_id (påståendena för en fråga), sida och per_sida.",
     )
     def rapport_hamta(
         rapport_id: Annotated[str | None, Field(description="Rapport-id; utelämnat = lista.")] = None,
         modell: Modell = None,
         roll: Roll = None,
+        avsnitt: Annotated[
+            str | None,
+            Field(
+                description="Bara ett fält ur rapporten, t.ex. 'pastaenden', 'handelser', 'kartor', "
+                "'korningar', 'katalog' eller 'resonemang'. Listor kommer sida för sida."
+            ),
+        ] = None,
+        fraga_id: Annotated[
+            str | None, Field(description="Bara påståendena för en fråga, t.ex. 'SK-06'.")
+        ] = None,
+        sida: Annotated[int | None, Field(description="Sida (från 1) i listan.")] = None,
+        per_sida: Annotated[
+            int | None, Field(description=f"Poster per sida (1–{RAPPORT_HAMTA_MAX_PER_SIDA}).")
+        ] = None,
     ) -> dict[str, Any]:
         if rapport_id is None:
             # Bara rapporter i projekt där kontot har en roll (utan inloggning: alla) och öppna data (K38).
@@ -2244,7 +2311,9 @@ def _registrera_rapportverktyg(
                     return {"rapporter": synliga, "dolda_icke_oppna": dolda}
                 alla = synliga
             return {"rapporter": alla}
-        return _rapport_svar(rapporter, rapport_id)
+        return _rapport_utdrag(
+            _rapport_svar(rapporter, rapport_id), avsnitt, fraga_id, sida, per_sida
+        )
 
     @server.resource(
         "floden://rapport/{rapport_id}",
@@ -2387,9 +2456,131 @@ def _rapport_svar(rapporter: RapportTjanst, rapport_id: str) -> dict[str, Any]:
     return d
 
 
+RAPPORT_HAMTA_MAX_TECKEN = 60_000
+"""R7: största svar (JSON-tecken) som `rapport_hamta` lämnar utan uppdelning. En klient avvisade 227 323 tecken;
+demorapporten för skyfall med alla påståenden är ca 52 000 och kommer hel som förut."""
+RAPPORT_HAMTA_PER_SIDA = 10
+RAPPORT_HAMTA_MAX_PER_SIDA = 100
+_RAPPORT_LISTOR = ("pastaenden", "handelser", "kartor", "korningar")
+"""Listfält i K33 som delas i sidor."""
+
+
+def _json_tecken(obj: Any) -> int:
+    return len(json.dumps(obj, ensure_ascii=False, default=str))
+
+
+def _tom_som(v: Any) -> Any:
+    """Ett tomt värde av samma typ (fältet finns kvar; `sidindelning.kortade` säger att det är kortat)."""
+    if isinstance(v, Mapping):
+        return {}
+    if isinstance(v, list):
+        return []
+    if isinstance(v, str):
+        return ""
+    return None
+
+
+def _sida_av(lista: list[Any], sida: int, per_sida: int) -> tuple[list[Any], dict[str, Any]]:
+    totalt = len(lista)
+    sidor = max(1, -(-totalt // per_sida))
+    start = (sida - 1) * per_sida
+    del_ = lista[start : start + per_sida]
+    return del_, {
+        "totalt": totalt,
+        "sida": sida,
+        "per_sida": per_sida,
+        "sidor": sidor,
+        "fran": start + 1 if del_ else None,
+        "till": start + len(del_) if del_ else None,
+    }
+
+
+def _rapport_utdrag(
+    d: dict[str, Any],
+    avsnitt: str | None,
+    fraga_id: str | None,
+    sida: int | None,
+    per_sida: int | None,
+) -> dict[str, Any]:
+    """R7: rapportsvaret i hanterbar storlek. Inga värden ändras: listor delas i sidor och stora avsnitt
+    lämnas tomma (samma typ) med en hänvisning i `sidindelning`. En liten rapport utan parametrar kommer hel."""
+    if sida is not None and sida < 1:
+        raise ValueError("sida ska vara 1 eller större")
+    if per_sida is not None and not 1 <= per_sida <= RAPPORT_HAMTA_MAX_PER_SIDA:
+        raise ValueError(f"per_sida ska vara 1–{RAPPORT_HAMTA_MAX_PER_SIDA}")
+    if fraga_id is not None and avsnitt is None:
+        avsnitt = "pastaenden"
+    if fraga_id is not None and avsnitt != "pastaenden":
+        raise ValueError("fraga_id gäller avsnittet 'pastaenden'")
+    if avsnitt is not None and avsnitt not in d:
+        raise ValueError(f"Okänt avsnitt '{avsnitt}'. Välj bland: {', '.join(sorted(d))}")
+    explicit = avsnitt is not None or sida is not None or per_sida is not None
+    if not explicit and _json_tecken(d) <= RAPPORT_HAMTA_MAX_TECKEN:
+        return d
+    sida_v = sida or 1
+    per_v = per_sida or RAPPORT_HAMTA_PER_SIDA
+    rid = d.get("rapport_id")
+
+    if avsnitt is not None:
+        varde = d[avsnitt]
+        ut: dict[str, Any] = {"rapport_id": rid, "avsnitt": avsnitt}
+        if avsnitt == "pastaenden" and fraga_id is not None:
+            varde = [p for p in varde if isinstance(p, Mapping) and p.get("fraga_id") == fraga_id]
+            ut["fraga_id"] = fraga_id
+        if isinstance(varde, list):
+            ut[avsnitt], info = _sida_av(varde, sida_v, per_v)
+            ut["sidindelning"] = {"delad": True, avsnitt: info}
+        else:
+            ut[avsnitt] = varde
+            ut["sidindelning"] = {"delad": False}
+        return ut
+
+    # Hela rapporten, uppdelad: alla fält finns kvar. Minska sidans storlek tills svaret ryms.
+    hela_tecken = _json_tecken(d)
+    while True:
+        ut = dict(d)
+        si: dict[str, Any] = {"delad": True, "hela_svaret_tecken": hela_tecken, "max_tecken": RAPPORT_HAMTA_MAX_TECKEN}
+        for falt in _RAPPORT_LISTOR:
+            v = d.get(falt)
+            if isinstance(v, list) and len(v) > per_v:
+                ut[falt], si[falt] = _sida_av(v, sida_v, per_v)
+        kortade: list[str] = []
+        grans_avsnitt = RAPPORT_HAMTA_MAX_TECKEN // 8
+        for falt, v in sorted(ut.items(), key=lambda kv: -_json_tecken(kv[1])):
+            if falt in si or falt in ("rapport_id", "sammanfattning", "ai_resonemang"):
+                continue
+            if _json_tecken(ut) <= RAPPORT_HAMTA_MAX_TECKEN:
+                break
+            if _json_tecken(v) > grans_avsnitt:
+                ut[falt] = _tom_som(v)
+                kortade.append(falt)
+        si["kortade"] = sorted(kortade)
+        si["hamta_mer"] = (
+            "rapport_hamta(rapport_id, avsnitt='<fält>', sida=n, per_sida=m) ger ett fält i taget; "
+            "fraga_id='<id>' ger påståendena för en fråga. Resursen floden://rapport/<id> ger hela rapporten."
+        )
+        ut["sidindelning"] = si
+        if _json_tecken(ut) <= RAPPORT_HAMTA_MAX_TECKEN or per_v <= 1:
+            return ut
+        per_v = max(1, per_v // 2)
+
+
 def _feltext(exc: BaseException, reserv: str) -> str:
     text = " ".join(str(exc).split())
     return text or reserv
+
+
+_SOKVAG_RE = re.compile(r"(?:[A-Za-z]:\\|/)[^\s'\"]*[/\\][^\s'\"]*")
+
+
+def _kort_ovantad_feltext(exc: BaseException, max_tecken: int = 300) -> str:
+    """Kort feltext för ett oväntat undantag (R8): utan filsökvägar, e-post och tokens."""
+    if isinstance(exc, OSError) and exc.strerror:
+        text = str(exc.strerror)  # filnamnet (sökvägen) lämnas på servern
+    else:
+        text = _feltext(exc, "ingen feltext")
+    text = redigera_text(_SOKVAG_RE.sub("[sökväg]", text))
+    return text if len(text) <= max_tecken else text[: max_tecken - 1] + "…"
 
 
 def _hel_feltext(d: Mapping[str, Any]) -> str:
