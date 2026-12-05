@@ -117,7 +117,10 @@ Mätt (2026-12-05, samma slags maskin, 2 kärnor, Python 3.13, delad med andra a
   överhoppat). `ruff` och `mypy src` (452 filer) rena.
 - Röktestet med nybyggd `data/demo`: 17 godkända, 0 underkända, förväntat fel bara T1, felkod 0, 385 s,
   toppminne 592 MB (`ekologi-samtidigt` 3 försök utan krock).
-- `tests/webb` i sin helhet: se nästa commit (körs).
+- `tests/webb` i sin helhet (`test_k3_k6_utkast_och_forhandsgranska.py` sist, efter röktestet): 926 godkända,
+  2 överhoppade, 1 fel, 26 min: `test_cad_buller_api.py::test_buller_skiss_tat_kvartersstad_under_20s_och_600mb`
+  tog 25,09 s mot gränsen 25 s med belastningen ca 3 på 2 kärnor (andra agenter); ensam efteråt (belastning 0)
+  godkänt, 2 av 2. Buller väntar inte på något här; rättningen ändrar inte analysen.
 Ändrade tester från första omgången (följder av rättningen): räkningen av barnprocesser i två tester (en per
 jobb nu), den uttryckliga gränsen 900 → 700 MB i `test_e2_2` (två jobb om 900 MB ryms inte längre bredvid
 reserven), och falska GYF/UTCI/buller-funktioner anropar `fore_tung_berakning()` som de riktiga.
