@@ -34,6 +34,7 @@ import { formateraDjupCm } from "./matverktyg.ts";
 import { nyckeltal, type Amne, type EkologiSvar, type Marksiffror, type Underlag } from "./nyckeltal.ts";
 import { talListaHtml, type CadInmatningsLage } from "./panelhtml.ts";
 import { BYGGNADER_ID, HOJDKURVOR_ID } from "./rasterlager.ts";
+import { arLasare } from "./roll.ts";
 import { kanStartaKorning } from "./tillstand.ts";
 
 export interface MarkSvar {
@@ -986,4 +987,23 @@ export function hjalpText(v: Ritverktyg, aktivRoll: Roll | undefined, grovPekare
     default:
       return "Markera en figur och välj verktyg.";
   }
+}
+
+export { arLasare, LASARE_TEXT } from "./roll.ts";
+
+/** Kontots roll i projektet ur projektlistan (W12), eller null om listan inte svarar eller saknar projektet. */
+export async function hamtaProjektRoll(
+  projekt: string,
+  hamtaLista: () => Promise<{ projekt: ReadonlyArray<{ id: string; roll?: string }> }>,
+): Promise<string | null> {
+  try {
+    return (await hamtaLista()).projekt.find((p) => p.id === projekt)?.roll ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Får arbetsytan byta till läget (W12)? Läsare får inte gå till Redigera. */
+export function lageTillatetForRoll(lage: string, roll: string | null | undefined): boolean {
+  return !(lage === "redigera" && arLasare(roll));
 }

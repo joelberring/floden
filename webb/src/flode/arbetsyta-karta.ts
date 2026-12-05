@@ -120,6 +120,8 @@ export interface KartaKontext {
   hamtaEkologiSkrivbordLagerVal: () => Record<EkologiSkrivbordLagerId, boolean>;
   hamtaEkologiSkrivbordLaddar: () => boolean;
   hamtaEkologiSkrivbordFel: () => string | null;
+  /** Sant för rollen läsare (W12). */
+  hamtaLasare?: () => boolean;
   hamtaLuftEmissionsVal: () => EmissionsKallaVal;
   hamtaLuftEmissionText: () => string | null;
   hamtaLuftEmissionFormat: () => "csv" | "toml" | null;
@@ -142,6 +144,8 @@ export interface KartaKontext {
   hamtaVy3d: () => { uppdatera?(): void } | null;
   hamtaVy3dDock: () => { uppdatera?(): void } | null;
   hamtaBullerKontroller: () => BullerKontroller | null;
+  /** Varför trafikdata saknas (L7), ur serverns trafiksvar, eller null. */
+  hamtaTrafikSaknas?: () => string | null;
   hamtaTreDText: () => string | null;
   sattTreDText: (v: string | null) => void;
   harEfter: () => boolean;
@@ -747,6 +751,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
       lagerVal: ctx.hamtaEkologiSkrivbordLagerVal(),
       laddar: ctx.hamtaEkologiSkrivbordLaddar(),
       felmeddelande: ctx.hamtaEkologiSkrivbordFel(),
+      lasare: Boolean(ctx.hamtaLasare?.()),
       projektNamn: ctx.hamtaInfo()?.namn ?? projekt,
     });
   };
@@ -987,7 +992,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     const tLage = bullerKontroller?.trafikLage() ?? "nulage";
     if (valda.length === 0) {
       ctx.sattLuftSkissState({
-        fel: "Välj minst en väglänk på kartan (eller under Buller) innan du kör luftskiss.",
+        fel: ctx.hamtaTrafikSaknas?.() ?? "Välj minst en väglänk på kartan (eller under Buller) innan du kör luftskiss.",
       });
       ctx.ritaAnalysPanel();
       return;
