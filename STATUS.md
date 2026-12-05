@@ -2,6 +2,70 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-04 – Etapp 2, paket 2.1–2.2 – En kö och en minnesbudget (W5, L8, T6, K8, K3)
+Gjort (två commits, en PR, gren `e2-1-ko`):
+- **2.1 (W5, L8, T6, K8):** `FragaTjanst.platser` (`TungaPlatser`, FIFO) delas av körkön, de synkrona
+  körningarna (`kor_synkront`/`kor_fil_synkront`: ekologi i webben, kartverktyget, rapportens luftsteg) och
+  analyserna som räknas i anropet: `intervall`, `svf-intervall`, GYF och UTCI (GET och POST), buller, och
+  MCP:s `analys_gyf`/`analys_utci`. Antalet platser är `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` (2.2 sänker det
+  efter budgeten). Synkrona anrop räknas i `ko` (`/api/halsa`): `koade` medan de väntar, `pagaende` när de
+  räknar. Svarsformen är oförändrad: anropet väntar på sin tur högst 60 s (högst jobbets tidsgräns) och får
+  annars 503 med `Retry-After: 10`. 60 s + 300 s ryms i webbklientens tidsgräns för ett analysanrop (7 min,
+  `analysvantan.ts` i #263), och Caddy/uvicorn har ingen svarstidsgräns, så inget anrop behövde byta form
+  till 202 (Joels beslut om formbyte är inte använt; `docs/DATAKONTRAKT.md` och `docs/BESLUT.md` orörda).
+  T6: lås per körnings-id i den synkrona vägen; ett likadant anrop väntar och får det förstas resultat
+  (`ateranvand`). Mappen töms först efter ägarlåset och utom låsfilen, så en annan process körning raderas
+  aldrig (409 som förut). Spec-filen hade redan unikt namn (`mkstemp`); krocken var `rmtree` av mappen.
+  Under arbetet hittades en kapplöpning i `karna.analyslosare._upptack_losare`: två samtidiga första anrop
+  gav "Okänd lösare … Registrerade: (inga)"; upptäckten sker nu under ett lås.
+- **2.2 (K3):** budget = cgroup-gränsen − huvudprocessens RSS − 256 MB. Platserna sänks vid start till vad
+  budgeten räcker till (gränsen per jobb, eller 2 200 MB när den härleds), minst en: CX23 med 3g och 888 MB
+  ger ett tungt jobb i taget. Utan `FLODEN_JOBB_MAX_RAM_MB` räknas gränsen per jobb om före varje jobb
+  (budgeten nu delat på platserna; ca 1 928 MB på CX23). Uttryckliga värden gäller; går de inte ihop loggas
+  `Minnesbudget: …` vid start och de står i `/api/halsa` under det nya fältet `minnesbudget.varningar`
+  (`ko` oförändrat). Utan känd containergräns är allt som förut. `docker-compose.prod.yml`:
+  `FLODEN_JOBB_MAX_RAM_MB` tom som förval. `_BAS_RAM_MB` 24 → 225 MB. Vektorlagrens barnprocess får samma
+  gräns per jobb. `docs/DRIFT.md`: avsnittet "Minnesbudget", profil A/B och fälten i hälsan.
+Mätt (lokalt, Linux 2 kärnor, Python 3.13, delad maskin, `FLODEN_TIDSFAKTOR=4`):
+- `intervall`/`svf-intervall` på mätfallet i verklig storlek (3 511 876 celler), i barnprocess under vakten
+  2 200 MB/300 s (`bench/verklig_storlek/matning_analys.py`, `matning_analys.json`): `intervall` 20,5 s
+  totalt (inläsning av markmodellen 14,5 s, analysen 4,3 s), toppminne 686 MB (679 MB efter inläsningen).
+  `svf-intervall` 59,5 s (inläsning 12,2 s, analysen 45,7 s), toppminne **2 158 MB**: ca 1 500 MB utöver
+  markmodellen, i servern i huvudprocessen. RSS efter importer 202–203 MB. En mätning per analys, utan förslag.
+- Barnprocessens baslinje: 204–206 MB efter importerna (`webb.subproc_kor`, `karna.korplan`,
+  `karna.inbyggda`, `vatten.losare`, `dagsljus.floden_losare`), toppminne 225 MB för `vatten_a1_uppfyllnad`.
+- Före rättningen (på `2c9b1e1`): `test_e2_1_en_ko.py` 9/9 föll (bl.a. T6 återskapad: "FileNotFoundError …
+  raderad av en annan körning"; `pagaende` 0 under en synkron körning; största samtidighet 2 med taket 1;
+  GYF/UTCI/buller med `pagaende` 0); lösartestet föll med "Registrerade: (inga)". `test_e2_2_minnesbudget.py`
+  föll (ingen budget; `_BAS_RAM_MB` 24 mot uppmätt 205 MB). Efter: 10/10 och 7/7.
+- Röktestet (`tools/roktest.py`, ren `data/demo`) efter 2.1: 17 godkända, 0 underkända, förväntat fel T1,
+  felkod 0, 256,8 s, toppminne 657 MB; `ekologi-samtidigt` båda 200 (det andra väntade och fick det förstas
+  resultat), `ekologi-i-kon` största `pagaende` ≥ 1. Efter 2.2: 17 godkända, 0 underkända, T1, felkod 0,
+  93,5 s (varm cache), 596 MB. T6 och T6b är borttagna ur `FORVANTADE_FEL`.
+- `ruff check src tests tools testsvit` och `mypy src` (452 filer) rena. `tests/webb` efter 2.1: 896 passed,
+  2 skipped (33 min). Efter 2.2: 904 passed, 2 skipped (25 min). `tests/geografi` 132 passed; `tests/rapport` 320 passed; `tests/e2e` 194 passed,
+  9 skipped, 12 failed: samma 11 faller på `main` @ `2c9b1e1` här (Rust-`buller_karna` och `webb/dist`/`node_modules`
+  saknas) plus `test_e2e_timeout_kill_processgrupp_och_zombiefri_stang` (PID 1, känt från etapp 1);
+  `test_goteborg_exempel_cli_help_och_isolerad_omkorning` avbröts (4 GB, kör hela Göteborgsexemplet). Övriga mappar: se PR.
+- Ändrade äldre tester (följd av 2.2, inte sidostädning): compose-förvalet i `test_paketering`,
+  `test_subproc_stabilitet`, `test_roktest`, texten i `test_arbetare_och_autostadare`; RSS-vaktstesterna i
+  `test_subproc_stabilitet` och `tests/e2e/test_v10_server_stabilitet.py` har gränsen 300 MB (64 MB nekas nu
+  av förhandsgranskningen) och allokerar 450 MB; två RAM-gränser i `test_e3_korplan_a9_a10` räknas utöver
+  baslinjen.
+Öppet:
+- `svf-intervall` (≈ 1,5 GB) och övriga analyser i anropet räknas fortfarande i huvudprocessen, utan
+  barnprocessens RSS-/tidsvakt (L8). Platsen hindrar att något annat tungt körs samtidigt, men huvudprocessen
+  växer: 888 + 1 500 MB ryms i 3g bara när inget annat körs. Att flytta dem till barnprocess är nästa steg.
+- Platserna bestäms vid start med huvudprocessens RSS då (lägre än 888 MB); varningen i hälsan räknas om
+  vid varje anrop men platserna ändras inte under drift. Marginalen 256 MB är vald, inte uppmätt på servern.
+- Baslinjen är mätt med Python 3.13 här, servern kör 3.12; kan skilja några tiotal MB.
+- Vektorlagren (`sankor`/`flodesvagar`) har egen semafor och tar ingen tung plats. Rapportjobbens övriga steg
+  och MCP-verktyget `analys_luft_skiss` tar ingen plats.
+- Ett synkront anrop kan vänta 60 s i kön och sedan räkna upp till 300 s; webben försöker igen vid 503 (#263).
+Nästa: Joel tar bort `FLODEN_JOBB_MAX_RAM_MB=2200` ur `/srv/floden/.env` om raden finns och kontrollerar
+`minnesbudget` i `/api/halsa` (`platser: 1`, tom `varningar`), se `docs/DRIFT.md` "Minnesbudget". Oberoende
+granskning (A12). Paket 2.3 (webben) görs i #263.
+
 ## 2026-12-04 – Etapp 1, paket 1.1–1.3 – Körningarnas livscykel (K1, K4, W1, W3, W11)
 Gjort (tre commits, en PR, gren `e1-1-livscykel`):
 - **1.1 (K1, W1, W11):** processen som köar eller kör en körning håller ett `flock` på `korningar/<id>/.agare.las`
