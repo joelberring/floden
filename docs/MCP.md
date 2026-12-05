@@ -197,7 +197,7 @@ Alla verktyg tar valfritt `modell` och `roll` (deklaration som loggas). Alla sva
 | `fraga_skapa` | ny K20-fråga, validerad av kärnan; sökvägar begränsade till demo-, kartverktygs- och cachemapparna |
 | `korplan` | vad som skulle räknas och vad som finns i cachen |
 | `kor` | startar körning asynkront, ger körnings-id; `lage_idag=true` räknar projektets befintliga läge (bara före, utan förslag) och sparar det som projektets egen körning; `korplan(lage_idag=true)` ger planen och uppskattad tid |
-| `vanta` | väntar på körningar (tidsgräns); `korning_ids` eller `korning_id` |
+| `vanta` | väntar på körningar (tidsgräns); `korning_ids` eller `korning_id` (schemaändring 2026-12-05: `korning_ids` är inte längre obligatorisk, typ lista eller null; minst ett av fälten krävs fortfarande) |
 | `korlogg_hamta` | läser körloggen och verifierar hashkedjan |
 | `session_deklarera` | deklarerar modell och roll för sessionen |
 | `bestallning_skapa` | beställning (K30): syfte, skede, mottagare, ämnen, frågor, villkor, scenario; ger frågeurval och id |
@@ -208,7 +208,7 @@ Alla verktyg tar valfritt `modell` och `roll` (deklaration som loggas). Alla sva
 | `pastaende_lagg_till` | påstående med status, fördjupning, text med platshållare `{{matt:<adress>}}` och belägg; vägras utan giltiga belägg |
 | `rapport_kontrollera` | kontrollen inför export (spårning, scenario, nämnare, mått, osäkerhet, karta, status, dataskydd, metodstatus) |
 | `rapport_exportera` | Word eller PDF efter godkänd kontroll; underkänd kontroll stoppar |
-| `rapport_hamta` | rapporten (K33) eller listan över rapporter; över 60 000 tecken delas svaret (fältet `sidindelning`), utdrag med `avsnitt`, `fraga_id`, `sida`, `per_sida` |
+| `rapport_hamta` | rapporten (K33) eller listan över rapporter; över 60 000 tecken delas svaret (fältet `sidindelning`; fält som inte ryms blir `{"_kortad": true, "hamta_med": …}`, kontrollens `godkand` och `tid` följer med), utdrag med `avsnitt` (fält eller sökväg som `katalog.fragor`), `fraga_id`, `sida`, `per_sida` |
 
 Resurser: `floden://metod/{vatten,dagsljus,luft,karna,validering,mcp}` (metoddokumenten) och
 `floden://kontrakt/{datakontrakt,k0,k1,k9,k10,k11,k20,k21,k22}` och `floden://rapport/{rapport_id}`
