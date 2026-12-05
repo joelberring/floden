@@ -1248,5 +1248,45 @@
       "cellfel_max_m": 0.0,
       "stangda": 17
     }
+  },
+  "rust_python": {
+    "falt": 1000,
+    "ruta": 300,
+    "forb_python_skarv_python": {
+      "tid_s": 1.1,
+      "noder": 11985,
+      "fel_mot_facit_min_m": 0.0,
+      "fel_mot_facit_max_m": 0.0
+    },
+    "forb_python_skarv_rust": {
+      "tid_s": 1.5,
+      "noder": 11985,
+      "fel_mot_facit_min_m": 0.0,
+      "fel_mot_facit_max_m": 0.0
+    },
+    "forb_rust_skarv_python": {
+      "tid_s": 1.1,
+      "noder": 11985,
+      "fel_mot_facit_min_m": 0.0,
+      "fel_mot_facit_max_m": 0.0
+    },
+    "forb_rust_skarv_rust": {
+      "tid_s": 1.4,
+      "noder": 11985,
+      "fel_mot_facit_min_m": 0.0,
+      "fel_mot_facit_max_m": 0.0
+    },
+    "storsta_skillnad_mot_python_python_m": {
+      "forb_python_skarv_python": 0.0,
+      "forb_python_skarv_rust": 0.0,
+      "forb_rust_skarv_python": 0.0,
+      "forb_rust_skarv_rust": 0.0
+    },
+    "lika_byte_for_byte": {
+      "forb_python_skarv_python": true,
+      "forb_python_skarv_rust": true,
+      "forb_rust_skarv_python": true,
+      "forb_rust_skarv_rust": true
+    }
   }
 }
