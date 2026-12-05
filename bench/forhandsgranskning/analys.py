@@ -7,6 +7,8 @@ uppmätt och kvoten skattat/uppmätt per fall till `traffbild.json`. Skriver ock
 (cellsteg, mosaikceller, fläckpar) som konstanterna i `karna.korplan.KALIBRERING` anpassas mot.
 
     PYTHONPATH=src python bench/forhandsgranskning/analys.py
+    PYTHONPATH=src python bench/forhandsgranskning/analys.py --matning matning-server.json \
+        --ut traffbild-server.json --tid vagg      # servermätningarna, se README.md
 
 Uppmätt tid är barnprocessens CPU-tid (user + sys): maskinen delades med andra agenter, så
 väggtiden var upp till fyra gånger längre än CPU-tiden. Uppmätt minne är det största av
@@ -88,13 +90,27 @@ def _uppmatt(post: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
     from matning import _skriv_extra_fragor, generera_storlek
 
-    matning = json.loads((HAR / "matning.json").read_text("utf-8"))
-    vs = json.loads((REPO / "bench" / "verklig_storlek" / "matning.json").read_text("utf-8"))
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--matning", type=Path, default=HAR / "matning.json")
+    ap.add_argument("--ut", type=Path, default=HAR / "traffbild.json")
+    ap.add_argument(
+        "--tid",
+        choices=("cpu", "vagg"),
+        default="cpu",
+        help="Uppmätt tid att jämföra med: barnprocessens CPU-tid (förval) eller väggtiden "
+        "(för servermätningar, där tidsgränsen gäller väggtiden).",
+    )
+    a = ap.parse_args(argv)
+    matning = json.loads(a.matning.read_text("utf-8"))
+    vs_fil = REPO / "bench" / "verklig_storlek" / "matning.json"
+    vs = json.loads(vs_fil.read_text("utf-8")) if a.matning == HAR / "matning.json" else {}
     poster: list[dict[str, Any]] = list(matning["fall"])
-    for p in vs["amnen"]:
+    for p in vs.get("amnen", []):
         if p["amne"] == "sol@3000s":
             poster.append({**p, "sida_m": 1874.0, "fall": "sol", "kalla": "bench/verklig_storlek"})
     har = {(p["sida_m"], p["fall"]) for p in matning["fall"]}
@@ -129,7 +145,9 @@ def main() -> int:
                     "skattat": skatt,
                     "uppmatt": upp,
                     "kvot_tid": (
-                        None if not upp["cpu_s"] else round(skatt["tid_s"] / upp["cpu_s"], 2)
+                        None
+                        if not upp[f"{a.tid}_s"]
+                        else round(skatt["tid_s"] / upp[f"{a.tid}_s"], 2)
                     ),
                     "kvot_ram": (
                         None if not upp["ram_mb"] else round(skatt["ram_mb"] / upp["ram_mb"], 2)
@@ -137,7 +155,7 @@ def main() -> int:
                 }
                 rader.append(rad)
                 print(
-                    f"{sida:6.0f} {fall:12s} tid {skatt['tid_s']:8.1f} / {upp['cpu_s']} "
+                    f"{sida:6.0f} {fall:12s} tid {skatt['tid_s']:8.1f} / {upp[a.tid + '_s']} "
                     f"= {rad['kvot_tid']}   ram {skatt['ram_mb']:7.1f} / {upp['ram_mb']} "
                     f"= {rad['kvot_ram']}   godkänd={skatt['godkand']} "
                     f"arbete={skatt.get('arbete')} fl={skatt['ekologi_flackar']}",
@@ -146,8 +164,9 @@ def main() -> int:
             shutil.rmtree(data, ignore_errors=True)
     finally:
         shutil.rmtree(rot, ignore_errors=True)
-    (HAR / "traffbild.json").write_text(
-        json.dumps({"fall": rader}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    a.ut.write_text(
+        json.dumps({"uppmatt_tid": a.tid, "fall": rader}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
     )
     return 0
 

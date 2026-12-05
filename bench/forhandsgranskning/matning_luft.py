@@ -96,10 +96,14 @@ def main(argv: list[str] | None = None) -> int:
     from matning import _importera_vs  # type: ignore[import-not-found]
 
     _, matning = _importera_vs()
+    try:
+        maskin = matning.maskin()
+    except Exception as exc:  # noqa: BLE001 - t.ex. utan git i avbildningen på servern
+        maskin = {"fel": str(exc)}
     ut = {
         "paket": "4.1 (åtgärdsplanen 2026-12-03): kalibrering av luftens skattning (L6)",
         "datum": datetime.now(UTC).isoformat(timespec="seconds"),
-        "maskin": matning.maskin(),
+        "maskin": maskin,
         "omrade": {k: omrade[k] for k in ("sida_m", "celler", "antal_hus", "hushojd_m")},
         "fall": poster,
     }

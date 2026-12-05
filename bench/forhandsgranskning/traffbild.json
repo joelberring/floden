@@ -1,4 +1,5 @@
 {
+  "uppmatt_tid": "cpu",
   "fall": [
     {
       "sida_m": 500.0,
@@ -90,7 +91,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 19.045,
-        "ram_mb": 363.03,
+        "ram_mb": 365.53,
         "celler": 250000,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -110,7 +111,7 @@
         "ram_mb": 327.3
       },
       "kvot_tid": 1.18,
-      "kvot_ram": 1.11
+      "kvot_ram": 1.12
     },
     {
       "sida_m": 500.0,
@@ -122,7 +123,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 19.045,
-        "ram_mb": 363.03,
+        "ram_mb": 365.53,
         "celler": 250000,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -154,7 +155,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 4.127,
-        "ram_mb": 285.76,
+        "ram_mb": 291.07,
         "celler": 62500,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -174,7 +175,7 @@
         "ram_mb": 262.7
       },
       "kvot_tid": 1.12,
-      "kvot_ram": 1.09
+      "kvot_ram": 1.11
     },
     {
       "sida_m": 500.0,
@@ -186,7 +187,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 35.779,
-        "ram_mb": 447.91,
+        "ram_mb": 450.41,
         "celler": 250000,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -218,7 +219,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 2.675,
-        "ram_mb": 490.83,
+        "ram_mb": 493.33,
         "celler": 250000,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -238,7 +239,7 @@
         "ram_mb": 444.6
       },
       "kvot_tid": 1.49,
-      "kvot_ram": 1.1
+      "kvot_ram": 1.11
     },
     {
       "sida_m": 1000.0,
@@ -330,7 +331,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 123.172,
-        "ram_mb": 672.14,
+        "ram_mb": 682.14,
         "celler": 1000000,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -350,7 +351,7 @@
         "ram_mb": 634.8
       },
       "kvot_tid": 1.37,
-      "kvot_ram": 1.06
+      "kvot_ram": 1.07
     },
     {
       "sida_m": 1000.0,
@@ -362,7 +363,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 123.172,
-        "ram_mb": 672.14,
+        "ram_mb": 682.14,
         "celler": 1000000,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -382,7 +383,7 @@
         "ram_mb": 627.1
       },
       "kvot_tid": 1.35,
-      "kvot_ram": 1.07
+      "kvot_ram": 1.09
     },
     {
       "sida_m": 1000.0,
@@ -394,7 +395,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 17.137,
-        "ram_mb": 363.03,
+        "ram_mb": 384.28,
         "celler": 250000,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -414,7 +415,7 @@
         "ram_mb": 338.4
       },
       "kvot_tid": 1.1,
-      "kvot_ram": 1.07
+      "kvot_ram": 1.14
     },
     {
       "sida_m": 1000.0,
@@ -426,7 +427,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 242.092,
-        "ram_mb": 1011.65,
+        "ram_mb": 1021.65,
         "celler": 1000000,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -446,7 +447,7 @@
         "ram_mb": 963.3
       },
       "kvot_tid": 1.33,
-      "kvot_ram": 1.05
+      "kvot_ram": 1.06
     },
     {
       "sida_m": 1000.0,
@@ -458,7 +459,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 4.7,
-        "ram_mb": 1183.31,
+        "ram_mb": 1193.31,
         "celler": 1000000,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -478,7 +479,7 @@
         "ram_mb": 1119.0
       },
       "kvot_tid": 1.09,
-      "kvot_ram": 1.06
+      "kvot_ram": 1.07
     },
     {
       "sida_m": 1874.0,
@@ -570,7 +571,7 @@
         "varningar": [],
         "atgarder": [],
         "tid_s": 69.813,
-        "ram_mb": 621.84,
+        "ram_mb": 696.47,
         "celler": 877969,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -590,7 +591,39 @@
         "ram_mb": 629.8
       },
       "kvot_tid": 1.29,
-      "kvot_ram": 0.99
+      "kvot_ram": 1.11
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "sol_10_14",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 219.005,
+        "ram_mb": 1019.07,
+        "celler": 3511876,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 3511876,
+          "mosaik_celler": 3511876,
+          "riktningar": 37,
+          "cellsteg": 86801800516,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 157.0,
+        "vagg_s": 389.8,
+        "ram_mb": 945.4
+      },
+      "kvot_tid": 1.39,
+      "kvot_ram": 1.08
     },
     {
       "sida_m": 1874.0,
@@ -603,10 +636,10 @@
         ],
         "varningar": [],
         "atgarder": [
-          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 10–14 skattas 219 s och 984 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar)."
+          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 10–14 skattas 219 s och 1019 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar)."
         ],
         "tid_s": 544.644,
-        "ram_mb": 1707.38,
+        "ram_mb": 1742.49,
         "celler": 3511876,
         "ekologi_flackar": null,
         "skattning_osaker": [],
@@ -626,7 +659,7 @@
         "ram_mb": 1673.1
       },
       "kvot_tid": 1.07,
-      "kvot_ram": 1.02
+      "kvot_ram": 1.04
     }
   ]
 }

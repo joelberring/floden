@@ -214,6 +214,11 @@ def main(argv: list[str] | None = None) -> int:
         omraden[f"{sida:g}"] = meta
         try:
             for fall in a.fall:
+                if fall in ("sol_varm", "svf") and sida > 1000.0:
+                    # Kuben för alla 180 riktningar är 5 byte × 180 × celler: ca 3 GB vid 3,5 M,
+                    # över RAM-gränsen (och förberäkningen ryms inte i mätmaskinens minne).
+                    print(f"{sida:g} m {fall}: hoppas över (kuben ryms inte)", flush=True)
+                    continue
                 if fall == "sol_varm":
                     print(f"[{datetime.now(UTC):%H:%M:%S}] {sida:g} m förberäknar horisont ...",
                           flush=True)  # fmt: skip
