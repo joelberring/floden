@@ -465,18 +465,18 @@ punkterna med minst 1 cm fel (antal). Cellfel = metoden minus facit i varje cell
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | huvud | i dag | 93,1 % | 96,6 % | 3 | −0,491 m (8) | −11,5 % | −0,9954 / +0,0000 m | 94701 | 97,49 % |
 | huvud | 500 m riktig omgivning | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,2992 / +0,0000 m | 262 | 99,99 % |
-| huvud | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| huvud | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
 | huvud + hus | i dag, med hus | 93,1 % | 96,6 % | 3 | −0,491 m (8) | −11,9 % | −0,9954 / +0,0000 m | 94798 | 97,49 % |
-| huvud + hus | metoden, med hus (förberäkningen ej omräknad) | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| huvud + hus | metoden, med hus (förberäkningen ej omräknad) | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
 | vall_upp | i dag | 92,2 % | 95,7 % | 4 | −0,557 m (9) | −11,5 % | −0,9842 / +0,0000 m | 100595 | 97,35 % |
 | vall_upp | 500 m riktig omgivning | 100,0 % | 100,0 % | 0 | +0,000 m (0) | +0,0 % | +0,0000 / +0,0000 m | 0 | 100,00 % |
-| vall_upp | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| vall_upp | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
 | flack | i dag | 90,5 % | 94,0 % | 5 | −0,557 m (11) | −17,7 % | −1,8539 / +0,0000 m | 120962 | 96,75 % |
 | flack | 500 m riktig omgivning | 96,6 % | 97,4 % | 1 | −0,339 m (5) | −4,4 % | −0,8684 / +0,0000 m | 43500 | 99,20 % |
-| flack | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| flack | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
 | huvud, dynamik | i dag | 93,1 % | 96,6 % | 3 | −0,491 m (8) | −11,5 % | −0,9954 / +0,0000 m | 94701 | 97,49 % |
 | huvud, dynamik | 500 m riktig omgivning | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,2992 / +0,0000 m | 262 | 99,99 % |
-| huvud, dynamik | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0001 / +0,0000 m | 0 | 100,00 % |
+| huvud, dynamik | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
 | vall_ned | i dag | 98,3 % | 100,0 % | 0 | −0,357 m (2) | −4,4 % | −1,2113 / +0,0000 m | 29912 | 99,18 % |
 | vall_ned | metoden | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
 | vall_ned + mur | i dag, med mur | 98,3 % | 100,0 % | 0 | −0,358 m (2) | −4,2 % | −1,2113 / +0,0000 m | 28954 | 99,20 % |
@@ -484,7 +484,8 @@ punkterna med minst 1 cm fel (antal). Cellfel = metoden minus facit i varje cell
 | vall_ned + fyllning | i dag, med fyllning | 98,3 % | 100,0 % | 0 | −0,012 m (2) | −0,2 % | −0,2113 / +0,1024 m | 12649 | 99,31 % |
 | vall_ned + fyllning | metoden, med fyllning | 100,0 % | 100,0 % | 0 | +0,000 m (0) | −0,0 % | −0,0000 / +0,0000 m | 0 | 100,00 % |
 
-Metodens största avvikelse i någon cell är 0,11 mm (för lite). **Riktning** (rätt tecken på ändringen
+I benchfallen är metodens största avvikelse i någon cell 0,00000002 m. Det gäller benchfallen, inte
+allmänt (se granskarens fall och svepet nedan). **Riktning** (rätt tecken på ändringen
 där facit ändras mer än 0,05 m): huset i dag 58,9 %, metoden 100 %; muren i dag 80,4 %, metoden 100 %;
 fyllningen i dag 75,3 %, metoden 100 %.
 
@@ -492,6 +493,25 @@ fyllningen i dag 75,3 %, metoden 100 %.
 rännan så att dammen söder om rutan stiger (facit 0,93–0,99 m): metoden 0,000 m fel i alla celler;
 en mur tvärs en dal där vattnet når en skål uppströms som inte var inkopplad: utan inkoppling bara för
 mycket vatten (stängd kant) och en varning med volym, med inkoppling 0,000 m.
+
+### Granskarens fall och slumpsvep (efter omgranskningen)
+
+| Fall | Före rättelserna | Nu |
+|---|---|---|
+| (f) Sänkt kant nedanför en damm, regn 70/100/120 mm | −0,114 / −0,065 / 0 m, ingen varning | 0,0000 m |
+| 4d Terrängen ändrad långt från rutan | −0,322 m, ingen varning | fel: annan markmodell |
+| Slumpsvep 40 fält (`uppstroms_svep_granskare.txt`) | −0,016..+0,42 m | −0,0047..+0,054 m |
+
+37 av 40 fält ger 0,000 m (±0,001). Överskattningar utan varning: frö 33 +0,054 m (orsaken inte
+utredd), frö 38 +0,028 m, frö 27 +0,016 m. Orsaken till (f): ytor som i nuläget rinner ut ur geografin
+genom rutan var inte med; ett förslag som sänker kanten fångar det vattnet. Frö 36 (+0,42 m): små
+noder vid kanten stängdes mot sänkor som i själva verket är utlopp.
+
+**Rust och Python** (`uppstroms_rust_python.py`, fält 1 000 × 1 000 m, ruta 300 × 300 m): alla fyra
+kombinationer av förberäkning och skarvning ger byte för byte samma djup, och 0,000 m mot facit.
+
+**Stor yttre sjö** (`uppstroms_sjo.py`, geografi 1 200 × 1 200 m, halva rutan under sjöns vatten,
+1,07 M celler i yttre noder): projektkörningen 403 MB och 1,9 s i egen process, 0,000 m mot facit.
 
 ### Resultat: dynamik (`vatten.dynamik`, huvudfallet)
 
@@ -510,13 +530,13 @@ Molnsandlåda, 2 kärnor, 8 GB, delad med andra agenter (last 0,4–2,1); Rust-k
 | Steg | Tid och toppminne | Ryms på basservern i dag? |
 |---|---|---|
 | Per geografi: förberedning `huvud` (11,4 M celler) | 39,5 s (CPU 40,7 s), 2190 MB (andra körningar 40–43 s, 2 190–2 370 MB) | **Nej, inte säkert**: på eller över 2 200 MB. Kräver arbetaren eller uppdelning. |
-| Per projekt: metoden, statisk | 10,1 s (CPU 10,4 s), 1484 MB | ja (3,52 M celler, under celltaket 4,5 M) |
-| Per projekt: metoden, med hus | 10,3 s (CPU 10,5 s), 1490 MB | ja |
-| Per projekt: metoden, dynamik | 15,7 s (CPU 16,0 s), 1487 MB | ja |
+| Per projekt: metoden, statisk | 10,0 s (CPU 10,3 s), 1623 MB | ja (3,52 M celler, under celltaket 4,5 M); minnet växer med geografins storlek |
+| Per projekt: metoden, med hus | 10,0 s (CPU 10,3 s), 1623 MB | ja |
+| Per projekt: metoden, dynamik | 14,3 s (CPU 14,6 s), 1626 MB | ja |
 | I dag, statisk / dynamik | 12,2 s (CPU 12,4 s), 708 MB / 14,8 s (CPU 15,3 s), 720 MB | ja |
 
 Kärnans väg (`uppstroms_karna.py`, K20-fråga med parametrarna, `kor_fraga_i_barnprocess`, celltak
-4,5 M): statisk 10,7 s och dynamik 18,6 s, maxdjupet byte för byte lika med prototypens.
+4,5 M): statisk 11,1 s och dynamik 17,5 s, maxdjupet byte för byte lika med prototypens.
 
 **Skalning** (`uppstroms_skalning.py`, påhittat brus, många små sänkor):
 
@@ -525,17 +545,19 @@ Kärnans väg (`uppstroms_karna.py`, K20-fråga med parametrarna, `kor_fraga_i_b
 | 600 × 600 | 53872 | 0,3 s | 200 × 200 | 0,4 s | 0,0000 m |
 | 1 500 × 1 500 | 339186 | 3,7 s | 500 × 500 | 3,3 s | 0,0000 m |
 
-Slingorna över noder och överfall i Python tar inte märkbar tid vid 339 000 noder; minnet per projekt
-domineras av förberäkningens celler för de yttre sänkorna.
+Slingorna över noder och överfall i Python tar inte märkbar tid vid 339 000 noder. Minnet per projekt
+växer med geografins storlek (hela geografin läses för att följa flödesvägarna in i rutan).
 
 ### Förvalet och testerna
 
 - Utan parametrarna är förvalet oförändrat: `tests/karna/test_uppstroms_p1c.py` jämför maxdjupet med
   kontrollsummor tagna på `main` @ 8cd6aef.
-- `tests/sankgraf/test_uppstroms.py`: en test per del av metoden. `uppstroms_mutation.py` stryker en del i
-  taget (överfall utifrån, dubbelräkning av sänkor i rutan, mottagare som utlopp, dynamikens yta, ramen
-  runt utsnittet, cellerna som rinner ut ur rutan, kontrollen av markmodellen, delningen av yttre
-  områden, inkopplingen vid behov): alla nio fäller minst ett test.
+- `tests/sankgraf/test_uppstroms.py`: en test per del av metoden, granskarens fall (f) och ett nedskalat
+  slumpsvep (16 fält: inget fält mer än 0,05 m för lågt utan varning); `tests/karna/test_uppstroms_p1c.py`
+  har fall 4d. `uppstroms_mutation.py` stryker en del i taget (överfall utifrån, dubbelräkning av sänkor i
+  rutan, mottagare som utlopp, dynamikens yta, ramen runt utsnittet, cellerna som rinner ut ur rutan,
+  kontrollen av ringen, delningen av yttre områden, inkopplingen vid behov, ytor som rinner ut genom
+  rutan, utloppsregeln, K1-kontrollen): alla tolv fäller minst ett test.
 
 ### E: bandet utan höjd i `_extrahera_uppstroms_for_k21` (2D-lösarens randinflöde)
 
@@ -556,6 +578,8 @@ PYTHONPATH=src python bench/tillrinning/uppstroms_karna.py --losare statisk     
 PYTHONPATH=src python bench/tillrinning/uppstroms_skalning.py --n 1500 --ruta 500
 PYTHONPATH=src python bench/tillrinning/uppstroms_mutation.py
 PYTHONPATH=src python bench/tillrinning/uppstroms_e_band.py
+PYTHONPATH=src python bench/tillrinning/uppstroms_rust_python.py
+PYTHONPATH=src python bench/tillrinning/uppstroms_sjo.py
 ```
 
 Förutsätter `generera.py` och P1:s och P1b:s data (`statisk_0`, `statisk_upp500`, `Sned_vall`).

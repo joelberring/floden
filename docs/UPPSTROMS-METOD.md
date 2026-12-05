@@ -2,7 +2,7 @@
 
 Status: **förslag med prototyp, avstängd som förval** (paket P1c i spår P, fynd G2). Mätningen står i
 `bench/tillrinning/README.md`, avsnitt 7. Version 2 (2026-12-05), efter en oberoende granskning som
-underkände version 1 (se "Vad som ändrades efter granskningen").
+underkände version 1, med rättelser efter omgranskningen (se "Vad som ändrades efter granskningen").
 
 **Allt är visat på påhittade fall.** Facit är Flodens egen statiska fyllning (och dynamik) av hela
 geografin på en gång. Jämförelsen visar alltså att metoden ger *samma svar som att räkna allt*
@@ -24,12 +24,14 @@ av kanten töms över den. Nedströms syns inte dämning (till exempel bakom en 
 2. Ett projekt räknar sin ruta (avgränsningen plus 100 m) i full upplösning som i dag, men kanten är
    inte längre ett fritt utlopp: varje yttre sänka som rutan gränsar till kopplas in som noder utan
    celler i rutans sänkgraf, med volymkurva ur förberäkningens celler.
-3. De yttre delarna delas efter var vattnet rinner in i rutan, och gränserna mellan delarna, rutan och
-   omgivningen räknas ur förberäkningens höjder; sedan byggs trädet med samma regel som sänkgrafen
-   (lägsta tröskel först), så att en damm utanför kan stiga med vattnet från rutan och dämma tillbaka in.
+3. De yttre delarna delas efter var vattnet rinner in i rutan (också ytor som i nuläget rinner ut ur
+   geografin genom rutan), och gränserna mellan delarna, rutan och omgivningen räknas ur
+   förberäkningens höjder; sedan byggs trädet med samma regel som sänkgrafen (lägsta tröskel först),
+   så att en damm utanför kan stiga med vattnet från rutan och dämma tillbaka in.
 4. Vattnet utifrån läggs på de yttre noderna: regnet på deras celler och överfallen från sänkor längre
-   bort, som inte påverkas av rutan; mottagare nedströms är utlopp, eftersom deras tröskel aldrig ligger
-   över den vattnet kom in över.
+   bort, som inte påverkas av rutan; en sänka som inte är inkopplad räknas som utlopp om den tar emot
+   från en inkopplad sänka, eller om dess tröskel ligger högst på kantens höjd och dess överfall inte
+   leder tillbaka (den kan då inte dämma tillbaka).
 5. Når vattnet en yttre sänka som inte var inkopplad stängs kanten där (vattnet stannar, mer vatten än
    facit), det blir en varning med plats och volym, och sänkan kopplas in och allt räknas om (högst tre
    varv); ett ritat förslag kräver aldrig att förberäkningen görs om.
@@ -51,20 +53,36 @@ Kontroll i förberedningen: överfallen ger exakt fyllningens magasin (alla mät
 
 | Fall | I dag: andel celler inom ±0,10 m / cellfel | Metoden: andel inom ±0,10 m / cellfel min..max |
 |---|---|---|
-| Huvudfallet (1 500 m uppströms) | 97,5 % / ned till −1,00 m | 100 % / −0,0001..0,0000 m |
-| Med nytt hus (förberäkningen inte omräknad) | 97,5 % / ned till −1,00 m | 100 % / −0,0001..0,0000 m |
-| Vall uppströms | 97,4 % / ned till −0,98 m | 100 % / −0,0001..0,0000 m |
-| Flack terräng | 96,8 % / ned till −1,85 m | 100 % / −0,0001..0,0000 m |
+| Huvudfallet (1 500 m uppströms) | 97,5 % / ned till −1,00 m | 100 % / 0,0000 m |
+| Med nytt hus (förberäkningen inte omräknad) | 97,5 % / ned till −1,00 m | 100 % / 0,0000 m |
+| Vall uppströms | 97,4 % / ned till −0,98 m | 100 % / 0,0000 m |
+| Flack terräng | 96,8 % / ned till −1,85 m | 100 % / 0,0000 m |
 | Vall nedströms | 99,2 % / ned till −1,21 m | 100 % / 0,0000 m |
 | Vall nedströms, mur i rutan (vattnet ut på annat ställe) | 99,2 % / ned till −1,21 m | 100 % / 0,0000 m |
 | Vall nedströms, fyllning i rutan (dammen utanför stiger) | 99,3 % / −0,21..+0,10 m | 100 % / 0,0000 m |
 | Granskarens ränna (förslag höjer dammen utanför till 0,93–0,99 m) | – | 0,0000 m (test) |
 | Mur tvärs dalen, vattnet når en sänka som inte var inkopplad | – | med inkoppling 0,0000 m; utan: bara för mycket vatten, och varning (test) |
 
-Metodens största avvikelse i någon cell är 0,11 mm (för lite), troligen avrundning. Dynamiken
-(sänkgrafens, huvudfallet): samma maxdjup som facit i alla celler (största avvikelse 0,1 mm) och samma
+I de här benchfallen är metodens största avvikelse i någon cell 0,00000002 m (avrundning). Det gäller
+benchfallen, inte allmänt: se granskarens fall och slumpsvepet nedan. Dynamiken
+(sänkgrafens, huvudfallet): samma maxdjup som facit i alla celler (största avvikelse 0,00000002 m) och samma
 tid till 0,1 m i alla 61 våta kontrollpunkter. Riktning vid förslagen: rätt tecken på ändringen i 100 %
 av cellerna där facit ändras mer än 0,05 m (i dag 59–80 %).
+
+## Granskarens fall och slumpsvep (små påhittade fält, 400 × 400 m, ruta 100 × 100 m)
+
+| Fall | Före rättelserna | Nu |
+|---|---|---|
+| Ränna, förslag höjer dammen utanför (0,93–0,99 m), version 1 | −0,24..−0,32 m, ingen varning | 0,0000 m |
+| (f) Sänkt kant nedanför en damm, regn 70/100/120 mm | −0,114 / −0,065 / 0 m, ingen varning | 0,0000 m (alla regn och sänkningar) |
+| 4d Terrängen ändrad långt från rutan (utanför ringen) | −0,322 m, ingen varning | fel: förberäkningen gäller en annan markmodell |
+| Förskjuten terräng (3 rader) | – | fel (ringen) |
+| Slumpsvep, 40 fält (`bench/tillrinning/uppstroms_svep_granskare.txt`) | −0,016..+0,42 m | −0,0047..+0,054 m; inget fält mer än 0,05 m för lågt |
+
+I svepet ger 37 av 40 fält 0,000 m (±0,001). Tre fält, alla med förslaget "sänk rutans norra och södra
+kant", ger mer vatten än facit: frö 33 +0,054 m (brant terräng, ingen stängd kant, orsaken inte utredd),
+frö 38 +0,028 m och frö 27 +0,016 m (−0,005 m i en cell). Frö 36 (+0,42 m) berodde på små noder vid
+kanten som stängdes mot sänkor som i själva verket är utlopp; det är rättat (regeln i punkt 4).
 
 ## Vad som förberäknas per geografi (en gång per geografi och regn)
 
@@ -85,13 +103,20 @@ Storlek: 13 byte per cell plus nodtabellen. Kostnad (huvudfallet, 11,4 M celler)
 arbetaren eller en uppdelning (inte byggd). Själva förberedningen efter sänkgrafen tar sekunder
 (339 000 noder: 3,7 s).
 
-**Ogiltigförklaring.** Förberäkningen gäller en markmodell och ett regn. Den görs om när geografins
-K1-rutor ändras (ny laser, ny baskarta, ändrade öppningar eller brytlinjer); kontrollsummorna per
-K1-ruta i `meta.json` gör det möjligt att se det. Vid varje projektkörning jämförs ringen av celler
-runt projektrutan med förberäkningen (höjd och aktiv mark, exakt); skiljer de sig blir det fel, inte
-ett tyst resultat (granskarens fall med terrängen förskjuten 3 rader stoppas). Ändringar längre bort än
-ringen upptäcks inte vid körningen; därför behövs regeln ovan (eller en kontroll av K1-rutornas
-kontrollsummor vid körningen, inte byggd).
+**Ogiltigförklaring.** Förberäkningen gäller en markmodell och ett regn. Vid varje projektkörning
+kontrolleras två saker, och avvikelse ger fel, inte ett tyst resultat:
+
+1. **K1-rutorna** (`kontrollera_k1_rutor`, i kärnan före sänkgrafen): varje K1-ruta som förberäkningen
+   byggdes av (sha256 av `mark.tif` i `meta.json`) måste finnas i projektets underlag (rotmapparna för
+   frågans K1-rutor) med samma kontrollsumma. Undantag: rutor som överlappar projektrutan, där förslaget
+   får ändra marken. Saknade eller ändrade rutor ger fel (granskarens fall 4d). Kostnad: en sha256 per
+   ruta (huvudfallet 33 rutor).
+2. **Ringen** runt projektrutan jämförs cell för cell (höjd och aktiv mark) med förberäkningen. Det
+   täcker de rutor som överlappar projektrutan, men bara i ringen: en ändring i en sådan ruta utanför
+   rutan och ringen upptäcks inte (känd lucka).
+
+Förberäkningen görs om när geografins K1-rutor ändras (ny laser, ny baskarta, ändrade öppningar eller
+brytlinjer) eller när regnet ändras.
 
 **Antaganden som kontrolleras vid körning** (`Forberakning.kontrollera`):
 
@@ -110,11 +135,30 @@ kontrollsummor vid körningen, inte byggd).
    (`statisk_fyllning(..., extra_lov_m3=...)`, nytt valfritt argument; dynamiken via nodernas
    avrinningsyta).
 
-Kostnad i huvudfallet (barnprocess med serverns vakt): 10 s (dynamik 16 s), 1,48–1,49 GB, 3,52 M celler
-i rutnätet (under celltaket 4,5 M). I dag: 12 s (dynamik 15 s), 0,71–0,72 GB. Minnet går till att läsa
-förberäkningens celler för de yttre sänkorna; det växer med deras utbredning, inte med rutan.
+Kostnad i huvudfallet (barnprocess med serverns vakt): 10 s (dynamik 14 s), 1,62 GB, 3,52 M celler
+i rutnätet (under celltaket 4,5 M). I dag: 12 s (dynamik 15 s), 0,71–0,72 GB. **Minnet växer med hela
+geografins storlek** (ca 140 byte per cell i geografin för att följa flödesvägarna in i rutan; 11,4 M
+celler ger ca 1,6 GB), inte med rutan och inte nämnvärt med de yttre sänkornas storlek: med rutan i
+kanten av en stor yttre sjö (1,07 M celler i yttre noder, halva rutan under vatten, geografi 1,44 M
+celler) tog projektkörningen 403 MB och 1,9 s i egen process, utan fel. För en geografi på tiotals
+miljoner celler räcker det inte på basservern; flödesvägarna in i rutan bör då förberäknas (inte byggt).
+
+Rust- och Python-kärnan ger byte för byte samma djup i den nya vägen (fält 1 000 × 1 000 m, ruta
+300 × 300 m, 11 985 noder i den skarvade grafen, alla fyra kombinationer av förberäkning och skarvning).
 
 ## Vad som ändrades efter granskningen
+
+Efter omgranskningen (godkänd som avstängd, men två fall gav för lite vatten utan varning):
+
+- **Sänkt kant (fall f):** orsaken var inte volymkurvan, utan att ytor som i nuläget rinner ut ur
+  geografin *genom* rutan inte var med. Ett förslag som sänker kanten fångar det vattnet. Sådana ytor
+  är nu yttre delar (0,000 m i alla granskarens varianter; test som faller före).
+- **Terräng långt bort (4d):** kontroll av K1-rutornas kontrollsummor vid körning (fel; test).
+- **Slumpsvepet:** utloppsregeln (punkt 4) rättar frö 36; varningsgränsen för stängd kant sänkt från
+  1 m³ till 0,1 m³; ett nedskalat svep (16 fält) är nu ett test (inget fält mer än 0,05 m för lågt
+  utan varning). Mutationsprovet har 12 strykningar; alla fäller minst ett test.
+
+Efter den första granskningen:
 
 - **Fel håll rättat.** Version 1 stängde kanten i dammar på nulägets nivå plus 0,3 m; ett förslag som
   höjde en damm utanför rutan mer än så gav 0,24–0,32 m för lite vatten utan varning. Version 2 har
@@ -122,7 +166,7 @@ förberäkningens celler för de yttre sänkorna; det växer med deras utbrednin
 - Ingen vidgning av rutan, inget tak och ingen nettoräkning: de behövs inte när de yttre sänkorna är
   noder. Celltaket klaras därför i huvudfallet (3,52 M celler mot 4,73 M förut).
 - Stängd kant bara där vattnet når en sänka som inte är inkopplad; mätvärdet `uppstroms.stangd_kant`
-  visar volym, tröskel och plats, och över 1 m³ blir det en varning. Den sänkan kopplas sedan in.
+  visar volym, tröskel och plats, och över 0,1 m³ (efter omgranskningen; förut 1 m³) blir det en varning. Den sänkan kopplas sedan in.
 - Förberäkningen bär kontrollsummor och antaganden; avvikelser ger fel (se ovan).
 - Felet mäts på alla celler, inte bara kontrollpunkterna.
 - Tester för varje del; ett mutationsprov (`bench/tillrinning/uppstroms_mutation.py`) stryker en del
@@ -131,6 +175,11 @@ förberäkningens celler för de yttre sänkorna; det växer med deras utbrednin
 ## Kända svagheter
 
 - **Bara påhittade fall, och facit är Flodens egen modell.** Inget är prövat på verklig terräng.
+- **För mycket vatten i vissa fall, orsak inte utredd**: i slumpsvepet upp till +0,054 m (frö 33,
+  brant terräng, förslaget sänker rutans norra och södra kant), utan varning. Åt det säkra hållet, men
+  oförklarat.
+- **Minnet per projekt** växer med geografins storlek (se ovan).
+- **Ändringar i K1-rutor som överlappar projektrutan** upptäcks bara i ringen runt rutan.
 - **Ledningsnät saknas**, som i dag. Avtappning utanför rutan räknas inte (mer vatten in).
 - **Flack terräng.** Sänkgrafen skickar vattnet över den lägsta tröskeln. Förberäkningen måste göras på
   samma höjdmodell och upplösning som projektet; kontrollen av ringen fångar bara ändringar nära rutan.
@@ -172,8 +221,11 @@ visar det och är markerat som förväntat fel.
    oförändrat). Additivt.
 3. **Nytt lagrat format per geografi** (tabellen ovan): ett nytt kontrakt i `docs/DATAKONTRAKT.md` eller
    en del av geografins förberäkningar. Inte additivt till något befintligt kontrakt; ett nytt.
-4. **Regel för ogiltigförklaring** av förberäkningen när K1-rutorna ändras (förslag ovan), och om
-   kontrollsummorna per K1-ruta ska kontrolleras vid varje körning.
+4. **Regel för ogiltigförklaring** (byggd, avstängd med resten): vid körning måste varje K1-ruta i
+   förberäkningen finnas i projektets underlag med samma sha256 för `mark.tif`, utom rutor som
+   överlappar projektrutan, som kontrolleras i ringen runt rutan; annars fel. Förberäkningen görs om när
+   geografins K1-rutor eller regnet ändras. Beslut: om regeln räcker, och om även `markslag.tif`,
+   byggnader, öppningar och brytlinjer ska ha kontrollsummor per ruta.
 5. **Var förberedningen körs:** arbetaren, eller uppdelning per delområde (ej byggd).
 6. **Projektets fråga:** `kommuner.projekt._fokus_for_skyfall` skulle sätta parametrarna och `fokus`
    till projektrutan plus en cell. Inte ändrat.
@@ -185,5 +237,7 @@ visar det och är markerat som förväntat fel.
 - **Prov på verklig terräng**: en öppen geografi (till exempel en av Göteborgs exempelgeografier) med
   facit från dynamisk 2D, jämfört cell för cell, och med Flodens egen fyllning av hela geografin.
   Det går inte att göra i den här miljön: geografin finns bara på servern.
-- Förberedning på arbetaren och mätning av minne och tid för en hel geografi.
+- Förberedning på arbetaren och mätning av minne och tid för en hel geografi; förberäkning av
+  flödesvägarna in i rutan så att projektkörningen inte läser hela geografin.
+- Utreda överskattningen i slumpsvepets frö 33 (+0,054 m).
 - Takvatten vid rutans kant, öppna recipienter och brytlinjer utanför rutan.
