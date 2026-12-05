@@ -76,7 +76,6 @@ def las_variant(namn: str) -> NDArray[np.float64]:
 
 
 def jamfor_en(d: NDArray[np.float64], f: NDArray[np.float64], punkter: list[dict[str, Any]], cell_m: int = 1) -> dict[str, Any]:
-    n = d.shape[0]
     cy = float(cell_m * cell_m)
     pf = []
     for p in punkter:

@@ -115,10 +115,7 @@ def kor(variant: str, f: int, slut: float | None) -> dict[str, Any]:
     proj, yttre, n = fonster(f)
     info["projektfonster_relativt_m"] = list(proj)
     info["yttre_fonster_relativt_m"] = list(yttre)
-    if variant.startswith("B"):
-        m = grov_mosaik(yttre, f, hus)
-    else:
-        m = grov_mosaik(proj, f, hus)
+    m = grov_mosaik(yttre if variant.startswith("B") else proj, f, hus)
     if variant.startswith("E"):
         # Förberäkningen: läs det sparade randinflödet (ur `D<f>f4`, utan nytt hus), räkna inget utanför.
         from tvad.uppstroms_inflode import RandInflode
