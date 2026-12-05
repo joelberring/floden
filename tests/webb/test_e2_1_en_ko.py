@@ -602,3 +602,67 @@ def test_vantan_tacker_ett_jobb_och_ryms_i_webbklientens_grans(tmp_path: Path) -
         assert vanta + 90.0 <= 420.0
     finally:
         t.stang()
+
+
+# ------------------------------------------------------------------ bakgrundsjobb väntar på sin tur
+
+
+def test_bakgrundsjobb_vantar_langre_an_ett_anrop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rapportjobbets luftsteg (`kor_synkront(..., bakgrund=True)`) ger inte upp efter ett anrops
+    väntan: det väntar på sin tur upp till några gånger jobbets tidsgräns."""
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
+    t = _tjanst(tmp_path)
+    t.tung_plats_vanta_s = 0.3
+    slapp = threading.Event()
+
+    def hall() -> None:
+        with t.tung_plats("en lång körning"):
+            slapp.wait(60)
+
+    hallare, _ = _i_trad(hall)
+    try:
+        time.sleep(0.2)
+        trad, ut = _i_trad(lambda: t.kor_synkront(FRAGA, "rapport-luft", bakgrund=True))
+        time.sleep(1.5)  # längre än ett anrops väntan
+        assert "fel" not in ut, ut.get("fel")
+        assert t.ko_status()["koade"] == 1
+        slapp.set()
+        trad.join(120 * TIDSFAKTOR)
+        assert "fel" not in ut, ut.get("fel")
+        assert ut["svar"][0]["status"] == "klar"
+    finally:
+        slapp.set()
+        hallare.join(10)
+        t.stang()
+
+
+def test_rapportjobbets_luftsteg_vantar_som_bakgrundsjobb(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import types
+
+    from webb.rapportjobb import RapportJobbTjanst
+
+    anrop: list[dict[str, Any]] = []
+
+    class Stopp(Exception):
+        pass
+
+    def kor_synkront(ref: str, kid: str, **kw: Any) -> Any:
+        anrop.append({"ref": ref, "kid": kid, **kw})
+        raise Stopp
+
+    app = types.SimpleNamespace(
+        rapportmapp=tmp_path / "rapporter",
+        fragor=types.SimpleNamespace(kor_synkront=kor_synkront),
+    )
+    monkeypatch.setattr(RapportJobbTjanst, "rt", property(lambda _self: None))
+    tjanst = RapportJobbTjanst(app)  # type: ignore[arg-type]
+    post = {"jobb_id": "j-0123456789ab", "projekt": "demo", "korning_id": "k1",
+            "luft_fraga_ref": "luft-fraga"}  # fmt: skip
+    tjanst._skriv(post)
+    with pytest.raises(Stopp):
+        tjanst._kor_inre(post)
+    assert anrop == [{"ref": "luft-fraga", "kid": "k1", "projekt_id": "demo", "bakgrund": True}]

@@ -1268,7 +1268,8 @@ class RapportJobbTjanst:
         luft_ref = p.get("luft_fraga_ref")
         if isinstance(luft_ref, str) and luft_ref:
             luft_kid = str(p.get("luft_korning_id") or p["korning_id"])
-            self.app.fragor.kor_synkront(luft_ref, luft_kid, projekt_id=projekt)
+            # Ett bakgrundsjobb väntar på sin tur i stället för att ge upp som ett anrop (2.1).
+            self.app.fragor.kor_synkront(luft_ref, luft_kid, projekt_id=projekt, bakgrund=True)
         inst_arg: dict[str, Any] | None = None
         troskel_m = p.get("skyfall_troskel_m")
         if troskel_m is not None:

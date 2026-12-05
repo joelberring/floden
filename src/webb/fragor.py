@@ -1601,6 +1601,8 @@ class FragaTjanst:
         fraga: KorbarFraga,
         korning_id: str,
         projekt_id: str | None = None,
+        *,
+        bakgrund: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         self._lasta_korningar()
         plan = self._planera(fraga)
@@ -1610,9 +1612,11 @@ class FragaTjanst:
         # körningens resultat, i stället för att radera mappen medan den räknar (2.1, T6).
         id_las = self._las_for_nyckel(f"synkron:{korning_id}")
         vanta_s = self._effektiv_jobb_max_tid_s() + STANDARD_TUNG_PLATS_VANTA_S
+        if bakgrund:
+            vanta_s = BAKGRUND_VANTA_FAKTOR * self._effektiv_jobb_max_tid_s()
         fick_id = id_las.acquire(blocking=False)
         if not fick_id:
-            with self._som_vantande(f"körningen {korning_id}"):
+            with self._som_vantande(f"körningen {korning_id}", bakgrund=bakgrund):
                 fick_id = id_las.acquire(timeout=vanta_s)
         if not fick_id:
             raise KoFullFel(
@@ -1630,7 +1634,7 @@ class FragaTjanst:
                     and (gammal.utmapp / "sammanstallning.json").is_file()
                 ):
                     return self._status(gammal), True
-            with self.tung_plats(f"körningen {korning_id}"):
+            with self.tung_plats(f"körningen {korning_id}", bakgrund=bakgrund):
                 with self._lock:
                     self._kontrollera_diskutrymme()
                     k = Korning(
@@ -1675,16 +1679,23 @@ class FragaTjanst:
         return self._status(k), False
 
     def kor_synkront(
-        self, ref: str, korning_id: str, projekt_id: str | None = None
+        self,
+        ref: str,
+        korning_id: str,
+        projekt_id: str | None = None,
+        *,
+        bakgrund: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         """Kör frågan i anropets tråd under ett fast `korning_id` (för `floden demo`).
 
         Är en körning med samma id redan klar för exakt samma plan (samma jobbnycklar) lämnas den
         orörd och `(status, True)` returneras; annars körs frågan (jobb som finns i cachen körs
         inte om) och resultatet ersätter den gamla körningen. Fel kastas som `FlodenWebbFel`.
+        `bakgrund`: anroparen är ett bakgrundsjobb (rapportjobb) som väntar på sin tur upp till
+        `BAKGRUND_VANTA_FAKTOR` gånger jobbets tidsgräns i stället för ett anrops väntan.
         """
         fil, fraga = self._las(ref)
-        return self._kor_synkront_fraga(ref, fil, fraga, korning_id, projekt_id)
+        return self._kor_synkront_fraga(ref, fil, fraga, korning_id, projekt_id, bakgrund=bakgrund)
 
     def kor_fil_synkront(
         self, fil: Path, korning_id: str, projekt_id: str | None = None
