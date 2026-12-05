@@ -1006,7 +1006,10 @@ def _valj_cell_for_flackar(
     from ekologi import EkologiFel
 
     n_ber = max(1, len(nv.scenarier) + len(nv.habitatvarianter))
-    cell_max = math.sqrt(float(profil.min_area_m2))
+    # Grövst: nätverkets minsta fläck täcker minst en cell (multipel av underlagets cell).
+    cell_max = float(lager.cell_m) * max(
+        1, math.floor(math.sqrt(float(profil.min_area_m2)) / float(lager.cell_m) + 1e-9)
+    )
     m_fore = len(forb0[5].flackar)
     try:
         m_mark, n_mark = _flackar_i_markunderlaget(lager, cell0, profil)
