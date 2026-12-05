@@ -48,7 +48,7 @@ from testsvit.k1_io import BrytlinjePost, GeoTransformInfo, OppningPost
 
 FORMAT = "floden-uppstroms-forberakning/prototyp-3"
 """Inte ett kontrakt i `docs/DATAKONTRAKT.md`; se 'Beslut som behövs' i
-`docs/UPPSTROMS-METOD.md`. prototyp-3: alla gränskanter, kontrollsummor och antaganden."""
+`docs/UPPSTROMS-METOD.md`. prototyp-3: tröskelceller, kontrollsummor och antaganden."""
 STANDARD_MAX_ROTTER = 5000
 """Högst så många yttre rotsänkor kopplas in; fler ger stängd kant och varning."""
 STANGD_HOJD_M = 1000.0
@@ -196,40 +196,6 @@ def _aktiv(z: NDArray[Any], markslag: NDArray[Any]) -> NDArray[np.bool_]:
     return np.asarray((markslag != MARKSLAG_BYGGNAD) & np.isfinite(z), dtype=np.bool_)
 
 
-def _alla_kanter(
-    ct: NDArray[Any], aktiv: NDArray[np.bool_], z: NDArray[np.float32],
-    kantbarriarer: dict[tuple[int, int], float],
-) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:  # fmt: skip
-    """Alla grannkanter mellan olika avrinningsområden (u, v, höjd) och randkanter (u, -1, z_u).
-
-    Samma kanter och höjder som `hierarki._bygg_granspar` utgår från, men alla, inte bara den
-    lägsta per par: en projektruta kan dela ett avrinningsområde i delar."""
-    h, b = ct.shape
-    ut_u, ut_v, ut_w = [], [], []
-    for dr, dc in ((1, 0), (0, 1)):
-        a = (slice(0, h - dr), slice(0, b - dc))
-        c = (slice(dr, h), slice(dc, b))
-        olika = (ct[a] != ct[c]) & aktiv[a] & aktiv[c]
-        rr, cc = np.nonzero(olika)
-        ut_u.append(rr.astype(np.int64) * b + cc)
-        ut_v.append((rr + dr).astype(np.int64) * b + cc + dc)
-        ut_w.append(np.maximum(z[rr, cc], z[rr + dr, cc + dc]).astype(np.float64))
-    rand = np.zeros((h, b), dtype=bool)
-    rand[0, :] = rand[-1, :] = True
-    rand[:, 0] = rand[:, -1] = True
-    rr, cc = np.nonzero(rand & aktiv & (ct >= 0))
-    ut_u.append(rr.astype(np.int64) * b + cc)
-    ut_v.append(np.full(rr.size, -1, dtype=np.int64))
-    ut_w.append(z[rr, cc].astype(np.float64))
-    u_a, v_a, w_a = np.concatenate(ut_u), np.concatenate(ut_v), np.concatenate(ut_w)
-    if kantbarriarer and u_a.size:
-        for i in range(u_a.size):
-            hz = kantbarriarer.get((int(u_a[i]), int(v_a[i])))
-            if hz is not None:
-                w_a[i] = hz
-    return u_a, v_a, w_a
-
-
 def _granspar(
     ct: NDArray[Any], aktiv: NDArray[np.bool_], z: NDArray[np.float32],
     kantbarriarer: dict[tuple[int, int], float], anvand_rust: bool | None,
@@ -273,7 +239,6 @@ class Forberakning:
     aktiv: NDArray[np.bool_]
     vol: NDArray[np.float32]
     n: dict[str, NDArray[Any]]
-    p: dict[str, NDArray[Any]]
     _lov: dict[int, NDArray[np.int64]] = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -288,7 +253,6 @@ class Forberakning:
                 "den måste göras om."
             )
         nd = np.load(mapp / "noder.npz")
-        pp = np.load(mapp / "kanter.npz")
         return cls(
             meta=meta,
             ct=np.load(mapp / "ct.npy", mmap_mode="r"),
@@ -296,7 +260,6 @@ class Forberakning:
             aktiv=np.load(mapp / "aktiv.npy", mmap_mode="r"),
             vol=np.load(mapp / "vol.npy", mmap_mode="r"),
             n={k: nd[k] for k in nd.files},
-            p={k: pp[k] for k in pp.files},
         )
 
     @property
@@ -398,7 +361,6 @@ def forbered(
     samma regn. `brytlinjer` som grafen byggdes med. `k1_kontrollsummor` (ruta -> sha256 av
     mark.tif) sparas för spårbarhet. Kontrollerar att överfallen ger fyllningens magasin.
     """
-    from sankgraf.hierarki import _berakna_kantbarriarer
 
     mapp = Path(mapp)
     mapp.mkdir(parents=True, exist_ok=True)
@@ -448,12 +410,11 @@ def forbered(
     mott_rot = np.full(n, -1, dtype=np.int64)
     rotter = (forald < 0) & (ut_lov >= 0)
     mott_rot[rotter] = rot[ut_lov[rotter]]
-    kb = (
-        _berakna_kantbarriarer(z.astype(np.float64).ravel(), aktiv.ravel(), graf.geo, brytlinjer)
-        if brytlinjer
-        else {}
-    )
-    k_u, k_v, k_w = _alla_kanter(ct, aktiv, z, kb)
+    if brytlinjer:
+        raise UppstromsFel(
+            "Brytlinjer utanför projektrutan stöds inte ännu i förberäkningen (gränserna mellan "
+            "yttre sänkor räknas ur höjderna utan brytlinjer)."
+        )
     ov_cell = np.full(n, -1, dtype=np.int64)
     for nid, celler in graf.overfall_celler.items():
         if celler:
@@ -467,7 +428,6 @@ def forbered(
         ar_lov=ar_lov, barn=barn, lov_in=lov_in, rot=rot, mott_rot=mott_rot,
         overforingar=np.asarray(over, dtype=np.float64).reshape(-1, 3), overfall_cell=ov_cell,
     )  # fmt: skip
-    np.savez(mapp / "kanter.npz", u=k_u, v=k_v, w=k_w)
     geo = graf.geo
     meta = {
         "format": FORMAT, "x_min": float(geo.x_min), "y_max": float(geo.y_max),
@@ -478,7 +438,7 @@ def forbered(
         "sha256_markslag": _sha(graf.markslag),
         "k1_kontrollsummor": dict(sorted((k1_kontrollsummor or {}).items())),
         "noder": int(n), "lov": antal_lov, "rotsankor": int((forald < 0).sum()),
-        "kanter": int(k_u.size), "overforingar": len(over),
+        "overforingar": len(over),
         "kvar_i_sankor_m3": float(kvar),
     }  # fmt: skip
     (mapp / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -579,7 +539,7 @@ def skarva(
     ring = ~W
     zF = np.asarray(f.z[r0:r1, c0:c1])
     aF = np.asarray(f.aktiv[r0:r1, c0:c1])
-    if not np.array_equal(aktiv[ring], aF[ring]) or not np.array_equal(
+    if not np.array_equal(aktiv[ring], aF[ring]) or not np.array_equal(  # ringkontroll
         eff_z[ring & aktiv], zF[ring & aF]
     ):
         n_fel = int(
@@ -720,8 +680,8 @@ def skarva(
         raise UppstromsFel("Inkonsistent koppling mellan rutan och förberäkningen.")
     ct2 = ct.reshape(h, b)
 
-    # 5. Gränspar: i utsnittet (med projektets mark) ur rutnätet, och utanför ur förberäkningens
-    #    kanter (alla kanter där minst en cell ligger utanför utsnittet).
+    # 5. Gränspar: i utsnittet (med projektets mark) som i sänkgrafen, och utanför ur
+    #    förberäkningens höjder (alla kanter där minst en cell ligger utanför utsnittet).
     #    Utsnittet får en extra ram: inaktiv inne i geografin (sambanden utåt ger
     #    förberäkningens gränspar), utlopp (HAV) där utsnittet når geografins kant.
     ct_typ = np.int32 if n_tot < 2**31 - 1 else np.int64
