@@ -2,6 +2,45 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-05 – Etapp 4 (4.1–4.2) – Förhandsgranskningen kalibrerad, varnar vid osäkerhet, råd som går att följa (K5, T2, L6, G7)
+Gjort (gren `e4-forhandsgranskning`, PR #274):
+- **4.1:** konstanterna samlade på ett ställe (`KALIBRERING`, `TIDSFAKTOR_SERVER`, `OSAKERHET_*` i
+  `src/karna/korplan.py`). Dagsljus skattas ur horisontpassets cellsteg (målcell × solens riktningar ×
+  strålsteg inom mosaiken, ur mosaikens geometri och lösarens eget riktningsurval), minnet ur kuben
+  (4 byte × riktningar × målceller; med förberäknad horisont 5 byte × alla riktningar). VSC, skyfall,
+  ekologi (fläckpar) och luft (3D-celler × LBM-steg × riktningar, L6) har egna former. Celltaken
+  (`FLODEN_MAX_SANKGRAF_CELLER`, `FLODEN_MAX_DAGSLJUS_CELLER`) ger säkert hinder. Nekande bara när även
+  skattning / 1,5 (tid) eller / 1,15 (minne) är över gränsen (gränsen per jobb ur minnesbudgeten, 2.2), och
+  för osäkra skattningar (inte mätta, eller utanför det uppmätta området) / 3; annars en varning. Nytt
+  additivt fält per jobb: `skattning_osaker`.
+- **4.2:** råden beror på orsaken (tid, minne, celltak) och nämner bara inställningar som finns (webben eller
+  frågan). Borttaget: bakgrundsarbetare, fokusområde, azimutriktningar. Sol: förhandsgranskningen prövar
+  tidsfönster och föreslår det första som ryms, med skattning. Lista och prövning i
+  `bench/forhandsgranskning/README.md`.
+- Mätskript och mätdata i `bench/forhandsgranskning/` (matning, matning_luft, matning_demovarld, analys).
+Mätt (molnmaskin 2 kärnor, Python 3.13, delad, belastning 2–8; tid = barnprocessens CPU-tid):
+- Träffbild skattat/uppmätt i 21 fall (0,25–3,5 M celler): tid 1,07–1,94, minne 1,02–1,29 (inget under 1);
+  `bench/tillrinning` (3,5–23,8 M): skyfall tid 1,01–1,27, minne 1,01–1,13. Före: sol 1 000 m 3,3 gånger
+  för högt, VSC 1 874 m 56 gånger, skyfallets minne 0,66 och ekologins 0,10.
+- Sol 1 874 m: 545 s skattat / 509 s uppmätt, nekad (ryms inte i 300 s); rådet 10–14 skattat 219 s,
+  uppmätt 157 s CPU. Ett datum mot två: samma tid (dagjämningarna ger samma 91 riktningar).
+- Förberäknad horisont: 9–21 gånger snabbare men mer minne (1 000 m: 1 119 mot 635 MB), eftersom alla 180
+  riktningar läses in; för en ruta på 3,5 M målceller ca 3,5 GB (räknat).
+- 515 s här mot 135 s i genomlysningen: inte förklarat av värld (demovärlden 1 000 m: 86 mot 90 s CPU),
+  datum eller förberäknad horisont; kvar är maskinens hastighet per kärna. Avgörs av servermätningen.
+- Tester: `tests/karna/test_e4_forhandsgranskning.py` 16 (de 15 första föll på gamla koden); gröna även
+  `tests/karna/test_e3_korplan_a9_a10.py`, `test_sg2_korplan_nan_tillatet.py`, `test_vatten_fokus_beskarning.py`,
+  `tests/webb/test_e2_2_minnesbudget.py`, `test_k3_k6_utkast_och_forhandsgranska.py`, `test_kartverktyg.py`,
+  `test_fragor.py`, `tests/floden_mcp/test_mcp.py`. ruff och mypy rena.
+Ändrat test: `test_forhandsgranska_dagsljus_skiljer_mosaikbuffert_fran_malfonster_och_horisont` låste sol
+och SVF till exakt 75,0 s (gamla formeln). Nu: sol 30–75 s och SVF = sol × 180/91, enligt cellstegsmodellen.
+Öppet:
+- Servermätningen (kommandon i `bench/forhandsgranskning/README.md`) och därefter `TIDSFAKTOR_SERVER`.
+- Varningar vid godkänd körning syns bara i plan-svaret (`forhandsgranskning.varningar`), inte i 202-svaret.
+- Förslag (lösarens kod, inte gjort): läs bara solens riktningar ur förberäknad horisont (minnet).
+- Systemet väljer inte själv grövre celler för dagsljus (G7): det ändrar resultatet och kräver beslut.
+Nästa: servermätningen; granskning enligt A12.
+
 ## 2026-12-04 – Etapp 2, paket 2.1–2.2 – En kö och en minnesbudget (W5, L8, T6, K8, K3)
 Gjort (två commits, en PR, gren `e2-1-ko`):
 - **2.1 (W5, L8, T6, K8):** `FragaTjanst.platser` (`TungaPlatser`, FIFO) delas av körkön, de synkrona

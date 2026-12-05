@@ -1,0 +1,1415 @@
+{
+  "paket": "4.1 (åtgärdsplanen 2026-12-03): kalibrering av förhandsgranskningen",
+  "beskrivning": "Påhittat område (bench/verklig_storlek/generera.py) i flera storlekar, läget idag, ett fall per körning i egen barnprocess, tom cache, serverns barnprocessväg och RAM-gräns; tidsgränsen höjd så att varje fall mäts klart.",
+  "datum": "2026-12-05T21:07:10+00:00",
+  "maskin": {
+    "karnor": 2,
+    "ram_mb": 8024,
+    "swap": "ingen",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "os": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
+    "python": "3.13.18",
+    "numpy": "2.1.3",
+    "commit": "a54122f6e1f20741ca9dc784ad4772556270e7ce",
+    "andrade_filer_utanfor_bench": [],
+    "sankgraf_karna": "/home/claude/wt-p1c/rust/sankgraf_karna/target/release/sankgraf_karna",
+    "delad_maskin": "Ja: maskinen delas med två andra agenter. Ämnena kördes ett i taget, men andra processer kan ha tagit CPU under mätningen (se belastning per ämne)."
+  },
+  "omraden": {
+    "500": {
+      "kodversion": "bench-verklig-storlek/1",
+      "fro": 20261204,
+      "sida_m": 500.0,
+      "upplosning_m": 1.0,
+      "celler": 250000,
+      "e0_m": 150000.0,
+      "n0_m": 6575000.0,
+      "k1_ruta": "mm_150000_6575000",
+      "antal_hus": 15,
+      "hushojd_m": {
+        "min": 6.0,
+        "max": 30.0
+      },
+      "kvartershalvor": {
+        "bebyggd": 3,
+        "barrskog": 5,
+        "adellov": 0
+      },
+      "antal_sankor": 60,
+      "nmd_cell_m": 10.0,
+      "habitatflackar_barrskog_nacka": 5,
+      "fragor": {
+        "skyfall": "fragor/skyfall.toml",
+        "sol": "fragor/sol.toml",
+        "svf": "fragor/svf.toml",
+        "vsc": "fragor/vsc.toml",
+        "ekologi": "fragor/ekologi.toml",
+        "ekologi_max500": "fragor/ekologi_max500.toml"
+      },
+      "tid_k1_s": 0.9,
+      "tid_totalt_s": 0.9
+    },
+    "1000": {
+      "kodversion": "bench-verklig-storlek/1",
+      "fro": 20261204,
+      "sida_m": 1000.0,
+      "upplosning_m": 1.0,
+      "celler": 1000000,
+      "e0_m": 150000.0,
+      "n0_m": 6575000.0,
+      "k1_ruta": "mm_150000_6575000",
+      "antal_hus": 93,
+      "hushojd_m": {
+        "min": 6.0,
+        "max": 42.0
+      },
+      "kvartershalvor": {
+        "bebyggd": 17,
+        "barrskog": 25,
+        "adellov": 8
+      },
+      "antal_sankor": 60,
+      "nmd_cell_m": 10.0,
+      "habitatflackar_barrskog_nacka": 25,
+      "fragor": {
+        "skyfall": "fragor/skyfall.toml",
+        "sol": "fragor/sol.toml",
+        "svf": "fragor/svf.toml",
+        "vsc": "fragor/vsc.toml",
+        "ekologi": "fragor/ekologi.toml",
+        "ekologi_max500": "fragor/ekologi_max500.toml"
+      },
+      "tid_k1_s": 1.9,
+      "tid_totalt_s": 1.9
+    },
+    "1874": {
+      "kodversion": "bench-verklig-storlek/1",
+      "fro": 20261204,
+      "sida_m": 1874.0,
+      "upplosning_m": 1.0,
+      "celler": 3511876,
+      "e0_m": 150000.0,
+      "n0_m": 6575000.0,
+      "k1_ruta": "mm_150000_6575000",
+      "antal_hus": 356,
+      "hushojd_m": {
+        "min": 6.0,
+        "max": 42.0
+      },
+      "kvartershalvor": {
+        "bebyggd": 71,
+        "barrskog": 150,
+        "adellov": 21
+      },
+      "antal_sankor": 60,
+      "nmd_cell_m": 10.0,
+      "habitatflackar_barrskog_nacka": 150,
+      "fragor": {
+        "skyfall": "fragor/skyfall.toml",
+        "sol": "fragor/sol.toml",
+        "svf": "fragor/svf.toml",
+        "vsc": "fragor/vsc.toml",
+        "ekologi": "fragor/ekologi.toml",
+        "ekologi_max500": "fragor/ekologi_max500.toml"
+      },
+      "tid_k1_s": 27.7,
+      "tid_totalt_s": 27.9
+    }
+  },
+  "forberakning_horisont": {
+    "500": {
+      "tid_s": 67.6,
+      "form": [
+        180,
+        500,
+        500
+      ],
+      "fil_mb": 171.8,
+      "maxrss_mb": 1339.7,
+      "matdatum": "2026-12-05T20:07:27+00:00",
+      "belastning_efter": [
+        5.34,
+        3.1,
+        1.33
+      ]
+    },
+    "1000": {
+      "tid_s": 235.8,
+      "form": [
+        180,
+        1000,
+        1000
+      ],
+      "fil_mb": 517.1,
+      "maxrss_mb": 840.8,
+      "matdatum": "2026-12-05T20:51:10+00:00",
+      "belastning_efter": [
+        4.18,
+        5.45,
+        6.05
+      ]
+    }
+  },
+  "fall": [
+    {
+      "amne": "skyfall",
+      "fraga": "fragor/skyfall.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 298.15,
+        "uppskattad_tid_s": 6.25,
+        "jobb": [
+          {
+            "jobb": "skyfall/bas",
+            "losare": "vatten.statisk_fyllning",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 298.15,
+            "uppskattad_tid_s": 6.25,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.07
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 2.3,
+        "topp_rss_mb_vakt": 265.2,
+        "topp_rss_mb_sampling": 265.5,
+        "maxrss_mb_karna": 265.0,
+        "cpu_s_barn": 1.5,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          1.79,
+          0.85,
+          0.33
+        ],
+        "belastning_efter": [
+          2.21,
+          0.95,
+          0.37
+        ],
+        "jobb": [
+          {
+            "analys": "skyfall",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 1.0,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "skyfall",
+      "matdatum": "2026-12-05T20:04:04+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "vsc",
+      "fraga": "fragor/vsc.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 275.26,
+        "uppskattad_tid_s": 35.556,
+        "jobb": [
+          {
+            "jobb": "vsc/bas/mm_150000_6575000",
+            "losare": "dagsljus.vsc_fasad",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 275.26,
+            "uppskattad_tid_s": 35.556,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.09
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 2.9,
+        "topp_rss_mb_vakt": 240.5,
+        "topp_rss_mb_sampling": 240.5,
+        "maxrss_mb_karna": 245.4,
+        "cpu_s_barn": 1.2,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          2.21,
+          0.95,
+          0.37
+        ],
+        "belastning_efter": [
+          2.43,
+          1.02,
+          0.39
+        ],
+        "jobb": [
+          {
+            "analys": "vsc",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 0.5,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "vsc",
+      "matdatum": "2026-12-05T20:04:09+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "ekologi",
+      "fraga": "fragor/ekologi.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 261.43,
+        "uppskattad_tid_s": 0.375,
+        "jobb": [
+          {
+            "jobb": "konnektivitet/bas",
+            "losare": "ekologi.konnektivitet",
+            "uppskattat_celler": 2500,
+            "uppskattad_ram_mb": 261.43,
+            "uppskattad_tid_s": 0.375,
+            "ekologi_flackar": 5
+          }
+        ],
+        "tid_for_skattning_s": 0.15
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 2.2,
+        "topp_rss_mb_vakt": 241.3,
+        "topp_rss_mb_sampling": 241.3,
+        "maxrss_mb_karna": 246.1,
+        "cpu_s_barn": 1.2,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          2.43,
+          1.02,
+          0.39
+        ],
+        "belastning_efter": [
+          2.43,
+          1.02,
+          0.39
+        ],
+        "jobb": [
+          {
+            "analys": "konnektivitet",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 0.3,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "ekologi",
+      "matdatum": "2026-12-05T20:04:12+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol",
+      "fraga": "fragor/sol.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 443.11,
+        "uppskattad_tid_s": 75.0,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 443.11,
+            "uppskattad_tid_s": 75.0,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.05
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 21.1,
+        "topp_rss_mb_vakt": 327.3,
+        "topp_rss_mb_sampling": 327.3,
+        "maxrss_mb_karna": 327.1,
+        "cpu_s_barn": 16.1,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          2.48,
+          1.05,
+          0.41
+        ],
+        "belastning_efter": [
+          2.98,
+          1.26,
+          0.49
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 19.9,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "sol",
+      "matdatum": "2026-12-05T20:04:34+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_1datum",
+      "fraga": "fragor/sol_1datum.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 443.11,
+        "uppskattad_tid_s": 75.0,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 443.11,
+            "uppskattad_tid_s": 75.0,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.08
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 31.3,
+        "topp_rss_mb_vakt": 325.2,
+        "topp_rss_mb_sampling": 476.8,
+        "maxrss_mb_karna": 325.1,
+        "cpu_s_barn": 16.8,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          2.98,
+          1.26,
+          0.49
+        ],
+        "belastning_efter": [
+          3.42,
+          1.54,
+          0.61
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 29.5,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "sol_1datum",
+      "matdatum": "2026-12-05T20:05:07+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_2m",
+      "fraga": "fragor/sol_2m.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 305.78,
+        "uppskattad_tid_s": 18.75,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 62500,
+            "uppskattad_ram_mb": 305.78,
+            "uppskattad_tid_s": 18.75,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.1
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 9.3,
+        "topp_rss_mb_vakt": 258.3,
+        "topp_rss_mb_sampling": 258.5,
+        "maxrss_mb_karna": 262.7,
+        "cpu_s_barn": 3.7,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          3.79,
+          1.65,
+          0.65
+        ],
+        "belastning_efter": [
+          4.36,
+          1.84,
+          0.72
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 7.1,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "sol_2m",
+      "matdatum": "2026-12-05T20:05:19+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "svf",
+      "fraga": "fragor/svf.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 443.11,
+        "uppskattad_tid_s": 75.0,
+        "jobb": [
+          {
+            "jobb": "svf/bas/mm_150000_6575000",
+            "losare": "dagsljus.svf_mark",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 443.11,
+            "uppskattad_tid_s": 75.0,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.12
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 57.0,
+        "topp_rss_mb_vakt": 406.3,
+        "topp_rss_mb_sampling": 406.3,
+        "maxrss_mb_karna": 408.0,
+        "cpu_s_barn": 32.6,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          4.36,
+          1.84,
+          0.72
+        ],
+        "belastning_efter": [
+          4.86,
+          2.48,
+          1.02
+        ],
+        "jobb": [
+          {
+            "analys": "svf",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 54.3,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "svf",
+      "matdatum": "2026-12-05T20:06:19+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_varm",
+      "fraga": "fragor/sol_varm.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 443.11,
+        "uppskattad_tid_s": 3.75,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 443.11,
+            "uppskattad_tid_s": 3.75,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.09
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 3.6,
+        "topp_rss_mb_vakt": 444.6,
+        "topp_rss_mb_sampling": 444.6,
+        "maxrss_mb_karna": 444.4,
+        "cpu_s_barn": 1.8,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          5.23,
+          3.11,
+          1.35
+        ],
+        "belastning_efter": [
+          5.23,
+          3.11,
+          1.35
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 1.5,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "sol_varm",
+      "matdatum": "2026-12-05T20:07:33+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "skyfall",
+      "fraga": "fragor/skyfall.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 412.59,
+        "uppskattad_tid_s": 25.0,
+        "jobb": [
+          {
+            "jobb": "skyfall/bas",
+            "losare": "vatten.statisk_fyllning",
+            "uppskattat_celler": 1000000,
+            "uppskattad_ram_mb": 412.59,
+            "uppskattad_tid_s": 25.0,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.19
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 6.9,
+        "topp_rss_mb_vakt": 396.7,
+        "topp_rss_mb_sampling": 396.7,
+        "maxrss_mb_karna": 396.6,
+        "cpu_s_barn": 3.7,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          5.35,
+          3.21,
+          1.4
+        ],
+        "belastning_efter": [
+          5.48,
+          3.27,
+          1.43
+        ],
+        "jobb": [
+          {
+            "analys": "skyfall",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 4.6,
+            "antal_varningar": 5
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "skyfall",
+      "matdatum": "2026-12-05T20:07:46+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "vsc",
+      "fraga": "fragor/vsc.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 321.04,
+        "uppskattad_tid_s": 142.222,
+        "jobb": [
+          {
+            "jobb": "vsc/bas/mm_150000_6575000",
+            "losare": "dagsljus.vsc_fasad",
+            "uppskattat_celler": 1000000,
+            "uppskattad_ram_mb": 321.04,
+            "uppskattad_tid_s": 142.222,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.11
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 3.8,
+        "topp_rss_mb_vakt": 317.5,
+        "topp_rss_mb_sampling": 315.2,
+        "maxrss_mb_karna": 316.8,
+        "cpu_s_barn": 2.7,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          5.48,
+          3.27,
+          1.43
+        ],
+        "belastning_efter": [
+          5.52,
+          3.32,
+          1.45
+        ],
+        "jobb": [
+          {
+            "analys": "vsc",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 2.3,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "vsc",
+      "matdatum": "2026-12-05T20:07:51+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "ekologi",
+      "fraga": "fragor/ekologi.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 265.72,
+        "uppskattad_tid_s": 9.0,
+        "jobb": [
+          {
+            "jobb": "konnektivitet/bas",
+            "losare": "ekologi.konnektivitet",
+            "uppskattat_celler": 10000,
+            "uppskattad_ram_mb": 265.72,
+            "uppskattad_tid_s": 9.0,
+            "ekologi_flackar": 25
+          }
+        ],
+        "tid_for_skattning_s": 0.26
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 3.2,
+        "topp_rss_mb_vakt": 287.2,
+        "topp_rss_mb_sampling": 287.4,
+        "maxrss_mb_karna": 291.6,
+        "cpu_s_barn": 2.6,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          5.52,
+          3.32,
+          1.45
+        ],
+        "belastning_efter": [
+          5.4,
+          3.33,
+          1.46
+        ],
+        "jobb": [
+          {
+            "analys": "konnektivitet",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 2.1,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "ekologi",
+      "matdatum": "2026-12-05T20:07:55+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol",
+      "fraga": "fragor/sol.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 992.42,
+        "uppskattad_tid_s": 300.0,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 1000000,
+            "uppskattad_ram_mb": 992.42,
+            "uppskattad_tid_s": 300.0,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.08
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 218.1,
+        "topp_rss_mb_vakt": 634.8,
+        "topp_rss_mb_sampling": 634.8,
+        "maxrss_mb_karna": 634.5,
+        "cpu_s_barn": 90.2,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          5.4,
+          3.33,
+          1.46
+        ],
+        "belastning_efter": [
+          7.19,
+          5.18,
+          2.59
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 216.8,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "sol",
+      "matdatum": "2026-12-05T20:11:35+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_1datum",
+      "fraga": "fragor/sol_1datum.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 992.42,
+        "uppskattad_tid_s": 300.0,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 1000000,
+            "uppskattad_ram_mb": 992.42,
+            "uppskattad_tid_s": 300.0,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.19
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 250.2,
+        "topp_rss_mb_vakt": 627.1,
+        "topp_rss_mb_sampling": 627.1,
+        "maxrss_mb_karna": 627.0,
+        "cpu_s_barn": 91.0,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          7.19,
+          5.18,
+          2.59
+        ],
+        "belastning_efter": [
+          6.5,
+          5.97,
+          3.55
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 247.1,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "sol_1datum",
+      "matdatum": "2026-12-05T20:15:48+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_2m",
+      "fraga": "fragor/sol_2m.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 443.11,
+        "uppskattad_tid_s": 75.0,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 443.11,
+            "uppskattad_tid_s": 75.0,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.34
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 55.6,
+        "topp_rss_mb_vakt": 338.4,
+        "topp_rss_mb_sampling": 338.4,
+        "maxrss_mb_karna": 338.1,
+        "cpu_s_barn": 15.6,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          6.54,
+          5.99,
+          3.57
+        ],
+        "belastning_efter": [
+          7.71,
+          6.39,
+          3.85
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 51.2,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "sol_2m",
+      "matdatum": "2026-12-05T20:16:48+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "svf",
+      "fraga": "fragor/svf.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 992.42,
+        "uppskattad_tid_s": 300.0,
+        "jobb": [
+          {
+            "jobb": "svf/bas/mm_150000_6575000",
+            "losare": "dagsljus.svf_mark",
+            "uppskattat_celler": 1000000,
+            "uppskattad_ram_mb": 992.42,
+            "uppskattad_tid_s": 300.0,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.34
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 566.2,
+        "topp_rss_mb_vakt": 955.8,
+        "topp_rss_mb_sampling": 955.8,
+        "maxrss_mb_karna": 963.3,
+        "cpu_s_barn": 181.4,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          7.82,
+          6.44,
+          3.88
+        ],
+        "belastning_efter": [
+          6.45,
+          6.85,
+          5.4
+        ],
+        "jobb": [
+          {
+            "analys": "svf",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 562.6,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "svf",
+      "matdatum": "2026-12-05T20:26:18+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_varm",
+      "fraga": "fragor/sol_varm.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 1011.65,
+        "uppskattad_tid_s": 3.8,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 1000000,
+            "uppskattad_ram_mb": 1011.65,
+            "uppskattad_tid_s": 3.8,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.26
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 4.4,
+        "topp_rss_mb_vakt": 974.9,
+        "topp_rss_mb_sampling": 1072.0,
+        "maxrss_mb_karna": 1119.0,
+        "cpu_s_barn": 4.3,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          4.17,
+          5.42,
+          6.03
+        ],
+        "belastning_efter": [
+          3.99,
+          5.37,
+          6.01
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 3.4,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "sol_varm",
+      "matdatum": "2026-12-05T20:51:15+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "skyfall",
+      "fraga": "fragor/skyfall.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 892.14,
+        "uppskattad_tid_s": 17.155,
+        "jobb": [
+          {
+            "jobb": "skyfall/bas",
+            "losare": "vatten.statisk_fyllning",
+            "uppskattat_celler": 3511876,
+            "uppskattad_ram_mb": 892.14,
+            "uppskattad_tid_s": 17.155,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.68
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 42.1,
+        "topp_rss_mb_vakt": 830.4,
+        "topp_rss_mb_sampling": 830.4,
+        "maxrss_mb_karna": 851.2,
+        "cpu_s_barn": 12.1,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          7.87,
+          6.93,
+          6.44
+        ],
+        "belastning_efter": [
+          7.94,
+          7.06,
+          6.51
+        ],
+        "jobb": [
+          {
+            "analys": "skyfall",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 38.6,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 1874.0,
+      "fall": "skyfall",
+      "matdatum": "2026-12-05T20:43:44+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "vsc",
+      "fraga": "fragor/vsc.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 488.27,
+        "uppskattad_tid_s": 13.089,
+        "jobb": [
+          {
+            "jobb": "vsc/bas/mm_150000_6575000",
+            "losare": "dagsljus.vsc_fasad",
+            "uppskattat_celler": 3511876,
+            "uppskattad_ram_mb": 488.27,
+            "uppskattad_tid_s": 13.089,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.55
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 29.7,
+        "topp_rss_mb_vakt": 379.1,
+        "topp_rss_mb_sampling": 379.1,
+        "maxrss_mb_karna": 378.9,
+        "cpu_s_barn": 8.9,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          8.03,
+          7.1,
+          6.52
+        ],
+        "belastning_efter": [
+          7.81,
+          7.13,
+          6.55
+        ],
+        "jobb": [
+          {
+            "analys": "vsc",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 27.2,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 1874.0,
+      "fall": "vsc",
+      "matdatum": "2026-12-05T20:44:18+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "ekologi",
+      "fraga": "fragor/ekologi.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 488.27,
+        "uppskattad_tid_s": 22.892,
+        "jobb": [
+          {
+            "jobb": "konnektivitet/bas",
+            "losare": "ekologi.konnektivitet",
+            "uppskattat_celler": 35344,
+            "uppskattad_ram_mb": 488.27,
+            "uppskattad_tid_s": 22.892,
+            "ekologi_flackar": 150
+          }
+        ],
+        "tid_for_skattning_s": 2.19
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 48.4,
+        "topp_rss_mb_vakt": 445.9,
+        "topp_rss_mb_sampling": 446.3,
+        "maxrss_mb_karna": 450.4,
+        "cpu_s_barn": 15.6,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          7.82,
+          7.15,
+          6.56
+        ],
+        "belastning_efter": [
+          7.42,
+          7.15,
+          6.6
+        ],
+        "jobb": [
+          {
+            "analys": "konnektivitet",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 44.8,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 1874.0,
+      "fall": "ekologi",
+      "matdatum": "2026-12-05T20:45:11+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_2m",
+      "fraga": "fragor/sol_2m.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 621.84,
+        "uppskattad_tid_s": 69.813,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 877969,
+            "uppskattad_ram_mb": 621.84,
+            "uppskattad_tid_s": 69.813,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.66
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 117.1,
+        "topp_rss_mb_vakt": 629.8,
+        "topp_rss_mb_sampling": 629.8,
+        "maxrss_mb_karna": 629.7,
+        "cpu_s_barn": 54.2,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          7.42,
+          7.15,
+          6.6
+        ],
+        "belastning_efter": [
+          6.17,
+          6.82,
+          6.54
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 115.0,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 1874.0,
+      "fall": "sol_2m",
+      "matdatum": "2026-12-05T20:47:11+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_10_14",
+      "fraga": "fragor/sol_10_14.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 1019.07,
+        "uppskattad_tid_s": 219.005,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_mark",
+            "uppskattat_celler": 3511876,
+            "uppskattad_ram_mb": 1019.07,
+            "uppskattad_tid_s": 219.005,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.76
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 389.8,
+        "topp_rss_mb_vakt": 945.4,
+        "topp_rss_mb_sampling": 945.4,
+        "maxrss_mb_karna": 945.3,
+        "cpu_s_barn": 157.0,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          6.86,
+          5.64,
+          5.6
+        ],
+        "belastning_efter": [
+          6.28,
+          6.14,
+          5.88
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 386.4,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 1874.0,
+      "fall": "sol_10_14",
+      "matdatum": "2026-12-05T21:07:10+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    }
+  ]
+}
