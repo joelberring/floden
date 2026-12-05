@@ -1,9 +1,10 @@
 # ruff: noqa: E501
-"""Paket 3.4 (R1): kontrollen jämför kartans data, inte bildpunkter.
+"""Paket 3.4 (R1): kontrollen jämför kartans data, inte bildpunkter, när avtrycket är signerat.
 
 En ändrad ritning (ny driftsättning, ändrad teckenförklaring) får inte fälla en rapport vars kartor
-bygger på oförändrad data i körningen. Ändrad data, en utbytt bildfil eller en bild som inte är den
-som ritades ska fortfarande stoppa exporten.
+bygger på oförändrad data i körningen, så länge kartans avtryck är signerat med serverns hemlighet.
+Ändrad data, en utbytt bild (också när rapport.json skrivits om), ett borttaget, ändrat eller flyttat
+avtryck och fel hemlighet ska stoppa exporten. Utan giltig signatur är kontrollen som före 3.4.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ from tests.demovarld.test_demo import Demo
 from tests.rapport.test_skissrapport import Miljo
 
 SPAR = "sparbarhet"
+HEMLIGHET = "FLODEN_NYCKELHEMLIGHET"
+INTE_LIKADANT = "ritas inte likadant ur körningen i dag"
 
 
 @pytest.fixture(scope="module")
@@ -75,14 +78,32 @@ def _rapport(m: Miljo) -> Any:
     return m.rt.hamta(r.rapport_id)
 
 
-def test_andrad_ritning_faller_inte_rapporten(m: Miljo, monkeypatch: pytest.MonkeyPatch) -> None:
-    """R1: samma data, annan ritning -> kontrollen godkänner och exporten går."""
+def _signerad(m: Miljo, monkeypatch: pytest.MonkeyPatch, hemlighet: str = "hemlighet-a") -> Any:
+    monkeypatch.setenv(HEMLIGHET, hemlighet)
     r = _rapport(m)
+    assert all(isinstance(k.meta["kartdata"].get("signatur"), str) for k in r.kartor)
+    return r
+
+
+def _bytt_bild(m: Miljo, r: Any, i: int = 0) -> str:
+    """Byter kartans bildfil mot en annan bild; ger den nya bildens sha256."""
+    fil = m.rt.arkiv.rapportmapp(r.rapport_id) / r.kartor[i].fil
+    ny = _vand_bildpunkt_png(fil.read_bytes())
+    fil.write_bytes(ny)
+    return hashlib.sha256(ny).hexdigest()
+
+
+def _fel_for(m: Miljo, r: Any, kart_id: str) -> list[str]:
+    return [f for f in m.fel(r, SPAR) if kart_id in f]
+
+
+def test_andrad_ritning_faller_inte_rapporten(m: Miljo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R1: samma data, annan ritning, giltig signatur -> kontrollen godkänner och exporten går."""
+    r = _signerad(m, monkeypatch)
     assert any(k.typ == "troskel" for k in r.kartor)
     assert {"bas", "scenario", "skillnad"} <= {k.typ for k in r.kartor}
     assert m.rt.kontrollera(r.rapport_id)["godkand"] is True
     _andrad_ritning(monkeypatch)
-    # Ritningen har verkligen ändrats: samma anrop ger nu en annan bild.
     k0 = next(k for k in r.kartor if k.typ == "bas")
     png, _ = m.tjanst.karta(
         k0.korning_id,
@@ -95,15 +116,25 @@ def test_andrad_ritning_faller_inte_rapporten(m: Miljo, monkeypatch: pytest.Monk
         rubrik=k0.meta.get("rubrik"),
         kodversion=k0.meta.get("kodversion"),
     )
-    assert hashlib.sha256(png).hexdigest() != k0.png_sha256
+    assert hashlib.sha256(png).hexdigest() != k0.png_sha256  # ritningen har verkligen ändrats
     assert m.fel(r, SPAR) == []
-    pdf = m.rt.exportera(r.rapport_id, "pdf")
-    assert pdf.read_bytes().startswith(b"%PDF-")
+    assert m.rt.exportera(r.rapport_id, "pdf").read_bytes().startswith(b"%PDF-")
+
+
+def test_utan_hemlighet_ritas_kartan_om_som_forut(m: Miljo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ingen hemlighet: ingen signatur, kontrollen är exakt som före 3.4 (bildpunktskänslig)."""
+    monkeypatch.delenv(HEMLIGHET, raising=False)
+    r = _rapport(m)
+    assert all("signatur" not in k.meta.get("kartdata", {}) for k in r.kartor)
+    assert m.fel(r, SPAR) == []
+    _andrad_ritning(monkeypatch)
+    fel = m.fel(r, SPAR)
+    assert all(any(k.kart_id in f and INTE_LIKADANT in f for f in fel) for k in r.kartor), fel
 
 
 def test_andrad_data_stoppar_exporten(m: Miljo, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Ändrat raster i körningen (alla karttyper, även tröskelkartan) stoppar."""
-    r = _rapport(m)
+    """Ändrat raster i körningen (alla karttyper, även tröskelkartan) stoppar, också med signatur."""
+    r = _signerad(m, monkeypatch)
     orig = m.app.fragor.lager_raster
 
     def andrat(kid: str, lager_id: str) -> dict[str, Any]:
@@ -114,12 +145,12 @@ def test_andrad_data_stoppar_exporten(m: Miljo, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(m.app.fragor, "lager_raster", andrat)
     fel = m.fel(r, SPAR)
     for k in r.kartor:
-        assert any(k.kart_id in f and "data" in f for f in fel), (k.kart_id, fel)
+        assert any(k.kart_id in f and "rastrets värden" in f for f in fel), (k.kart_id, fel)
 
 
 def test_andrade_byggnader_stoppar(m: Miljo, monkeypatch: pytest.MonkeyPatch) -> None:
     """Byggnaderna som ritas i kartan är kartans data: ändras de stoppas kartan."""
-    r = _rapport(m)
+    r = _signerad(m, monkeypatch)
     orig = m.tjanst._resultat
 
     def andrat(kid: str) -> dict[str, Any]:
@@ -131,48 +162,96 @@ def test_andrade_byggnader_stoppar(m: Miljo, monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(m.tjanst, "_resultat", andrat)
     fel = m.fel(r, SPAR)
-    assert any("byggnader" in f for f in fel), fel
+    assert any("byggnaderna" in f for f in fel), fel
 
 
-def test_utbytt_bild_stoppas(m: Miljo) -> None:
-    """En bild som inte är den som ritades ur datan stoppas, även om sha256 i rapporten skrivits om."""
-    r = _rapport(m)
-    fil = m.rt.arkiv.rapportmapp(r.rapport_id) / r.kartor[0].fil
-    ny = _vand_bildpunkt_png(fil.read_bytes())
-    fil.write_bytes(ny)
-    assert any("filen har ändrats" in f for f in m.fel(r, SPAR))
-
-    def skriv_om(d: dict[str, Any]) -> None:
-        d["kartor"][0]["png_sha256"] = hashlib.sha256(ny).hexdigest()
-
-    m.andra(r, skriv_om)
-    fel = m.fel(r, SPAR)
-    assert any(r.kartor[0].kart_id in f and "inte den som ritades" in f for f in fel), fel
-
-
-def test_aldre_karta_utan_dataavtryck_klarar_andrad_ritning(
+def test_utbytt_bild_med_bada_hasharna_omskrivna_stoppas(
     m: Miljo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rapporter från före 3.4 saknar dataavtryck: oförändrad bild, oförändrat manifest och
-    körningens resultatfiler som stämmer med sina K0-manifest räcker, även när ritningen ändrats."""
-    r = _rapport(m)
+    """Granskarens attack 1: ny bild, `png_sha256` och `meta.kartdata.png_sha256` omskrivna."""
+    r = _signerad(m, monkeypatch)
+    ny_sha = _bytt_bild(m, r)
+    assert any("filen har ändrats" in f for f in _fel_for(m, r, r.kartor[0].kart_id))
 
-    def som_aldre(d: dict[str, Any]) -> None:
-        for k in d["kartor"]:
-            k["meta"].pop("kartdata", None)
-            k["meta"].pop("kodversion", None)
+    def skriv_om(d: dict[str, Any]) -> None:
+        d["kartor"][0]["png_sha256"] = ny_sha
+        d["kartor"][0]["meta"]["kartdata"]["png_sha256"] = ny_sha
 
-    m.andra(r, som_aldre)
+    m.andra(r, skriv_om)
+    assert any(INTE_LIKADANT in f for f in _fel_for(m, r, r.kartor[0].kart_id))
+
+
+def test_borttaget_avtryck_och_utbytt_bild_stoppas(
+    m: Miljo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Granskarens attack 2: avtrycket borttaget, ny bild och `png_sha256` omskriven."""
+    r = _signerad(m, monkeypatch)
+    ny_sha = _bytt_bild(m, r)
+
+    def skriv_om(d: dict[str, Any]) -> None:
+        d["kartor"][0]["png_sha256"] = ny_sha
+        d["kartor"][0]["meta"].pop("kartdata")
+
+    m.andra(r, skriv_om)
+    assert any(INTE_LIKADANT in f for f in _fel_for(m, r, r.kartor[0].kart_id))
+
+
+@pytest.mark.parametrize("slag", ["borttaget", "andrad_signatur", "annan_karta", "annan_rapport"])
+def test_ogiltigt_avtryck_ger_omritning(
+    m: Miljo, monkeypatch: pytest.MonkeyPatch, slag: str
+) -> None:
+    """Utan giltig signatur ritas kartan om: med ändrad ritning stoppas den (som på main)."""
+    r = _signerad(m, monkeypatch)
+    annan = _rapport(m) if slag == "annan_rapport" else None
+
+    def andra(d: dict[str, Any]) -> None:
+        k0 = d["kartor"][0]
+        if slag == "borttaget":
+            k0["meta"].pop("kartdata")
+        elif slag == "andrad_signatur":
+            sig = k0["meta"]["kartdata"]["signatur"]
+            k0["meta"]["kartdata"]["signatur"] = ("0" if sig[0] != "0" else "1") + sig[1:]
+        elif slag == "annan_karta":
+            k1 = d["kartor"][1]
+            k0["meta"]["kartdata"] = k1["meta"]["kartdata"]
+            k0["png_sha256"] = k1["png_sha256"]
+            k0["fil"] = k1["fil"]
+        else:
+            assert annan is not None
+            # Samma körning, samma karta, samma data: bara rapport-id skiljer i signaturen.
+            ak = next(k for k in annan.kartor if k.kart_id == k0["kart_id"])
+            assert ak.meta["kartdata"]["sha256"] == k0["meta"]["kartdata"]["sha256"]
+            k0["meta"]["kartdata"] = ak.meta["kartdata"]
+
+    m.andra(r, andra)
     _andrad_ritning(monkeypatch)
+    assert any(INTE_LIKADANT in f for f in _fel_for(m, r, r.kartor[0].kart_id))
+
+
+def test_fel_hemlighet_ger_omritning_och_bytt_hemlighet_med_gammal_kvar_godtas(
+    m: Miljo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r = _signerad(m, monkeypatch, "hemlighet-a")
+    _andrad_ritning(monkeypatch)
+    monkeypatch.setenv(HEMLIGHET, "hemlighet-b")
+    fel = m.fel(r, SPAR)
+    assert all(any(k.kart_id in f and INTE_LIKADANT in f for f in fel) for k in r.kartor), fel
+    # Byte enligt docs/DRIFT.md: ny först, gammal efter komma -> gamla signaturer gäller.
+    monkeypatch.setenv(HEMLIGHET, "hemlighet-b,hemlighet-a")
     assert m.fel(r, SPAR) == []
 
 
-def test_aldre_karta_med_andrad_resultatfil_stoppas(
+def test_hemligheten_hamnar_inte_i_rapporten(m: Miljo, monkeypatch: pytest.MonkeyPatch) -> None:
+    r = _signerad(m, monkeypatch, "en-hemlighet-som-inte-far-synas")
+    text = (m.rt.arkiv.rapportmapp(r.rapport_id) / "rapport.json").read_text(encoding="utf-8")
+    assert "en-hemlighet-som-inte-far-synas" not in text
+
+
+def test_aldre_karta_utan_avtryck_ar_bildpunktskanslig_som_forut(
     m: Miljo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Äldre karta: en resultatfil som inte stämmer med sitt K0-manifest stoppar (när bilden inte
-    längre går att rita likadant)."""
-    r = _rapport(m)
+    """Rapporter från före 3.4 saknar avtryck: ändrad ritning stoppar, som på main (känd följd)."""
+    r = _signerad(m, monkeypatch)
 
     def som_aldre(d: dict[str, Any]) -> None:
         for k in d["kartor"]:
@@ -180,25 +259,7 @@ def test_aldre_karta_med_andrad_resultatfil_stoppas(
             k["meta"].pop("kodversion", None)
 
     m.andra(r, som_aldre)
+    assert m.fel(r, SPAR) == []
     _andrad_ritning(monkeypatch)
-    import json
-    from pathlib import Path
-
-    utmapp = m.rt.kalla.utmapp(r.kartor[0].korning_id)
-    k_bas = next(k for k in r.kartor if k.typ == "bas")
-    res = m.tjanst._resultat(k_bas.korning_id)
-    la = next(x for x in res["lager"] if x["id"] == k_bas.lager_id)
-    rel = la["geotiff"][0]["url"].split("/fil/", 1)[1]
-    tif = Path(utmapp) / rel
-    run = tif.parent / "run.json"
-    orig = run.read_text(encoding="utf-8")
-    d = json.loads(orig)
-    for p in d["utdata"]:
-        if p.get("fil") == tif.name:
-            p["sha256"] = "0" * 64
-    run.write_text(json.dumps(d), encoding="utf-8")
-    try:
-        fel = m.fel(r, SPAR)
-        assert any(k_bas.kart_id in f for f in fel), fel
-    finally:
-        run.write_text(orig, encoding="utf-8")
+    fel = m.fel(r, SPAR)
+    assert all(any(k.kart_id in f and INTE_LIKADANT in f for f in fel) for k in r.kartor), fel

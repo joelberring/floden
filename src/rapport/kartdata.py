@@ -15,12 +15,24 @@ den bygger på, och kontrollen räknar om avtrycket ur körningen:
 
 Avtrycket är sha256 över delarna; varje del har sin egen sha256 så att felet kan säga vad som ändrats.
 Inga tal räknas om och inget ritas.
+
+**Signatur.** Avtrycket ligger i `rapport.json`, som den som kan skriva i rapportmappen kan ändra. Därför
+signeras avtrycket när kartan ritas (`signatur`, HMAC-SHA256) med en nyckel som härleds ur serverns
+hemlighet `FLODEN_NYCKELHEMLIGHET` (`HMAC(hemlighet, "floden-kartdata-v1")`). Signaturen binder rapport-id,
+kart-id, körning, lager, typ, analys, scenario, bildens sha256 och avtrycket, så den kan inte flyttas till
+en annan karta eller rapport. Kontrollen godtar avtrycket (utan omritning) bara om signaturen stämmer
+med någon av hemlighetens nycklar (kommaseparerade, som i `konto.nycklar`: den första signerar, alla
+prövas, så ett byte enligt `docs/DRIFT.md` behåller giltigheten). Saknas hemligheten skrivs ingen
+signatur, och kontrollen ritar om kartan och kräver samma bild, som före paket 3.4. Hemligheten loggas
+aldrig och skrivs aldrig i rapporten.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -59,6 +71,66 @@ DELNAMN: Final[dict[str, str]] = {
     "punkter": "punktfilerna",
     "projektanalys": "projektets sparade analys",
 }
+
+
+HEMLIGHET_MILJOVARIABEL: Final[str] = "FLODEN_NYCKELHEMLIGHET"
+_SIGNATURETIKETT: Final[bytes] = b"floden-kartdata-v1"
+
+
+def _signeringsnycklar(miljo: Mapping[str, str] | None = None) -> list[bytes]:
+    """Nycklar härledda ur serverns hemlighet (första signerar, alla prövas); tom lista utan hemlighet."""
+    raw = (os.environ if miljo is None else miljo).get(HEMLIGHET_MILJOVARIABEL) or ""
+    return [
+        hmac.new(d.strip().encode("utf-8"), _SIGNATURETIKETT, hashlib.sha256).digest()
+        for d in raw.split(",")
+        if d.strip()
+    ]
+
+
+def _signaturinnehall(
+    *, rapport_id: str, kart_id: str, korning_id: str, lager_id: str, typ: str, analys: str,
+    scenario: str | None, png_sha256: str, avtryck: Mapping[str, Any],
+) -> bytes:  # fmt: skip
+    return json.dumps(
+        {
+            "rapport_id": rapport_id,
+            "kart_id": kart_id,
+            "korning_id": korning_id,
+            "lager_id": lager_id,
+            "typ": typ,
+            "analys": analys,
+            "scenario": scenario,
+            "png_sha256": png_sha256,
+            "version": avtryck.get("version"),
+            "sha256": avtryck.get("sha256"),
+            "delar": avtryck.get("delar"),
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+
+
+def signera(innehall: Mapping[str, Any], miljo: Mapping[str, str] | None = None) -> str | None:
+    """HMAC-signatur (hex) för `_signaturinnehall(**innehall)`, eller None utan hemlighet."""
+    nycklar = _signeringsnycklar(miljo)
+    if not nycklar:
+        return None
+    return hmac.new(nycklar[0], _signaturinnehall(**innehall), hashlib.sha256).hexdigest()
+
+
+def signatur_stammer(
+    signatur: Any, innehall: Mapping[str, Any], miljo: Mapping[str, str] | None = None
+) -> bool:
+    """Sant om `signatur` är giltig med någon av hemlighetens nycklar (tidskonstant jämförelse)."""
+    if not isinstance(signatur, str) or not signatur:
+        return False
+    data = _signaturinnehall(**innehall)
+    return any(
+        hmac.compare_digest(hmac.new(n, data, hashlib.sha256).hexdigest(), signatur)
+        for n in _signeringsnycklar(miljo)
+    )
 
 
 class KartdataFel(Exception):

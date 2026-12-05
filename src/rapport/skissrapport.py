@@ -1479,12 +1479,13 @@ class RapportTjanst:
         }
         return png, meta
 
-    def _med_kartdata(self, k: Karta) -> Karta:
-        """Lägger kartans dataavtryck (`meta['kartdata']`, R1) direkt efter att kartan ritats.
+    def _med_kartdata(self, rapport_id: str, k: Karta) -> Karta:
+        """Lägger kartans signerade dataavtryck (`meta['kartdata']`, R1) direkt efter att kartan ritats.
 
-        Kontrollen inför export jämför sedan datan, inte bildpunkterna. Går datan inte att läsa
-        utelämnas avtrycket; kontrollen faller då tillbaka på omritningen som för äldre rapporter."""
-        from rapport.kartdata import KartdataFel, kartdata
+        Med giltig signatur jämför kontrollen inför export datan, inte bildpunkterna. Går datan inte
+        att läsa, eller saknar servern hemlighet, finns ingen giltig signatur och kontrollen ritar om
+        kartan som för äldre rapporter."""
+        from rapport.kartdata import KartdataFel, kartdata, signera
 
         if "kartdata" in k.meta:
             return k
@@ -1501,7 +1502,23 @@ class RapportTjanst:
         except KartdataFel as exc:
             _LOGG.warning("Kartan %s fick inget dataavtryck: %s", k.kart_id, exc)
             return k
-        return replace(k, meta={**k.meta, "kartdata": {**kd, "png_sha256": k.png_sha256}})
+        signatur = signera(
+            {
+                "rapport_id": rapport_id,
+                "kart_id": k.kart_id,
+                "korning_id": k.korning_id,
+                "lager_id": k.lager_id,
+                "typ": k.typ,
+                "analys": k.analys,
+                "scenario": k.scenario,
+                "png_sha256": k.png_sha256,
+                "avtryck": kd,
+            }
+        )
+        ny_kd: dict[str, Any] = {**kd, "png_sha256": k.png_sha256}
+        if signatur is not None:
+            ny_kd["signatur"] = signatur
+        return replace(k, meta={**k.meta, "kartdata": ny_kd})
 
     def _troskelkartor(
         self,
@@ -1677,7 +1694,7 @@ class RapportTjanst:
                         },
                     )
                 )
-        return [self._med_kartdata(k) for k in ut]
+        return [self._med_kartdata(rapport_id, k) for k in ut]
 
     def _kartor(
         self,
@@ -2004,7 +2021,7 @@ class RapportTjanst:
                     sedda_id=sedda_id,
                 )
             )
-        return [self._med_kartdata(k) for k in ut]
+        return [self._med_kartdata(rapport_id, k) for k in ut]
 
     def _vsc_fasad_kartor(
         self,
