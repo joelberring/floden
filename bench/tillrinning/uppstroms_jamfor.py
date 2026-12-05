@@ -32,14 +32,16 @@ FALL: dict[str, list[tuple[str, str, str]]] = {
               ("metoden", "huvud_facit", "huvud_metod"), ("metoden utan inflöde (bara hydrologisk ruta)", "huvud_facit", "huvud_metod_utan_inflode")],
     "huvud_tak": [("tak 300 m (förval)", "huvud_facit", "huvud_metod"), ("tak 150 m", "huvud_facit", "huvud_metod_tak150"),
                   ("tak 100 m", "huvud_facit", "huvud_metod_tak100")],
-    "huvud_hus": [("i dag, med hus", "huvud_hus_facit", "huvud_hus_idag"), ("metoden, med hus (kaskaden ej omräknad)", "huvud_hus_facit", "huvud_metod_hus")],
+    "huvud_hus": [("i dag, med hus", "huvud_hus_facit", "huvud_hus_idag"), ("metoden, med hus (kaskaden ej omräknad)", "huvud_hus_facit", "huvud_metod_hus"),
+                  ("metoden tak 150 m, med hus", "huvud_hus_facit", "huvud_metod_hus_tak150")],
     "vall_upp": [("i dag", "vall_upp_facit", "statisk_0"), ("500 m riktig omgivning", "vall_upp_facit", "vall_upp_upp500"),
-                 ("metoden", "vall_upp_facit", "vall_upp_metod")],
+                 ("metoden", "vall_upp_facit", "vall_upp_metod"), ("metoden tak 150 m", "vall_upp_facit", "vall_upp_metod_tak150")],
     "flack": [("i dag", "flack_facit", "statisk_0"), ("500 m riktig omgivning", "flack_facit", "flack_upp500"),
-              ("metoden", "flack_facit", "flack_metod")],
+              ("metoden", "flack_facit", "flack_metod"), ("metoden tak 150 m", "flack_facit", "flack_metod_tak150")],
     "huvud_dynamik": [("i dag", "huvud_dyn_facit", "huvud_dyn_idag"), ("500 m riktig omgivning", "huvud_dyn_facit", "huvud_dyn_upp500"),
                       ("metoden (inflöde som extra yta)", "huvud_dyn_facit", "huvud_dyn_metod")],
-    "vall_ned": [("i dag", "vall_ned_facit", "statisk_0"), ("metoden", "vall_ned_facit", "vall_ned_metod")],
+    "vall_ned": [("i dag", "vall_ned_facit", "statisk_0"), ("metoden", "vall_ned_facit", "vall_ned_metod"),
+                 ("metoden tak 150 m", "vall_ned_facit", "vall_ned_metod_tak150")],
 }
 
 
@@ -132,6 +134,7 @@ def main() -> int:
         ut["huvud_hus"]["riktning"] = {
             "i dag": riktning(las("huvud_facit"), las("huvud_hus_facit"), las("statisk_0"), las("huvud_hus_idag")),
             "metoden": riktning(las("huvud_facit"), las("huvud_hus_facit"), las("huvud_metod"), las("huvud_metod_hus")),
+            "metoden tak 150 m": riktning(las("huvud_facit"), las("huvud_hus_facit"), las("huvud_metod_tak150"), las("huvud_metod_hus_tak150")),
         }
         print("riktning", ut["huvud_hus"]["riktning"])
     except (OSError, FileNotFoundError):
