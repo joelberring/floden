@@ -1,0 +1,220 @@
+# ruff: noqa: E501
+"""Paket 3.3 i åtgärdsplanen (kodgenomlysningen 2026-12-03, granskning 05): MCP-servern.
+
+R3: scenarioexemplet i `bestallning_skapa` går att köra som det står för ett ritat förslag.
+R4: `rapport_skapa` med auto-påståenden fungerar i demokvarteret utan egen mottagare.
+R7: `rapport_hamta` ger ett svar av hanterbar storlek, med sidor och utdrag.
+R8: ett fel av oväntad typ ger feltext (typ och text, utan sökvägar), inte bara "Error executing tool X".
+R10: `rapport_skapa` nekar körningar som inte hör till rapportens projekt.
+R16 (del): `vanta` tar både `korning_ids` och `korning_id`.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+from collections.abc import Iterator
+from typing import Any
+
+import anyio
+import pytest
+from mcp import Client
+
+from demovarld.demo import LITEN
+from demovarld.varld import nytt_hus_polygon
+from floden_mcp import server as server_mod
+from floden_mcp.server import bygg_server
+from rapport.referensflode import gardens_mottagare
+from tests.demovarld.test_demo import Demo
+from tests.floden_mcp.test_mcp import Mcp
+
+
+@pytest.fixture(scope="module")
+def mcp(demo: Demo, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Mcp]:
+    rot = tmp_path_factory.mktemp("mcp_e3_3")
+    m = Mcp(demo, rot)
+    m.app.rapportmapp = rot / "rapporter"
+    m.server = bygg_server(m.tjanst, logg=m.logg, miljo={"FLODEN_MCP_MODELL": "testmodell"})
+    yield m
+
+
+def _verktyg(mcp: Mcp, namn: str) -> Any:
+    async def _k() -> Any:
+        async with Client(mcp.server) as c:
+            return await c.list_tools()
+
+    return next(t for t in anyio.run(_k).tools if t.name == namn)
+
+
+# ------------------------------------------------------------------ R4 (R16): vanta tar båda namnen
+
+
+def test_vanta_tar_korning_id_och_korning_ids(mcp: Mcp) -> None:
+    gammal = mcp.ok("vanta", {"korning_ids": ["demo-vatten"], "tidsgrans_s": 0})
+    assert gammal["alla_klara"] and [k["korning_id"] for k in gammal["korningar"]] == ["demo-vatten"]
+    ny = mcp.ok("vanta", {"korning_id": "demo-vatten", "tidsgrans_s": 0})
+    assert ny["alla_klara"] and [k["korning_id"] for k in ny["korningar"]] == ["demo-vatten"]
+    # Båda: unionen, utan dubbletter, i ordning.
+    bada = mcp.ok("vanta", {"korning_id": "demo-dagsljus", "korning_ids": ["demo-vatten", "demo-dagsljus"], "tidsgrans_s": 0})
+    assert [k["korning_id"] for k in bada["korningar"]] == ["demo-vatten", "demo-dagsljus"]
+    # Inget av dem: tydligt fel, som förut för en tom lista.
+    for arg in ({}, {"korning_ids": []}):
+        r = mcp.anropa("vanta", arg)
+        assert r.is_error and "korning_id" in r.content[0].text, r.content[0].text
+    schema = _verktyg(mcp, "vanta").input_schema
+    assert {"korning_ids", "korning_id", "tidsgrans_s"} <= set(schema["properties"])
+
+
+# ------------------------------------------------------------------ R8: feltexten följer med
+
+
+def test_ovantat_fel_ger_typ_och_text_utan_sokvag(
+    demo: Demo, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m = Mcp(demo, tmp_path / "r8")
+
+    def _krasch(*_a: Any, **_k: Any) -> Any:
+        raise OSError(2, "Filen saknas", "/srv/floden/data/lokal/hemlig/korning.json")
+
+    monkeypatch.setattr(m.tjanst, "vanta", _krasch)
+    m.server = bygg_server(m.tjanst, logg=m.logg, miljo={})
+    r = m.anropa("vanta", {"korning_ids": ["demo-vatten"], "tidsgrans_s": 0})
+    assert r.is_error
+    text = r.content[0].text
+    assert "FileNotFoundError" in text and "Filen saknas" in text, text
+    assert "/srv/floden" not in text and "hemlig" not in text, text
+    assert "[floden]ovantat_fel" in text, text
+    ref = re.search(r"felreferens ([0-9a-f]{12})", text)
+    assert ref is not None, text
+    rad = m.logg.las(verktyg="vanta")[-1]
+    assert rad["utfall"] == "fel" and "FileNotFoundError" in str(rad.get("fel"))
+
+    def _nyckel(*_a: Any, **_k: Any) -> Any:
+        raise KeyError("jamforelser")
+
+    monkeypatch.setattr(m.tjanst, "vanta", _nyckel)
+    m.server = bygg_server(m.tjanst, logg=m.logg, miljo={})
+    r = m.anropa("vanta", {"korning_ids": ["demo-vatten"], "tidsgrans_s": 0})
+    assert r.is_error and "KeyError" in r.content[0].text and "jamforelser" in r.content[0].text
+
+
+# ------------------------------------------------------------------ R4: auto-påståenden i demon
+
+
+def test_auto_pastaenden_i_demokvarteret_utan_egen_mottagare(mcp: Mcp) -> None:
+    r = mcp.anropa("rapport_skapa", {"korningar": ["demo-vatten"], "auto_pastaenden": True})
+    assert not r.is_error, r.content[0].text
+    d = dict(r.structured_content)
+    h = mcp.ok("rapport_hamta", {"rapport_id": d["rapport_id"]})
+    assert h["pastaenden"], "auto-påståendena saknas"
+    assert "garden" in {mt["namn"] for mt in h["mottagare"]}
+
+
+# ------------------------------------------------------------------ R10: körningarna hör till projektet
+
+
+def test_rapport_skapa_nekar_korning_fran_annat_projekt(
+    mcp: Mcp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fore = len(mcp.ok("rapport_hamta")["rapporter"])
+    original = mcp.app.projekt_for_korning
+    for annat in ("projekt-q", None):
+        monkeypatch.setattr(
+            mcp.app,
+            "projekt_for_korning",
+            lambda kid, _a=annat: _a if kid == "demo-vatten" else original(kid),
+        )
+        r = mcp.anropa("rapport_skapa", {"korningar": ["demo-vatten"]})
+        assert r.is_error, "körning från annat projekt godtogs"
+        text = r.content[0].text
+        assert "demo-vatten" in text and "hör inte till projektet 'demokvarteret'" in text, text
+    monkeypatch.setattr(mcp.app, "projekt_for_korning", original)
+    assert len(mcp.ok("rapport_hamta")["rapporter"]) == fore  # ingen halv rapport sparad
+    # Projektets egen (demo-)körning går som förut.
+    assert mcp.ok("rapport_skapa", {"korningar": ["demo-vatten"]})["rapport_id"]
+
+
+# ------------------------------------------------------------------ R7: rapport_hamta i hanterbar storlek
+
+
+def _storlek(d: Any) -> int:
+    return len(json.dumps(d, ensure_ascii=False))
+
+
+def test_rapport_hamta_delar_upp_stora_rapporter(
+    mcp: Mcp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rid = mcp.ok(
+        "rapport_skapa",
+        {"korningar": ["demo-vatten"], "mottagare": [gardens_mottagare()], "auto_pastaenden": True},
+    )["rapport_id"]
+    hel = mcp.ok("rapport_hamta", {"rapport_id": rid})
+    assert "sidindelning" not in hel  # en liten rapport kommer hel, som förut
+    n_p = len(hel["pastaenden"])
+    assert n_p > 5
+
+    grans = 12_000
+    monkeypatch.setattr(server_mod, "RAPPORT_HAMTA_MAX_TECKEN", grans)
+    kort = mcp.ok("rapport_hamta", {"rapport_id": rid})
+    assert set(hel) <= set(kort), set(hel) - set(kort)  # alla fält finns kvar
+    assert _storlek(kort) <= grans, _storlek(kort)
+    si = kort["sidindelning"]
+    assert si["delad"] is True and si["pastaenden"]["totalt"] == n_p
+    assert 0 < len(kort["pastaenden"]) < n_p
+    assert kort["pastaenden"] == hel["pastaenden"][: len(kort["pastaenden"])]
+    assert "avsnitt" in si["hamta_mer"]
+
+    # Sida för sida ger hela listan, oförändrad (inga tal ändras).
+    per = 4
+    sidor: list[dict[str, Any]] = []
+    sida = 1
+    while True:
+        s = mcp.ok("rapport_hamta", {"rapport_id": rid, "avsnitt": "pastaenden", "sida": sida, "per_sida": per})
+        assert s["rapport_id"] == rid and s["avsnitt"] == "pastaenden"
+        sidor.extend(s["pastaenden"])
+        if sida >= s["sidindelning"]["pastaenden"]["sidor"]:
+            break
+        sida += 1
+    assert sidor == hel["pastaenden"]
+
+    # Utdrag per fråga.
+    fid = hel["pastaenden"][0]["fraga_id"]
+    f = mcp.ok("rapport_hamta", {"rapport_id": rid, "fraga_id": fid})
+    assert f["pastaenden"] and all(p["fraga_id"] == fid for p in f["pastaenden"])
+    assert f["pastaenden"] == [p for p in hel["pastaenden"] if p["fraga_id"] == fid][: len(f["pastaenden"])]
+
+    # Ett avsnitt som inte är en lista kommer helt.
+    k = mcp.ok("rapport_hamta", {"rapport_id": rid, "avsnitt": "katalog"})
+    assert k["katalog"] == hel["katalog"]
+
+    # Okänt avsnitt: tydligt fel med giltiga namn.
+    e = mcp.anropa("rapport_hamta", {"rapport_id": rid, "avsnitt": "finns_inte"})
+    assert e.is_error and "pastaenden" in e.content[0].text
+
+    schema = _verktyg(mcp, "rapport_hamta").input_schema
+    assert {"rapport_id", "avsnitt", "fraga_id", "sida", "per_sida"} <= set(schema["properties"])
+
+
+# ------------------------------------------------------------------ R3: scenarioexemplet går att köra
+
+
+def _exempel_scenario(mcp: Mcp) -> dict[str, Any]:
+    beskr = _verktyg(mcp, "bestallning_skapa").input_schema["properties"]["scenario"]["description"]
+    m = re.search(r"\{'fore'[^}]*\}", beskr)
+    assert m is not None, beskr
+    return dict(ast.literal_eval(m.group(0)))
+
+
+def test_scenarioexemplet_gar_att_kora_for_ett_ritat_forslag(mcp: Mcp) -> None:
+    exempel = _exempel_scenario(mcp)
+    ring = [[e, n] for e, n in nytt_hus_polygon(LITEN.varld())]
+    # Samma hus som demons (18 m): kärnans cache gör körningen snabb.
+    sc = mcp.ok("scenario_skapa", {"namn": "r3 hus", "hus": [{"id": "nytt_hus", "polygon": ring, "hojd_m": 18.0}]})
+    assert sc["sparat"]
+    kor = mcp.ok("kor", {"scenario": sc["scenario"], "analyser": ["vatten.skyfall"]})
+    ids = [k["korning_id"] for k in kor["korningar"]]
+    assert mcp.ok("vanta", {"korning_ids": ids, "tidsgrans_s": 600})["alla_klara"]
+    best = mcp.ok("bestallning_skapa", {"syfte": "Pröva exemplet", "amnen": ["skyfall"], "scenario": exempel})
+    r = mcp.anropa("rapport_skapa", {"korningar": ids, "bestallning_id": best["bestallning_id"]})
+    assert not r.is_error, r.content[0].text
