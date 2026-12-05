@@ -2314,7 +2314,7 @@ def _registrera_rapportverktyg(
         "(t.ex. pastaenden, handelser) visar första sidan och fält som inte ryms ersätts med en markör "
         "{'_kortad': true, 'hamta_med': {...}} (kontrollens godkand och tid följer alltid med); fältet "
         "sidindelning säger vad som är delat. Hämta resten med avsnitt (ett fält eller en sökväg, t.ex. "
-        "'pastaenden', 'katalog.fragor', 'resonemang.kapitel'; listor delas per post, objekt per nyckel), "
+        "'pastaenden', 'katalog.fragor', 'resonemang.kapitel'; listor delas per post, objekt per delfält), "
         "fraga_id (påståendena för en fråga), sida och per_sida.",
     )
     def rapport_hamta(
@@ -2326,7 +2326,7 @@ def _registrera_rapportverktyg(
             Field(
                 description="Bara ett fält ur rapporten, t.ex. 'pastaenden', 'handelser', 'kartor', "
                 "'korningar', 'katalog' eller 'resonemang', eller en sökväg som 'katalog.fragor'. Listor "
-                "kommer sida för sida, objekt per nyckel."
+                "kommer sida för sida, objekt per delfält."
             ),
         ] = None,
         fraga_id: Annotated[
@@ -2661,7 +2661,7 @@ def _rapport_utdrag(
         si["kortade"] = sorted(kortade)
         si["hamta_mer"] = (
             "rapport_hamta(rapport_id, avsnitt='<fält>' eller '<fält>.<nyckel>', sida=n, per_sida=m) ger ett "
-            "fält i taget (listor per post, objekt per nyckel); fraga_id='<id>' ger påståendena för en fråga. "
+            "fält i taget (listor per post, objekt per delfält); fraga_id='<id>' ger påståendena för en fråga. "
             "Ett kortat fält har '_kortad': true. Resursen floden://rapport/<id> ger hela rapporten."
         )
         ut["sidindelning"] = si
