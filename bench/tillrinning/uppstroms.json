@@ -1288,5 +1288,29 @@
       "forb_rust_skarv_python": true,
       "forb_rust_skarv_rust": true
     }
+  },
+  "sjo": {
+    "falt_celler": 1440000,
+    "sjo_celler_med_vatten": 591058,
+    "sjons_niva_m": 29.998,
+    "ruta": [
+      1033,
+      1133,
+      550,
+      650
+    ],
+    "andel_av_rutan_under_vatten": 0.502,
+    "maxrss_fore_skarvning_mb": 402.6,
+    "maxrss_efter_mb": 428.8,
+    "okning_mb": 26.1,
+    "tid_skarvning_och_fyllning_s": 2.1,
+    "celler_yttre_lov": 1066821,
+    "cellfel_min_m": 0.0,
+    "cellfel_max_m": 0.0,
+    "max_djup_i_rutan_m": 0.422,
+    "barnprocess_bara_projekt": {
+      "tid_s": 1.9,
+      "maxrss_mb": 402.6
+    }
   }
 }
