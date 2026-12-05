@@ -34,6 +34,7 @@ import { formateraDjupCm } from "./matverktyg.ts";
 import { nyckeltal, type Amne, type EkologiSvar, type Marksiffror, type Underlag } from "./nyckeltal.ts";
 import { talListaHtml, type CadInmatningsLage } from "./panelhtml.ts";
 import { BYGGNADER_ID, HOJDKURVOR_ID } from "./rasterlager.ts";
+import { arLasare } from "./roll.ts";
 import { kanStartaKorning } from "./tillstand.ts";
 
 export interface MarkSvar {
@@ -988,26 +989,21 @@ export function hjalpText(v: Ritverktyg, aktivRoll: Roll | undefined, grovPekare
   }
 }
 
-/** Projektrollen som bara får läsa (W12). Servern kräver utredare för att spara och räkna. */
-export const LASARE_TEXT = "Du har läsrätt i projektet. Att rita och räkna kräver rollen utredare.";
+export { arLasare, LASARE_TEXT } from "./roll.ts";
 
-/**
- * Sant när servern har lämnat ut rollen läsare för projektet (`roll` i `GET /api/projekt`). Okänd
- * roll (inloggning av, eller projektet saknas i listan) ger falskt: servern avgör då som förut.
- */
-export function arLasare(roll: string | null | undefined): boolean {
-  return roll === "lasare";
+/** Kontots roll i projektet ur projektlistan (W12), eller null om listan inte svarar eller saknar projektet. */
+export async function hamtaProjektRoll(
+  projekt: string,
+  hamtaLista: () => Promise<{ projekt: ReadonlyArray<{ id: string; roll?: string }> }>,
+): Promise<string | null> {
+  try {
+    return (await hamtaLista()).projekt.find((p) => p.id === projekt)?.roll ?? null;
+  } catch {
+    return null;
+  }
 }
 
-/** Texten när "Räkna före och efter" trycks utan några ändringar i förslaget (W13). */
-export const INGA_ANDRINGAR_TEXT = "Förslaget har inga ändringar. Rita en ändring, eller räkna nuläget.";
-
-/**
- * Hinder för att räkna förslaget (W13): ett tomt förslag räknas inte, eftersom servern då skulle räkna
- * det senast sparade. Ger texten att visa, `""` för att tyst avstå (en beräkning pågår), eller null.
- */
-export function forslagKorHinder(indata: { dokTom: boolean; pagar: boolean }): string | null {
-  if (indata.pagar) return "";
-  if (indata.dokTom) return INGA_ANDRINGAR_TEXT;
-  return null;
+/** Får arbetsytan byta till läget (W12)? Läsare får inte gå till Redigera. */
+export function lageTillatetForRoll(lage: string, roll: string | null | undefined): boolean {
+  return !(lage === "redigera" && arLasare(roll));
 }

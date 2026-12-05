@@ -8,7 +8,7 @@ import { KOMMANDON, tangentEtikett, type Kommando, type Tangentkarta } from "../
 import { ARBETSLAGEN, type ArbetsLage } from "../kartforklaring.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
-import { LASARE_TEXT } from "./arbetsyta-hjalp.ts";
+import { arLasare, LASARE_TEXT } from "./arbetsyta-hjalp.ts";
 import { AVBRYT_NOT } from "./vantan.ts";
 import { analysVantarHtml } from "./analysvantan.ts";
 import { GRANSER, gransPos, type LagerVal, type VektorSlag } from "./analyslager.ts";
@@ -273,6 +273,7 @@ export function luftUtanVyHtml(indata: {
   luftSkissSvar: LuftSkissAnalysSvar | null;
   antalValda: number;
   trafikSaknas?: string | null;
+  lasare?: boolean;
   luftSkissLaddar: boolean;
   luftSkissFel: string | null;
   luftSkissVantText?: string | null;
@@ -289,6 +290,7 @@ export function luftUtanVyHtml(indata: {
       skissResultat: indata.luftSkissSvar,
       antalVaglankar: indata.antalValda,
       trafikSaknas: indata.trafikSaknas ?? null,
+      lasare: indata.lasare,
       laddar: indata.luftSkissLaddar,
       fel: indata.luftSkissFel,
       vantText: indata.luftSkissVantText ?? null,
@@ -321,6 +323,7 @@ export function luftMedVyHtml(indata: {
   luftSkissSvar: LuftSkissAnalysSvar | null;
   antalValda: number;
   trafikSaknas?: string | null;
+  lasare?: boolean;
   luftSkissLaddar: boolean;
   luftSkissFel: string | null;
   luftSkissVantText?: string | null;
@@ -335,6 +338,7 @@ export function luftMedVyHtml(indata: {
           skissResultat: indata.luftSkissSvar,
           antalVaglankar: indata.antalValda,
           trafikSaknas: indata.trafikSaknas ?? null,
+      lasare: indata.lasare,
           laddar: indata.luftSkissLaddar,
           fel: indata.luftSkissFel,
           vantText: indata.luftSkissVantText ?? null,
@@ -582,6 +586,24 @@ export function korKnapparBlockHtml(indata: {
       ? `<button type="button" class="flode-knapp diskret ar-kor-alla" id="ar-kor-alla" data-kor-alla="${allaMal}"${kanKoraAlla ? "" : " disabled"}>${esc(allaMal === "forslag" ? etiketter.allaForslag : etiketter.allaNulage)}</button>`
       : "";
   return { knappar, allaKnapp };
+}
+
+/**
+ * Kör-knapparna utifrån projektrollen (W12): för läsare kan ingen körning startas, och knapparna är
+ * avstängda med förklaring. `kanStartaAktivt`/`kanStartaAlla` är vad valen i övrigt tillåter.
+ */
+export function korKnapparForRoll(
+  indata: Omit<Parameters<typeof korKnapparBlockHtml>[0], "kanKoraAktivt" | "kanKoraAlla" | "lasare"> & {
+    roll: string | null | undefined;
+    kanStartaAktivt: boolean;
+    kanStartaAlla: boolean;
+  },
+): { knappar: string; allaKnapp: string; kanKoraAktivt: boolean } {
+  const { roll, kanStartaAktivt, kanStartaAlla, ...rest } = indata;
+  const lasare = arLasare(roll);
+  const kanKoraAktivt = !lasare && !rest.pagar && kanStartaAktivt;
+  const kanKoraAlla = !lasare && !rest.pagar && kanStartaAlla;
+  return { ...korKnapparBlockHtml({ ...rest, kanKoraAktivt, kanKoraAlla, lasare }), kanKoraAktivt };
 }
 
 /**

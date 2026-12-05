@@ -22,6 +22,9 @@ const korning = async (): Promise<Modul> => (await import("./korning.ts")) as Mo
 const hjalp = async (): Promise<Modul> => (await import("./arbetsyta-hjalp.ts")) as Modul;
 const html = async (): Promise<Modul> => (await import("./arbetsyta-html.ts")) as Modul;
 const luft = async (): Promise<Modul> => (await import("./luftflik.ts")) as Modul;
+const buller = async (): Promise<Modul> => (await import("./bullerflik.ts")) as Modul;
+const ekoSkriv = async (): Promise<Modul> => (await import("./ekologi_skrivbord.ts")) as Modul;
+const roll = async (): Promise<Modul> => (await import("./roll.ts")) as Modul;
 
 const T = { timeout: 5_000 };
 const kalla = (s: string): string => readFileSync(new URL(s, import.meta.url), "utf8");
@@ -175,36 +178,102 @@ test("W12: arLasare bara för rollen läsare", T, async () => {
   assert.equal(arLasare(undefined), false);
 });
 
+const VALD_LANK = {
+  lank_id: "l1", gatunamn: "Gatan", koordinater: [[0, 0], [10, 0]], adt_fordon_dygn: 5000, prognos_adt_fordon_dygn: null,
+  hastighet_km_h: 50, andel_tung_pct: 5, adt_kalla: "NVDB", kallmarke: "matt", osaker: false,
+};
+const ETIKETTER = { arFlerAmnen: true, nulage: "Beräkna nuläge", raknaOmNulage: "Räkna om nuläget", forslag: "Räkna förslag", allaNulage: "Beräkna alla ämnen", allaForslag: "Beräkna alla ämnen (förslag)" };
+const KNAPP_BAS = { arEkologiUtanNmd: false, lage: "nulage", harRitatForslag: false, harAktuellt: true, pagar: false, korningLage: undefined, etiketter: ETIKETTER };
+
 test("W12: läsare får avstängda rit- och kör-knappar med förklaring och ingen Räkna alla", T, async () => {
-  const { korKnapparBlockHtml } = await html();
-  const { LASARE_TEXT } = await hjalp();
-  const etiketter = { arFlerAmnen: true, nulage: "Beräkna nuläge", raknaOmNulage: "Räkna om nuläget", forslag: "Räkna förslag", allaNulage: "Beräkna alla ämnen", allaForslag: "Beräkna alla ämnen (förslag)" };
-  const { knappar, allaKnapp } = korKnapparBlockHtml({
-    arEkologiUtanNmd: false, lage: "nulage", harRitatForslag: false, harAktuellt: true, pagar: false,
-    korningLage: undefined, kanKoraAktivt: false, kanKoraAlla: false, etiketter, lasare: true,
-  });
-  assert.equal(typeof LASARE_TEXT, "string");
-  assert.match(knappar, /id="ar-rita-forslag" disabled/);
-  assert.match(knappar, /id="ar-kor-nulage" disabled/);
-  assert.ok(knappar.includes(LASARE_TEXT));
-  assert.equal(allaKnapp, "");
-  // Arbetsytan läser rollen ur projektlistan och spärrar redigeringsläget.
-  const yta = kalla("./arbetsyta.ts");
-  assert.match(yta, /hamtaProjektLista\(\)/);
-  assert.match(yta, /if \(nytt === "redigera" && lasare\) return;/);
+  const { korKnapparForRoll } = await html();
+  const { LASARE_TEXT } = await roll();
+  const ut = korKnapparForRoll({ ...KNAPP_BAS, roll: "lasare", kanStartaAktivt: true, kanStartaAlla: true });
+  assert.equal(ut.kanKoraAktivt, false, "läsaren kan inte starta en körning");
+  assert.match(ut.knappar, /id="ar-rita-forslag" disabled/);
+  assert.match(ut.knappar, /id="ar-kor-nulage" disabled/);
+  assert.ok(ut.knappar.includes(LASARE_TEXT), "förklaringen står vid knapparna");
+  assert.equal(ut.allaKnapp, "");
+});
+
+test("W12: utredare och okänd roll får aktiva knappar och Räkna alla som förut", T, async () => {
+  const { korKnapparForRoll } = await html();
+  const { LASARE_TEXT } = await roll();
+  for (const r of ["utredare", "agare", null]) {
+    const ut = korKnapparForRoll({ ...KNAPP_BAS, roll: r, kanStartaAktivt: true, kanStartaAlla: true });
+    assert.equal(ut.kanKoraAktivt, true, `roll ${r}`);
+    assert.doesNotMatch(ut.knappar, /id="ar-kor-nulage" disabled/);
+    assert.ok(!ut.knappar.includes(LASARE_TEXT));
+    assert.match(ut.allaKnapp, /id="ar-kor-alla"(?! disabled)/);
+  }
+  const pagar = korKnapparForRoll({ ...KNAPP_BAS, pagar: true, roll: "utredare", kanStartaAktivt: true, kanStartaAlla: true });
+  assert.equal(pagar.kanKoraAktivt, false);
+});
+
+test("W12: rollen läses ur projektlistan; läsare får inte gå till Redigera", T, async () => {
+  const { hamtaProjektRoll, lageTillatetForRoll } = await hjalp();
+  const lista = async () => ({ projekt: [{ id: "a", roll: "lasare" }, { id: "b", roll: "utredare" }, { id: "c" }] });
+  assert.equal(await hamtaProjektRoll("a", lista), "lasare");
+  assert.equal(await hamtaProjektRoll("b", lista), "utredare");
+  assert.equal(await hamtaProjektRoll("c", lista), null);
+  assert.equal(await hamtaProjektRoll("x", lista), null);
+  assert.equal(await hamtaProjektRoll("a", async () => { throw new Error("nere"); }), null);
+  assert.equal(lageTillatetForRoll("redigera", "lasare"), false);
+  assert.equal(lageTillatetForRoll("nulage", "lasare"), true);
+  assert.equal(lageTillatetForRoll("redigera", "utredare"), true);
+  assert.equal(lageTillatetForRoll("redigera", null), true);
+});
+
+test("W12: luftskiss, buller och fältlagerimport är avstängda för läsare med samma förklaring", T, async () => {
+  const { LASARE_TEXT } = await roll();
+  const { luftSteg2PanelHtml } = await luft();
+  const vaderLuft = { har_vader_luft: true, vindros: { station_id: null, station_namn: null, sektorer: [] } };
+  const emissionsVal = { lage: "schablon", schablonBekraftad: true };
+  const luftUtr = luftSteg2PanelHtml({ vaderLuft, emissionsVal, antalVaglankar: 1 });
+  assert.match(luftUtr, /id="ar-luft-skiss-kor">/, "utredaren får en aktiv knapp");
+  const luftLas = luftSteg2PanelHtml({ vaderLuft, emissionsVal, antalVaglankar: 1, lasare: true });
+  assert.match(luftLas, /id="ar-luft-skiss-kor" disabled/);
+  assert.ok(luftLas.includes(LASARE_TEXT));
+
+  const { bullerPanelHtml, STANDARD_BULLER_PARAM } = await buller();
+  const bas = { param: { ...STANDARD_BULLER_PARAM }, laddar: false, fel: null, svar: null, scenario: null, visaLager: false, trafikLankar: [], valdaTrafikLankar: [VALD_LANK] };
+  const bUtr = bullerPanelHtml(bas);
+  assert.match(bUtr, /id="ar-bl-kor">/);
+  assert.match(bUtr, /id="ar-bl-spara-trafik">/);
+  const bLas = bullerPanelHtml({ ...bas, lasare: true });
+  assert.match(bLas, /id="ar-bl-kor" disabled/);
+  assert.match(bLas, /id="ar-bl-spara-trafik" disabled/);
+  assert.ok(bLas.includes(LASARE_TEXT));
+
+  const { ekologiSkrivbordPanelHtml } = await ekoSkriv();
+  const eUtr = ekologiSkrivbordPanelHtml({ sammanfattning: null });
+  assert.match(eUtr, /data-ekologi-faltlager-fil \/>/);
+  const eLas = ekologiSkrivbordPanelHtml({ sammanfattning: null, lasare: true });
+  assert.match(eLas, /data-ekologi-faltlager-fil disabled/);
+  assert.ok(eLas.includes(LASARE_TEXT));
 });
 
 // ------------------------------------------------------------------ W13: tomt förslag
 
 test("W13: ett tomt förslag räknas inte och ger texten om inga ändringar", T, async () => {
-  const { forslagKorHinder, INGA_ANDRINGAR_TEXT } = await hjalp();
-  assert.equal(forslagKorHinder({ dokTom: true, pagar: false }), INGA_ANDRINGAR_TEXT);
+  const { stoppaTomtForslag, INGA_ANDRINGAR_TEXT } = await korning();
+  assert.equal(typeof stoppaTomtForslag, "function");
+  const t = tillstandFor("e35-tomt");
+  t.scenario = { slug: "gammalt", namn: "Gammalt" };
+  t.korning = null;
+  assert.equal(stoppaTomtForslag(t), true, "tomt förslag stoppas");
+  assert.equal((t.korning as { fel?: string | null } | null)?.fel, INGA_ANDRINGAR_TEXT);
   assert.match(String(INGA_ANDRINGAR_TEXT), /inga ändringar/);
-  assert.equal(forslagKorHinder({ dokTom: false, pagar: false }), null);
-  assert.equal(forslagKorHinder({ dokTom: true, pagar: true }), "");
-  // Arbetsytan prövar hindret före sparandet, och ett tomt förslag ger inte det gamla scenariot.
+
+  const t2 = tillstandFor("e35-ej-tomt");
+  t2.korning = null;
+  t2.dok.sattBort("hus-1", true);
+  assert.equal(stoppaTomtForslag(t2), false, "ett förslag med ändringar räknas");
+  assert.equal(t2.korning, null);
+
+  // Arbetsytan prövar detta före sparandet, och ett tomt förslag ger inte det gamla scenariot.
   const yta = kalla("./arbetsyta.ts");
-  assert.ok(yta.indexOf("forslagKorHinder(") > 0 && yta.indexOf("forslagKorHinder(") < yta.indexOf("await redigera.sparaNu()"));
+  assert.ok(yta.indexOf("stoppaTomtForslag(t)") > 0 && yta.indexOf("stoppaTomtForslag(t)") < yta.indexOf("await redigera.sparaNu()"));
   const red = kalla("./arbetsyta-redigera.ts");
   assert.doesNotMatch(red, /return Boolean\(t\.scenario\);/);
 });
@@ -221,4 +290,80 @@ test("L7: luftskissen säger varför trafikdata saknas, med serverns text", T, a
   assert.equal(trafikSaknasText({ features: [{}], varningar: [], sammanfattning: { antal_lankar: 1, antal_med_adt: 1 } }), null);
   const panel = luftSteg2PanelHtml({ emissionsVal: { lage: "egen_tabell" }, antalVaglankar: 0, trafikSaknas: utan });
   assert.ok(panel.includes("saknar trafiklager"));
+});
+
+// ------------------------------------------------------------------ W7: rådet i förslagsvägen
+
+test("W7: förslagets körning visar serverns råd, både för ett ämne och för Räkna alla", T, async () => {
+  const { startaKorning } = await korning();
+  const Fel = ApiFel as unknown as new (m: string, s: number, v: number | null, a: string[]) => ApiFel;
+  const api = {
+    intervallMs: 5,
+    korLageIdag: async () => ({}),
+    korScenario: async () => { throw new Fel(NEKAD_TEXT, 422, null, [RAD]); },
+    lageIdagStatus: async () => ({ korningar: [] }),
+    scenarioStatus: async () => ({ korningar: [] }),
+  };
+  const t = tillstandFor("e35-forslag-ett");
+  t.regn = { ...STANDARD_REGNVAL };
+  t.scenario = { slug: "f", namn: "F" };
+  await startaKorning(t, ["vatten.skyfall"], api);
+  assert.ok(String(t.korning?.fel).includes(RAD), "ett ämne");
+
+  const t2 = tillstandFor("e35-forslag-alla");
+  t2.regn = { ...STANDARD_REGNVAL };
+  t2.sol = { ...STANDARD_SOLVAL };
+  t2.scenario = { slug: "f", namn: "F" };
+  await startaKorning(t2, ["vatten.skyfall", "dagsljus.sol"], api, { perAmne: true });
+  const fel = String(t2.korning?.fel);
+  assert.match(fel, /Skyfall: Körningen nekades/);
+  assert.match(fel, /Dagsljus: Körningen nekades/);
+  assert.ok(fel.includes(RAD), "Räkna alla");
+});
+
+// ------------------------------------------------------------------ W7: nekade ämnen efter Avbryt
+
+test("W7: ämnen som inte startade nämns också när väntan avbryts", T, async () => {
+  const { startaLageIdag, avbrytVantan } = await korning();
+  const t = tillstandFor("e35-avbryt");
+  t.regn = { ...STANDARD_REGNVAL };
+  t.sol = { ...STANDARD_SOLVAL };
+  await startaLageIdag(
+    t,
+    ["vatten.skyfall", "dagsljus.sol"],
+    {
+      intervallMs: 60_000,
+      korLageIdag: async (_p: string, a: string[]) => {
+        if (a[0]!.startsWith("vatten")) throw new ApiFel(NEKAD_TEXT, 422);
+        return { lage: "idag", fragor: [{ mall: "dagsljus", korning: { korning_id: "k-sol-a" } }] };
+      },
+      korScenario: async () => ({}),
+      lageIdagStatus: async () => ({ korningar: [{ mall: "dagsljus", status: { korning_id: "k-sol-a", status: "kor" }, vyer: [] }] }),
+      scenarioStatus: async () => ({ korningar: [] }),
+    },
+    { perAmne: true },
+  );
+  assert.equal(t.korning?.klar, false);
+  avbrytVantan(t);
+  const fel = String(t.korning?.fel);
+  assert.match(fel, /Startades inte: Skyfall: Körningen nekades i förväg/);
+});
+
+test("W12: bullerpanelen hämtar rollen och stänger av Beräkna för läsare", T, async () => {
+  const { kopplaBullerPanel } = await buller();
+  const { LASARE_TEXT } = await roll();
+  const falsk = (): { hidden: boolean; innerHTML: string; querySelector: () => null; querySelectorAll: () => never[]; addEventListener: () => void } => ({
+    hidden: false, innerHTML: "", querySelector: () => null, querySelectorAll: () => [], addEventListener: () => undefined,
+  });
+  const opts = (lasare: boolean) => ({
+    projekt: "p", hamtaScenario: () => null, hamtaLage: () => "nulage", hamtaUtbredning: () => null,
+    onBullerlagerAndrat: () => undefined, signal: new AbortController().signal, hamtaLasare: () => lasare,
+  });
+  const las = falsk();
+  kopplaBullerPanel(las, opts(true));
+  assert.match(las.innerHTML, /id="ar-bl-kor" disabled/);
+  assert.ok(las.innerHTML.includes(LASARE_TEXT));
+  const utr = falsk();
+  kopplaBullerPanel(utr, opts(false));
+  assert.match(utr.innerHTML, /id="ar-bl-kor">/);
 });

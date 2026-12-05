@@ -32,7 +32,7 @@ import {
 } from "./analyslager.ts";
 import {
   AMNESNAMN, amneForAnalysId, analyserForAktivtAmne, arLasare, EKOLOGI_UTAN_NMD_TEXT,
-  forslagKorHinder, forvaldaAnalyserForInfo, LASARE_TEXT, harEkologiUnderlag, kanStartaKorningForAnalyser,
+  forvaldaAnalyserForInfo, hamtaProjektRoll, lageTillatetForRoll, LASARE_TEXT, harEkologiUnderlag, kanStartaKorningForAnalyser,
   korKnappEtiketterForAmne, lagerGruppEtikettForAmne, lagerPost, lasKartanForAmne,
   nulageEkologiTalHtml, nulageTipsHtmlForAmne, OSAKERHET_KNAPP_ID, RASTER_OPACITET_FORVAL,
   renderaHjalpElement, skapa3dAterkoppling, skiktVaxlaEtikett, skiktVaxlaIkon,
@@ -41,7 +41,7 @@ import {
   type ProjektVaderLuftApiSvar, type ResultatAmne,
 } from "./arbetsyta-hjalp.ts";
 import {
-  dpcTabellHtml, ekoLagerVaxelHtml, ekologiUtanVyHtml, kartaOverlaggHtml, korKnapparBlockHtml, korStatusHtml, utanResultatHtml,
+  dpcTabellHtml, ekoLagerVaxelHtml, ekologiUtanVyHtml, kartaOverlaggHtml, korKnapparForRoll, korStatusHtml, utanResultatHtml,
   luftMedVyHtml, luftUtanVyHtml, redigeraPanelHtml, redigeraVerktygHtml, snabbLagerInnehallHtml,
   vaxelOchVattenUnderHtml,
 } from "./arbetsyta-html.ts";
@@ -72,7 +72,7 @@ import {
 } from "./gyf-utci.ts";
 import { BasLager, byggnaderMedForslag, skapaKarta } from "./kartdel.ts";
 import { laddaVyResultat } from "./resultatladdning.ts";
-import { arPagaende, aterupptaKorning, avbrytVantan, fortsattVanta, senasteKlaraAvsnitt, startaKorning, startaLageIdag, vidKorning } from "./korning.ts";
+import { arPagaende, aterupptaKorning, avbrytVantan, fortsattVanta, senasteKlaraAvsnitt, startaKorning, startaLageIdag, stoppaTomtForslag, vidKorning } from "./korning.ts";
 import { LUFT_AMNE, luftLagerVal, luftNyckeltal, type EmissionsKallaVal, type LuftSkissAnalysSvar } from "./luftflik.ts";
 import { formateraDjupCm, MatVerktyg } from "./matverktyg.ts";
 import {
@@ -158,8 +158,8 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   let natverkLista: Array<{ natverk_id: string; visningsnamn: string; korbar: boolean; lokalt: boolean }> = [];
   let valtNatverk: string | null = null;
   let lage: ArbetsLage = initialtLage;
-  /** Rollen läsare (W12): rit- och kör-knapparna är avstängda med en förklaring. */
-  let lasare = false;
+  /** Kontots roll i projektet (W12); läsare får avstängda rit- och kör-knappar med en förklaring. */
+  let roll: string | null = null;
   let svep = 0.5;
   let visaTak = false;
   let visaVattenUnder = true;
@@ -311,6 +311,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       aktivtBullerlager = nytt;
       synkaKartaRef();
     },
+    hamtaLasare: () => arLasare(roll),
     onRitaVagAndrad: (aktiv) => {
       if (aktiv) {
         if (mat.aktiv) mat.sattAktiv(false);
@@ -430,10 +431,10 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
           : korAmne === "dagsljus" && inst.solUtdaterat
             ? "Vald solinställning skiljer sig från visat resultat (eller saknar beräkning)."
             : null;
-    const kanKoraAktivt = !lasare && !pagar && kanStartaKorningForAnalyser(malAnalyser, regnFel, avtappningFel, solFel, forlustFel);
-    const kanKoraAlla = !lasare && !pagar && kanStartaKorningForAnalyser(forvaldaAnalyser(), regnFel, avtappningFel, solFel, forlustFel);
-    const { knappar, allaKnapp } = korKnapparBlockHtml({
-      arEkologiUtanNmd, lage, harRitatForslag, harAktuellt, pagar, korningLage: t.korning?.lage, kanKoraAktivt, kanKoraAlla, etiketter, lasare,
+    const { knappar, allaKnapp, kanKoraAktivt } = korKnapparForRoll({
+      arEkologiUtanNmd, lage, harRitatForslag, harAktuellt, pagar, korningLage: t.korning?.lage, etiketter, roll,
+      kanStartaAktivt: kanStartaKorningForAnalyser(malAnalyser, regnFel, avtappningFel, solFel, forlustFel),
+      kanStartaAlla: kanStartaKorningForAnalyser(forvaldaAnalyser(), regnFel, avtappningFel, solFel, forlustFel),
     });
     const status = korStatusHtml({
       pagar, text: t.korning?.text ?? "", tillagg: valtRegn, fel: t.korning?.fel ?? null,
@@ -618,6 +619,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     hamtaAktivtBullerlager: () => aktivtBullerlager, hamtaTrafikLankar: () => trafikLankar,
     hamtaEkologiSkrivbordData: () => ekologiSkrivbordData, hamtaEkologiSkrivbordLagerVal: () => ekologiSkrivbordLagerVal,
     hamtaEkologiSkrivbordLaddar: () => ekologiSkrivbordLaddar, hamtaEkologiSkrivbordFel: () => ekologiSkrivbordFel,
+    hamtaLasare: () => arLasare(roll),
     hamtaLuftEmissionsVal: () => luftEmissionsVal, hamtaLuftEmissionText: () => luftEmissionText,
     hamtaLuftEmissionFormat: () => luftEmissionFormat,
     hamtaTrafikSaknas: () => trafikSaknas,
@@ -670,7 +672,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       const id = k.dataset.lage as ArbetsLage;
       k.setAttribute("aria-pressed", String(id === lage));
       const behovEfter = id === "efter" || id === "skillnad" || id === "svep";
-      const lasSparr = id === "redigera" && lasare;
+      const lasSparr = !lageTillatetForRoll(id, roll);
       k.disabled = (behovEfter && !efterFinns) || lasSparr;
       k.title = lasSparr ? LASARE_TEXT : behovEfter && !efterFinns ? "Beräkna ett förslag först" : "";
     }
@@ -783,7 +785,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
 
   const stallLage = (nytt: ArbetsLage): void => {
     if ((nytt === "efter" || nytt === "skillnad" || nytt === "svep") && !harEfter()) return;
-    if (nytt === "redigera" && lasare) return;
+    if (!lageTillatetForRoll(nytt, roll)) return;
     const till3d = nytt === "3d";
     lage = nytt;
     if (lage === "redigera" || lage === "3d") bullerKontroller?.avbrytVagRitning();
@@ -900,7 +902,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       if (amne === LUFT_AMNE) {
         inne.innerHTML = luftUtanVyHtml({
           pagar, korningText: t.korning?.text ?? "", vaderLuftData, luftEmissionsVal, luftSkissSvar,
-          antalValda: (bullerKontroller?.valdaTrafikLankar() ?? []).length, trafikSaknas,
+          antalValda: (bullerKontroller?.valdaTrafikLankar() ?? []).length, trafikSaknas, lasare: arLasare(roll),
           luftSkissLaddar, luftSkissFel, luftSkissVantText, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"),
         });
         return;
@@ -938,7 +940,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         tal: luftNyckeltal(r.tabeller, lagerPost(r, vy.fore_lager)?.scenario, lagerPost(r, vy.efter_lager)?.scenario),
         las: lasKartanForAmne(amne, vy, kartLageForAnalys(), info?.paahittat !== false),
         lageIdag: kalla === "lage", vaderLuftData, luftEmissionsVal, luftSkissSvar,
-        antalValda: (bullerKontroller?.valdaTrafikLankar() ?? []).length, trafikSaknas,
+        antalValda: (bullerKontroller?.valdaTrafikLankar() ?? []).length, trafikSaknas, lasare: arLasare(roll),
         luftSkissLaddar, luftSkissFel, luftSkissVantText, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"),
       });
       return;
@@ -1111,14 +1113,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     solFel = valideraSolVal(t.sol);
     if (!kanStartaKorningForAnalyser(analyser, regnFel, avtappningFel, solFel, forlustFel)) return;
     // Ett tomt förslag räknas inte (W13): då skulle det senast sparade förslaget räknas i stället.
-    const hinder = forslagKorHinder({ dokTom: t.dok.tom(), pagar: arPagaende(t) });
-    if (hinder !== null) {
-      if (hinder) {
-        t.korning = { slug: t.scenario?.slug ?? "", text: "", klar: true, fel: hinder, startadMs: Date.now() };
-        ritaRegnOchKor();
-      }
-      return;
-    }
+    if (stoppaTomtForslag(t)) return;
     const ok = await redigera.sparaNu();
     if (!ok || !t.scenario || avslutad) {
       if (lage !== "redigera") stallLage("redigera");
@@ -1315,6 +1310,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         hamtaEkologiSkrivbordLagerVal: () => ekologiSkrivbordLagerVal, sattEkologiSkrivbordLagerVal: (v) => { ekologiSkrivbordLagerVal = v; },
         sattEkologiSkrivbordLaddar: (v) => { ekologiSkrivbordLaddar = v; }, sattEkologiSkrivbordFel: (v) => { ekologiSkrivbordFel = v; },
         ritaAnalysPanel, ritaEkologiSkrivbord: karta.ritaEkologiSkrivbord, synkaEkologiSkrivbordKarta: karta.synkaEkologiSkrivbordKarta,
+        hamtaLasare: () => arLasare(roll),
       })
     ) return;
     if (hanteraRegnForlustSolChange(m, regnSolCtx)) return;
@@ -1343,7 +1339,6 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   // ---------- Initiering ----------
   const klar = (async () => {
     try {
-      let roll: string | null;
       [projektSvar, info, , roll] = await Promise.all([
         hamtaProjekt(projekt).catch((e: unknown) => {
           if (e instanceof ApiFel && e.status === 404) return null;
@@ -1352,12 +1347,9 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         hamtaProjektInfo(projekt),
         aterladdaSparadeVyer(t, { lageIdagStatus, scenarioStatus, listaScenarier }),
         // Rollen som servern lämnar ut i projektlistan (W12); utan svar avgör servern som förut.
-        hamtaProjektLista()
-          .then((l) => l.projekt.find((p) => p.id === projekt)?.roll ?? null)
-          .catch(() => null),
+        hamtaProjektRoll(projekt, () => hamtaProjektLista()),
       ]);
-      lasare = arLasare(roll);
-      if (lasare && lage === "redigera") lage = "nulage";
+      if (!lageTillatetForRoll(lage, roll)) lage = "nulage";
     } catch (e) {
       el("ar-laddar").innerHTML = felBeskedHtml(sidFel(e, "Kartan", kontoLage(), `/#/p/${encodeURIComponent(projekt)}/karta`), esc);
       kopplaLaddaOm(el("ar-laddar"));

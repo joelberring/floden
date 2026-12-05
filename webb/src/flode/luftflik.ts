@@ -4,6 +4,7 @@
  * vindförstärkning och årsmedel samt MKN-intervall som tal, med tydlig skiss-märkning.
  * Inga tal räknas fram här: alla siffror kommer ur körningens tabeller eller MKN-svaret.
  */
+import { lasarRad, lasarSparr } from "./roll.ts";
 import type { LagerPost, MatvardeTabell } from "../fragor-typer.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
@@ -309,6 +310,8 @@ export interface LuftSteg2PanelIndata {
   antalVaglankar?: number;
   /** Skälet till att trafikdata saknas (L7), ur `trafikSaknasText`. */
   trafikSaknas?: string | null;
+  /** Rollen läsare (W12): Kör luftskiss är avstängd med förklaring. */
+  lasare?: boolean;
   laddar?: boolean;
   fel?: string | null;
   /** "Väntar på ledig plats …" medan servern svarar 503 (W8). */
@@ -604,7 +607,8 @@ export function luftSteg2PanelHtml(indata: LuftSteg2PanelIndata): string {
       ${emissionHtml}
       <div class="ar-luft-kor-rad">
         ${vagText}
-        <button type="button" class="flode-knapp svart liten" id="ar-luft-skiss-kor"${kanKora ? "" : " disabled"}>${indata.laddar ? "Beräknar …" : "Kör luftskiss"}</button>
+        <button type="button" class="flode-knapp svart liten" id="ar-luft-skiss-kor"${indata.lasare ? lasarSparr(true) : kanKora ? "" : " disabled"}>${indata.laddar ? "Beräknar …" : "Kör luftskiss"}</button>
+        ${lasarRad(indata.lasare)}
       </div>
       <div id="ar-luft-skiss-ut">${resultatHtml}</div>
     </section>`;

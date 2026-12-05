@@ -3,6 +3,7 @@
  * för Steg 2 · Karta & analys (arbetsyta).
  * Inga direkta webbläsar-/WebGL-beroenden: fullt importbar direkt i Node 24.
  */
+import { LASARE_TEXT } from "./roll.ts";
 import { lasJson } from "../api.ts";
 import type { ResultatSvar } from "../fragor-typer.ts";
 import type { BifurkationsPunktPost, ProjektInfo } from "../karta/kartapi.ts";
@@ -354,6 +355,8 @@ export function hanteraLuftOchEkologiSkrivbordChange(
     ritaAnalysPanel: () => void;
     ritaEkologiSkrivbord: () => void;
     synkaEkologiSkrivbordKarta: () => void;
+    /** Sant för rollen läsare (W12): importen skickas inte. */
+    hamtaLasare?: () => boolean;
   },
 ): boolean {
   if (m instanceof HTMLInputElement && m.name === "ar-luft-emissionskalla") {
@@ -402,6 +405,11 @@ export function hanteraLuftOchEkologiSkrivbordChange(
     const fil = m.files?.[0];
     m.value = "";
     if (!fil) return true;
+    if (ctx.hamtaLasare?.()) {
+      ctx.sattEkologiSkrivbordFel(LASARE_TEXT);
+      ctx.ritaEkologiSkrivbord();
+      return true;
+    }
     const check = valideraFaltlagerFil(fil.name, fil.size);
     if (!check.ok) {
       ctx.sattEkologiSkrivbordFel(check.fel);

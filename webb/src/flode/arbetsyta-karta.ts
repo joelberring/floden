@@ -120,6 +120,8 @@ export interface KartaKontext {
   hamtaEkologiSkrivbordLagerVal: () => Record<EkologiSkrivbordLagerId, boolean>;
   hamtaEkologiSkrivbordLaddar: () => boolean;
   hamtaEkologiSkrivbordFel: () => string | null;
+  /** Sant för rollen läsare (W12). */
+  hamtaLasare?: () => boolean;
   hamtaLuftEmissionsVal: () => EmissionsKallaVal;
   hamtaLuftEmissionText: () => string | null;
   hamtaLuftEmissionFormat: () => "csv" | "toml" | null;
@@ -749,6 +751,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
       lagerVal: ctx.hamtaEkologiSkrivbordLagerVal(),
       laddar: ctx.hamtaEkologiSkrivbordLaddar(),
       felmeddelande: ctx.hamtaEkologiSkrivbordFel(),
+      lasare: Boolean(ctx.hamtaLasare?.()),
       projektNamn: ctx.hamtaInfo()?.namn ?? projekt,
     });
   };

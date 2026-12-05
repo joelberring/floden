@@ -222,6 +222,29 @@ function ejStartatText(e: EjStartat): string {
   return e.nekad ? `${mallEtikett(e.mall)}: ${e.text}` : `${mallEtikett(e.mall)} kunde inte startas: ${e.text}`;
 }
 
+/** Beskedet när väntan slutar utan resultat, med de ämnen som inte startade (W7). */
+function medEjStartade(text: string, projekt: string): string {
+  const ej = ejStartadePerProjekt.get(projekt) ?? [];
+  return ej.length > 0 ? `${text} Startades inte: ${ej.map(ejStartatText).join(" · ")}` : text;
+}
+
+/** Texten när "Räkna före och efter" trycks utan några ändringar i förslaget (W13). */
+export const INGA_ANDRINGAR_TEXT = "Förslaget har inga ändringar. Rita en ändring, eller räkna nuläget.";
+
+/**
+ * Före en körning av förslaget (W13): ett tomt förslag räknas inte, eftersom servern då skulle räkna
+ * det senast sparade. Sätter beskedet och ger sant när körningen inte ska startas (också när en
+ * beräkning redan pågår).
+ */
+export function stoppaTomtForslag(t: FlodeTillstand): boolean {
+  if (arPagaende(t)) return true;
+  if (!t.dok.tom()) return false;
+  klaraAvsnittPerProjekt.set(t.projekt, []);
+  t.korning = { slug: t.scenario?.slug ?? "", text: "", klar: true, fel: INGA_ANDRINGAR_TEXT, startadMs: Date.now() };
+  signalera();
+  return true;
+}
+
 function formateraDelFel(
   felade: readonly KorningPost[],
   klara: readonly KorningPost[],
@@ -539,7 +562,7 @@ export function avbrytVantan(t: FlodeTillstand): void {
   vakter.delete(t.projekt);
   if (!k || k.klar) return;
   klaraAvsnittPerProjekt.set(t.projekt, []);
-  t.korning = { ...k, klar: true, text: "", fel: AVBRUTEN_TEXT, kanFortsatta: true };
+  t.korning = { ...k, klar: true, text: "", fel: medEjStartade(AVBRUTEN_TEXT, t.projekt), kanFortsatta: true };
   signalera();
 }
 
@@ -707,7 +730,7 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
       aktivaFilter.delete(t.projekt);
       vakter.delete(t.projekt);
       klaraAvsnittPerProjekt.set(t.projekt, []);
-      t.korning = { ...k, klar: true, text: "", fel: stillaText(gransMs), kanFortsatta: true };
+      t.korning = { ...k, klar: true, text: "", fel: medEjStartade(stillaText(gransMs), t.projekt), kanFortsatta: true };
     } else if (pagaende.length > 0 || vantarPaFler) {
       const fr = relevanta
         .map((x) => x.status.framsteg as { klara: number; totalt: number } | undefined)
@@ -762,7 +785,7 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
         aktivaFilter.delete(t.projekt);
         vakter.delete(t.projekt);
         klaraAvsnittPerProjekt.set(t.projekt, []);
-        t.korning = { ...k, klar: true, text: "", fel: beslut.text, ...(arTillfalligtFel(e) ? { kanFortsatta: true } : {}) };
+        t.korning = { ...k, klar: true, text: "", fel: medEjStartade(beslut.text, t.projekt), ...(arTillfalligtFel(e) ? { kanFortsatta: true } : {}) };
       }
       signaleraEfter = true;
     }
