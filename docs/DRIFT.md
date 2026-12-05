@@ -770,7 +770,7 @@ Viktiga garantier i `floden drift arbetare`:
 
 ### In-container diskstädning och manuell körning (`floden drift stada-disk`)
 
-När `FLODEN_AUTO_STADA_DISK=1` (förval i `docker-compose.prod.yml`) startar `floden webb` en lätt bakgrundstråd (`AutoDiskStadare`) som anropar `gemensamt.lokal_diskstadare.stada_lokal_disk` var `FLODEN_AUTO_STADA_INTERVALL_TIMMAR` timme (förval `24`). Aktiva körningar, demovärlden och projektens refererade körningar skyddas alltid atomiskt, och tillfälliga I/O-fel under städning påverkar aldrig webbservern. Ställ `FLODEN_AUTO_STADA_VID_START=1` för att även köra ett första svep kort efter uppstart.
+När `FLODEN_AUTO_STADA_DISK=1` (förval i `docker-compose.prod.yml`) startar `floden webb` en lätt bakgrundstråd (`AutoDiskStadare`) som anropar `gemensamt.lokal_diskstadare.stada_lokal_disk` var `FLODEN_AUTO_STADA_INTERVALL_TIMMAR` timme (förval `24`). Aktiva körningar, demovärlden, projektens refererade körningar och varje körning som en rapport eller ett rapportjobb pekar på (`data/lokal/rapporter/`, eller `[webb] rapportmapp`; oläsbar rapportfil eller rapportmapp skyddar alla körningar) skyddas alltid atomiskt, och tillfälliga I/O-fel under städning påverkar aldrig webbservern. Ställ `FLODEN_AUTO_STADA_VID_START=1` för att även köra ett första svep kort efter uppstart. `floden lagring stada --alla --torrkor` listar exakt vilka poster som skulle raderas och vilka körningar rapporterna skyddar (`--json`: fälten `planerade` och `skyddade_av_rapport`).
 
 Manuell körning och provkörning i containern:
 

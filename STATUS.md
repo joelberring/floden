@@ -2,6 +2,68 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-05 – Etapp 3, paket 3.4 – Kartkontrollen jämför data, diskstädaren skyddar rapporternas körningar (R1, R2, K10)
+Gjort (gren `e3-4-rapportkontroll`):
+- **R1 (kartkontrollen):** varje ny rapportkarta får när den ritas ett dataavtryck i `meta.kartdata`
+  (`src/rapport/kartdata.py`): sha256 för rastrets värden, takmask, osäker data, lagrets id/roll/enhet/
+  utbredning/cellstorlek, byggnaderna som ritas, `markslag.tif`/`recipient.tif` som vatten- och
+  recipientmasken läses ur (R12), kartans parametrar (typ, scenario, utsnitt, tröskel), samt bildens
+  sha256. VSC på fasad: punktfilerna; UTCI, GYF, luftskiss: projektets sparade analys. Kontrollen
+  "Spåra tal och figurer" ritar inte längre om nya kartor: bildfilen ska vara oförändrad, vara den
+  som ritades (bildens sha256 i avtrycket) och datan i körningen ska ge samma avtryck; annars stoppas
+  exporten med besked om vad som ändrats ("rastrets värden", "byggnaderna", …). Äldre kartor utan
+  avtryck ritas om som förut; ritas de inte likadant godtas de bara om bildfilen är oförändrad,
+  körningen finns i rapporten med oförändrat K0-manifest och varje resultatfil som lagret ritas ur
+  (för skillnadskartor före- och efterlagret) stämmer med sha256 i sitt eget `run.json`. Kartor ur
+  projektets sparade analyser och VSC på fasad kan inte styrkas så och stoppas som förut.
+- **R2/K10 (diskstädaren):** `samla_skyddade_korningar` läser nu rapporter (`<rapportmapp>/*/rapport.json`)
+  och rapportjobb (`<rapportmapp>/jobb/*.json`) i `rapport_rot` (`[webb] rapportmapp`,
+  `FLODEN_LOKAL_DISK_RAPPORT_ROT`) och alltid i `projekt_rot/rapporter` (på servern
+  `data/lokal/rapporter`). Alla fält som slutar på `korning_id` och listor `korningar`/`korning_ids`
+  räknas, och varje fil söks dessutom som text efter befintliga körnings-id. Konservativt: oläsbar
+  rapportfil eller rapportmapp (eller symlänk) skyddar alla körningar och varnar; trasig JSON skyddar
+  körningar vars id står i texten; en referens till en körning som saknas ger varningen "trasig
+  referens". Skyddet byggs före planeringen som övriga skydd och prövas igen omedelbart före varje
+  radering av en körning. `DiskStadaResultat` har två nya fält, `planerade` (exakt vad som raderas,
+  eller vid torrkörning skulle raderas, relativt cache-roten) och `skyddade_av_rapport`; `floden
+  lagring stada --alla --torrkor` skriver ut båda. `auto_stadare` för med `rapport_rot`.
+  `docs/DRIFT.md`: en mening om skyddet och torrkörningen.
+- Tester: `tests/rapport/test_e3_4_kartdata.py` (6) och `tests/gemensamt/test_e3_4_rapportskydd.py`
+  (11, varav ett hoppas över när testet körs som root). Tre förväntade feltexter i `tests/rapport/test_skissrapport.py` bytta (samma fall stoppas,
+  med nytt besked).
+Mätt (lokalt, delad maskin):
+- Före rättningen föll R1-testerna på `main` med "Kartan … ritas inte likadant ur körningen i dag" när
+  bara ritningen ändrats (en bildpunkt i teckenförklaringen, i bas-, efter-, skillnads- och
+  tröskelkartan); alla tio diskstädartester (ett hoppas över som root) föll, bl.a. raderades en 30 dygn
+  gammal körning som en rapport pekade på.
+- Efter: `test_e3_4_kartdata.py` 6/6, `test_skissrapport.py` + `test_e2_nyckeltal_troskel_a4.py` +
+  kartdatatesterna 41/41, `test_e3_4_rapportskydd.py` + `test_lokal_diskstadare.py` + diskdelen av
+  `tests/drift` 29/29 (en hoppad). ruff och mypy rena.
+Öppet:
+- Den som kan skriva i `rapport.json` kan fortfarande byta både bild och sha256 i avtrycket; det
+  skyddet fanns förut bara så länge ritkoden var oförändrad. För äldre kartor gäller samma sak.
+- `meta.kartdata` står inte i K33-tabellen i `docs/DATAKONTRAKT.md` (fältet är additivt, som
+  `kodversion` som inte heller står där). Samordnaren bör lägga till det; jag har inte rört kontraktet.
+- Avtrycket läser maskernas källfiler (`markslag.tif`/`recipient.tif` per ruta) vid varje kontroll;
+  tiden på ett stort Göteborgsprojekt är inte mätt. Tas källfilerna bort (K22-städning, spår 4) stoppas
+  kartan, eftersom kartan inte längre går att styrka.
+- Den sparade kontrollen markeras inte som inaktuell efter en deploy, och något verktyg för att rita om
+  en rapports kartor finns inte (förslag i R1, nya funktioner, inte gjort).
+- K10:s andra del (CLI-processer som märker serverns körningar som avbrutna) hör till K1 och är inte gjord.
+- K22-poster (`karna/jobb`, `karna/scenarier`) som en rapports masker läses ur skyddas inte särskilt.
+Nästa – vad ägaren bör köra på servern innan den automatiska städningen slås på igen (efter att den
+här grenen är sammanslagen och den nya avbildningen körs):
+1. `cd /srv/floden`
+2. Torrkörning, ingenting raderas:
+   `docker compose -f docker-compose.prod.yml exec -T floden floden lagring stada --alla --torrkor --json > stada-torrkorning.json`
+   och i läsbar form `docker compose -f docker-compose.prod.yml exec floden floden lagring stada --alla --torrkor`.
+3. Läs listan: `planerade` är exakt vad som skulle tas bort, `skyddade_av_rapport` de körningar som
+   rapporterna skyddar, `varningar` oläsbara filer och trasiga referenser. Kontrollera att ingen körning
+   som en rapport bygger på står i `planerade`
+   (`python3 -c "import json; d=json.load(open('stada-torrkorning.json')); print(len(d['planerade']), len(d['skyddade_av_rapport'])); print(*d['varningar'], sep='\n')"`).
+4. Först när listan ser rätt ut: ta bort raden `FLODEN_AUTO_STADA_DISK=0` ur `.env` (eller sätt den till
+   `1`) och kör `docker compose -f docker-compose.prod.yml up -d`.
+
 ## 2026-12-04 – Etapp 2, paket 2.1–2.2 – En kö och en minnesbudget (W5, L8, T6, K8, K3)
 Gjort (två commits, en PR, gren `e2-1-ko`):
 - **2.1 (W5, L8, T6, K8):** `FragaTjanst.platser` (`TungaPlatser`, FIFO) delas av körkön, de synkrona
