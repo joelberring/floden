@@ -30,6 +30,8 @@ JSON_UT = HAR / "uppstroms.json"
 FALL: dict[str, list[tuple[str, str, str]]] = {
     "huvud": [("i dag", "huvud_facit", "statisk_0"), ("500 m riktig omgivning", "huvud_facit", "statisk_upp500"),
               ("metoden", "huvud_facit", "huvud_metod"), ("metoden utan inflöde (bara hydrologisk ruta)", "huvud_facit", "huvud_metod_utan_inflode")],
+    "huvud_tak": [("tak 300 m (förval)", "huvud_facit", "huvud_metod"), ("tak 150 m", "huvud_facit", "huvud_metod_tak150"),
+                  ("tak 100 m", "huvud_facit", "huvud_metod_tak100")],
     "huvud_hus": [("i dag, med hus", "huvud_hus_facit", "huvud_hus_idag"), ("metoden, med hus (kaskaden ej omräknad)", "huvud_hus_facit", "huvud_metod_hus")],
     "vall_upp": [("i dag", "vall_upp_facit", "statisk_0"), ("500 m riktig omgivning", "vall_upp_facit", "vall_upp_upp500"),
                  ("metoden", "vall_upp_facit", "vall_upp_metod")],
