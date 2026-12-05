@@ -47,6 +47,12 @@ ANALYS_SKRIVVERKTYG: frozenset[str] = frozenset(
 
 
 def _webbfel_till_flodenfel(exc: FlodenWebbFel) -> FlodenFel:
+    if exc.status_kod == 503:
+        # Alla platser upptagna (åtgärdsplan 2.1): GYF och UTCI kan nu få 503, vilket de aldrig
+        # fick förut. Säg det begripligt och när man kan försöka igen, inte ett rått HTTP-fel.
+        sekunder = getattr(exc, "retry_after_s", None)
+        nar = f"försök igen om {int(sekunder)} s" if sekunder else "försök igen om en stund"
+        return FlodenFel(f"Servern är upptagen, {nar}. ({exc})", "upptagen")
     kod = {
         400: "fel_indata",
         403: "behorighet",

@@ -375,3 +375,45 @@ def test_buller_sparr_och_rapport_skapa_ai_fallback_och_skrivet(
     assert rap["buller_sparrad"]["sparrad"] is False
     assert rap["buller_sparrad"]["nord2000_konform"] is False
     assert mcp.ok("rapport_kontrollera", {"rapport_id": rap["rapport_id"]})["godkand"] is True
+
+
+def test_mcp_gyf_och_utci_vantar_pa_platsen_och_svarar_upptagen(
+    demo: Demo, miljo: Miljo, tmp_path: Path
+) -> None:
+    """Åtgärdsplan 2.1 (granskningen av #268, punkt 5 och 7): MCP:s `analys_gyf` och `analys_utci`
+    tar samma lätta plats som webbens GYF/UTCI. Är den upptagen svarar verktyget begripligt att
+    servern är upptagen och när man kan försöka igen, i stället för ett rått fel."""
+    import threading
+
+    geo, pid = _bygg_komplett_geo_projekt(tmp_path / "g_upptagen", miljo, oppen=True)
+    stack = Stack(demo, miljo, tmp_path / "m_upptagen", behorighet=True)
+    stack.mcp.app.geomapp = geo.geo_rot
+    stack.mcp.app.projektmapp = geo.proj_rot
+    stack.mcp.app.kartverktyg.geomapp = geo.geo_rot
+    stack.mcp.app.kartverktyg.projektrot = geo.proj_rot
+    fragor = stack.mcp.app.fragor
+    fragor.latt_plats_vanta_s = 0.2
+    tagen = threading.Event()
+    slapp = threading.Event()
+
+    def hall() -> None:
+        with fragor.tung_plats("testet", latt=True):
+            tagen.set()
+            slapp.wait(60)
+
+    trad = threading.Thread(target=hall, daemon=True)
+    trad.start()
+    assert tagen.wait(10)
+    anna_tok = _token(miljo, ANNA)
+    try:
+        with TestClient(stack.skydd, base_url="http://floden.test") as client:
+            sess = _initiera(client, {"Authorization": f"Bearer {anna_tok}"})
+            for verktyg in ("analys_gyf", "analys_utci"):
+                fel, txt, _ = anropa_verktyg(client, sess, verktyg, {"projekt": pid})
+                assert fel, verktyg
+                assert "Servern är upptagen" in txt, txt
+                assert "försök igen om 10 s" in txt, txt
+                assert "[floden]upptagen" in txt, txt
+    finally:
+        slapp.set()
+        trad.join(10)
