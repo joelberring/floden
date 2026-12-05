@@ -13,6 +13,7 @@ redan finns i cachen körs inte igen.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import math
 import os
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
 from gemensamt.hash import sha256_fil
 from gemensamt.manifest import FilPost, RunManifest, skapa_manifest
@@ -71,7 +73,8 @@ class Kalibrering:
     """Skattningens konstanter för en lösarfamilj (etapp 4.1).
 
     `tid_s = TIDSFAKTOR_SERVER * (tid_bas_s + tid_per_enhet_s * arbete + tid_s_per_mcell *
-    celler / 1e6)`, där `arbete` mäts i `enhet`; `ram_mb = _BAS_RAM_MB + ram_mb_per_mcell * celler / 1e6` (dagsljus lägger till
+    celler / 1e6)`, där `arbete` mäts i `enhet`;
+    `ram_mb = _BAS_RAM_MB + ram_mb_per_mcell * celler / 1e6` (dagsljus lägger till
     horisontkuben, se `_dagsljus_skattning`). `matt_max_celler` är största uppmätta fall: över
     det, och när `kalibrerad` är falskt, räknas skattningen som osäker och förhandsgranskningen
     varnar i stället för att neka (utom långt över gränsen, se `OSAKERHET_*`)."""
@@ -84,6 +87,9 @@ class Kalibrering:
     kalibrerad: bool
     kalla: str
     tid_s_per_mcell: float = 0.0
+    ram_mb_per_mcell_k1: float = 0.0
+    """Dagsljus: minne per miljon K1-celler (1 m) som läses in till mosaiken, utöver
+    `ram_mb_per_mcell` per mosaikcell (skiljer sig när cellstorlek_m är större än K1)."""
 
 
 TIDSFAKTOR_SERVER = 1.0
@@ -130,16 +136,18 @@ KALIBRERING: dict[str, Kalibrering] = {
         tid_bas_s=2.0,
         tid_per_enhet_s=2.5e-9,
         enhet="cellsteg (målcell × riktning × strålsteg inom mosaiken)",
-        ram_mb_per_mcell=65.0,
+        ram_mb_per_mcell=50.0,
+        ram_mb_per_mcell_k1=25.0,
         matt_max_celler=3_511_876,
         kalibrerad=True,
         kalla="bench/forhandsgranskning sol, sol_2m, svf (0,06–3,5 M målceller)",
     ),
     "dagsljus.forberaknad_horisont": Kalibrering(
         tid_bas_s=2.0,
-        tid_per_enhet_s=1.0e-8,
+        tid_per_enhet_s=1.5e-8,
         enhet="målcell × riktning (inläsning av förberäknad horisont)",
-        ram_mb_per_mcell=65.0,
+        ram_mb_per_mcell=50.0,
+        ram_mb_per_mcell_k1=25.0,
         matt_max_celler=1_000_000,
         kalibrerad=True,
         kalla="bench/forhandsgranskning sol_varm (0,25–1 M)",
@@ -165,7 +173,7 @@ KALIBRERING: dict[str, Kalibrering] = {
     ),
     "luft": Kalibrering(
         tid_bas_s=2.0,
-        tid_per_enhet_s=1.0e-7,
+        tid_per_enhet_s=8.5e-8,
         enhet="3D-cell × LBM-steg × riktning",
         ram_mb_per_mcell=0.0,
         matt_max_celler=0,
@@ -1094,6 +1102,16 @@ def _k1_byggnader(mapp: Path, memo: dict[Path, _K1Byggnader]) -> _K1Byggnader:
     return ut
 
 
+@functools.lru_cache(maxsize=4096)
+def _stralsteg(az: int, i: int, rmax_celler: float) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Strålens cellföljd (dj, di) för riktning `i` av `az` (samma för alla celler; cachad,
+    eftersom många jobb i en plan har samma riktningar och radie)."""
+    from dagsljus.horisont import riktningar_rad, stralsekvens
+
+    dj, di, _t = stralsekvens(float(riktningar_rad(az)[i]), rmax_celler)
+    return np.asarray(dj, dtype=np.int64), np.asarray(di, dtype=np.int64)
+
+
 def _cellsteg_per_riktning(
     az: int,
     riktningar: frozenset[int] | range,
@@ -1104,14 +1122,11 @@ def _cellsteg_per_riktning(
     """Antal (målcell, strålsteg) som horisontpasset räknar per riktning: för varje steg i
     strålens cellföljd, de målceller vars granne ligger inom mosaiken (samma gränser som
     `dagsljus.horisont.horisont_riktning_ruta`). Tidig avbrytning räknas inte (övre gräns)."""
-    from dagsljus.horisont import riktningar_rad, stralsekvens
-
     ny, nx = form
     r_a, r_b, c_a, c_b = fonster
-    phi = riktningar_rad(int(az))
     ut: dict[int, int] = {}
     for i in riktningar:
-        dj, di, _t = stralsekvens(float(phi[i]), rmax_celler)
+        dj, di = _stralsteg(int(az), int(i), float(rmax_celler))
         a0 = np.maximum(r_a, -di)
         a1 = np.minimum(r_b, ny - di)
         q0 = np.maximum(c_a, -dj)
@@ -1155,12 +1170,15 @@ class _DagsljusSkattning:
     ram_mb: float
     tid_s: float
     osaker: list[str]
+    """Osäkerhet i både tid och minne."""
     riktningar: int
     cellsteg: int
     forberaknad: bool
     tva_pass: bool
     sol_alternativ: list[tuple[float, float, float, float]] = field(default_factory=list)
     """(start_timme, slut_timme, tid_s, ram_mb) för de tidsfönster som prövats i rådet (4.2)."""
+    osaker_tid: list[str] = field(default_factory=list)
+    """Osäkerhet bara i tiden (minnet är kubens kända storlek)."""
 
 
 def _dagsljus_skattning(
@@ -1177,6 +1195,7 @@ def _dagsljus_skattning(
     cell_m = max(1e-6, float(p.get("cellstorlek_m", max(dx_base, 1.0))))
     az = int(p.get("azimutriktningar", 36))
     osaker: list[str] = []
+    osaker_tid: list[str] = []
     radie_m = float(j.radie_m or 0.0)
     form: tuple[int, int] | None = None
     fonster: tuple[int, int, int, int] | None = None
@@ -1218,6 +1237,7 @@ def _dagsljus_skattning(
         form = (max(1, round((my1 - my0) / cell_m)), max(1, round((mx1 - mx0) / cell_m)))
     mal = max(1, (fonster[1] - fonster[0]) * (fonster[3] - fonster[2]))
     mosaik = max(1, form[0] * form[1])
+    k1_celler = mosaik * (cell_m / max(dx_base, 1e-6)) ** 2
     tva_pass = any(_k1_byggnader(Path(r.mapp), bygg_memo).standard > 0 for r in synliga_rutor)
     pass_faktor = 2 if tva_pass else 1
 
@@ -1271,23 +1291,29 @@ def _dagsljus_skattning(
         if forberaknad:
             kal_f = _kal("dagsljus.forberaknad_horisont")
             tid = _tid_s(kal_f, az * mal * pass_faktor)
-            # Förberäknad horisont läses in för alla riktningar, inte bara solens.
-            ram = _ram_mb(kal_f, mosaik, 4.0 * az * mal * pass_faktor)
+            # Förberäknad horisont läses in för alla riktningar, inte bara solens (4 byte), och
+            # lösaren kontrollerar kuben med `isfinite` (1 byte per värde, tillfälligt). Minnet
+            # är kubens kända storlek; bara tiden är osäker utanför det uppmätta området.
+            ram = _ram_mb(
+                kal_f, mosaik, 5.0 * az * mal * pass_faktor + kal_f.ram_mb_per_mcell_k1 * k1_celler
+                * 2**20 / 1e6
+            )
             if mal > kal_f.matt_max_celler:
-                osaker.append(
+                osaker_tid.append(
                     f"förberäknad horisont med {mal} målceller, fler än uppmätt "
                     f"({kal_f.matt_max_celler})"
                 )
         else:
             tid = _tid_s(kal_pass, cellsteg)
+            k1_bytes = kal_pass.ram_mb_per_mcell_k1 * k1_celler * 2**20 / 1e6
             if losare in _HORISONTLOSARE_MED_KUB:
-                ram = _ram_mb(kal_pass, mosaik, kub_bytes)
+                ram = _ram_mb(kal_pass, mosaik, kub_bytes + k1_bytes)
             else:
                 # Sammanhängande sol och skuggmask: en synlighetsbit per solläge och målcell.
                 n_lagen = max(1, len(p.get("datum", [0]))) * max(
                     1, round(1440.0 / float(p.get("steg_min", 10.0)))
                 )
-                ram = _ram_mb(kal_pass, mosaik, float(n_lagen) * mal * pass_faktor)
+                ram = _ram_mb(kal_pass, mosaik, float(n_lagen) * mal * pass_faktor + k1_bytes)
                 osaker.append("minnet för sammanhängande sol och skuggmask är inte uppmätt")
             if mal > kal_pass.matt_max_celler:
                 osaker.append(f"{mal} målceller, fler än uppmätt ({kal_pass.matt_max_celler})")
@@ -1314,7 +1340,15 @@ def _dagsljus_skattning(
                     start_h,
                     slut_h,
                     round(_tid_s(kal_pass, steg_alt), 1),
-                    round(_ram_mb(kal_pass, mosaik, 4.0 * len(rikt_alt) * mal * pass_faktor), 1),
+                    round(
+                        _ram_mb(
+                            kal_pass,
+                            mosaik,
+                            4.0 * len(rikt_alt) * mal * pass_faktor
+                            + kal_pass.ram_mb_per_mcell_k1 * k1_celler * 2**20 / 1e6,
+                        ),
+                        1,
+                    ),
                 )
             )
     return _DagsljusSkattning(
@@ -1328,6 +1362,7 @@ def _dagsljus_skattning(
         forberaknad=bool(forberaknad),
         tva_pass=bool(tva_pass),
         sol_alternativ=alternativ,
+        osaker_tid=osaker_tid,
     )
 
 
@@ -1528,6 +1563,7 @@ def forhandsgranska(
         ekologi_flackar: int | None = None
         rek_cell: float | None = None
         osaker: list[str] = []
+        osaker_tid: list[str] = []
         celltak: tuple[int, int, str] | None = None
         sol_alternativ: list[tuple[float, float, float, float]] = []
         box = (ux0, uy0, ux1, uy1)
@@ -1564,6 +1600,7 @@ def forhandsgranska(
             celler = d.mal_celler
             tid_skattad, ram_skattad = d.tid_s, d.ram_mb
             osaker.extend(d.osaker)
+            osaker_tid.extend(d.osaker_tid)
             sol_alternativ = d.sol_alternativ
             try:
                 from dagsljus.floden_losare import max_dagsljus_celler
@@ -1636,7 +1673,7 @@ def forhandsgranska(
         else:
             ram_mb = round(ram_skattad, 2)
             tid_s = round(tid_skattad, 3)
-            if osaker:
+            if osaker or osaker_tid:
                 alla_osakra.add(j.etikett)
 
             if kontrollera_indata_nan:
@@ -1744,8 +1781,9 @@ def forhandsgranska(
                 )
                 _lagg_till(atgarder, atgard)
             f_ram = OSAKERHET_OKALIBRERAD if osaker else OSAKERHET_RAM
-            f_tid = OSAKERHET_OKALIBRERAD if osaker else OSAKERHET_TID
-            osaker_text = f" Skattningen är osäker: {'; '.join(osaker)}." if osaker else ""
+            f_tid = OSAKERHET_OKALIBRERAD if (osaker or osaker_tid) else OSAKERHET_TID
+            alla_skal = [*osaker, *osaker_tid]
+            osaker_text = f" Skattningen är osäker: {'; '.join(alla_skal)}." if alla_skal else ""
             if ram_grans is not None and ram_mb > ram_grans:
                 if ram_mb / f_ram > ram_grans:
                     _lagg_till(
@@ -1804,7 +1842,7 @@ def forhandsgranska(
                 hinder=tuple(hinder),
                 atgarder=tuple(atgarder),
                 varningar=tuple(varningar),
-                skattning_osaker=() if j.i_cache else tuple(osaker),
+                skattning_osaker=() if j.i_cache else (*osaker, *osaker_tid),
             )
         )
 

@@ -20,6 +20,7 @@ Fall (`--fall`):
   fläckgränsen inte stoppar mätningen; gränsen ägs av paket 3.2).
 - `sol_2m`: sol med `cellstorlek_m = 2` (rådet "öka cellstorlek_m" prövat).
 - `sol_1datum`: sol med bara första datumet (20 mars), som i genomlysningens röktest.
+- `sol_10_14`: sol med tidsfönstret 10–14 (rådet som förhandsgranskningen ger för 1 874 m).
 - `sol_varm`: sol med förberäknad horisont (`geografi.mappa_horisont.berakna_horisont_for_ruta`,
   samma funktion som geografibygget); förberäkningens egen tid och minne mäts också.
 """
@@ -45,14 +46,26 @@ REPO = HAR.parents[1]
 VS = REPO / "bench" / "verklig_storlek"
 STANDARD_SIDOR = (500.0, 1000.0, 1874.0)
 STANDARD_FALL = ("skyfall", "vsc", "ekologi", "sol", "sol_1datum", "sol_2m", "svf", "sol_varm")
+EXTRA_FALL = ("sol_10_14",)
+"""Rådet för sol prövat: tidsfönstret 10–14 som förhandsgranskningen föreslår för 1 874 m."""
 
 
 def _importera_vs() -> tuple[Any, Any]:
-    sys.path.insert(0, str(VS))
-    import generera  # type: ignore[import-not-found]
-    import matning  # type: ignore[import-not-found]
+    """`generera` och `matning` ur bench/verklig_storlek, under egna namn (den här filen heter
+    också matning.py)."""
+    import importlib.util
 
-    return generera, matning
+    ut = []
+    for namn in ("generera", "matning"):
+        modnamn = f"verklig_storlek_{namn}"
+        if modnamn not in sys.modules:
+            spec = importlib.util.spec_from_file_location(modnamn, VS / f"{namn}.py")
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[modnamn] = mod
+            spec.loader.exec_module(mod)
+        ut.append(sys.modules[modnamn])
+    return ut[0], ut[1]
 
 
 def generera_storlek(sida_m: float, ut: Path) -> dict[str, Any]:
@@ -77,6 +90,10 @@ def _skriv_extra_fragor(data: Path) -> None:
         encoding="utf-8",
     )
     (fdir / "sol_varm.toml").write_text(sol, encoding="utf-8")
+    (fdir / "sol_10_14.toml").write_text(
+        sol.replace("h_min_grader = 5 }", "h_min_grader = 5, start_timme = 10, slut_timme = 14 }"),
+        encoding="utf-8",
+    )
     eko = (fdir / "ekologi_max500.toml").read_text(encoding="utf-8")
     (fdir / "ekologi.toml").write_text(eko, encoding="utf-8")
 
@@ -85,9 +102,29 @@ def forberakna_horisont(data: Path) -> dict[str, Any]:
     """Förberäknar horisonten för K1-rutan med solfrågans parametrar, som geografibygget gör,
     i `<data>/horisont/<ruta>/` (upptäcks av lösaren bredvid `<data>/k1/<ruta>/`)."""
     import tomllib
+    import zipfile
 
+    import numpy as np
+
+    import dagsljus.horisont as dh
     from geografi.mappa_horisont import berakna_horisont_for_ruta
     from karna.rutscenario import _las_ruta
+
+    def _snal_skrivare(
+        sokvag: Path, h_rad: Any, *, h0_rad: Any = None, lagra_exakt_f32: bool = True
+    ) -> Path:
+        # Samma innehåll som `skriv_horisont_profil` (h_rad.npy, som lösaren läser först), men
+        # skrivet direkt till zip-posten utan kopior i minnet: 1 000 m-fallet dödades (SIGKILL)
+        # av mätmaskinens minne med originalet (kub + uint16-kopia + två buffertkopior).
+        _ = lagra_exakt_f32
+        with zipfile.ZipFile(sokvag, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+            for namn, kub in (("h_rad.npy", h_rad), ("h0_rad.npy", h0_rad)):
+                if kub is not None:
+                    with zf.open(namn, "w", force_zip64=True) as fh:
+                        np.lib.format.write_array(fh, np.ascontiguousarray(kub, np.float32))
+        return Path(sokvag)
+
+    dh.skriv_horisont_profil = _snal_skrivare  # type: ignore[assignment]
 
     fraga = tomllib.loads((data / "fragor" / "sol.toml").read_text(encoding="utf-8"))
     p = fraga["analyser"][0]["parametrar"]
@@ -222,6 +259,12 @@ def _skriv(
         idx = STANDARD_FALL.index(fall) if fall in STANDARD_FALL else 99
         return (float(sida), idx, fall)
 
+    try:
+        maskin = matning.maskin()
+    except Exception as exc:  # noqa: BLE001 - t.ex. utan git i avbildningen på servern
+        import platform
+
+        maskin = {"python": platform.python_version(), "karnor": os.cpu_count(), "fel": str(exc)}
     data = {
         "paket": "4.1 (åtgärdsplanen 2026-12-03): kalibrering av förhandsgranskningen",
         "beskrivning": (
@@ -230,7 +273,7 @@ def _skriv(
             "RAM-gräns; tidsgränsen höjd så att varje fall mäts klart."
         ),
         "datum": datetime.now(UTC).isoformat(timespec="seconds"),
-        "maskin": matning.maskin(),
+        "maskin": maskin,
         "omraden": omraden,
         "forberakning_horisont": forberakningar,
         "fall": [poster[k] for k in sorted(poster, key=nyckel)],

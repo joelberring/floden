@@ -93,7 +93,9 @@ def main(argv: list[str] | None = None) -> int:
             poster.append(post)
     finally:
         shutil.rmtree(data.parent, ignore_errors=True)
-    _, matning = __import__("matning")._importera_vs()
+    from matning import _importera_vs  # type: ignore[import-not-found]
+
+    _, matning = _importera_vs()
     ut = {
         "paket": "4.1 (åtgärdsplanen 2026-12-03): kalibrering av luftens skattning (L6)",
         "datum": datetime.now(UTC).isoformat(timespec="seconds"),
