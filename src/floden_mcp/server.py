@@ -2311,9 +2311,11 @@ def _registrera_rapportverktyg(
         "Hämtar en rapport (K33): frågor, påståenden med ifyllda tal och belägg, kartor, metoder, "
         "kontroll och exporter. Utan rapport_id: listar rapporterna. Samma innehåll som resursen "
         "floden://rapport/{rapport_id}, men en stor rapport delas upp: alla fält finns med, listorna "
-        "(t.ex. pastaenden, handelser) visar första sidan och stora avsnitt tas med i kort form; "
-        "fältet sidindelning säger vad som är kortat. Hämta resten med avsnitt (ett fält, t.ex. "
-        "'pastaenden', 'resonemang'), fraga_id (påståendena för en fråga), sida och per_sida.",
+        "(t.ex. pastaenden, handelser) visar första sidan och fält som inte ryms ersätts med en markör "
+        "{'_kortad': true, 'hamta_med': {...}} (kontrollens godkand och tid följer alltid med); fältet "
+        "sidindelning säger vad som är delat. Hämta resten med avsnitt (ett fält eller en sökväg, t.ex. "
+        "'pastaenden', 'katalog.fragor', 'resonemang.kapitel'; listor delas per post, objekt per nyckel), "
+        "fraga_id (påståendena för en fråga), sida och per_sida.",
     )
     def rapport_hamta(
         rapport_id: Annotated[str | None, Field(description="Rapport-id; utelämnat = lista.")] = None,
@@ -2323,7 +2325,8 @@ def _registrera_rapportverktyg(
             str | None,
             Field(
                 description="Bara ett fält ur rapporten, t.ex. 'pastaenden', 'handelser', 'kartor', "
-                "'korningar', 'katalog' eller 'resonemang'. Listor kommer sida för sida."
+                "'korningar', 'katalog' eller 'resonemang', eller en sökväg som 'katalog.fragor'. Listor "
+                "kommer sida för sida, objekt per nyckel."
             ),
         ] = None,
         fraga_id: Annotated[
@@ -2514,22 +2517,31 @@ demorapporten för skyfall med alla påståenden är ca 52 000 och kommer hel so
 RAPPORT_HAMTA_PER_SIDA = 10
 RAPPORT_HAMTA_MAX_PER_SIDA = 100
 _RAPPORT_LISTOR = ("pastaenden", "handelser", "kartor", "korningar")
-"""Listfält i K33 som delas i sidor."""
+"""Listfält i K33 som visar första sidan när hela rapporten inte ryms."""
+_ALDRIG_KORTADE = ("rapport_id", "sammanfattning", "ai_resonemang", "kontrakt", "dataklass")
 
 
 def _json_tecken(obj: Any) -> int:
     return len(json.dumps(obj, ensure_ascii=False, default=str))
 
 
-def _tom_som(v: Any) -> Any:
-    """Ett tomt värde av samma typ (fältet finns kvar; `sidindelning.kortade` säger att det är kortat)."""
+def _kortad_markor(falt: str, v: Any) -> dict[str, Any]:
+    """Uttrycklig markör för ett fält som inte får plats (R7): aldrig ett tomt värde som kan läsas som
+    'inget' eller 'godkänt'. Kontrollens status (godkand, tid) följer alltid med."""
+    ut: dict[str, Any] = {
+        "_kortad": True,
+        "hamta_med": {"avsnitt": falt},
+        "typ": "lista" if isinstance(v, list) else ("objekt" if isinstance(v, Mapping) else type(v).__name__),
+        "tecken": _json_tecken(v),
+    }
     if isinstance(v, Mapping):
-        return {}
-    if isinstance(v, list):
-        return []
-    if isinstance(v, str):
-        return ""
-    return None
+        ut["nycklar"] = [str(k) for k in v]
+    elif isinstance(v, list):
+        ut["antal"] = len(v)
+    if falt == "kontroll" and isinstance(v, Mapping):
+        ut["godkand"] = v.get("godkand")
+        ut["tid"] = v.get("tid")
+    return ut
 
 
 def _sida_av(lista: list[Any], sida: int, per_sida: int) -> tuple[list[Any], dict[str, Any]]:
@@ -2547,6 +2559,22 @@ def _sida_av(lista: list[Any], sida: int, per_sida: int) -> tuple[list[Any], dic
     }
 
 
+def _hamta_sokvag(d: Mapping[str, Any], avsnitt: str) -> Any:
+    """Värdet för `avsnitt`: ett fält ('katalog') eller en sökväg genom objekt ('katalog.fragor')."""
+    delar = avsnitt.split(".")
+    if delar[0] not in d:
+        raise ValueError(f"Okänt avsnitt '{avsnitt}'. Välj bland: {', '.join(sorted(d))}")
+    v: Any = d[delar[0]]
+    for i, del_namn in enumerate(delar[1:], start=1):
+        if not isinstance(v, Mapping) or del_namn not in v:
+            nycklar = ", ".join(str(k) for k in v) if isinstance(v, Mapping) else "inga (inte ett objekt)"
+            raise ValueError(
+                f"Okänt avsnitt '{avsnitt}': '{'.'.join(delar[:i])}' har inte '{del_namn}'. Nycklar: {nycklar}"
+            )
+        v = v[del_namn]
+    return v
+
+
 def _rapport_utdrag(
     d: dict[str, Any],
     avsnitt: str | None,
@@ -2554,8 +2582,9 @@ def _rapport_utdrag(
     sida: int | None,
     per_sida: int | None,
 ) -> dict[str, Any]:
-    """R7: rapportsvaret i hanterbar storlek. Inga värden ändras: listor delas i sidor och stora avsnitt
-    lämnas tomma (samma typ) med en hänvisning i `sidindelning`. En liten rapport utan parametrar kommer hel."""
+    """R7: rapportsvaret i hanterbar storlek. Inga värden ändras: listor delas i sidor, objekt i sidor över sina
+    nycklar, och fält som inte ryms ersätts med en uttrycklig markör (`_kortad`). `sidindelning` säger vad som
+    är delat och, när gränsen inte går att hålla, att den överskrids. En liten rapport utan parametrar kommer hel."""
     if sida is not None and sida < 1:
         raise ValueError("sida ska vara 1 eller större")
     if per_sida is not None and not 1 <= per_sida <= RAPPORT_HAMTA_MAX_PER_SIDA:
@@ -2564,55 +2593,84 @@ def _rapport_utdrag(
         avsnitt = "pastaenden"
     if fraga_id is not None and avsnitt != "pastaenden":
         raise ValueError("fraga_id gäller avsnittet 'pastaenden'")
-    if avsnitt is not None and avsnitt not in d:
-        raise ValueError(f"Okänt avsnitt '{avsnitt}'. Välj bland: {', '.join(sorted(d))}")
-    explicit = avsnitt is not None or sida is not None or per_sida is not None
-    if not explicit and _json_tecken(d) <= RAPPORT_HAMTA_MAX_TECKEN:
-        return d
-    sida_v = sida or 1
-    per_v = per_sida or RAPPORT_HAMTA_PER_SIDA
+    if avsnitt is None and (sida is not None or per_sida is not None):
+        raise ValueError("sida och per_sida gäller ett avsnitt: ange avsnitt (t.ex. 'pastaenden')")
+    grans = RAPPORT_HAMTA_MAX_TECKEN
     rid = d.get("rapport_id")
 
     if avsnitt is not None:
-        varde = d[avsnitt]
-        ut: dict[str, Any] = {"rapport_id": rid, "avsnitt": avsnitt}
+        varde = _hamta_sokvag(d, avsnitt)
         if avsnitt == "pastaenden" and fraga_id is not None:
             varde = [p for p in varde if isinstance(p, Mapping) and p.get("fraga_id") == fraga_id]
-            ut["fraga_id"] = fraga_id
-        if isinstance(varde, list):
-            ut[avsnitt], info = _sida_av(varde, sida_v, per_v)
-            ut["sidindelning"] = {"delad": True, avsnitt: info}
-        else:
-            ut[avsnitt] = varde
-            ut["sidindelning"] = {"delad": False}
-        return ut
+        sida_v = sida or 1
+        per_v = per_sida or RAPPORT_HAMTA_PER_SIDA
+        while True:
+            ut: dict[str, Any] = {"rapport_id": rid, "avsnitt": avsnitt}
+            if fraga_id is not None:
+                ut["fraga_id"] = fraga_id
+            if isinstance(varde, list):
+                ut[avsnitt], info = _sida_av(varde, sida_v, per_v)
+                si: dict[str, Any] = {"delad": True, avsnitt: info}
+            elif isinstance(varde, Mapping):
+                nycklar = [str(k) for k in varde]
+                del_nycklar, info = _sida_av(nycklar, sida_v, per_v)
+                ut[avsnitt] = {k: varde[k] for k in del_nycklar}
+                si = {"delad": True, avsnitt: {**info, "nycklar": nycklar, "delat_over": "nycklar"}}
+            else:
+                ut[avsnitt] = varde
+                si = {"delad": False}
+            ut["sidindelning"] = si
+            if _json_tecken(ut) <= grans:
+                return ut
+            if isinstance(varde, list | Mapping) and per_sida is None and per_v > 1:
+                per_v = max(1, per_v // 2)
+                continue
+            si["over_grans"] = True
+            si["max_tecken"] = grans
+            si["svar_tecken"] = _json_tecken(ut)
+            si["over_grans_orsak"] = (
+                "En enskild post är större än gränsen och kan inte delas mer här; hämta en djupare sökväg "
+                "(avsnitt='<fält>.<nyckel>') eller resursen floden://rapport/<id>."
+                if isinstance(varde, list | Mapping)
+                else "Avsnittet är inte en lista eller ett objekt och kan inte delas."
+            )
+            return ut
 
+    if _json_tecken(d) <= grans:
+        return d
     # Hela rapporten, uppdelad: alla fält finns kvar. Minska sidans storlek tills svaret ryms.
     hela_tecken = _json_tecken(d)
+    per_v = RAPPORT_HAMTA_PER_SIDA
     while True:
         ut = dict(d)
-        si: dict[str, Any] = {"delad": True, "hela_svaret_tecken": hela_tecken, "max_tecken": RAPPORT_HAMTA_MAX_TECKEN}
+        si = {"delad": True, "hela_svaret_tecken": hela_tecken, "max_tecken": grans}
         for falt in _RAPPORT_LISTOR:
             v = d.get(falt)
             if isinstance(v, list) and len(v) > per_v:
-                ut[falt], si[falt] = _sida_av(v, sida_v, per_v)
+                ut[falt], si[falt] = _sida_av(v, 1, per_v)
         kortade: list[str] = []
-        grans_avsnitt = RAPPORT_HAMTA_MAX_TECKEN // 8
+        grans_avsnitt = grans // 8
         for falt, v in sorted(ut.items(), key=lambda kv: -_json_tecken(kv[1])):
-            if falt in si or falt in ("rapport_id", "sammanfattning", "ai_resonemang"):
+            if falt in si or falt in _ALDRIG_KORTADE:
                 continue
-            if _json_tecken(ut) <= RAPPORT_HAMTA_MAX_TECKEN:
+            if _json_tecken(ut) <= grans:
                 break
             if _json_tecken(v) > grans_avsnitt:
-                ut[falt] = _tom_som(v)
+                ut[falt] = _kortad_markor(falt, v)
                 kortade.append(falt)
         si["kortade"] = sorted(kortade)
         si["hamta_mer"] = (
-            "rapport_hamta(rapport_id, avsnitt='<fält>', sida=n, per_sida=m) ger ett fält i taget; "
-            "fraga_id='<id>' ger påståendena för en fråga. Resursen floden://rapport/<id> ger hela rapporten."
+            "rapport_hamta(rapport_id, avsnitt='<fält>' eller '<fält>.<nyckel>', sida=n, per_sida=m) ger ett "
+            "fält i taget (listor per post, objekt per nyckel); fraga_id='<id>' ger påståendena för en fråga. "
+            "Ett kortat fält har '_kortad': true. Resursen floden://rapport/<id> ger hela rapporten."
         )
         ut["sidindelning"] = si
-        if _json_tecken(ut) <= RAPPORT_HAMTA_MAX_TECKEN or per_v <= 1:
+        if _json_tecken(ut) <= grans:
+            return ut
+        if per_v <= 1:
+            si["over_grans"] = True
+            si["svar_tecken"] = _json_tecken(ut)
+            si["over_grans_orsak"] = "Även med en post per lista och kortade fält är svaret större än gränsen."
             return ut
         per_v = max(1, per_v // 2)
 

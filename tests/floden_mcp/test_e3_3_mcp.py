@@ -328,3 +328,64 @@ def test_auto_pastaenden_som_faller_halvvags_marks_och_exporteras_inte(
     assert len(mcp.ok("rapport_hamta", {"rapport_id": rid.group(1)})["pastaenden"]) == 2
     e = mcp.anropa("rapport_exportera", {"rapport_id": rid.group(1), "format": "pdf"})
     assert e.is_error and "export_stoppad" in e.content[0].text, e.content[0].text
+
+
+def _stor_rapport() -> dict[str, Any]:
+    return {
+        "rapport_id": "r-000000000000",
+        "pastaenden": [{"pastaende_id": f"p-{i:03d}", "fraga_id": f"SK-{i % 15:02d}", "text": "x" * 2500} for i in range(60)],
+        "handelser": [{"tid": "t", "handelse": "påstående tillagt", "detalj": "y" * 200} for i in range(200)],
+        "resonemang": {"version": 1, "kapitel": {f"k{i}": [{"text": "z" * 12_000}] for i in range(4)}},
+        "katalog": {"fil": "f.toml", "fragor": {f"SK-{i:02d}": {"fraga": "f" * 1500} for i in range(60)}},
+        "kontroll": {"godkand": False, "tid": "2026-12-05T10:00:00+00:00", "punkter": [{"id": i, "fel": ["e" * 300]} for i in range(40)]},
+        "granskning": {"anmarkningar": ["g" * 9000]},
+        "sammanfattning": {"antal": 60},
+        "amne": "samlad",
+    }
+
+
+def test_kortade_falt_har_uttrycklig_markor_och_kontrollens_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    d = _stor_rapport()
+    monkeypatch.setattr(server_mod, "RAPPORT_HAMTA_MAX_TECKEN", 20_000)
+    ut = server_mod._rapport_utdrag(d, None, None, None, None)  # noqa: SLF001
+    assert _storlek(ut) <= server_mod.RAPPORT_HAMTA_MAX_TECKEN
+    si = ut["sidindelning"]
+    assert si["kortade"], si
+    for falt in si["kortade"]:
+        assert ut[falt]["_kortad"] is True and ut[falt]["hamta_med"] == {"avsnitt": falt}, (falt, ut[falt])
+    # Inget fält är tomt i stället för kortat.
+    for falt, v in ut.items():
+        assert v not in ({}, [], ""), falt
+    assert "kontroll" in si["kortade"], si
+    assert ut["kontroll"]["godkand"] is False and ut["kontroll"]["tid"] == d["kontroll"]["tid"]
+    assert "over_grans" not in si
+
+
+def test_objekt_delas_over_nycklar_och_over_grans_sags_uttryckligen(monkeypatch: pytest.MonkeyPatch) -> None:
+    d = _stor_rapport()
+    monkeypatch.setattr(server_mod, "RAPPORT_HAMTA_MAX_TECKEN", 20_000)
+    # katalog.fragor: 60 nycklar, sida för sida, alla ryms och tillsammans blir det originalet.
+    hopsatt: dict[str, Any] = {}
+    sida = 1
+    while True:
+        s = server_mod._rapport_utdrag(d, "katalog.fragor", None, sida, 5)  # noqa: SLF001
+        assert _storlek(s) <= 20_000 and "over_grans" not in s["sidindelning"]
+        info = s["sidindelning"]["katalog.fragor"]
+        assert info["delat_over"] == "nycklar" and len(info["nycklar"]) == 60
+        hopsatt.update(s["katalog.fragor"])
+        if sida >= info["sidor"]:
+            break
+        sida += 1
+    assert hopsatt == d["katalog"]["fragor"] and list(hopsatt) == list(d["katalog"]["fragor"])
+    # Utan per_sida minskas sidan tills den ryms.
+    s = server_mod._rapport_utdrag(d, "resonemang.kapitel", None, None, None)  # noqa: SLF001
+    assert _storlek(s) <= 20_000 and s["resonemang.kapitel"]
+    # En enskild post större än gränsen: sägs uttryckligen.
+    monkeypatch.setattr(server_mod, "RAPPORT_HAMTA_MAX_TECKEN", 8_000)
+    s = server_mod._rapport_utdrag(d, "resonemang.kapitel", None, None, None)  # noqa: SLF001
+    assert s["sidindelning"]["over_grans"] is True and s["sidindelning"]["svar_tecken"] > 8_000
+    assert s["resonemang.kapitel"] == {"k0": d["resonemang"]["kapitel"]["k0"]}
+    with pytest.raises(ValueError, match="Nycklar"):
+        server_mod._rapport_utdrag(d, "katalog.finns_inte", None, None, None)  # noqa: SLF001
+    with pytest.raises(ValueError, match="avsnitt"):
+        server_mod._rapport_utdrag(d, None, None, 2, None)  # noqa: SLF001
