@@ -195,7 +195,7 @@ def _okanda(data: Mapping[str, Any], tillatna: set[str], sammanhang: str) -> Non
 
 
 def _kontrollera_jamforbar(jf: Jamforelse, losarnamn: str, ctx: str) -> None:
-    """En jämförelse får bara peka på en rasterutdata som lösaren lämnar (åtgärdsplan 3.1).
+    """En jämförelse får inte peka på en utdata som bevisligen inte är raster (åtgärdsplan 3.1).
 
     Felet kommer när frågan läses, inte efter att alla jobb räknats. En okänd lösare lämnas åt
     `planera`, som ger sitt eget fel.
@@ -207,7 +207,7 @@ def _kontrollera_jamforbar(jf: Jamforelse, losarnamn: str, ctx: str) -> None:
         losare = hamta_losare(losarnamn)
     except LosarFel:
         return
-    orsak = jamforbar_utdata(losare.namn, tuple(losare.utdataroller), jf.utdata)
+    orsak = jamforbar_utdata(losare.namn, jf.utdata)
     if orsak is not None:
         raise FragaFel(f"{ctx}: analysen '{jf.analys}' kan inte jämföras: {orsak}.")
 

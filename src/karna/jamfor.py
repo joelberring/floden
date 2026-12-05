@@ -68,10 +68,13 @@ ICKE_RASTER_UTDATA: dict[str, tuple[str, ...]] = {
 Övriga roller i `utdataroller` är GeoTIFF, utom `skuggmask` som jämförs särskilt (se ovan)."""
 
 
-def jamforbar_utdata(losare: str, utdataroller: tuple[str, ...], roll: str) -> str | None:
-    """`None` om rollen går att jämföra före/efter, annars en mening om varför inte."""
-    if roll not in utdataroller:
-        return f"lösaren '{losare}' har ingen utdata '{roll}' (finns: {', '.join(utdataroller)})"
+def jamforbar_utdata(losare: str, roll: str) -> str | None:
+    """`None` om rollen går att jämföra före/efter, annars en mening om varför inte.
+
+    Bara det som bevisligen inte är raster nekas. En roll utanför `utdataroller` kan vara en
+    valfri GeoTIFF som lösaren skriver ibland (t.ex. `slutsanka`, `osaker_data`); om den saknas
+    i körningen ger jämförelsen `JamforFel` med de roller som finns.
+    """
     if roll in ICKE_RASTER_UTDATA.get(losare, ()):
         return (
             f"utdatan '{roll}' från '{losare}' är inte ett raster och kan inte jämföras före/efter"
@@ -88,14 +91,19 @@ def _utdatafil(j: Jobb, cache: ResultatCache, roll: str) -> Path:
     return cache.jobbmapp(j.nyckel) / "utdata" / str(filer[roll]["fil"])
 
 
-def _las_skuggmask(j: Jobb, cache: ResultatCache) -> tuple[np.ndarray[Any, Any], Any]:
-    """Antal valda klockslag med sol per cell (NaN utan höjddata) och rutnätet ur metafilen."""
+def _las_skuggmask(j: Jobb, cache: ResultatCache) -> tuple[np.ndarray[Any, Any], Any, Any]:
+    """Antal valda klockslag med sol per cell (NaN utan höjddata), rutnätet ur metafilen och
+    datum och klockslag (före och efter måste gälla samma tider)."""
     from testsvit.k1_io import GeoTransformInfo
 
     mask = np.load(_utdatafil(j, cache, "skuggmask"), allow_pickle=False)
     meta = json.loads(_utdatafil(j, cache, "skuggmask_meta").read_text(encoding="utf-8"))
-    if mask.ndim != 3:
-        raise JamforFel(f"Jämförelse: skuggmasken för {j.etikett} har formen {mask.shape}.")
+    tider = (meta.get("datum"), tuple(meta.get("klockslag", ())))
+    if mask.ndim != 3 or mask.shape[0] != len(tider[1]):
+        raise JamforFel(
+            f"Jämförelse: skuggmasken för {j.etikett} har formen {mask.shape} "
+            f"men {len(tider[1])} klockslag."
+        )
     nodata = int(meta.get("nodata", 255))
     sol = np.count_nonzero(mask == 1, axis=0).astype(np.float64)
     sol[np.any(mask == nodata, axis=0)] = np.nan
@@ -110,10 +118,10 @@ def _las_skuggmask(j: Jobb, cache: ResultatCache) -> tuple[np.ndarray[Any, Any],
         epsg=int(meta.get("epsg", 3011)),
         dtype="float64",
     )
-    return sol, geo
+    return sol, geo, tider
 
 
-def _las_raster(j: Jobb, cache: ResultatCache, roll: str) -> tuple[Any, Any]:
+def _las_raster(j: Jobb, cache: ResultatCache, roll: str) -> tuple[Any, Any, Any]:
     from testsvit.k1_io import las_geotiff
 
     fil = _utdatafil(j, cache, roll)
@@ -121,7 +129,8 @@ def _las_raster(j: Jobb, cache: ResultatCache, roll: str) -> tuple[Any, Any]:
         return _las_skuggmask(j, cache)
     if not fil.name.lower().endswith((".tif", ".tiff")):
         raise JamforFel(f"Jämförelse stöder bara GeoTIFF, '{roll}' är {fil.name}.")
-    return las_geotiff(fil)
+    arr, geo = las_geotiff(fil)
+    return arr, geo, None
 
 
 def kor_jamforelse(
@@ -151,8 +160,13 @@ def kor_jamforelse(
         jf_f, jf_e = fore[rid], efter[rid]
         if jf_f.nyckel == jf_e.nyckel:
             oforandrade_rutor += 1
-        a_raw, geo_a = _las_raster(jf_f, cache, jf.utdata)
-        b_raw, geo_b = _las_raster(jf_e, cache, jf.utdata)
+        a_raw, geo_a, tider_a = _las_raster(jf_f, cache, jf.utdata)
+        b_raw, geo_b, tider_e = _las_raster(jf_e, cache, jf.utdata)
+        if tider_a != tider_e:
+            raise JamforFel(
+                f"Jämförelse {namn}/{rid}: före och efter gäller olika datum eller klockslag "
+                f"({tider_a} mot {tider_e})."
+            )
         if (
             geo_a.bredd,
             geo_a.hojd,

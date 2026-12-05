@@ -13,6 +13,7 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -20,11 +21,11 @@ import pytest
 
 from dagsljus.exempelkvarter import bygg_rutnat, byggnads_id, rektangel, skriv_k9
 from karna.analyslosare import hamta_losare
-from karna.jamfor import ICKE_RASTER_UTDATA
+from karna.jamfor import ICKE_RASTER_UTDATA, JamforFel, kor_jamforelse
 from karna.korplan import kor_utredning
 from karna.resultatcache import ResultatCache
 from karna.scenario import Andring
-from karna.utredning import FragaFel, fraga_fran_dict
+from karna.utredning import FragaFel, Jamforelse, fraga_fran_dict
 from testsvit.k1_io import las_geotiff
 
 REPO = Path(__file__).resolve().parents[2]
@@ -102,13 +103,24 @@ def test_skuggmask_jamfors_fore_efter_i_hela_korningen(kvarter: Any) -> None:
     diffar = sorted(Path(jf["mapp"]).glob("*.tif"))
     assert len(diffar) == ANTAL * ANTAL
     celler = 0
+    xs: list[float] = []
+    ys: list[float] = []
     for f in diffar:
         d, geo = las_geotiff(f)
         v = np.asarray(d, dtype=np.float64)
         assert set(np.unique(v[np.isfinite(v)]).tolist()) <= {-1.0, 0.0}
         celler += int(np.count_nonzero(v == -1.0))
         cell_m2 = geo.pixelstorlek_x * geo.pixelstorlek_y
+        rad, kol = np.nonzero(v == -1.0)
+        xs += (geo.x_min + (kol + 0.5) * geo.pixelstorlek_x).tolist()
+        ys += (geo.y_max - (rad + 0.5) * geo.pixelstorlek_y).tolist()
     assert celler > 0
+    # Var skuggan hamnar: kl. 12 lokal soltid står solen i söder, så den nya skuggan ligger norr om
+    # huset (taket y = N0 + 52) och inom husets bredd (x = E0 + 50 … E0 + 70). Fångar vända rader
+    # och förskjuten georeferens.
+    assert min(ys) > N0 + 52.0
+    assert max(ys) < N0 + 52.0 + 18.0 / np.tan(np.radians(20.0))
+    assert min(xs) > E0 + 50.0 - 1.0 and max(xs) < E0 + 70.0 + 1.0
     assert jf["yta_minskning_m2"] == pytest.approx(celler * cell_m2)
 
 
@@ -116,7 +128,6 @@ def test_skuggmask_jamfors_fore_efter_i_hela_korningen(kvarter: Any) -> None:
     ("analys", "utdata", "text"),
     [
         ("sol", "skuggmask_meta", "inte ett raster"),
-        ("sol", "soltimmar", "har ingen utdata 'soltimmar'"),
         ("vsc", "vsc", "inte ett raster"),
     ],
 )
@@ -130,10 +141,80 @@ def test_jamforelse_som_inte_gar_att_jamfora_ger_fel_vid_inlasning(
 
 def test_jamforbara_utdata_godtas_vid_inlasning(kvarter: Any) -> None:
     _tmp, bas, k9 = kvarter
-    fraga = fraga_fran_dict(
-        _fraga(bas, k9, [_jf("sol", "skuggmask"), _jf("sol", "trunkering")]), REPO
-    )
-    assert [j.utdata for j in fraga.jamforelser] == ["skuggmask", "trunkering"]
+    data = _fraga(bas, k9, [_jf("sol", "skuggmask"), _jf("sol", "trunkering")])
+    # Valfria GeoTIFF som lösaren skriver ibland, utanför `utdataroller`: förut jämförbara, ska
+    # inte nekas vid inläsning (granskningen av #271).
+    data["analyser"].append({"id": "vatten", "losare": "vatten.statisk_fyllning"})
+    data["jamforelser"] += [_jf("sol", "osaker_data"), _jf("vatten", "slutsanka")]
+    fraga = fraga_fran_dict(data, REPO)
+    assert [j.utdata for j in fraga.jamforelser] == [
+        "skuggmask",
+        "trunkering",
+        "osaker_data",
+        "slutsanka",
+    ]
+
+
+# ------------------------------------------------- skuggmaskens nodata och klockslag (syntetiskt)
+
+_X0, _Y1, _CELL = 150000.0, 6576004.0, 1.0
+
+
+def _skuggjobb(
+    cache: ResultatCache, nyckel: str, mask: np.ndarray[Any, Any], klockslag: list[float]
+) -> Any:
+    ut = cache.jobbmapp(nyckel) / "utdata"
+    ut.mkdir(parents=True, exist_ok=True)
+    np.save(ut / "skuggmask.npy", mask.astype(np.uint8))
+    meta = {
+        "nodata": 255,
+        "datum": "2026-03-20",
+        "klockslag": klockslag,
+        "x_min_m": _X0,
+        "y_max_m": _Y1,
+        "cellstorlek_m": _CELL,
+        "epsg": 3011,
+    }
+    (ut / "skuggmask.json").write_text(json.dumps(meta), encoding="utf-8")
+    filer = {"skuggmask": {"fil": "skuggmask.npy"}, "skuggmask_meta": {"fil": "skuggmask.json"}}
+    return SimpleNamespace(nyckel=nyckel, etikett=nyckel, ruta=None, utdata={"filer": filer})
+
+
+def _kor_syntetisk(tmp_path: Path, fore: Any, efter: Any) -> dict[str, Any]:
+    cache = ResultatCache(tmp_path / "cache")
+    jf = _skuggjobb(cache, "a" * 64, *fore)
+    je = _skuggjobb(cache, "b" * 64, *efter)
+    plan = SimpleNamespace(jobb_for=lambda _a, s: [jf] if s == "fore" else [je])
+    jamf = Jamforelse(analys="sol", utdata="skuggmask", fore="fore", efter="efter", troskel=0.5)
+    return kor_jamforelse(jamf, plan, cache, tmp_path / "ut")  # type: ignore[arg-type]
+
+
+def test_skuggmaskens_nodata_blir_nan_och_raknas_inte(tmp_path: Path) -> None:
+    fore = np.ones((2, 4, 3), dtype=np.uint8)  # två klockslag, 4 rader, 3 kolumner, sol överallt
+    efter = fore.copy()
+    efter[:, 0, 0] = 0  # rad 0 (norr), kolumn 0: skugga båda klockslagen -> −2
+    efter[1, 3, 2] = 0  # rad 3, kolumn 2: skugga ett klockslag -> −1
+    efter[:, 1, 1] = 255  # saknar höjddata efter
+    fore[:, 2, 0] = 255  # saknar höjddata före
+    res = _kor_syntetisk(tmp_path, (fore, [12.0, 15.0]), (efter, [12.0, 15.0]))
+    assert res["yta_minskning_m2"] == 2.0
+    assert res["max_minskning"] == 2.0
+    assert res["yta_okning_m2"] == 0.0
+    d, geo = las_geotiff(Path(res["mapp"]) / "diff.tif")
+    v = np.asarray(d, dtype=np.float64)
+    assert (geo.x_min, geo.y_max, v.shape) == (_X0, _Y1, (4, 3))
+    assert np.isnan(v[1, 1]) and np.isnan(v[2, 0])
+    assert int(np.isnan(v).sum()) == 2
+    assert v[0, 0] == -2.0 and v[3, 2] == -1.0  # rad 0 är norr (y_max), inte vänd
+
+
+def test_skuggmask_med_olika_klockslag_fore_och_efter_ger_fel(tmp_path: Path) -> None:
+    m = np.ones((1, 2, 2), dtype=np.uint8)
+    with pytest.raises(JamforFel, match="olika datum eller klockslag"):
+        _kor_syntetisk(tmp_path, (m, [12.0]), (m, [15.0]))
+    m2 = np.ones((2, 2, 2), dtype=np.uint8)
+    with pytest.raises(JamforFel, match="olika datum eller klockslag"):
+        _kor_syntetisk(tmp_path / "b", (m, [12.0]), (m2, [12.0, 15.0]))
 
 
 def test_tabellen_over_icke_raster_stammer_med_losarnas_utdataroller() -> None:
