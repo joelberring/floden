@@ -284,11 +284,31 @@ export interface LuftSkissAnalysSvar {
   varningar: readonly string[];
 }
 
+/**
+ * Varför projektet saknar väglänkar med trafikmängd för luftskissen (L7), ur svaret från
+ * `GET .../trafik`: serverns egna varningar (t.ex. att geografin saknar trafiklager) när det finns
+ * några, annars en kort text ur antalen. Null när minst en länk har ÅDT.
+ */
+export function trafikSaknasText(svar: unknown): string | null {
+  if (!svar || typeof svar !== "object") return null;
+  const s = svar as { features?: unknown; varningar?: unknown; sammanfattning?: { antal_med_adt?: unknown } };
+  const antal = Array.isArray(s.features) ? s.features.length : 0;
+  const medAdt = typeof s.sammanfattning?.antal_med_adt === "number" ? s.sammanfattning.antal_med_adt : null;
+  const varningar = Array.isArray(s.varningar) ? s.varningar.filter((v): v is string => typeof v === "string" && v.trim() !== "") : [];
+  if (antal > 0 && (medAdt === null || medAdt > 0)) return null;
+  const grund = antal === 0
+    ? "Projektet har inga väglänkar i området."
+    : `Ingen av projektets ${formatera(antal, 0)} väglänkar har trafikmängd (ÅDT).`;
+  return [grund, ...varningar].join(" ");
+}
+
 export interface LuftSteg2PanelIndata {
   vaderLuft?: ProjektVaderLuftData | null;
   emissionsVal: EmissionsKallaVal;
   skissResultat?: LuftSkissAnalysSvar | null;
   antalVaglankar?: number;
+  /** Skälet till att trafikdata saknas (L7), ur `trafikSaknasText`. */
+  trafikSaknas?: string | null;
   laddar?: boolean;
   fel?: string | null;
   /** "Väntar på ledig plats …" medan servern svarar 503 (W8). */
@@ -567,7 +587,9 @@ export function luftSteg2PanelHtml(indata: LuftSteg2PanelIndata): string {
   const vagText =
     arTal(indata.antalVaglankar) && indata.antalVaglankar > 0
       ? `<p class="flode-liten flode-dampad">Valda väglänkar: <strong>${esc(formatera(indata.antalVaglankar, 0))}</strong></p>`
-      : `<p class="flode-liten flode-dampad">Välj minst en väglänk med ÅDT för att köra skissberäkningen.</p>`;
+      : indata.trafikSaknas
+        ? `<p class="flode-liten" id="ar-luft-trafik-saknas">${esc(indata.trafikSaknas)}</p>`
+        : `<p class="flode-liten flode-dampad">Välj minst en väglänk med ÅDT för att köra skissberäkningen.</p>`;
   const resultatHtml = luftSkissResultatHtml(indata.skissResultat, indata.laddar, indata.fel, indata.vantText ?? null);
 
   return `

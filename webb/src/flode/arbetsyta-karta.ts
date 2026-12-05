@@ -142,6 +142,8 @@ export interface KartaKontext {
   hamtaVy3d: () => { uppdatera?(): void } | null;
   hamtaVy3dDock: () => { uppdatera?(): void } | null;
   hamtaBullerKontroller: () => BullerKontroller | null;
+  /** Varför trafikdata saknas (L7), ur serverns trafiksvar, eller null. */
+  hamtaTrafikSaknas?: () => string | null;
   hamtaTreDText: () => string | null;
   sattTreDText: (v: string | null) => void;
   harEfter: () => boolean;
@@ -987,7 +989,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     const tLage = bullerKontroller?.trafikLage() ?? "nulage";
     if (valda.length === 0) {
       ctx.sattLuftSkissState({
-        fel: "Välj minst en väglänk på kartan (eller under Buller) innan du kör luftskiss.",
+        fel: ctx.hamtaTrafikSaknas?.() ?? "Välj minst en väglänk på kartan (eller under Buller) innan du kör luftskiss.",
       });
       ctx.ritaAnalysPanel();
       return;

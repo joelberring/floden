@@ -8,6 +8,7 @@ import { KOMMANDON, tangentEtikett, type Kommando, type Tangentkarta } from "../
 import { ARBETSLAGEN, type ArbetsLage } from "../kartforklaring.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
+import { LASARE_TEXT } from "./arbetsyta-hjalp.ts";
 import { AVBRYT_NOT } from "./vantan.ts";
 import { analysVantarHtml } from "./analysvantan.ts";
 import { GRANSER, gransPos, type LagerVal, type VektorSlag } from "./analyslager.ts";
@@ -271,6 +272,7 @@ export function luftUtanVyHtml(indata: {
   luftEmissionsVal: EmissionsKallaVal;
   luftSkissSvar: LuftSkissAnalysSvar | null;
   antalValda: number;
+  trafikSaknas?: string | null;
   luftSkissLaddar: boolean;
   luftSkissFel: string | null;
   luftSkissVantText?: string | null;
@@ -286,6 +288,7 @@ export function luftUtanVyHtml(indata: {
       emissionsVal: indata.luftEmissionsVal,
       skissResultat: indata.luftSkissSvar,
       antalVaglankar: indata.antalValda,
+      trafikSaknas: indata.trafikSaknas ?? null,
       laddar: indata.luftSkissLaddar,
       fel: indata.luftSkissFel,
       vantText: indata.luftSkissVantText ?? null,
@@ -317,6 +320,7 @@ export function luftMedVyHtml(indata: {
   luftEmissionsVal: EmissionsKallaVal;
   luftSkissSvar: LuftSkissAnalysSvar | null;
   antalValda: number;
+  trafikSaknas?: string | null;
   luftSkissLaddar: boolean;
   luftSkissFel: string | null;
   luftSkissVantText?: string | null;
@@ -330,6 +334,7 @@ export function luftMedVyHtml(indata: {
           emissionsVal: indata.luftEmissionsVal,
           skissResultat: indata.luftSkissSvar,
           antalVaglankar: indata.antalValda,
+          trafikSaknas: indata.trafikSaknas ?? null,
           laddar: indata.luftSkissLaddar,
           fel: indata.luftSkissFel,
           vantText: indata.luftSkissVantText ?? null,
@@ -541,8 +546,17 @@ export function korKnapparBlockHtml(indata: {
   kanKoraAktivt: boolean;
   kanKoraAlla: boolean;
   etiketter: { arFlerAmnen: boolean; nulage: string; raknaOmNulage: string; forslag: string; allaNulage: string; allaForslag: string };
+  /** Rollen läsare (W12): knapparna stängs av och en rad säger varför. */
+  lasare?: boolean;
 }): { knappar: string; allaKnapp: string } {
   const { arEkologiUtanNmd, lage, harRitatForslag, harAktuellt, pagar, korningLage, kanKoraAktivt, kanKoraAlla, etiketter } = indata;
+  if (indata.lasare) {
+    const av = ` disabled title="${esc(LASARE_TEXT)}"`;
+    const knappar = (harAktuellt && !harRitatForslag ? `<button type="button" class="flode-knapp" id="ar-rita-forslag"${av}>Rita förslag</button>` : "")
+      + `<button type="button" class="flode-knapp" id="ar-kor-nulage"${av}>${esc(harAktuellt ? etiketter.raknaOmNulage : etiketter.nulage)}</button>`
+      + `<p class="flode-liten flode-dampad" id="ar-lasare">${esc(LASARE_TEXT)}</p>`;
+    return { knappar, allaKnapp: "" };
+  }
   let knappar = "";
   let allaMal: "nulage" | "forslag" = "nulage";
   if (arEkologiUtanNmd && lage !== "redigera") {

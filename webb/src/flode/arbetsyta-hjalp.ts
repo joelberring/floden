@@ -987,3 +987,27 @@ export function hjalpText(v: Ritverktyg, aktivRoll: Roll | undefined, grovPekare
       return "Markera en figur och välj verktyg.";
   }
 }
+
+/** Projektrollen som bara får läsa (W12). Servern kräver utredare för att spara och räkna. */
+export const LASARE_TEXT = "Du har läsrätt i projektet. Att rita och räkna kräver rollen utredare.";
+
+/**
+ * Sant när servern har lämnat ut rollen läsare för projektet (`roll` i `GET /api/projekt`). Okänd
+ * roll (inloggning av, eller projektet saknas i listan) ger falskt: servern avgör då som förut.
+ */
+export function arLasare(roll: string | null | undefined): boolean {
+  return roll === "lasare";
+}
+
+/** Texten när "Räkna före och efter" trycks utan några ändringar i förslaget (W13). */
+export const INGA_ANDRINGAR_TEXT = "Förslaget har inga ändringar. Rita en ändring, eller räkna nuläget.";
+
+/**
+ * Hinder för att räkna förslaget (W13): ett tomt förslag räknas inte, eftersom servern då skulle räkna
+ * det senast sparade. Ger texten att visa, `""` för att tyst avstå (en beräkning pågår), eller null.
+ */
+export function forslagKorHinder(indata: { dokTom: boolean; pagar: boolean }): string | null {
+  if (indata.pagar) return "";
+  if (indata.dokTom) return INGA_ANDRINGAR_TEXT;
+  return null;
+}
