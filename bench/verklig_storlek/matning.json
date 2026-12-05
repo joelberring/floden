@@ -1,18 +1,18 @@
 {
   "paket": "0.2 (åtgärdsplanen 2026-12-03)",
   "beskrivning": "Påhittat område i verklig storlek (bench/verklig_storlek/generera.py), läget idag, ett ämne per körning, tom cache, serverns barnprocessväg och gränser.",
-  "datum": "2026-12-04T12:11:24+00:00",
+  "datum": "2026-12-05T20:42:01+00:00",
   "maskin": {
     "karnor": 2,
     "ram_mb": 8024,
     "swap": "ingen",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "os": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
     "python": "3.13.18",
     "numpy": "2.1.3",
-    "commit": "e06659c23abb0839228eeab415d895166345fb06",
+    "commit": "37650d0ffba6d31b70c9b7a717224646c0f106db",
     "andrade_filer_utanfor_bench": [],
-    "sankgraf_karna": "rust/sankgraf_karna/target/release/sankgraf_karna",
+    "sankgraf_karna": "saknas (sankgraf_karna saknas. Bygg med `cargo build --release --locked --manifest-path rust/sankgraf_karna/Cargo.toml` eller ange FLODEN_SANKGRAF_KARNA.)",
     "delad_maskin": "Ja: maskinen delas med två andra agenter. Ämnena kördes ett i taget, men andra processer kan ha tagit CPU under mätningen (se belastning per ämne)."
   },
   "granser": {
@@ -53,8 +53,8 @@
       "ekologi": "fragor/ekologi.toml",
       "ekologi_max500": "fragor/ekologi_max500.toml"
     },
-    "tid_k1_s": 9.9,
-    "tid_totalt_s": 10.1
+    "tid_k1_s": 8.8,
+    "tid_totalt_s": 9.0
   },
   "amnen": [
     {
@@ -235,54 +235,59 @@
       "amne": "ekologi",
       "fraga": "fragor/ekologi.toml",
       "skattning": {
-        "godkand": false,
-        "hinder": [
-          "konnektivitet/bas: 150 habitatfläckar överstiger gränsen (120)."
-        ],
-        "atgarder": [
-          "Öka cellstorlek_m till minst 20 m (adaptiv cellstorlek), höj max_flackar eller minska fokusområdet."
-        ],
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
         "varningar": [],
-        "uppskattad_ram_mb": 44.22,
+        "uppskattad_ram_mb": 280.22,
         "uppskattad_tid_s": 31.81,
         "jobb": [
           {
             "jobb": "konnektivitet/bas",
             "losare": "ekologi.konnektivitet",
             "uppskattat_celler": 35344,
-            "uppskattad_ram_mb": 44.22,
+            "uppskattad_ram_mb": 280.22,
             "uppskattad_tid_s": 31.81,
             "ekologi_flackar": 150
           }
         ],
-        "tid_for_skattning_s": 0.92
+        "tid_for_skattning_s": 1.56
       },
       "matt": {
-        "utfall": "fel",
-        "fel": "LosarFel: ekologi.konnektivitet: 150 habitatfläckar, över max_flackar=120. Antalet fläckpar växer kvadratiskt; höj max_flackar eller öka cellstorlek_m.",
-        "kortid_s": 2.0,
-        "topp_rss_mb_vakt": null,
-        "topp_rss_mb_sampling": 437.9,
-        "maxrss_mb_karna": 445.7,
-        "cpu_s_barn": 2.0,
-        "jobb_klara": 0,
-        "jobb_totalt": 0,
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 44.7,
+        "topp_rss_mb_vakt": 445.6,
+        "topp_rss_mb_sampling": 445.2,
+        "maxrss_mb_karna": 449.2,
+        "cpu_s_barn": 16.2,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
         "belastning_fore": [
-          2.37,
-          2.63,
-          1.91
+          5.49,
+          6.39,
+          6.23
         ],
         "belastning_efter": [
-          2.37,
-          2.63,
-          1.91
+          6.81,
+          6.61,
+          6.31
+        ],
+        "jobb": [
+          {
+            "analys": "konnektivitet",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 41.7,
+            "antal_varningar": 3
+          }
         ]
       },
       "granser": {
         "jobb_max_ram_mb": 2200.0,
         "jobb_max_tid_s": 300.0
       },
-      "matdatum": "2026-12-04T12:02:25+00:00"
+      "matdatum": "2026-12-05T20:42:01+00:00"
     },
     {
       "amne": "ekologi_max500",
