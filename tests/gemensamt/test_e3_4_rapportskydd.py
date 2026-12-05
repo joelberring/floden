@@ -194,18 +194,116 @@ def test_tvekan_om_rapportfilen_skyddar_och_varnar(tmp_path: Path, slag: str) ->
         assert any("Oläsbar fil" in v for v in res.varningar)
 
 
-def test_oläsbar_rapportmapp_skyddar_alla_korningar(tmp_path: Path) -> None:
-    if os.geteuid() == 0:
-        pytest.skip("root kan läsa mappen ändå")
+def _blockera(monkeypatch: pytest.MonkeyPatch, spärrad: Path) -> None:
+    """Gör `spärrad` oläsbar som `chmod 0` för en vanlig användare, oberoende av root: att lista
+    mappen, och att stat:a eller läsa något i den, ger PermissionError (som `pathlib` i Python 3.12)."""
+    sparr = spärrad.resolve() if spärrad.exists() else spärrad
+
+    def inuti(p: Path) -> bool:
+        try:
+            ap = Path(os.path.abspath(p))
+        except (TypeError, ValueError):
+            return False
+        return ap != sparr and ap.is_relative_to(sparr)
+
+    def lista(p: Path) -> bool:
+        return Path(os.path.abspath(p)) == sparr or inuti(p)
+
+    def fel(p: Path) -> PermissionError:
+        return PermissionError(13, "Permission denied", str(p))
+
+    for namn, villkor in (
+        ("is_file", inuti),
+        ("is_dir", inuti),
+        ("exists", inuti),
+        ("is_symlink", inuti),
+        ("stat", inuti),
+        ("lstat", inuti),
+        ("read_text", inuti),
+        ("read_bytes", inuti),
+        ("open", inuti),
+        ("iterdir", lista),
+        ("glob", lista),
+        ("rglob", lista),
+    ):
+        orig = getattr(Path, namn)
+
+        def ersatt(
+            self: Path, *a: object, _orig: object = orig, _v: object = villkor, **kw: object
+        ) -> object:
+            if _v(self):  # type: ignore[operator]
+                raise fel(self)
+            return _orig(self, *a, **kw)  # type: ignore[operator]
+
+        monkeypatch.setattr(Path, namn, ersatt)
+
+
+@pytest.mark.parametrize("torrkor", [True, False])
+def test_oläsbar_rapportmapp_skyddar_alla_korningar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, torrkor: bool
+) -> None:
+    """Rättighetsfel i rapportmappen (som i CI med chmod 0): inget undantag, ingen radering, varning."""
     cache_rot, rapporter, konfig = _miljo(tmp_path)
     a = _skapa_korning(cache_rot, "a", ts=GAMMAL)
-    rapporter.chmod(0)
-    try:
-        res = stada_lokal_disk(konfig, torrkor=False, nu_ts=NU)
-    finally:
-        rapporter.chmod(0o755)
+    _rapport(rapporter, "r-000000000010", _k33(korningar=["finns-inte"]))
+    _blockera(monkeypatch, rapporter)
+    res = stada_lokal_disk(konfig, torrkor=torrkor, nu_ts=NU)
+    monkeypatch.undo()
     assert a.is_dir()
-    assert any("alla körningar skyddas" in v for v in res.varningar)
+    assert res.planerade == ()
+    assert "a" in res.skyddade_av_rapport
+    assert any("alla körningar skyddas" in v for v in res.varningar), res.varningar
+
+
+def test_oläsbar_mapp_under_projektroten_skyddar_alla_korningar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Också andra delar av städaren som läser samma rot (lage-idag/scenarier) är konservativa."""
+    cache_rot, rapporter, konfig = _miljo(tmp_path)
+    a = _skapa_korning(cache_rot, "a", ts=GAMMAL)
+    p1 = rapporter.parent / "projekt" / "p1"
+    p1.mkdir(parents=True)
+    (p1 / "lage-idag.json").write_text('{"korning_id": "a"}', encoding="utf-8")
+    _blockera(monkeypatch, p1)
+    res = stada_lokal_disk(konfig, torrkor=False, nu_ts=NU)
+    monkeypatch.undo()
+    assert a.is_dir()
+    assert any("Oläsbar mapp under projektroten" in v for v in res.varningar), res.varningar
+
+
+def test_oläsbar_rapportfil_skyddar_alla_korningar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_rot, rapporter, konfig = _miljo(tmp_path)
+    a = _skapa_korning(cache_rot, "a", ts=GAMMAL)
+    fil = _rapport(rapporter, "r-000000000011", _k33(korningar=["annan"]))
+    orig = Path.read_text
+
+    def las(self: Path, *x: object, **kw: object) -> str:
+        if self == fil:
+            raise PermissionError(13, "Permission denied", str(self))
+        return orig(self, *x, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", las)
+    res = stada_lokal_disk(konfig, torrkor=False, nu_ts=NU)
+    monkeypatch.undo()
+    assert a.is_dir()
+    assert any("Oläsbar fil (rapport r-000000000011)" in v for v in res.varningar)
+
+
+def test_oläsbar_rapport_rot_utanfor_projektroten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_rot, _rapporter, _ = _miljo(tmp_path)
+    a = _skapa_korning(cache_rot, "a", ts=GAMMAL)
+    annan = tmp_path / "annanstans" / "rapporter"
+    annan.mkdir(parents=True)
+    konfig = LokalDiskKonfig(cache_rot=cache_rot, projekt_rot=None, rapport_rot=annan)
+    _blockera(monkeypatch, annan.parent)
+    res = stada_lokal_disk(konfig, torrkor=False, nu_ts=NU)
+    monkeypatch.undo()
+    assert a.is_dir()
+    assert any("alla körningar skyddas" in v for v in res.varningar), res.varningar
 
 
 def test_rapportmapp_som_symlank_skyddar_alla_korningar(tmp_path: Path) -> None:

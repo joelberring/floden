@@ -28,6 +28,10 @@ Gjort (gren `e3-4-rapportkontroll`, PR #275, rättad efter granskning 2026-12-05
   rapportfil eller rapportmapp (eller symlänk) skyddar alla körningar och varnar; trasig JSON skyddar
   körningar vars id står i texten; referens till en körning som saknas ger "trasig referens". Hittas
   ingen rapportmapp alls varnar städaren; i den automatiska städningen raderas då inga körningar.
+  Rättighetsfel var som helst i läsningen av rapportmappen eller projektroten (även `lage-idag.json`,
+  `scenarier`) kastas aldrig vidare: alla körningar skyddas och en varning ges (CI fångade att en
+  oläsbar rapportmapp under `data/lokal` gav PermissionError i `_samla_projekt_json_filer`; testet
+  hoppades över som root lokalt och simulerar nu rättighetsfelet med monkeypatch).
   Skyddet byggs före planeringen och prövas igen omedelbart före varje radering av en körning.
   `DiskStadaResultat.planerade` (exakt vad som raderas eller vid torrkörning skulle raderas) och
   `skyddade_av_rapport`; `floden lagring stada --alla --torrkor` skriver ut båda. Den automatiska
@@ -41,7 +45,7 @@ Gjort (gren `e3-4-rapportkontroll`, PR #275, rättad efter granskning 2026-12-05
   och liten budget (K22-poster och den oskyddade körningen tas bort, rapportens körning blir kvar) och
   kontrollerar och exporterar rapporten i en ny tjänst, med och utan hemlighet: godkänd.
 - Tester: `tests/rapport/test_e3_4_kartdata.py` (13), `tests/rapport/test_e3_4_serverlayout.py` (2),
-  `tests/gemensamt/test_e3_4_rapportskydd.py` (14, varav ett hoppas över som root).
+  `tests/gemensamt/test_e3_4_rapportskydd.py` (18, inga hoppas över).
 Mätt (lokalt, delad maskin):
 - Före rättningen: R1-testet föll på main med "ritas inte likadant ur körningen i dag" när bara
   ritningen ändrats; tio diskstädartester föll på main (en 30 dygn gammal körning som en rapport pekade

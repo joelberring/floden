@@ -511,7 +511,12 @@ def _las_json_sakert(
     varningar: list[str],
 ) -> Any | None:
     """Läser JSON utan att följa symlänkar eller krascha vid trasig JSON."""
-    if fil.is_symlink() or _har_symlank_i_kedja(fil, rot):
+    try:
+        symlank = fil.is_symlink() or _har_symlank_i_kedja(fil, rot)
+    except OSError:
+        varningar.append(f"Oläsbar JSON-fil ({etikett}); lämnas orörd.")
+        return None
+    if symlank:
         varningar.append(f"Hoppar över symlänkad JSON-fil ({etikett}).")
         return None
     try:
@@ -530,41 +535,53 @@ def _las_json_sakert(
         return None
 
 
-def _samla_projekt_json_filer(projekt_rot: Path) -> list[tuple[Path, str]]:
-    """Hittar `lage-idag.json`, `scenarier.json` och `scenarier/*.json` på djup 0–2."""
-    if projekt_rot.is_symlink() or not projekt_rot.is_dir():
+def _samla_projekt_json_filer(
+    projekt_rot: Path, olasbara: list[str] | None = None
+) -> list[tuple[Path, str]]:
+    """Hittar `lage-idag.json`, `scenarier.json` och `scenarier/*.json` på djup 0–2.
+
+    Ett rättighets- eller annat OS-fel i en mapp (t.ex. en oläsbar rapportmapp under `data/lokal`)
+    kastas aldrig vidare: mappen hoppas över och dess namn läggs i `olasbara`, så att anroparen kan
+    skydda alla körningar i stället för att missa en referens."""
+    olasb: list[str] = [] if olasbara is None else olasbara
+    try:
+        if projekt_rot.is_symlink() or not projekt_rot.is_dir():
+            return []
+        rot = projekt_rot.resolve()
+    except OSError:
+        olasb.append(projekt_rot.name)
         return []
-    rot = projekt_rot.resolve()
     filer: list[tuple[Path, str]] = []
 
     def _samla_i_mapp(mapp: Path) -> None:
-        for namn in ("lage-idag.json", "scenarier.json"):
-            f = mapp / namn
-            if not f.is_symlink() and f.is_file():
-                filer.append((f, namn))
-        sc_mapp = mapp / "scenarier"
-        if not sc_mapp.is_symlink() and sc_mapp.is_dir():
-            try:
+        try:
+            for namn in ("lage-idag.json", "scenarier.json"):
+                f = mapp / namn
+                if not f.is_symlink() and f.is_file():
+                    filer.append((f, namn))
+            sc_mapp = mapp / "scenarier"
+            if not sc_mapp.is_symlink() and sc_mapp.is_dir():
                 poster = sorted(sc_mapp.iterdir(), key=lambda p: p.name)
-            except OSError:
-                return
-            for p in poster:
-                if not p.is_symlink() and p.is_file() and p.suffix == ".json":
-                    filer.append((p, "scenarier/*.json"))
+                for p in poster:
+                    if not p.is_symlink() and p.is_file() and p.suffix == ".json":
+                        filer.append((p, "scenarier/*.json"))
+        except OSError:
+            olasb.append(mapp.name)
 
     def _undermappar(mapp: Path) -> list[Path]:
         try:
             poster = sorted(mapp.iterdir(), key=lambda p: p.name)
+            return [
+                p
+                for p in poster
+                if not p.is_symlink()
+                and p.is_dir()
+                and not p.name.startswith((".", "_"))
+                and _ar_saker_inom_rot(p, rot)
+            ]
         except OSError:
+            olasb.append(mapp.name)
             return []
-        return [
-            p
-            for p in poster
-            if not p.is_symlink()
-            and p.is_dir()
-            and not p.name.startswith((".", "_"))
-            and _ar_saker_inom_rot(p, rot)
-        ]
 
     _samla_i_mapp(rot)
     for niva1 in _undermappar(rot):
@@ -663,13 +680,19 @@ def _samla_rapportskydd(konfig: LokalDiskKonfig, befintliga: Mapping[str, str]) 
     skydda_alla = False
     hittad = False
     for rrot in _rapportrotter(konfig):
-        if rrot.is_symlink():
+        try:
+            ar_symlank, finns, ar_mapp = rrot.is_symlink(), rrot.exists(), rrot.is_dir()
+        except OSError:
+            varn.append("Rapportmappen kunde inte läsas; alla körningar skyddas.")
+            skydda_alla = True
+            continue
+        if ar_symlank:
             varn.append("Rapportmappen är en symlänk; alla körningar skyddas.")
             skydda_alla = True
             continue
-        if not rrot.exists():
+        if not finns:
             continue
-        if not rrot.is_dir():
+        if not ar_mapp:
             varn.append("Rapportmappen är inte en katalog; alla körningar skyddas.")
             skydda_alla = True
             continue
@@ -761,6 +784,7 @@ def samla_skyddade_korningar(
     grace_s = konfig.grace_minuter * 60.0
     varn = varningar if varningar is not None else []
     skyddade: set[str] = set()
+    skydda_alla_projekt = False
 
     # 1. Pågående/köade körningar och körningar inom grace_minuter
     rot = _validera_cache_rot(konfig.cache_rot)
@@ -824,13 +848,28 @@ def samla_skyddade_korningar(
             varn.append("Hoppar över symlänkad projekt_rot.")
         elif konfig.projekt_rot.is_dir():
             proj_rot_res = konfig.projekt_rot.resolve()
-            for jfil, etikett in _samla_projekt_json_filer(proj_rot_res):
+            olasbara: list[str] = []
+            for jfil, etikett in _samla_projekt_json_filer(proj_rot_res, olasbara):
+                try:
+                    jfil.read_bytes()
+                except OSError:
+                    olasbara.append(jfil.name)
+                    continue
                 data = _las_json_sakert(jfil, proj_rot_res, etikett, varn)
                 if data is not None:
                     skyddade.update(_extrahera_korning_ids(data))
+            if olasbara:
+                varn.append(
+                    f"Oläsbar mapp under projektroten ({', '.join(sorted(set(olasbara)))}); "
+                    "alla körningar skyddas."
+                )
+                skydda_alla_projekt = True
 
     # 4. Rapporter och rapportjobb (R2/K10)
     befintliga = _befintliga_korningar(konfig)
+    if skydda_alla_projekt:
+        skyddade.update(befintliga)
+        skyddade.update(befintliga.values())
     rskydd = _samla_rapportskydd(konfig, befintliga)
     varn.extend(rskydd.varningar)
     skyddade.update(rskydd.korning_ids)
