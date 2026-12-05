@@ -79,13 +79,16 @@ if TYPE_CHECKING:
 
 def _med_tung_plats(vad: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Analysen räknas i anropets tråd men tar en av serverns platser för tunga beräkningar
-    först (`FragaTjanst.tung_plats`, åtgärdsplan 2.1): den köar med körningarna, syns i
-    `/api/halsa` och ger 503 med `Retry-After` om ingen plats blir ledig i tid."""
+    när indata är validerade (`FragaTjanst.plats_efter_validering`, åtgärdsplan 2.1): den köar
+    med körningarna, syns i `/api/halsa` och ger 503 med `Retry-After` om ingen plats blir
+    ledig i tid."""
 
     def dekor(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
         def med_plats(app: FlodenApiApp, *args: Any, **kwargs: Any) -> Any:
-            with app.fragor.tung_plats(vad):
+            # Platsen tas först när analysen har validerat indata och börjar läsa underlaget
+            # (`fore_tung_berakning`): ett ogiltigt anrop får sitt fel utan att vänta.
+            with app.fragor.plats_efter_validering(vad):
                 return fn(app, *args, **kwargs)
 
         return med_plats
@@ -167,6 +170,9 @@ def _tolka_intervall(
 
 
 def _ladda_analys_omrade(app: FlodenApiApp, omrade_id: str) -> _K1Markmodell | LaddatOmrade:
+    from webb.fragor import fore_tung_berakning
+
+    fore_tung_berakning()  # indata är validerade; platsen tas före inläsningen (2.1)
     if app.projekt.ar_projekt(omrade_id):
         return app.ladda_projektmodell(omrade_id)
     return app.ladda_omrade(omrade_id)

@@ -207,6 +207,55 @@ def las_min_ledig_disk_mb(varde: float | None = None) -> float:
     )
 
 
+STANDARD_MAX_VANTANDE_ANROP = 2
+"""Högst så många anrop (HTTP och MCP) väntar samtidigt på en plats; fler får 503 med
+`Retry-After` direkt. Ett väntande anrop håller en tråd, i ASGI-servern ur asyncio:s standardpool
+(`min(32, kärnor + 4)`, 6 trådar på 2 vCPU) som `/api/halsa` och statusanropen delar. Med högst två
+väntande blir alltid trådar över åt dem (granskningen av #268)."""
+VANTANDE_FULLT_RETRY_AFTER_S = 30
+"""`Retry-After` när redan `STANDARD_MAX_VANTANDE_ANROP` anrop väntar."""
+
+_FORE_TUNG = threading.local()
+
+
+def fore_tung_berakning() -> None:
+    """Anropas av analyserna i anropet precis före den tunga delen (inläsningen av underlaget),
+    efter att indata är validerade: tar då den plats som `FragaTjanst.plats_efter_validering`
+    håller öppen. Ett ogiltigt anrop får därmed sitt fel direkt i stället för att först vänta på
+    en plats. Utan öppen plats (andra anropare) gör funktionen ingenting."""
+    plats = getattr(_FORE_TUNG, "plats", None)
+    if plats is not None:
+        plats.ta()
+
+
+class SenPlats:
+    """En plats som tas först när analysen anropar `fore_tung_berakning()` (eller `ta()`), och
+    släpps när blocket lämnas."""
+
+    def __init__(self, tjanst: FragaTjanst, vad: str) -> None:
+        self._tjanst = tjanst
+        self._vad = vad
+        self._cm: contextlib.AbstractContextManager[None] | None = None
+        self._forra: SenPlats | None = None
+
+    def ta(self) -> None:
+        if self._cm is None:
+            cm = self._tjanst.tung_plats(self._vad)
+            cm.__enter__()
+            self._cm = cm
+
+    def __enter__(self) -> SenPlats:
+        self._forra = getattr(_FORE_TUNG, "plats", None)
+        _FORE_TUNG.plats = self
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        _FORE_TUNG.plats = self._forra
+        cm, self._cm = self._cm, None
+        if cm is not None:
+            cm.__exit__(*exc)
+
+
 STANDARD_MAX_SAMTIDIGA_BERAKNINGAR = 4
 """Förval för `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` (samma som i `webb.asgi`)."""
 STANDARD_TUNG_PLATS_VANTA_S = 60.0
@@ -508,6 +557,9 @@ class FragaTjanst:
             _logg.warning("Minnesbudget: %s", varning)
         self._synk_vantande = 0
         self._synk_pagaende = 0
+        self._anrop_vantande = 0
+        self.max_vantande_anrop = STANDARD_MAX_VANTANDE_ANROP
+        """Högst så många anrop väntar samtidigt på en plats (se `STANDARD_MAX_VANTANDE_ANROP`)."""
         self.tung_plats_vanta_s: float | None = None
         """Hur länge ett synkront anrop väntar på en plats innan det får 503 (`None` = det minsta
         av `STANDARD_TUNG_PLATS_VANTA_S` och jobbets tidsgräns)."""
@@ -530,12 +582,49 @@ class FragaTjanst:
         return dict(self._ko_snapshot)
 
     @contextlib.contextmanager
+    def _som_vantande(self, vad: str, *, bakgrund: bool = False) -> Iterator[None]:
+        """Räknar ett anrop som väntar (`koade` i `/api/halsa`). Väntar redan
+        `max_vantande_anrop` anrop får det 503 direkt, så att väntande anrop aldrig tar alla
+        trådar som hälsa och status behöver (granskningen av #268). Bakgrundsjobb (rapportjobb)
+        väntar i egna trådar och räknas inte mot gränsen."""
+        with self._lock:
+            if self._stangd:
+                raise KoFullFel(
+                    "Servern håller på att stängas ner och tar inte emot nya beräkningar."
+                )
+            if not bakgrund and self._anrop_vantande >= self.max_vantande_anrop:
+                raise KoFullFel(
+                    f"Servern är upptagen: {self._anrop_vantande} anrop väntar redan på en plats "
+                    f"för tunga beräkningar, och {vad} ställs inte i kö. Försök igen om "
+                    f"{VANTANDE_FULLT_RETRY_AFTER_S} s.",
+                    retry_after_s=VANTANDE_FULLT_RETRY_AFTER_S,
+                )
+            if not bakgrund:
+                self._anrop_vantande += 1
+            self._synk_vantande += 1
+            self._uppdatera_ko_snapshot()
+        try:
+            yield
+        finally:
+            with self._lock:
+                if not bakgrund:
+                    self._anrop_vantande -= 1
+                self._synk_vantande -= 1
+                self._uppdatera_ko_snapshot()
+
+    def plats_efter_validering(self, vad: str) -> SenPlats:
+        """En plats för en analys i anropet som tas först när analysen har validerat sina indata
+        och anropar `fore_tung_berakning()` (åtgärdsplan 2.1, granskningen av #268)."""
+        return SenPlats(self, vad)
+
+    @contextlib.contextmanager
     def tung_plats(self, vad: str) -> Iterator[None]:
         """En plats för en tung beräkning i anropets tråd (åtgärdsplan 2.1, W5, L8, K8).
 
         Väntar i tur och ordning med kön och andra synkrona anrop. Får anropet ingen plats inom
         `tung_plats_vanta_s` (förval 60 s, högst jobbets tidsgräns) kastas `KoFullFel` (HTTP 503 med
-        `Retry-After`). Har tråden redan en plats räknas den inte igen."""
+        `Retry-After`); väntar redan `max_vantande_anrop` anrop kastas det direkt. Har tråden
+        redan en plats räknas den inte igen."""
         if self.platser.har_plats():
             yield
             return
@@ -544,20 +633,13 @@ class FragaTjanst:
                 raise KoFullFel(
                     "Servern håller på att stängas ner och tar inte emot nya beräkningar."
                 )
-            self._synk_vantande += 1
-            self._uppdatera_ko_snapshot()
         vanta_s = self.tung_plats_vanta_s
         if vanta_s is None:
             vanta_s = min(STANDARD_TUNG_PLATS_VANTA_S, self._effektiv_jobb_max_tid_s())
-        fick = False
-        try:
-            fick = self.platser.ta(vanta_s)
-        finally:
-            with self._lock:
-                self._synk_vantande -= 1
-                if fick:
-                    self._synk_pagaende += 1
-                self._uppdatera_ko_snapshot()
+        fick = self.platser.ta(0.0)
+        if not fick:
+            with self._som_vantande(vad):
+                fick = self.platser.ta(vanta_s)
         if not fick:
             raise KoFullFel(
                 f"Servern räknar redan så många tunga beräkningar som den har plats för "
@@ -565,6 +647,9 @@ class FragaTjanst:
                 f"{vanta_s:.0f} s. Försök igen om en stund.",
                 retry_after_s=10,
             )
+        with self._lock:
+            self._synk_pagaende += 1
+            self._uppdatera_ko_snapshot()
         try:
             yield
         finally:
@@ -1462,7 +1547,11 @@ class FragaTjanst:
         # körningens resultat, i stället för att radera mappen medan den räknar (2.1, T6).
         id_las = self._las_for_nyckel(f"synkron:{korning_id}")
         vanta_s = self._effektiv_jobb_max_tid_s() + STANDARD_TUNG_PLATS_VANTA_S
-        if not id_las.acquire(timeout=vanta_s):
+        fick_id = id_las.acquire(blocking=False)
+        if not fick_id:
+            with self._som_vantande(f"körningen {korning_id}"):
+                fick_id = id_las.acquire(timeout=vanta_s)
+        if not fick_id:
             raise KoFullFel(
                 f"En likadan beräkning ({korning_id}) pågår redan och blev inte klar inom "
                 f"{vanta_s:.0f} s. Försök igen om en stund.",

@@ -288,6 +288,7 @@ def test_gyf_utci_buller_tar_en_plats(
     sett: list[dict[str, int]] = []
 
     def falsk(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        fragor_mod.fore_tung_berakning()  # som den riktiga analysen före inläsningen
         sett.append(app.fragor.ko_status())
         return {}
 
@@ -320,3 +321,136 @@ def test_samtidiga_forsta_anrop_ser_alla_losare(monkeypatch: pytest.MonkeyPatch)
     for t, _ in tradar:
         t.join(60)
     assert [("fel" in ut) for _, ut in tradar] == [False, False], [ut for _, ut in tradar]
+
+
+# ------------------------------------------------------------------ väntan tar inte hälsans trådar
+
+
+def _hall_platserna(t: FragaTjanst) -> tuple[threading.Event, threading.Thread]:
+    """Håller alla platser (tunga och lätta) i en annan tråd tills händelsen sätts."""
+    slapp = threading.Event()
+    tagna = threading.Event()
+
+    def hall() -> None:
+        platser = [t.platser, getattr(t, "latta_platser", None)]
+        for p in platser:
+            if p is not None:
+                assert p.ta(5.0)
+        tagna.set()
+        slapp.wait(120)
+        for p in platser:
+            if p is not None:
+                p.slapp()
+
+    trad = threading.Thread(target=hall, daemon=True)
+    trad.start()
+    assert tagna.wait(10)
+    return slapp, trad
+
+
+def _ledig_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _get(port: int, sokvag: str, tid_s: float) -> int:
+    import urllib.error
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{sokvag}", timeout=tid_s) as svar:
+            return int(svar.status)
+    except urllib.error.HTTPError as exc:
+        return int(exc.code)
+
+
+def test_vantande_get_analyser_tar_inte_tradarna_fran_halsan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Granskningen av #268: med en plats upptagen och fler väntande `GET /api/analys/gyf` än
+    asyncio-poolen har trådar svarade `/api/halsa` inte på 20 s. Väntande anrop ska aldrig ta
+    slut på trådarna: de som inte ryms bland de väntande får 503 direkt (riktig ASGI-server)."""
+    uvicorn = pytest.importorskip("uvicorn")
+    from webb import gyf_utci
+    from webb.asgi import FlodenAsgiApp
+
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
+    app = _app(tmp_path)
+    app.fragor.tung_plats_vanta_s = 60.0
+    if hasattr(app.fragor, "latt_plats_vanta_s"):
+        app.fragor.latt_plats_vanta_s = 60.0
+    inne = threading.Event()
+    slapp = threading.Event()
+
+    def blockerar(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        fragor_mod.fore_tung_berakning()
+        inne.set()
+        slapp.wait(120)
+        return {}
+
+    monkeypatch.setattr(gyf_utci, "kor_gyf_analys", blockerar)
+    port = _ledig_port()
+    server = uvicorn.Server(
+        uvicorn.Config(FlodenAsgiApp(app), host="127.0.0.1", port=port, log_level="warning",
+                       lifespan="off")
+    )  # fmt: skip
+    servertrad = threading.Thread(target=server.run, daemon=True)
+    servertrad.start()
+    sokvag = "/api/analys/gyf?omrade_id=A1_enkel_sanka"
+    tradar: list[tuple[threading.Thread, dict[str, Any]]] = []
+    try:
+        slut = time.monotonic() + 30
+        while not server.started:
+            assert time.monotonic() < slut
+            time.sleep(0.05)
+        tradar.append(_i_trad(lambda: _get(port, sokvag, 120)))
+        assert inne.wait(30 * TIDSFAKTOR)
+        pool = min(32, (os.cpu_count() or 1) + 4)
+        tradar += [_i_trad(lambda: _get(port, sokvag, 120)) for _ in range(pool + 2)]
+        time.sleep(2.0)  # alla anrop har nått servern
+        t0 = time.monotonic()
+        assert _get(port, "/api/halsa", 10) == 200
+        assert time.monotonic() - t0 < 1.0
+    finally:
+        slapp.set()
+        for trad, _ in tradar:
+            trad.join(60)
+        server.should_exit = True
+        servertrad.join(30)
+        app.fragor.stang()
+    svar = [ut.get("svar") for _, ut in tradar]
+    assert svar.count(503) == len(svar) - 1 - app.fragor.max_vantande_anrop, svar
+    assert svar.count(200) == 1 + app.fragor.max_vantande_anrop, svar
+
+
+@pytest.mark.parametrize(
+    ("metod", "sokvag", "kropp"),
+    [
+        ("GET", "/api/analys/gyf?profil=okand", b""),
+        ("GET", "/api/analys/varmestress?omrade_id=A1_enkel_sanka&forval=okant", b""),
+        ("POST", "/api/analys/intervall", b'{"omrade_id": ""}'),
+        ("POST", "/api/analys/svf-intervall", b'{"omrade_id": "x", "antal_riktningar": 2}'),
+    ],
+)
+def test_ogiltigt_anrop_far_sitt_fel_utan_att_vanta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, metod: str, sokvag: str, kropp: bytes
+) -> None:
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
+    app = _app(tmp_path)
+    app.fragor.tung_plats_vanta_s = 3.0
+    if hasattr(app.fragor, "latt_plats_vanta_s"):
+        app.fragor.latt_plats_vanta_s = 3.0
+    slapp, trad = _hall_platserna(app.fragor)
+    try:
+        t0 = time.monotonic()
+        status, _, _ = app.hantera_forfragan(metod, sokvag, kropp)
+        tid = time.monotonic() - t0
+    finally:
+        slapp.set()
+        trad.join(10)
+        app.fragor.stang()
+    assert int(status) == 400
+    assert tid < 1.0
