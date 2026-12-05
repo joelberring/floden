@@ -1,4 +1,4 @@
-"""Mäter tid och toppminne för de synkrona analyserna `intervall` och `svf-intervall` (paket 2.1).
+"""Mäter tid och toppminne för de synkrona analyserna `intervall`, `svf-intervall`, GYF, UTCI.
 
 Kör från repots rot, efter `generera.py`:
 
@@ -14,6 +14,11 @@ serverns vakt (`webb.subproc_kor.overvaka_barnprocess`) med jobbgränserna 2 200
 Mätt per analys: tid för att läsa markmodellen (i servern cachad i huvudprocessen efter första
 anropet), tid för själva analysen, RSS efter importer, efter inläsning och toppminnet (serverns
 RSS-vakt och kärnans `ru_maxrss`, MB = 2^20 byte). Resultatet skrivs till `matning_analys.json`.
+
+GYF och UTCI (`--analyser gyf utci gyf_fore_efter utci_k180_fore_efter`) körs med
+`webb.gyf_utci.kor_gyf_analys`/`kor_varmestress_analys` på hela rutan (en projektkälla utan
+projektform); inläsningen ingår i analysens tid. `_fore_efter` lägger till ett nytt hus mitt i
+rutan (före och efter räknas), `utci_k180` använder 180 riktningar.
 """
 
 from __future__ import annotations
@@ -54,6 +59,48 @@ from webb import api_analys
 from webb.api_gemensamt import _las_k1_markmodell_rutor
 post["import_s"] = round(time.perf_counter() - t0, 2)
 post["rss_efter_import_mb"] = rss_mb()
+if analys.startswith(("gyf", "utci")):
+    # GYF och UTCI läser projektets K1-rutor själva (inläsningen ingår i analysens tid), via en
+    # projektkälla utan projektform: hela rutan räknas, som ett projekt utan avgränsning.
+    from webb import gyf_utci
+    mall = types.SimpleNamespace(rutor=[types.SimpleNamespace(mapp=r) for r in rutor])
+    kalla = types.SimpleNamespace(
+        mallar={"vatten": mall}, projektform=lambda: None, stampel="matfall"
+    )
+    kv = types.SimpleNamespace(
+        kalla=lambda _oid: kalla, projektmapp=lambda _oid: None, geomapp=None
+    )
+    payload = {"omrade_id": "matfall"}
+    if analys.endswith("_fore_efter"):
+        # Värsta fallet: före och efter (ett nytt hus mitt i rutan, 40 x 40 m, 30 m högt).
+        x, y = 150_937.0, 6_575_937.0
+        ring = [[x - 20, y - 20], [x + 20, y - 20], [x + 20, y + 20], [x - 20, y + 20],
+                [x - 20, y - 20]]
+        payload["andringar"] = [{
+            "typ": "byggnad_ny", "andring_id": "matfall-hus",
+            "geometri": {"type": "Polygon", "coordinates": [ring]},
+            "egenskaper": {"hojd_m": 30.0},
+        }]
+    if analys.startswith("utci_k180"):
+        payload["antal_riktningar"] = 180
+    t0 = time.perf_counter()
+    if analys.startswith("gyf"):
+        svar = gyf_utci.kor_gyf_analys(kv, None, payload)
+        post["sammanfattning"] = {
+            "gyf_fore": svar["fore"]["gyf"], "har_efter": svar["efter"] is not None
+        }
+    else:
+        svar = gyf_utci.kor_varmestress_analys(kv, None, payload)
+        post["sammanfattning"] = {
+            "utci_medel_c": svar.get("utci_medel_c"), "har_efter": svar.get("efter") is not None,
+            "varningar": svar.get("varningar"),
+        }
+    post["analys_s"] = round(time.perf_counter() - t0, 2)
+    post["celler"] = 3511876
+    post["rss_efter_analys_mb"] = rss_mb()
+    post["maxrss_mb_sjalv"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
+    ut.write_text(json.dumps(post, ensure_ascii=False, default=str), encoding="utf-8")
+    sys.exit(0)
 t0 = time.perf_counter()
 modell = _las_k1_markmodell_rutor(rutor)
 post["las_modell_s"] = round(time.perf_counter() - t0, 2)

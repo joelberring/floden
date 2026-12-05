@@ -113,3 +113,24 @@ en gång per projekt och ligger sedan kvar i huvudprocessens minne.
   tung beräkning får köra samtidigt utöver taket. Barnprocessens RSS- och tidsvakt gäller inte för dem.
 - Förslag (`efter`) är inte mätta; de räknar både före och efter och bör ta mer.
 
+### GYF och UTCI (2026-12-05, granskningen av #268)
+
+```
+PYTHONPATH=src python bench/verklig_storlek/matning_analys.py --analyser gyf utci gyf_fore_efter utci_k180_fore_efter
+```
+
+Samma område och vakt; GYF och UTCI läser K1-rutan själva (inläsningen ingår i tiden). Hela rutan
+räknas, som ett projekt utan avgränsning. `_fore_efter`: ett nytt hus 40 × 40 m, 30 m högt, mitt i
+rutan (före och efter räknas). UTCI nedsamplar rutan till högst 360 000 celler (faktor 4 här).
+
+| Analys | Tid totalt | Själva analysen | RSS efter importer | Toppminne (vakten) |
+|---|---|---|---|---|
+| GYF | 2,0 s | 0,7 s | 204 MB | 510 MB |
+| GYF före/efter | 2,1 s | 1,1 s | 204 MB | 606 MB |
+| UTCI (16 riktningar) | 2,0 s | 0,9 s | 204 MB | 403 MB |
+| UTCI 180 riktningar, före/efter | 11,9 s | 11,0 s | 204 MB | 517 MB |
+
+GYF och UTCI är lätta: högst 12 s och högst ca 400 MB utöver processen efter importerna. De har
+därför en egen plats (en i taget) som inte väntar på körningarna, och 460 MB hålls undan för den i
+minnesbudgeten (402 MB skalat till GYF:s celltak 4 M celler). En mätning per fall, delad maskin.
+

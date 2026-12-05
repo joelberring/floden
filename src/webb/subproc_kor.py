@@ -102,6 +102,30 @@ class SubprocResultat:
     returkod: int
     topp_rss_mb: float | None
     kortid_s: float
+    pausad: bool = False
+    """Barnet räknade ett jobb och pausade före nästa (`ett_jobb`, åtgärdsplan 2.1)."""
+
+
+PAUS_RETURKOD = 75
+"""Barnets returkod när det pausar efter ett jobb (`ett_jobb`); framsteget har status `paus`."""
+
+
+class PausEfterJobb(Exception):  # noqa: N818 - en signal, inget fel
+    """Kastas efter ett nyräknat jobb när fler jobb återstår (`paus_efter_nytt_jobb`)."""
+
+
+def paus_efter_nytt_jobb(plan: Any, cache: Any) -> Callable[[Any, int, int], None]:
+    """`on_jobb_klart` för `kor_utredning` som pausar körningen efter varje nyräknat jobb när fler
+    jobb återstår att räkna, så att platsen kan släppas mellan jobben (ägarens beslut 2026-12-05).
+    Det klara jobbet ligger redan i cachen (A10); nästa varv räknar bara de återstående."""
+
+    def efter_jobb(jobb: Any, nr: int, _totalt: int) -> None:
+        if jobb.i_cache:
+            return
+        if any(not (j.i_cache or cache.finns("jobb", j.nyckel)) for j in plan.jobb[nr:]):
+            raise PausEfterJobb(jobb.etikett)
+
+    return efter_jobb
 
 
 def _nu_iso() -> str:
@@ -620,6 +644,10 @@ def overvaka_barnprocess(
     status_data = las_framsteg(status_fil) if status_fil is not None else None
     if rc == 0:
         return SubprocResultat(returkod=0, topp_rss_mb=topp_rss_mb, kortid_s=kortid_s)
+    if rc == PAUS_RETURKOD and status_data is not None and status_data.get("status") == "paus":
+        return SubprocResultat(
+            returkod=rc, topp_rss_mb=topp_rss_mb, kortid_s=kortid_s, pausad=True
+        )
 
     if status_data is not None and status_data.get("status") == "fel":
         fel_typ = str(status_data.get("fel_typ") or "SubprocFel")
@@ -718,12 +746,14 @@ def kor_fraga_i_barnprocess(
     extra_env: Mapping[str, str] | None = None,
     fraga_kalla: Path | None = None,
     plan_nyckel: str | None = None,
+    ett_jobb: bool = False,
 ) -> SubprocResultat:
     """Kör en K20-frågefil i en isolerad barnprocess med enbart JSON-serialiserbara sökvägar.
 
     Med `fraga_kalla` är `fraga_fil` körningens låsta kopia av frågan, och relativa sökvägar i
     den läses relativt `fraga_kalla`. Med `plan_nyckel` faller barnprocessen om planen den får
-    fram inte är den som beställdes (1.2, K4)."""
+    fram inte är den som beställdes (1.2, K4). Med `ett_jobb` räknar barnet ett nytt jobb och
+    pausar (`SubprocResultat.pausad`) om fler återstår; anropa igen för nästa (2.1)."""
     fraga_abs = Path(fraga_fil).resolve()
     cache_abs = Path(cachemapp).resolve()
     ut_abs = Path(utmapp).resolve()
@@ -747,6 +777,8 @@ def kor_fraga_i_barnprocess(
         spec_payload["fraga_kalla"] = str(Path(fraga_kalla).resolve())
     if plan_nyckel is not None:
         spec_payload["plan_nyckel"] = str(plan_nyckel)
+    if ett_jobb:
+        spec_payload["ett_jobb"] = True
     fd, tmp_spec = tempfile.mkstemp(
         prefix=".subproc_spec_", suffix=".json", dir=str(status_abs.parent)
     )
@@ -768,7 +800,7 @@ def kor_fraga_i_barnprocess(
     finally:
         spec_fil.unlink(missing_ok=True)
 
-    if not (ut_abs / "sammanstallning.json").is_file():
+    if not resultat.pausad and not (ut_abs / "sammanstallning.json").is_file():
         raise SubprocFel(
             "Beräkningsprocessen avslutades utan att skriva sammanstallning.json.",
             returkod=resultat.returkod,
@@ -879,7 +911,18 @@ def _kor_spec_fil(spec_fil: Path) -> int:
         cache.bind_plan(plan)
         totalt = len(plan.jobb)
         _skriv_status("kor", klara=cache.antal_klara(), totalt=totalt)
-        kor_utredning(fraga, cache, utmapp, plan=plan, tidsgrans_s=tidsgrans_s)
+        try:
+            kor_utredning(
+                fraga,
+                cache,
+                utmapp,
+                plan=plan,
+                tidsgrans_s=tidsgrans_s,
+                on_jobb_klart=paus_efter_nytt_jobb(plan, cache) if spec.get("ett_jobb") else None,
+            )
+        except PausEfterJobb:
+            _skriv_status("paus", klara=cache.antal_klara(), totalt=totalt)
+            return PAUS_RETURKOD
         _skriv_status("klar", klara=totalt, totalt=totalt)
         return 0
     except MemoryError as exc:
@@ -1082,6 +1125,8 @@ if __name__ == "__main__":
 
 __all__ = [
     "BARN_TRAD_ENV",
+    "PAUS_RETURKOD",
+    "PausEfterJobb",
     "STANDARD_AVSLUT_GRACE_S",
     "STANDARD_JOBB_MAX_RAM_MB",
     "STANDARD_JOBB_MAX_TID_S",
@@ -1103,5 +1148,6 @@ __all__ = [
     "kor_vektor_i_barnprocess",
     "las_framsteg",
     "overvaka_barnprocess",
+    "paus_efter_nytt_jobb",
     "process_rss_mb",
 ]

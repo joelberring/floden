@@ -1,6 +1,6 @@
 {
   "paket": "2.1 (åtgärdsplanen 2026-12-03)",
-  "beskrivning": "POST /api/analys/intervall och /svf-intervall (utan förslag, förvalda parametrar) i en barnprocess under serverns RSS- och tidsvakt.",
+  "beskrivning": "POST /api/analys/intervall och /svf-intervall (utan förslag, förvalda parametrar) i en barnprocess under serverns RSS- och tidsvakt. GYF och UTCI (`gyf_utci.kor_gyf_analys`/`kor_varmestress_analys`, hela rutan utan projektform; `_fore_efter` med ett nytt hus 40 x 40 x 30 m, `utci_k180` med 180 riktningar) lades till 2026-12-05 (granskningen av #268, punkt 2).",
   "datum": "2026-12-04T20:52:12+00:00",
   "granser": {
     "jobb_max_ram_mb": 2200.0,
@@ -71,6 +71,121 @@
       "rss_efter_analys_mb": 550.4,
       "maxrss_mb_sjalv": 2157.6,
       "omrade": "verklig_storlek"
+    },
+    {
+      "analys": "gyf",
+      "rutor": [
+        "mm_150000_6575000"
+      ],
+      "utfall": "ok",
+      "topp_rss_mb_vakt": 509.5,
+      "vaggtid_s": 2.0,
+      "cpu_s_barn": 1.9,
+      "belastning_efter": [
+        2.6,
+        1.94,
+        1.87
+      ],
+      "import_s": 0.89,
+      "rss_efter_import_mb": 203.7,
+      "sammanfattning": {
+        "gyf_fore": 0.98287063666257,
+        "har_efter": false
+      },
+      "analys_s": 0.71,
+      "celler": 3511876,
+      "rss_efter_analys_mb": 509.5,
+      "maxrss_mb_sjalv": 509.3,
+      "omrade": "verklig_storlek",
+      "datum": "2026-12-05T06:36:23+00:00"
+    },
+    {
+      "analys": "utci",
+      "rutor": [
+        "mm_150000_6575000"
+      ],
+      "utfall": "ok",
+      "topp_rss_mb_vakt": 402.6,
+      "vaggtid_s": 2.0,
+      "cpu_s_barn": 1.9,
+      "belastning_efter": [
+        2.6,
+        1.94,
+        1.87
+      ],
+      "import_s": 0.79,
+      "rss_efter_import_mb": 203.7,
+      "sammanfattning": {
+        "utci_medel_c": 34.790706496811374,
+        "har_efter": false,
+        "varningar": [
+          "Projektfönstret (1874×1874 celler) nedsamplades med faktor 4 (effektiv cellstorlek 4 m) för värmestressberäkningen."
+        ]
+      },
+      "analys_s": 0.94,
+      "celler": 3511876,
+      "rss_efter_analys_mb": 402.6,
+      "maxrss_mb_sjalv": 402.5,
+      "omrade": "verklig_storlek",
+      "datum": "2026-12-05T06:36:23+00:00"
+    },
+    {
+      "analys": "gyf_fore_efter",
+      "rutor": [
+        "mm_150000_6575000"
+      ],
+      "utfall": "ok",
+      "topp_rss_mb_vakt": 606.4,
+      "vaggtid_s": 2.1,
+      "cpu_s_barn": 2.0,
+      "belastning_efter": [
+        2.63,
+        1.96,
+        1.87
+      ],
+      "import_s": 0.74,
+      "rss_efter_import_mb": 203.9,
+      "sammanfattning": {
+        "gyf_fore": 0.98287063666257,
+        "har_efter": true
+      },
+      "analys_s": 1.07,
+      "celler": 3511876,
+      "rss_efter_analys_mb": 271.6,
+      "maxrss_mb_sjalv": 606.3,
+      "omrade": "verklig_storlek",
+      "datum": "2026-12-05T06:36:23+00:00"
+    },
+    {
+      "analys": "utci_k180_fore_efter",
+      "rutor": [
+        "mm_150000_6575000"
+      ],
+      "utfall": "ok",
+      "topp_rss_mb_vakt": 516.5,
+      "vaggtid_s": 11.9,
+      "cpu_s_barn": 11.7,
+      "belastning_efter": [
+        2.77,
+        2.01,
+        1.89
+      ],
+      "import_s": 0.68,
+      "rss_efter_import_mb": 204.0,
+      "sammanfattning": {
+        "utci_medel_c": 34.79155219102542,
+        "har_efter": true,
+        "varningar": [
+          "Projektfönstret (1874×1874 celler) nedsamplades med faktor 4 (effektiv cellstorlek 4 m) för värmestressberäkningen.",
+          "Antalet giltiga UTCI-celler skiljer sig mellan före och efter i 95 cell(er); cellvisa skillnader beräknas endast på gemensamt giltiga celler."
+        ]
+      },
+      "analys_s": 10.98,
+      "celler": 3511876,
+      "rss_efter_analys_mb": 516.0,
+      "maxrss_mb_sjalv": 515.9,
+      "omrade": "verklig_storlek",
+      "datum": "2026-12-05T06:36:23+00:00"
     }
   ]
 }

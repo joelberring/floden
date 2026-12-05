@@ -114,8 +114,9 @@ def test_tva_synkrona_med_samma_id_krockar_inte(
     assert "fel" not in u2, u2.get("fel")
     assert u1["svar"][0]["status"] == "klar"
     assert u2["svar"][0]["status"] == "klar"
-    # Den andra fick den första körningens resultat i stället för att räkna om.
-    assert rakna.anrop == 1
+    # Den andra fick den första körningens resultat i stället för att räkna om: bara den första
+    # körningens barn (ett per jobb, två jobb) startades.
+    assert rakna.anrop == 2
     assert u2["svar"][1] is True
 
 
@@ -173,7 +174,8 @@ def test_synkron_och_koad_korning_delar_taket(
             assert time.monotonic() < slut
             time.sleep(0.05)
         assert t.korning_status(s["korning_id"])["status"] == "klar"
-        assert rakna.anrop == 2
+        # Ett barn per jobb; körningarna delar cache, så antalet beror på ordningen.
+        assert rakna.anrop >= 2
         assert rakna.max == 1
         assert mitt_i["pagaende"] == 1 and mitt_i["koade"] == 1
     finally:
@@ -454,3 +456,149 @@ def test_ogiltigt_anrop_far_sitt_fel_utan_att_vanta(
         app.fragor.stang()
     assert int(status) == 400
     assert tid < 1.0
+
+
+# ------------------------------------------------------------ platsen per jobb, lätta analyser
+
+
+@pytest.mark.parametrize(
+    ("exekutor", "namn"), [("process", "kor_fraga_i_barnprocess"), ("trad", "kor_utredning")]
+)
+def test_platsen_slapps_mellan_jobben(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exekutor: str, namn: str
+) -> None:
+    """Ägarens beslut 2026-12-05: en köad körning släpper platsen efter varje jobb, så att ett
+    väntande synkront anrop kommer in mellan jobben i stället för efter hela körningen."""
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
+    monkeypatch.setenv("FLODEN_EXEKUTOR", exekutor)
+    t = FragaTjanst(
+        rot=REPO,
+        fragemappar=[REPO / "exempel" / "fragor"],
+        cachemapp=tmp_path / "cache",
+        korningsmapp=tmp_path / "korningar",
+        jobb_max_tid_s=120.0,
+    )
+    ursprunglig = getattr(fragor_mod, namn)
+    barn: list[float] = []
+    forsta = threading.Event()
+    fortsatt = threading.Event()
+
+    def kor(*a: Any, **kw: Any) -> Any:
+        barn.append(time.monotonic())
+        if len(barn) == 1:
+            forsta.set()
+            fortsatt.wait(30)
+        return ursprunglig(*a, **kw)
+
+    monkeypatch.setattr(fragor_mod, namn, kor)
+    sett: dict[str, Any] = {}
+    try:
+        s = t.starta_korning(FRAGA)
+        assert forsta.wait(30 * TIDSFAKTOR)
+
+        def synk() -> None:
+            with t.tung_plats("testet"):
+                sett["status"] = t.korning_status(s["korning_id"])["status"]
+                sett["barn"] = len(barn)
+
+        trad, ut = _i_trad(synk)
+        time.sleep(0.3)  # det synkra anropet står i kö
+        fortsatt.set()
+        trad.join(120 * TIDSFAKTOR)
+        assert "fel" not in ut, ut.get("fel")
+        slut = time.monotonic() + 120 * TIDSFAKTOR
+        while t.korning_status(s["korning_id"])["status"] in ("ko", "kor"):
+            assert time.monotonic() < slut
+            time.sleep(0.05)
+        assert t.korning_status(s["korning_id"])["status"] == "klar"
+        # Det synkra anropet fick platsen efter första jobbet, medan körningen pågick.
+        assert sett == {"status": "kor", "barn": 1}
+        assert len(barn) == 2  # ett varv (barnprocess eller `kor_utredning`) per jobb
+    finally:
+        t.stang()
+
+
+@pytest.mark.parametrize(
+    ("sokvag", "namn"),
+    [("/api/analys/gyf", "kor_gyf_analys"), ("/api/analys/varmestress", "kor_varmestress_analys")],
+)
+def test_gyf_och_utci_vantar_inte_pa_tunga_berakningar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sokvag: str, namn: str
+) -> None:
+    """GYF och UTCI är uppmätt lätta (`bench/verklig_storlek/matning_analys.json`): de har en egen
+    plats och blockeras inte av en lång körning på den tunga platsen."""
+    from webb import gyf_utci
+
+    monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
+    app = _app(tmp_path)
+    app.fragor.tung_plats_vanta_s = 0.5
+
+    def falsk(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        fragor_mod.fore_tung_berakning()
+        return {}
+
+    monkeypatch.setattr(gyf_utci, namn, falsk)
+    slapp = threading.Event()
+
+    def hall_tung() -> None:
+        with app.fragor.tung_plats("en lång körning"):
+            slapp.wait(60)
+
+    trad, _ = _i_trad(hall_tung)
+    try:
+        time.sleep(0.2)
+        assert app.fragor.ko_status()["pagaende"] == 1
+        assert _post(app, sokvag, {"omrade_id": "A1_enkel_sanka"}) == 200
+    finally:
+        slapp.set()
+        trad.join(10)
+        app.fragor.stang()
+
+
+def test_latta_analyser_raknas_en_i_taget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from webb import gyf_utci
+
+    app = _app(tmp_path)
+    rakna = Samtidighet()
+    sett: list[dict[str, int]] = []
+
+    def falsk(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        fragor_mod.fore_tung_berakning()
+        with rakna:
+            sett.append(app.fragor.ko_status())
+            time.sleep(0.5)
+        return {}
+
+    monkeypatch.setattr(gyf_utci, "kor_gyf_analys", falsk)
+    monkeypatch.setattr(gyf_utci, "kor_varmestress_analys", falsk)
+    try:
+        tradar = [
+            _i_trad(lambda: _post(app, "/api/analys/gyf", {"omrade_id": "A1_enkel_sanka"})),
+            _i_trad(lambda: _post(app, "/api/analys/varmestress", {"omrade_id": "A1_enkel_sanka"})),
+        ]
+        for trad, _ in tradar:
+            trad.join(60)
+        assert [ut.get("svar") for _, ut in tradar] == [200, 200]
+        assert rakna.max == 1
+        assert sett and all(s["pagaende"] == 1 for s in sett)
+    finally:
+        app.fragor.stang()
+
+
+def test_vantan_tacker_ett_jobb_och_ryms_i_webbklientens_grans(tmp_path: Path) -> None:
+    """Normalfallet: ett jobb på upp till jobbets tidsgräns pågår. Ett anrop väntar på det i ett
+    enda försök, och väntan lämnar minst 90 s åt analysen inom webbklientens 7 min
+    (`ANALYS_TIDSGRANS_MS` i `webb/src/flode/analysvantan.ts`)."""
+    t = FragaTjanst(
+        rot=REPO,
+        fragemappar=[REPO / "exempel" / "fragor"],
+        cachemapp=tmp_path / "cache",
+        korningsmapp=tmp_path / "korningar",
+        jobb_max_tid_s=300.0,
+    )
+    try:
+        vanta = t._tung_plats_vanta_s()
+        assert vanta >= 300.0
+        assert vanta + 90.0 <= 420.0
+    finally:
+        t.stang()

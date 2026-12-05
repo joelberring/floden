@@ -637,15 +637,24 @@ Samma Docker-avbildning (`ghcr.io/joelberring/floden`) kör både ensam basserve
 Containerns minne delas av huvudprocessen och de tunga jobben (barnprocesserna och analyserna som
 räknas i anropet). Servern räknar därför med en budget:
 
-`budget = containerns gräns (cgroup) − huvudprocessens RSS − 256 MB marginal`
+`budget = containerns gräns (cgroup) − huvudprocessens RSS − 256 MB marginal − 460 MB reserv för GYF/UTCI`
 
 - **Antal tunga jobb åt gången** är `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`, men aldrig fler än budgeten
   räcker till (budgeten delat med gränsen per jobb, eller med 2 200 MB när gränsen härleds), och
-  minst ett. Det bestäms när servern startar. Kön, de synkrona analysanropen (ekologi, GYF, UTCI,
-  buller, `intervall`, `svf-intervall`) och rapportens luftsteg delar på platserna (åtgärdsplan 2.1).
+  minst ett. Det bestäms när servern startar. Kön, de synkrona analysanropen som är uppmätt tunga
+  (ekologi, buller, `intervall`, `svf-intervall`) och rapportens luftsteg delar på platserna
+  (åtgärdsplan 2.1). En körning släpper sin plats efter varje jobb (en barnprocess per jobb), så
+  att väntande anrop kommer in mellan jobben; tids- och minnesgränsen gäller per jobb.
+- **GYF och UTCI** är uppmätt lätta (verklig storlek, 3,5 M celler: högst 2,1 s och 606 MB för GYF,
+  11,9 s och 517 MB för UTCI med 180 riktningar, före/efter; `bench/verklig_storlek/matning_analys.json`).
+  De har en egen plats, en i taget, och väntar aldrig på körningarna. Deras minne hålls undan i
+  budgeten (`LATT_RESERV_MB` = 460 MB i `src/webb/fragor.py`).
+- **Väntan:** ett anrop väntar högst jobbets tidsgräns + 20 s (320 s) på en tung plats och högst 60 s
+  på den lätta, annars 503 med `Retry-After: 10`. Högst två anrop väntar samtidigt; fler får 503 med
+  `Retry-After: 30` direkt, så att väntande anrop aldrig tar trådarna som `/api/halsa` behöver.
 - **Gränsen per jobb** är `FLODEN_JOBB_MAX_RAM_MB` om den är satt. Är den tom (förval i
   `docker-compose.prod.yml`) räknas den om före varje jobb som budgeten just då delat med antalet
-  platser. På CX23 (`3g`, huvudprocessen `888` MB) blir det ett jobb åt gången med ca `1 928` MB.
+  platser. På CX23 (`3g`, huvudprocessen `888` MB) blir det ett jobb åt gången med ca `1 468` MB.
 - **Varning:** går uttryckliga värden inte ihop (t.ex. `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2` och
   `FLODEN_JOBB_MAX_RAM_MB=2200` i `3g`, eller `2200` MB för ett jobb när huvudprocessen har vuxit)
   loggas `Minnesbudget: …` när servern startar och visas i `/api/halsa` under
@@ -815,7 +824,7 @@ I `utv_drift_halsa` redovisas nu en PII- och K38-fri **`disk_fordelning_mb`** (`
        ```
     3. Kontrollera att `FLODEN_AUTO_STADA_DISK=1` och att `FLODEN_LOKAL_DISK_MAX_GB` (t.ex. `12` på 40 GB CX23) är rimlig jämfört med `data/lokal/` och Docker-avbildningar (`docker image prune -f`).
 - **HTTP `503 Service Unavailable` (kö full / överlast, med `Retry-After`-huvud):**
-  - *Orsak:* antingen är samtliga samtidiga beräkningsplatser upptagna i ASGI-semaforen (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`, förval `2` på CX23) eller så har körkön nått `FLODEN_MAX_KO` (förval `16`), eller så håller servern på att stängas ner. Sedan åtgärdsplan 2.1 delar kön och alla synkrona analysanrop (ekologi, GYF, UTCI, buller, `intervall`, `svf-intervall`) på samma platser för tunga beräkningar (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`); ett synkront anrop väntar i tur och ordning högst 60 s (högst `FLODEN_JOBB_MAX_TID_S`) på en plats och får annars 503 med `Retry-After: 10`. Två likadana anrop (samma körnings-id) räknas inte samtidigt: det andra väntar och får det förstas resultat.
+  - *Orsak:* antingen är samtliga samtidiga beräkningsplatser upptagna i ASGI-semaforen (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`, förval `2` på CX23) eller så har körkön nått `FLODEN_MAX_KO` (förval `16`), eller så håller servern på att stängas ner. Sedan åtgärdsplan 2.1 delar kön och de tunga synkrona analysanropen (ekologi, buller, `intervall`, `svf-intervall`) på samma platser för tunga beräkningar (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`); GYF och UTCI har en egen plats. Ett synkront anrop väntar i tur och ordning högst `FLODEN_JOBB_MAX_TID_S` + 20 s (GYF/UTCI 60 s) på en plats och får annars 503 med `Retry-After: 10`; väntar redan två anrop får det 503 med `Retry-After: 30` direkt. Två likadana anrop (samma körnings-id) räknas inte samtidigt: det andra väntar och får det förstas resultat.
   - *Åtgärd:*
     1. Läs `ko` i `/api/halsa` (`pagaende`, `koade`, `max_ko`) och vänta enligt `Retry-After` (klienten kan försöka igen).
     2. Kontrollera `docker compose -f docker-compose.prod.yml logs --tail=100 floden` efter hängande jobb eller upprepade tidsgränsavbrott (`FLODEN_JOBB_MAX_TID_S=300`).
