@@ -117,6 +117,15 @@ def registrera(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
         ),
     )
     stada.add_argument(
+        "--rapport-rot",
+        type=Path,
+        default=None,
+        help=(
+            "Rapportmappen vid --alla (förval [webb] rapportmapp; "
+            "projekt-rotens rapporter/ läses alltid)."
+        ),
+    )
+    stada.add_argument(
         "--max-gb",
         type=float,
         default=None,
@@ -195,6 +204,7 @@ def kor(args: argparse.Namespace) -> int:
                     cache_rot=args.cache_rot,
                     projekt_rot=args.projekt_rot,
                     demo_rot=args.demo_rot,
+                    rapport_rot=args.rapport_rot,
                     max_gb=args.max_gb,
                     max_alder_dagar=args.max_alder_dagar,
                     grace_minuter=args.grace_minuter,
@@ -227,6 +237,11 @@ def kor(args: argparse.Namespace) -> int:
                 f"Ledigt på disk: {disk_status['ledig_gb']:.2f} GB "
                 f"({disk_status['anvand_pct']:.1f} % använt)."
             )
+            verb = "skulle raderas" if disk_res.torrkor else "raderad"
+            for post in disk_res.planerade:
+                print(f"  {verb}: {post}")
+            for kid in disk_res.skyddade_av_rapport:
+                print(f"  skyddad (rapport pekar på körningen): {kid}")
             for varning in disk_res.varningar:
                 print(f"Varning: {varning}", file=sys.stderr)
             return 0

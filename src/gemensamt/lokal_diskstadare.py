@@ -14,6 +14,11 @@ Säkerhetsinvarianter:
 - Följer aldrig symlänkar (`is_symlink()`) och raderar aldrig symlänkar eller mål utanför rot.
 - Verifierar strikt `kandidat.resolve().is_relative_to(cache_rot.resolve())` före varje radering.
 - Rör aldrig `data/konto/`, `data/lokal/`, `projekt.json`, `scenarier.json` eller K50-ritlager.
+- Skyddar varje körning som en rapport (`<rapportmapp>/*/rapport.json`) eller ett rapportjobb
+  (`<rapportmapp>/jobb/*.json`) pekar på (R2/K10). Vid tvekan skyddas mer, aldrig mindre: en
+  oläsbar rapportmapp eller rapportfil skyddar alla körningar, och en fil som inte är giltig JSON
+  skyddar varje körning vars id står i texten. Skyddet prövas igen omedelbart före varje
+  radering av en körning.
 - Returnerar helt PII-fri driftsdata (inga användarnamn, e-postadresser eller projektnamn).
 """
 
@@ -91,6 +96,10 @@ class LokalDiskKonfig:
     max_alder_dagar: float = STANDARD_MAX_ALDER_DAGAR
     grace_minuter: float = STANDARD_GRACE_MINUTER
     aktuell_lager_version: str | None = None
+    rapport_rot: Path | None = None
+    """Rapportmappen (`[webb] rapportmapp`). `projekt_rot/rapporter` läses alltid också."""
+    kraver_rapportmapp: bool = False
+    """Sant i den automatiska städningen: hittas ingen läsbar rapportmapp skyddas alla körningar."""
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.max_gb) or self.max_gb <= 0.0:
@@ -144,6 +153,10 @@ class DiskStadaResultat:
     antal_skyddade: int
     per_kategori: dict[str, dict[str, int]]
     varningar: tuple[str, ...]
+    planerade: tuple[str, ...] = ()
+    """Sökvägar (relativt cache-roten) som raderas, eller vid torrkörning skulle raderas."""
+    skyddade_av_rapport: tuple[str, ...] = ()
+    """Körningar på disk som skyddas för att en rapport eller ett rapportjobb pekar på dem."""
 
     @property
     def fore_mb(self) -> float:
@@ -171,6 +184,8 @@ class DiskStadaResultat:
             "antal_skyddade": self.antal_skyddade,
             "per_kategori": {k: dict(v) for k, v in self.per_kategori.items()},
             "varningar": list(self.varningar),
+            "planerade": list(self.planerade),
+            "skyddade_av_rapport": list(self.skyddade_av_rapport),
         }
 
 
@@ -196,6 +211,8 @@ def las_lokal_disk_konfig(
     grace_minuter: float | None = None,
     aktuell_lager_version: str | None = None,
     anvand_standard_rotter: bool = True,
+    rapport_rot: Path | None = None,
+    kraver_rapportmapp: bool = False,
 ) -> LokalDiskKonfig:
     """Läser konfiguration för lokal diskstädning ur argument, miljövariabler och `config.toml`.
 
@@ -269,10 +286,21 @@ def las_lokal_disk_konfig(
         )
         vald_lager_version = str(raw_lv).strip() if raw_lv is not None else None
 
+    if rapport_rot is not None:
+        vald_rapport_rot: Path | None = Path(rapport_rot)
+    else:
+        default_rapport = webb.get("rapportmapp") if isinstance(webb, Mapping) else None
+        raw_rapp = _env_eller_sektion(
+            "FLODEN_LOKAL_DISK_RAPPORT_ROT", "rapport_rot", default_rapport
+        )
+        vald_rapport_rot = Path(str(raw_rapp)) if raw_rapp is not None else None
+
     return LokalDiskKonfig(
         cache_rot=vald_cache_rot,
         projekt_rot=vald_projekt_rot,
         demo_rot=vald_demo_rot,
+        rapport_rot=vald_rapport_rot,
+        kraver_rapportmapp=kraver_rapportmapp,
         max_gb=_float_val(max_gb, "FLODEN_LOKAL_DISK_MAX_GB", "max_gb", STANDARD_MAX_GB),
         mal_andel=_float_val(
             mal_andel, "FLODEN_LOKAL_DISK_MAL_ANDEL", "mal_andel", STANDARD_MAL_ANDEL
@@ -483,7 +511,12 @@ def _las_json_sakert(
     varningar: list[str],
 ) -> Any | None:
     """Läser JSON utan att följa symlänkar eller krascha vid trasig JSON."""
-    if fil.is_symlink() or _har_symlank_i_kedja(fil, rot):
+    try:
+        symlank = fil.is_symlink() or _har_symlank_i_kedja(fil, rot)
+    except OSError:
+        varningar.append(f"Oläsbar JSON-fil ({etikett}); lämnas orörd.")
+        return None
+    if symlank:
         varningar.append(f"Hoppar över symlänkad JSON-fil ({etikett}).")
         return None
     try:
@@ -502,41 +535,53 @@ def _las_json_sakert(
         return None
 
 
-def _samla_projekt_json_filer(projekt_rot: Path) -> list[tuple[Path, str]]:
-    """Hittar `lage-idag.json`, `scenarier.json` och `scenarier/*.json` på djup 0–2."""
-    if projekt_rot.is_symlink() or not projekt_rot.is_dir():
+def _samla_projekt_json_filer(
+    projekt_rot: Path, olasbara: list[str] | None = None
+) -> list[tuple[Path, str]]:
+    """Hittar `lage-idag.json`, `scenarier.json` och `scenarier/*.json` på djup 0–2.
+
+    Ett rättighets- eller annat OS-fel i en mapp (t.ex. en oläsbar rapportmapp under `data/lokal`)
+    kastas aldrig vidare: mappen hoppas över och dess namn läggs i `olasbara`, så att anroparen kan
+    skydda alla körningar i stället för att missa en referens."""
+    olasb: list[str] = [] if olasbara is None else olasbara
+    try:
+        if projekt_rot.is_symlink() or not projekt_rot.is_dir():
+            return []
+        rot = projekt_rot.resolve()
+    except OSError:
+        olasb.append(projekt_rot.name)
         return []
-    rot = projekt_rot.resolve()
     filer: list[tuple[Path, str]] = []
 
     def _samla_i_mapp(mapp: Path) -> None:
-        for namn in ("lage-idag.json", "scenarier.json"):
-            f = mapp / namn
-            if not f.is_symlink() and f.is_file():
-                filer.append((f, namn))
-        sc_mapp = mapp / "scenarier"
-        if not sc_mapp.is_symlink() and sc_mapp.is_dir():
-            try:
+        try:
+            for namn in ("lage-idag.json", "scenarier.json"):
+                f = mapp / namn
+                if not f.is_symlink() and f.is_file():
+                    filer.append((f, namn))
+            sc_mapp = mapp / "scenarier"
+            if not sc_mapp.is_symlink() and sc_mapp.is_dir():
                 poster = sorted(sc_mapp.iterdir(), key=lambda p: p.name)
-            except OSError:
-                return
-            for p in poster:
-                if not p.is_symlink() and p.is_file() and p.suffix == ".json":
-                    filer.append((p, "scenarier/*.json"))
+                for p in poster:
+                    if not p.is_symlink() and p.is_file() and p.suffix == ".json":
+                        filer.append((p, "scenarier/*.json"))
+        except OSError:
+            olasb.append(mapp.name)
 
     def _undermappar(mapp: Path) -> list[Path]:
         try:
             poster = sorted(mapp.iterdir(), key=lambda p: p.name)
+            return [
+                p
+                for p in poster
+                if not p.is_symlink()
+                and p.is_dir()
+                and not p.name.startswith((".", "_"))
+                and _ar_saker_inom_rot(p, rot)
+            ]
         except OSError:
+            olasb.append(mapp.name)
             return []
-        return [
-            p
-            for p in poster
-            if not p.is_symlink()
-            and p.is_dir()
-            and not p.name.startswith((".", "_"))
-            and _ar_saker_inom_rot(p, rot)
-        ]
 
     _samla_i_mapp(rot)
     for niva1 in _undermappar(rot):
@@ -545,6 +590,177 @@ def _samla_projekt_json_filer(projekt_rot: Path) -> list[tuple[Path, str]]:
             _samla_i_mapp(niva2)
 
     return filer
+
+
+_RAPPORT_ID_LISTNYCKLAR: frozenset[str] = frozenset({"korning_ids", "korningar"})
+
+
+def _rapport_korning_ids(data: Any) -> set[str]:
+    """Alla körnings-id i en rapport eller ett rapportjobb: nycklar som slutar på `korning_id`
+    (text) och listor med text under `korning_ids`/`korningar`."""
+    hittade = _extrahera_korning_ids(data)
+    stack: list[Any] = [data]
+    while stack:
+        aktuell = stack.pop()
+        if isinstance(aktuell, Mapping):
+            for nyckel, varde in aktuell.items():
+                ar_id = isinstance(nyckel, str) and nyckel.endswith("korning_id")
+                if ar_id and isinstance(varde, str):
+                    if varde.strip():
+                        hittade.add(varde.strip())
+                elif nyckel in _RAPPORT_ID_LISTNYCKLAR and isinstance(varde, list):
+                    for post in varde:
+                        if isinstance(post, str) and post.strip():
+                            hittade.add(post.strip())
+                        elif isinstance(post, Mapping | list):
+                            stack.append(post)
+                elif isinstance(varde, Mapping | list):
+                    stack.append(varde)
+        elif isinstance(aktuell, list):
+            stack.extend(p for p in aktuell if isinstance(p, Mapping | list))
+    return hittade
+
+
+def _rapportrotter(konfig: LokalDiskKonfig) -> list[Path]:
+    rotter: list[Path] = []
+    for kandidat in (
+        konfig.rapport_rot,
+        konfig.projekt_rot / "rapporter" if konfig.projekt_rot is not None else None,
+    ):
+        if kandidat is not None and kandidat not in rotter:
+            rotter.append(kandidat)
+    return rotter
+
+
+def _befintliga_korningar(konfig: LokalDiskKonfig) -> dict[str, str]:
+    """Körningsmappar i `cache_rot/webb/korningar`: id (mappnamn, `korning_id`) -> mappnamn."""
+    ut: dict[str, str] = {}
+    try:
+        rot = _validera_cache_rot(konfig.cache_rot)
+    except LokalDiskStadareFel:
+        return ut
+    if rot is None:
+        return ut
+    korningsrot = rot / "webb" / "korningar"
+    if korningsrot.is_symlink() or not korningsrot.is_dir():
+        return ut
+    try:
+        poster = sorted(korningsrot.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return ut
+    for p in poster:
+        if p.is_symlink() or not p.is_dir():
+            continue
+        ut[p.name] = p.name
+        kid = _korning_id_fran_fil(p, rot)
+        if kid is not None:
+            ut[kid] = p.name
+    return ut
+
+
+@dataclass(frozen=True)
+class _Rapportskydd:
+    korning_ids: frozenset[str]
+    skydda_alla: bool
+    varningar: tuple[str, ...]
+
+
+def _samla_rapportskydd(konfig: LokalDiskKonfig, befintliga: Mapping[str, str]) -> _Rapportskydd:
+    """Körningar som rapporter och rapportjobb pekar på (R2/K10). Konservativt vid tvekan.
+
+    - Rapportmappen finns men går inte att lista (eller är en symlänk): skydda alla körningar.
+    - En rapportfil går inte att läsa: skydda alla körningar.
+    - En rapportfil är inte giltig JSON: skydda varje befintlig körning vars id står i texten.
+    - Varje fil söks dessutom som text efter befintliga körnings-id, så att ett id i ett fält som
+      inte heter `korning_id` också skyddar.
+    - Ett id som pekar på en körning som saknas ger en varning (trasig referens).
+    """
+    ids: set[str] = set()
+    varn: list[str] = []
+    skydda_alla = False
+    hittad = False
+    for rrot in _rapportrotter(konfig):
+        try:
+            ar_symlank, finns, ar_mapp = rrot.is_symlink(), rrot.exists(), rrot.is_dir()
+        except OSError:
+            varn.append("Rapportmappen kunde inte läsas; alla körningar skyddas.")
+            skydda_alla = True
+            continue
+        if ar_symlank:
+            varn.append("Rapportmappen är en symlänk; alla körningar skyddas.")
+            skydda_alla = True
+            continue
+        if not finns:
+            continue
+        if not ar_mapp:
+            varn.append("Rapportmappen är inte en katalog; alla körningar skyddas.")
+            skydda_alla = True
+            continue
+        filer: list[tuple[Path, str]] = []
+        try:
+            poster = sorted(rrot.iterdir(), key=lambda p: p.name)
+            hittad = True
+            for post in poster:
+                if post.name == "jobb" and post.is_dir() and not post.is_symlink():
+                    filer.extend(
+                        (f, f"rapportjobb {f.stem}")
+                        for f in sorted(post.glob("*.json"), key=lambda p: p.name)
+                    )
+                elif post.is_dir():
+                    fil = post / "rapport.json"
+                    if fil.exists() or fil.is_symlink():
+                        filer.append((fil, f"rapport {post.name}"))
+        except OSError:
+            varn.append("Rapportmappen kunde inte läsas; alla körningar skyddas.")
+            skydda_alla = True
+            continue
+        for fil, etikett in filer:
+            try:
+                text = fil.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                varn.append(f"Oläsbar fil ({etikett}); alla körningar skyddas.")
+                skydda_alla = True
+                continue
+            # Textsökning: skyddar även id i fält med andra namn och i trasig JSON.
+            ids.update(kid for kid in befintliga if kid in text)
+            try:
+                data = json.loads(text)
+            except ValueError:
+                varn.append(
+                    f"Ogiltig JSON ({etikett}); körningar vars id står i filen skyddas."
+                )
+                continue
+            fran_json = _rapport_korning_ids(data)
+            ids.update(fran_json)
+            saknas = sorted(kid for kid in fran_json if kid not in befintliga)
+            if saknas:
+                varn.append(
+                    f"{etikett} pekar på {len(saknas)} körning(ar) som saknas på disk "
+                    f"(trasig referens): {', '.join(saknas[:5])}"
+                    + (" …" if len(saknas) > 5 else "")
+                )
+    if not hittad and not skydda_alla and befintliga:
+        sokta = ", ".join(str(p) for p in _rapportrotter(konfig)) or "(ingen angiven)"
+        if konfig.kraver_rapportmapp:
+            varn.append(
+                f"Ingen rapportmapp hittades (sökt i: {sokta}); den automatiska städningen "
+                "raderar inga körningar förrän rapportmappen finns eller anges "
+                "(FLODEN_LOKAL_DISK_RAPPORT_ROT eller [webb] rapportmapp)."
+            )
+            skydda_alla = True
+        else:
+            varn.append(
+                f"Ingen rapportmapp hittades (sökt i: {sokta}); körningar som rapporter på "
+                "annan plats pekar på skyddas inte. Ange rapportmappen med --rapport-rot, "
+                "FLODEN_LOKAL_DISK_RAPPORT_ROT eller [webb] rapportmapp."
+            )
+    return _Rapportskydd(frozenset(ids), skydda_alla, tuple(varn))
+
+
+def _skyddas_av_rapport(skydd: _Rapportskydd, mapp: Path, kid: str | None) -> bool:
+    return skydd.skydda_alla or mapp.name in skydd.korning_ids or (
+        kid is not None and kid in skydd.korning_ids
+    )
 
 
 def samla_skyddade_korningar(
@@ -561,11 +777,14 @@ def samla_skyddade_korningar(
     2. `demo_rot/varld/demo.json` och `demo_rot/demo.json`.
     3. `lage-idag.json`, `scenarier.json` och `scenarier/*.json` under `projekt_rot`
        (inklusive `projekt/*/` och `kartverktyg/*/`).
+    4. Rapporter och rapportjobb (`rapport_rot` och `projekt_rot/rapporter`): varje körning de pekar
+       på; alla körningar när en rapportfil eller rapportmappen inte går att läsa.
     """
     nu = time.time() if nu_ts is None else float(nu_ts)
     grace_s = konfig.grace_minuter * 60.0
     varn = varningar if varningar is not None else []
     skyddade: set[str] = set()
+    skydda_alla_projekt = False
 
     # 1. Pågående/köade körningar och körningar inom grace_minuter
     rot = _validera_cache_rot(konfig.cache_rot)
@@ -629,10 +848,34 @@ def samla_skyddade_korningar(
             varn.append("Hoppar över symlänkad projekt_rot.")
         elif konfig.projekt_rot.is_dir():
             proj_rot_res = konfig.projekt_rot.resolve()
-            for jfil, etikett in _samla_projekt_json_filer(proj_rot_res):
+            olasbara: list[str] = []
+            for jfil, etikett in _samla_projekt_json_filer(proj_rot_res, olasbara):
+                try:
+                    jfil.read_bytes()
+                except OSError:
+                    olasbara.append(jfil.name)
+                    continue
                 data = _las_json_sakert(jfil, proj_rot_res, etikett, varn)
                 if data is not None:
                     skyddade.update(_extrahera_korning_ids(data))
+            if olasbara:
+                varn.append(
+                    f"Oläsbar mapp under projektroten ({', '.join(sorted(set(olasbara)))}); "
+                    "alla körningar skyddas."
+                )
+                skydda_alla_projekt = True
+
+    # 4. Rapporter och rapportjobb (R2/K10)
+    befintliga = _befintliga_korningar(konfig)
+    if skydda_alla_projekt:
+        skyddade.update(befintliga)
+        skyddade.update(befintliga.values())
+    rskydd = _samla_rapportskydd(konfig, befintliga)
+    varn.extend(rskydd.varningar)
+    skyddade.update(rskydd.korning_ids)
+    if rskydd.skydda_alla:
+        skyddade.update(befintliga)
+        skyddade.update(befintliga.values())
 
     return frozenset(skyddade)
 
@@ -787,6 +1030,17 @@ def stada_lokal_disk(
     # 0. Mät ursprunglig storlek och bygg atomisk skyddslista innan något planeras eller raderas
     fore_bytes = _rakna_total_bytes(rot)
     skyddade_korningar = samla_skyddade_korningar(konfig, nu_ts=nu, varningar=varningar)
+    befintliga_korningar = _befintliga_korningar(konfig)
+    rapportskydd = _samla_rapportskydd(konfig, befintliga_korningar)
+    skyddade_av_rapport = tuple(
+        sorted(
+            {
+                namn
+                for kid, namn in befintliga_korningar.items()
+                if rapportskydd.skydda_alla or kid in rapportskydd.korning_ids
+            }
+        )
+    )
 
     plan_fas1: list[_Kandidat] = []
     planerade_stigar: set[Path] = set()
@@ -1096,6 +1350,18 @@ def stada_lokal_disk(
                     "Avbröt radering av körning som blev aktiv under pågående städning."
                 )
                 continue
+            if kand.kategori == "korningar":
+                # Sista-sekunden-kontroll: en rapport kan ha skapats under städningen.
+                nu_skydd = _samla_rapportskydd(konfig, _befintliga_korningar(konfig))
+                if _skyddas_av_rapport(
+                    nu_skydd, kand.sokvag, _korning_id_fran_fil(kand.sokvag, rot)
+                ):
+                    per_kat["korningar"]["antal_skyddade"] += 1
+                    varningar.append(
+                        "Avbröt radering av körning som en rapport pekar på "
+                        "(skapad under städningen)."
+                    )
+                    continue
             frigjort = _radera_sakert(kand.sokvag, rot, varningar)
             per_kat[kand.kategori]["antal_raderade"] += 1
             per_kat[kand.kategori]["frigjorda_bytes"] += frigjort
@@ -1139,6 +1405,8 @@ def stada_lokal_disk(
         antal_skyddade=total_skyddade,
         per_kategori=per_kat,
         varningar=tuple(varningar),
+        planerade=tuple(sorted(k.nyckel for k in alla_kandidater)),
+        skyddade_av_rapport=skyddade_av_rapport,
     )
 
 
