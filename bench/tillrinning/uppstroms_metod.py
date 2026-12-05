@@ -210,7 +210,7 @@ def dynamik_ur_graf(graf: Any) -> tuple[NDArray[np.float32], NDArray[np.float32]
 def kor_projekt(geografi: str, forslag: str = "", dynamik: bool = False) -> dict[str, Any]:
     """En projektkörning med `sankgraf.uppstroms.skarva` (samma funktion som kärnans avstängda väg)."""
     from sankgraf.fyllning import statisk_fyllning
-    from sankgraf.uppstroms import Forberakning, skarva
+    from sankgraf.uppstroms import Forberakning, skarva_med_utokning
 
     t0 = time.perf_counter()
     f = Forberakning.las(UT / geografi)
@@ -222,8 +222,8 @@ def kor_projekt(geografi: str, forslag: str = "", dynamik: bool = False) -> dict
     _, _, regn_mm = g.regn_serie()
     regn_m = regn_mm / 1000.0
     t1 = time.perf_counter()
-    sk = skarva(f, prc, m["mark_z"], m["markslag"], m["geo"], brytlinjer=tuple(m["brytlinjer"]),
-                oppningar=tuple(m["oppningar"]))  # fmt: skip
+    sk = skarva_med_utokning(f, prc, m["mark_z"], m["markslag"], m["geo"], regn_m, brytlinjer=tuple(m["brytlinjer"]),
+                             oppningar=tuple(m["oppningar"]))  # fmt: skip
     t_skarv = time.perf_counter() - t1
     graf = _med_takvatten(sk.graf, m)
     noter = f.kontrollera(regn_m=regn_m, takvatten=graf.takvatten is not None, avtappning=False, cellstorlek_m=f.px)

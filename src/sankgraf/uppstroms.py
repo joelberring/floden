@@ -46,9 +46,9 @@ from sankgraf.typer import (
 )
 from testsvit.k1_io import BrytlinjePost, GeoTransformInfo, OppningPost
 
-FORMAT = "floden-uppstroms-forberakning/prototyp-2"
+FORMAT = "floden-uppstroms-forberakning/prototyp-3"
 """Inte ett kontrakt i `docs/DATAKONTRAKT.md`; se 'Beslut som behövs' i
-`docs/UPPSTROMS-METOD.md`. prototyp-2: gränspar, kontrollsummor och antaganden i `meta.json`."""
+`docs/UPPSTROMS-METOD.md`. prototyp-3: alla gränskanter, kontrollsummor och antaganden."""
 STANDARD_MAX_ROTTER = 5000
 """Högst så många yttre rotsänkor kopplas in; fler ger stängd kant och varning."""
 STANGD_HOJD_M = 1000.0
@@ -196,6 +196,40 @@ def _aktiv(z: NDArray[Any], markslag: NDArray[Any]) -> NDArray[np.bool_]:
     return np.asarray((markslag != MARKSLAG_BYGGNAD) & np.isfinite(z), dtype=np.bool_)
 
 
+def _alla_kanter(
+    ct: NDArray[Any], aktiv: NDArray[np.bool_], z: NDArray[np.float32],
+    kantbarriarer: dict[tuple[int, int], float],
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:  # fmt: skip
+    """Alla grannkanter mellan olika avrinningsområden (u, v, höjd) och randkanter (u, -1, z_u).
+
+    Samma kanter och höjder som `hierarki._bygg_granspar` utgår från, men alla, inte bara den
+    lägsta per par: en projektruta kan dela ett avrinningsområde i delar."""
+    h, b = ct.shape
+    ut_u, ut_v, ut_w = [], [], []
+    for dr, dc in ((1, 0), (0, 1)):
+        a = (slice(0, h - dr), slice(0, b - dc))
+        c = (slice(dr, h), slice(dc, b))
+        olika = (ct[a] != ct[c]) & aktiv[a] & aktiv[c]
+        rr, cc = np.nonzero(olika)
+        ut_u.append(rr.astype(np.int64) * b + cc)
+        ut_v.append((rr + dr).astype(np.int64) * b + cc + dc)
+        ut_w.append(np.maximum(z[rr, cc], z[rr + dr, cc + dc]).astype(np.float64))
+    rand = np.zeros((h, b), dtype=bool)
+    rand[0, :] = rand[-1, :] = True
+    rand[:, 0] = rand[:, -1] = True
+    rr, cc = np.nonzero(rand & aktiv & (ct >= 0))
+    ut_u.append(rr.astype(np.int64) * b + cc)
+    ut_v.append(np.full(rr.size, -1, dtype=np.int64))
+    ut_w.append(z[rr, cc].astype(np.float64))
+    u_a, v_a, w_a = np.concatenate(ut_u), np.concatenate(ut_v), np.concatenate(ut_w)
+    if kantbarriarer and u_a.size:
+        for i in range(u_a.size):
+            hz = kantbarriarer.get((int(u_a[i]), int(v_a[i])))
+            if hz is not None:
+                w_a[i] = hz
+    return u_a, v_a, w_a
+
+
 def _granspar(
     ct: NDArray[Any], aktiv: NDArray[np.bool_], z: NDArray[np.float32],
     kantbarriarer: dict[tuple[int, int], float], anvand_rust: bool | None,
@@ -254,7 +288,7 @@ class Forberakning:
                 "den måste göras om."
             )
         nd = np.load(mapp / "noder.npz")
-        pp = np.load(mapp / "granspar.npz")
+        pp = np.load(mapp / "kanter.npz")
         return cls(
             meta=meta,
             ct=np.load(mapp / "ct.npy", mmap_mode="r"),
@@ -419,8 +453,11 @@ def forbered(
         if brytlinjer
         else {}
     )
-    gp = _granspar(ct, aktiv, z, kb, anvand_rust)
-    par_w, par_lo, par_hi, par_start, par_slut, f_u, f_v = gp[:7]
+    k_u, k_v, k_w = _alla_kanter(ct, aktiv, z, kb)
+    ov_cell = np.full(n, -1, dtype=np.int64)
+    for nid, celler in graf.overfall_celler.items():
+        if celler:
+            ov_cell[nid] = int(celler[0][0]) * z.shape[1] + int(celler[0][1])
     np.save(mapp / "ct.npy", ct)
     np.save(mapp / "z.npy", z)
     np.save(mapp / "aktiv.npy", aktiv)
@@ -428,14 +465,9 @@ def forbered(
     np.savez(
         mapp / "noder.npz", forald=forald, ut_lov=ut_lov, overfall=overfall, niva=niva,
         ar_lov=ar_lov, barn=barn, lov_in=lov_in, rot=rot, mott_rot=mott_rot,
-        overforingar=np.asarray(over, dtype=np.float64).reshape(-1, 3),
+        overforingar=np.asarray(over, dtype=np.float64).reshape(-1, 3), overfall_cell=ov_cell,
     )  # fmt: skip
-    np.savez(
-        mapp / "granspar.npz", w=np.asarray(par_w, dtype=np.float64),
-        lo=np.asarray(par_lo, dtype=np.int64), hi=np.asarray(par_hi, dtype=np.int64),
-        start=np.asarray(par_start, dtype=np.int64), slut=np.asarray(par_slut, dtype=np.int64),
-        u=np.asarray(f_u, dtype=np.int64), v=np.asarray(f_v, dtype=np.int64),
-    )  # fmt: skip
+    np.savez(mapp / "kanter.npz", u=k_u, v=k_v, w=k_w)
     geo = graf.geo
     meta = {
         "format": FORMAT, "x_min": float(geo.x_min), "y_max": float(geo.y_max),
@@ -446,7 +478,7 @@ def forbered(
         "sha256_markslag": _sha(graf.markslag),
         "k1_kontrollsummor": dict(sorted((k1_kontrollsummor or {}).items())),
         "noder": int(n), "lov": antal_lov, "rotsankor": int((forald < 0).sum()),
-        "granspar": int(np.asarray(par_w).size), "overforingar": len(over),
+        "kanter": int(k_u.size), "overforingar": len(over),
         "kvar_i_sankor_m3": float(kvar),
     }  # fmt: skip
     (mapp / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -515,6 +547,7 @@ def skarva(
     oppningar: tuple[OppningPost, ...] = (),
     max_rotter: int = STANDARD_MAX_ROTTER,
     anvand_rust: bool | None = None,
+    extra_rotter: tuple[int, ...] = (),
 ) -> Skarvning:
     """Bygger projektrutans sänkgraf med yttre noder ur förberäkningen.
 
@@ -576,6 +609,7 @@ def skarva(
     #    inte själva ligger i ringen) är utlopp: en mottagares tröskel ligger aldrig över den
     #    tröskel som vattnet kom in över (sänkgrafens ordning), så den kan inte dämma tillbaka.
     valda: set[int] = {int(x) for x in np.unique(rot[ct_f[ring & (ct_f >= 0)]])}
+    valda |= {int(x) for x in extra_rotter}
     if len(valda) > max_rotter:
         raise UppstromsFel(
             f"{len(valda)} yttre rotsänkor gränsar till rutan (högst {max_rotter}); dela rutan."
@@ -588,30 +622,83 @@ def skarva(
         if m >= 0 and not vald_rot[m]:
             nedstroms[m] = True
 
-    # 3. Virtuella löv: de valda rötternas löv, med sina celler utanför projektrutan.
-    ct_alla = np.asarray(f.ct).ravel()
+    # 3. Virtuella löv: de valda rötternas celler utanför rutan. Celler vars flödesväg går in i
+    #    rutan bildar egna delar (en per cell där vägen går in); övriga hör till sitt löv.
+    #    Gränserna mellan delarna och mot omgivningen räknas ur förberäkningens höjder.
     gf_h, gf_b = f.form
-    i_ruta = np.zeros((gf_h, gf_b), dtype=bool)
-    i_ruta[pr0:pr1, pc0:pc1] = True
+    ct_alla = np.asarray(f.ct)
     vald_lov = vald_rot[rot] & nd["ar_lov"]
-    cellmask = (ct_alla >= 0) & vald_lov[np.maximum(ct_alla, 0)] & ~i_ruta.ravel()
-    del i_ruta
-    celler_v = np.flatnonzero(cellmask)
-    del cellmask
-    lov_v = ct_alla[celler_v]
-    del ct_alla
-    z_v = np.asarray(f.z).ravel()[celler_v].astype(np.float64)
-    vol_v = np.asarray(f.vol).ravel()[celler_v].astype(np.float64)
-    unika = np.unique(lov_v)
-    vid = np.full(n_f, -1, dtype=np.int64)
-    vid[unika] = n_w + np.arange(unika.size)
-    n_tot = n_w + int(unika.size)
+    sel_hel = (ct_alla >= 0) & vald_lov[np.maximum(ct_alla, 0)]
+    sel_hel[pr0:pr1, pc0:pc1] = False
+    rr_s, cc_s = np.nonzero(sel_hel)
+    del sel_hel
+    o0 = max(0, min(int(rr_s.min()) if rr_s.size else r0, r0) - 1)
+    o1 = min(gf_h, max(int(rr_s.max()) + 1 if rr_s.size else r1, r1) + 1)
+    q0 = max(0, min(int(cc_s.min()) if cc_s.size else c0, c0) - 1)
+    q1 = min(gf_b, max(int(cc_s.max()) + 1 if cc_s.size else c1, c1) + 1)
+    del rr_s, cc_s
+    oh, ob = o1 - o0, q1 - q0
+    ct_o = np.asarray(ct_alla[o0:o1, q0:q1], dtype=np.int64)
+    z_o = np.asarray(f.z[o0:o1, q0:q1], dtype=np.float32)
+    akt_o = np.asarray(f.aktiv[o0:o1, q0:q1], dtype=bool)
+    ruta_o = np.zeros((oh, ob), dtype=bool)
+    ruta_o[pr0 - o0 : pr1 - o0, pc0 - q0 : pc1 - q0] = True
+    sel = (ct_o >= 0) & vald_lov[np.maximum(ct_o, 0)] & ~ruta_o
+    n_o = oh * ob
+    # Brantaste fallriktning (fyra grannar, strikt lägre, ordning N S V Ö som i sänkgrafen).
+    fall_till = np.arange(n_o, dtype=np.int64)
+    bast = z_o.copy()
+    idx2 = np.arange(n_o, dtype=np.int64).reshape(oh, ob)
+    for (sa, sb) in (
+        ((slice(1, None), slice(None)), (slice(None, -1), slice(None))),
+        ((slice(None, -1), slice(None)), (slice(1, None), slice(None))),
+        ((slice(None), slice(1, None)), (slice(None), slice(None, -1))),
+        ((slice(None), slice(None, -1)), (slice(None), slice(1, None))),
+    ):  # fmt: skip
+        giltig = akt_o[sa] & akt_o[sb]
+        lagre = giltig & (z_o[sb] < bast[sa])
+        bv = bast[sa]
+        bv[lagre] = z_o[sb][lagre]
+        nv = fall_till.reshape(oh, ob)[sa]
+        nv[lagre] = idx2[sb][lagre]
+    del bast
+    fall_f = fall_till
+    sel_f = sel.ravel()
+    ruta_f = ruta_o.ravel()
+    ingang = sel_f & ruta_f[fall_f]
+    fall_f[ingang] = np.flatnonzero(ingang)
+    fall_f[~sel_f] = np.flatnonzero(~sel_f)
+    fall_f[sel_f & ~sel_f[fall_f]] = np.flatnonzero(sel_f & ~sel_f[fall_f])
+    for _ in range(int(math.ceil(math.log2(max(n_o, 2)))) + 2):
+        ny = fall_f[fall_f]
+        if np.array_equal(ny, fall_f):
+            break
+        fall_f = ny
+    slut_o = fall_f
+    del fall_till
+    in_rutan = sel_f & ingang[slut_o]
+    # Del-id: ingångscellens index för celler som rinner in i rutan, annars lövet (negativt kodat).
+    nyckel = np.where(in_rutan, slut_o, -1 - ct_o.ravel())
+    sel_idx = np.flatnonzero(sel_f)
+    unika_n, bit_v = np.unique(nyckel[sel_idx], return_inverse=True)
+    bit_v = bit_v.astype(np.int64)
+    n_bit = int(unika_n.size)
+    del_o = np.full(n_o, -1, dtype=np.int64)
+    del_o[sel_idx] = bit_v
+    bit_lov = ct_o.ravel()[np.where(unika_n >= 0, unika_n, 0)]
+    bit_lov = np.where(unika_n >= 0, bit_lov, -1 - unika_n)
+    z_v = z_o.ravel()[sel_idx].astype(np.float64)
+    vol_v = np.asarray(f.vol[o0:o1, q0:q1], dtype=np.float64).ravel()[sel_idx]
+    celler_v = sel_idx
+    n_tot = n_w + n_bit
+    del_id_bbox = del_o.reshape(oh, ob)[r0 - o0 : r1 - o0, c0 - q0 : c1 - q0]
 
     # 4. Kombinerad cell -> löv i utsnittet.
     ct = np.full(h * b, BYGGNAD_NOD_ID, dtype=np.int64)
     akt = aktiv.ravel()
     Wf, ringf = W.ravel(), ring.ravel()
     ctw_f, ctf_f = ct_w.ravel(), ct_f.ravel()
+    del_f = del_id_bbox.ravel().astype(np.int64)
     egen = akt & Wf & (ctw_f >= 0)
     ct[egen] = ctw_f[egen]
     ut_celler = np.flatnonzero(akt & Wf & (ctw_f == HAV_NOD_ID))
@@ -624,19 +711,17 @@ def skarva(
                 break
             ptr = ny
         slut = ptr[ut_celler]
-        mal = ctf_f[slut]
-        ok = ringf[slut] & (mal >= 0)
-        ct[ut_celler] = np.where(ok, vid[np.maximum(mal, 0)], HAV_NOD_ID)
+        ok = ringf[slut] & (del_f[slut] >= 0)
+        ct[ut_celler] = np.where(ok, n_w + del_f[slut], HAV_NOD_ID)
     ring_akt = akt & ringf
-    ct[ring_akt] = np.where(ctf_f[ring_akt] >= 0, vid[np.maximum(ctf_f[ring_akt], 0)], HAV_NOD_ID)
-    if np.any(ct[ring_akt | (akt & Wf)] < -1) or np.any(
-        (ct[ring_akt] == -1) & (ctf_f[ring_akt] >= 0)
-    ):
+    ct[ring_akt] = np.where(del_f[ring_akt] >= 0, n_w + del_f[ring_akt], HAV_NOD_ID)
+    tappad = (ct[ring_akt] == -1) & (ctf_f[ring_akt] >= 0)
+    if np.any(ct[ring_akt | (akt & Wf)] < -1) or np.any(tappad):
         raise UppstromsFel("Inkonsistent koppling mellan rutan och förberäkningen.")
     ct2 = ct.reshape(h, b)
 
-    # 5. Gränspar: i utsnittet (med projektets mark), och mellan yttre löv ur förberäkningen
-    #    där sadeln ligger utanför utsnittet.
+    # 5. Gränspar: i utsnittet (med projektets mark) ur rutnätet, och utanför ur förberäkningens
+    #    kanter (alla kanter där minst en cell ligger utanför utsnittet).
     #    Utsnittet får en extra ram: inaktiv inne i geografin (sambanden utåt ger
     #    förberäkningens gränspar), utlopp (HAV) där utsnittet når geografins kant.
     ct_typ = np.int32 if n_tot < 2**31 - 1 else np.int64
@@ -667,35 +752,53 @@ def skarva(
     w_a = [np.asarray(gp[0], dtype=np.float64)]
     a_a = [np.asarray(gp[1], dtype=np.int64)]
     b_a = [np.asarray(gp[2], dtype=np.int64)]
-    p = f.p
-    if p["w"].size:
-        uu, vv = p["u"], p["v"]
-        ur, uc = np.divmod(uu, gf_b)
-        vr, vc = np.divmod(vv, gf_b)
-        inne_u = (ur >= r0) & (ur < r1) & (uc >= c0) & (uc < c1)
-        inne_v = (vr >= r0) & (vr < r1) & (vc >= c0) & (vc < c1)
-        utanfor = ~inne_u & ~inne_v
-        start, slutp = p["start"], p["slut"]
-        cs = np.concatenate([[0], np.cumsum(utanfor.astype(np.int64))])
-        har_ute = (cs[slutp] - cs[start]) > 0
+    m_a = [np.full(np.asarray(gp[0]).size, -1, dtype=np.int64)]
+    # Kanter i omgivningen (minst en cell en yttre del, ingen cell i utsnittet).
+    i_bbox = np.zeros((oh, ob), dtype=bool)
+    i_bbox[r0 - o0 : r1 - o0, c0 - q0 : c1 - q0] = True
+    ib_f = i_bbox.ravel()
+    ct_of = ct_o.ravel()
 
-        def koda(lov: NDArray[np.int64]) -> NDArray[np.int64]:
-            ut = np.full(lov.shape, _OKAND, dtype=np.int64)
-            hav = lov < 0
-            ut[hav] = HAV_NOD_ID
-            pos = ~hav
-            lp = lov[pos]
-            v_ = vid[lp]
-            kod = np.where(v_ >= 0, v_, np.where(nedstroms[rot[lp]], _NEDSTROMS, _OKAND))
-            ut[pos] = kod
-            return ut
+    def koda(cell: NDArray[np.int64]) -> NDArray[np.int64]:
+        d_ = del_o[cell]
+        lov = ct_of[cell]
+        utanfor_kod = np.where(nedstroms[rot[np.maximum(lov, 0)]], _NEDSTROMS, _OKAND)
+        return np.where(d_ >= 0, n_w + d_, np.where(lov < 0, HAV_NOD_ID, utanfor_kod))
 
-        lo_k, hi_k = koda(p["lo"]), koda(p["hi"])
-        behall = har_ute & ((lo_k >= 0) | (hi_k >= 0))
-        w_a.append(p["w"][behall])
-        a_a.append(lo_k[behall])
-        b_a.append(hi_k[behall])
+    akt_of = akt_o.ravel()
+    for dr, dc in ((1, 0), (0, 1)):
+        ua = idx2[: oh - dr, : ob - dc].ravel()
+        va = idx2[dr:, dc:].ravel()
+        m_ = akt_of[ua] & akt_of[va] & ~(ib_f[ua] & ib_f[va]) & ~ruta_f[ua] & ~ruta_f[va]
+        m_ &= (del_o[ua] >= 0) | (del_o[va] >= 0)
+        ua, va = ua[m_], va[m_]
+        ka, kb2 = koda(ua), koda(va)
+        olika = ka != kb2
+        w_a.append(np.maximum(z_o.ravel()[ua], z_o.ravel()[va])[olika].astype(np.float64))
+        a_a.append(ka[olika])
+        b_a.append(kb2[olika])
+        mot = np.where(
+            ka == _OKAND, rot[np.maximum(ct_of[ua], 0)],
+            np.where(kb2 == _OKAND, rot[np.maximum(ct_of[va], 0)], -1),
+        )  # fmt: skip
+        m_a.append(mot[olika])
+    # Geografins kant: utlopp vid cellens höjd.
+    kant_o = np.zeros((oh, ob), dtype=bool)
+    if o0 == 0:
+        kant_o[0, :] = True
+    if o1 == gf_h:
+        kant_o[-1, :] = True
+    if q0 == 0:
+        kant_o[:, 0] = True
+    if q1 == gf_b:
+        kant_o[:, -1] = True
+    kc = np.flatnonzero(kant_o.ravel() & (del_o >= 0) & ~ib_f)
+    w_a.append(z_o.ravel()[kc].astype(np.float64))
+    a_a.append(n_w + del_o[kc])
+    b_a.append(np.full(kc.size, HAV_NOD_ID, dtype=np.int64))
+    m_a.append(np.full(kc.size, -1, dtype=np.int64))
     par_w = np.concatenate(w_a)
+    par_m = np.concatenate(m_a)
     par_a = np.concatenate(a_a)
     par_b = np.concatenate(b_a)
     ordn = np.lexsort((np.maximum(par_a, par_b), np.minimum(par_a, par_b), par_w))
@@ -711,6 +814,7 @@ def skarva(
     ut_till: dict[int, int | None] = dict.fromkeys(range(n_tot))
     ut_lov: dict[int, int | None] = dict.fromkeys(range(n_tot))
     stang_orsak: dict[int, str] = {}
+    stang_mot: dict[int, int] = {}
     nasta = n_tot
 
     def hitta(x: int) -> int:
@@ -746,6 +850,7 @@ def skarva(
             ut_lov[nid] = andra
             if kind == _OKAND:
                 stang_orsak[nid] = "rinner till en yttre sänka som inte är inkopplad"
+                stang_mot[nid] = int(par_m[k])
             uf[r_int] = 0
             ar_hav[r_int] = True
         else:
@@ -801,7 +906,7 @@ def skarva(
 
     # 7. Volymkurvor ur cellerna: rutans och de yttre lövens (utanför rutan, ur förberäkningen).
     i_w = (ct >= 0) & Wf
-    lov_ids = np.concatenate([ct[i_w], vid[lov_v]])
+    lov_ids = np.concatenate([ct[i_w], n_w + bit_v])
     lov_z = np.concatenate([eff_z.ravel()[i_w].astype(np.float64), z_v])
     yta = f.px * f.px
     kurvor = _bygg_nodkurvor_nedifran_upp(range(nasta), forald, barn, ov, lov_ids, lov_z, yta)
@@ -816,7 +921,8 @@ def skarva(
             a_topp = yk[-1].a_m2 if yk else yta
             v_topp = vk[-1].v_m3 if vk else 0.0
             z_topp = ov[nid]
-            stangda[nid] = {"orsak": stang_orsak[nid], "troskel_rh2000": round(z_topp, 3),
+            stangda[nid] = {"orsak": stang_orsak[nid], "mot_rotsanka": stang_mot.get(nid, -1),
+                            "troskel_rh2000": round(z_topp, 3),
                             "max_volym_m3": v_topp, "x": 0.0, "y": 0.0}  # fmt: skip
             vk = (
                 *vk,
@@ -849,12 +955,13 @@ def skarva(
     # 8. Vatten utifrån: regnet på de yttre lövens celler (även ringen) och överfall från sänkor
     #    som inte är inkopplade (längre bort uppströms) till inkopplade.
     extra: dict[int, float] = {}
-    if unika.size:
-        per = np.bincount(vid[lov_v] - n_w, weights=vol_v, minlength=unika.size)
+    if n_bit:
+        per = np.bincount(bit_v, weights=vol_v, minlength=n_bit)
         for i, v in enumerate(per.tolist()):
             if v > 0.0:
                 extra[n_w + i] = v
     over = nd["overforingar"]
+    ov_cell = nd["overfall_cell"]
     inflode_m3 = 0.0
     ej_placerat = 0.0
     if over.size:
@@ -878,15 +985,29 @@ def skarva(
                 t = d_
                 while nd["barn"][t, 0] >= 0:
                     t = int(nd["barn"][t, 0])
-            if vid[t] >= 0:
-                mal_id = int(vid[t])
-            else:
-                # Lövet ligger helt i rutan: vattnet hamnar i rutans löv där lövets lägsta cell är.
-                kand = np.flatnonzero((ctf_f == t) & Wf & (ct >= 0))
-                if not kand.size:
-                    ej_placerat += v_
-                    continue
-                mal_id = int(ct[kand[np.argmin(eff_z.ravel()[kand])]])
+            mal_id = -1
+            # Delen av lövet där överfallet kommer in: tröskelcellen eller en granne till den.
+            oc = int(ov_cell[s_])
+            if oc >= 0:
+                orr, occ = divmod(oc, gf_b)
+                for dr, dc in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)):
+                    rr2, cc2 = orr + dr - o0, occ + dc - q0
+                    if 0 <= rr2 < oh and 0 <= cc2 < ob:
+                        c2 = rr2 * ob + cc2
+                        if ct_of[c2] == t and del_o[c2] >= 0:
+                            mal_id = n_w + int(del_o[c2])
+                            break
+            if mal_id < 0:
+                kand_b = np.flatnonzero(bit_lov == t)
+                if kand_b.size:
+                    lag = [float(z_v[bit_v == i].min()) for i in kand_b.tolist()]
+                    mal_id = n_w + int(kand_b[int(np.argmin(lag))])
+                else:
+                    kand = np.flatnonzero((ctf_f == t) & Wf & (ct >= 0))
+                    if not kand.size:
+                        ej_placerat += v_
+                        continue
+                    mal_id = int(ct[kand[np.argmin(eff_z.ravel()[kand])]])
             extra[mal_id] = extra.get(mal_id, 0.0) + v_
             inflode_m3 += v_
     virtuella = list(range(n_w, n_tot))
@@ -897,9 +1018,56 @@ def skarva(
     )  # fmt: skip
     info = {
         "yttre_rotsankor": len(valda), "virtuella_lov": virtuella, "rutans_lov": int(n_w),
+        "yttre_lovdelar": int(n_bit),
         "celler_yttre_lov": int(celler_v.size), "nedstroms_utlopp": int(nedstroms.sum()),
         "regn_pa_yttre_lov_m3": round(float(vol_v.sum()), 1),
         "overfall_fran_sankor_langre_bort_m3": round(inflode_m3, 1),
         "ej_placerat_m3": round(ej_placerat, 1),
     }  # fmt: skip
     return Skarvning(graf=graf, rc=rc, W=W, extra_lov_m3=extra, stangda=stangda, info=info)
+
+
+def skarva_med_utokning(
+    f: Forberakning,
+    projekt_rc: tuple[int, int, int, int],
+    mark_z: NDArray[np.float32],
+    markslag: NDArray[np.uint8],
+    geo: GeoTransformInfo,
+    regn_m: float,
+    *,
+    brytlinjer: tuple[BrytlinjePost, ...] = (),
+    oppningar: tuple[OppningPost, ...] = (),
+    max_varv: int = 3,
+    anvand_rust: bool | None = None,
+) -> Skarvning:
+    """`skarva`, och om vatten stannar bakom en stängd kant (vattnet når en yttre sänka som inte
+    var inkopplad) kopplas den sänkan in och allt görs om, högst `max_varv` gånger. Det som
+    återstår efter det står kvar som stängd kant med varning (konservativt).
+
+    Valet görs med statisk fyllning utan takvatten (takvattnet läggs på efteråt av lösaren)."""
+    from sankgraf.fyllning import statisk_fyllning
+
+    extra: set[int] = set()
+    sk = skarva(f, projekt_rc, mark_z, markslag, geo, brytlinjer=brytlinjer, oppningar=oppningar,
+                anvand_rust=anvand_rust)  # fmt: skip
+    for varv in range(max_varv):
+        if not sk.stangda:
+            break
+        res = statisk_fyllning(sk.graf, sk.regn_raster(regn_m), extra_lov_m3=sk.extra_lov_m3)
+        nya = set()
+        for nid, st in sk.stangda.items():
+            over = float(res.nod_volym_m3.get(nid, 0.0)) - float(st["max_volym_m3"])
+            mot = int(st.get("mot_rotsanka", -1))
+            if over > VARNING_UT_M3 and mot >= 0 and mot not in extra:
+                nya.add(mot)
+        if not nya:
+            break
+        extra |= nya
+        sk = skarva(
+            f, projekt_rc, mark_z, markslag, geo, brytlinjer=brytlinjer, oppningar=oppningar,
+            anvand_rust=anvand_rust, extra_rotter=tuple(sorted(extra)),
+        )  # fmt: skip
+        sk.info["utokningsvarv"] = varv + 1
+    sk.info["inkopplade_vid_behov"] = sorted(extra)
+    return sk
+
