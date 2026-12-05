@@ -170,9 +170,11 @@ habitatvariant).
 - **Tiden** växer linjärt med fläckar × celler (en Dijkstra per fläck över rastret) och med ungefär
   m^3,5–m^4 i dPC-steget (fläckarna utan varandra). Över cirka 300 fläckar dominerar dPC.
 - Kostnadsmodellen i `karna/ekologi_losare.py` (`skattad_ekologikostnad`) är anpassad till CPU-tiderna
-  ovan med marginal (m^4 över 150 fläckar). Lösaren väljer cellstorlek så att skattningen är högst
-  halva serverns tidsgräns (150 av 300 s). Gränsen blir cirka 290 fläckar vid 35 000 celler och 220
-  vid 250 000 celler, i stället för 120 oavsett område. Mätfallet ryms vid 10 m.
+  ovan med marginal (m^4 över 150 fläckar). Tidsgränsen gäller hela körningen, där före och efter
+  räknas efter varandra, så modellen räknar med två jobb. Lösaren väljer cellstorlek så att
+  skattningen för körningen är högst halva serverns tidsgräns (150 av 300 s). Gränsen blir cirka 240
+  fläckar vid 35 000 celler och 118 vid 250 000 celler, i stället för 120 oavsett område. Mätfallet
+  ryms vid 10 m. Budgeten står fast i koden och följer inte med om `FLODEN_JOBB_MAX_TID_S` ändras.
 
 Begränsningar: en mätning per punkt, delad och hårt belastad maskin, inte servern. Fläckantalet och
 cellstorleken varierar tillsammans i svepet (grövre celler ger färre fläckar); dPC-mätningen skiljer ut
