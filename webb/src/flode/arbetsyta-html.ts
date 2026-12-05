@@ -361,7 +361,7 @@ export function luftMedVyHtml(indata: {
  * användaren kan göra här: välja ett annat habitatnätverk i listan ovanför (räknas om direkt).
  */
 export function ekologiFelHtml(fel: string, kanBytaNatverk: boolean): string {
-  if (!/habitatfläckar/.test(fel)) {
+  if (!/habitatfläckar|tidsgräns/.test(fel)) {
     return `<p class="flode-liten flode-fel" role="alert">Ekologikonnektivitet kunde inte hämtas: ${esc(fel)}</p>`;
   }
   const rad = kanBytaNatverk

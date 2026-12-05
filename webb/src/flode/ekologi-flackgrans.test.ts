@@ -44,3 +44,15 @@ test("W6: andra fel visas som förut", async () => {
   assert.match(h, /Ekologikonnektivitet kunde inte hämtas: Okänt projekt/);
   assert.doesNotMatch(h, /id="ar-eko-for-manga"/);
 });
+
+test("W6: tidsgränsen för ekologi visas med rådet och nätverksvalet", async () => {
+  const m = await htmlModul();
+  const h = panel(
+    m,
+    "Körningen x misslyckades: SubprocTimeoutFel: Beräkningen överskred serverns tidsgräns (300 s) och avbröts. " +
+      "Ekologins tid växer med antalet habitatfläckar: välj ett annat habitatnätverk …",
+    2,
+  );
+  assert.match(h, /id="ar-eko-for-manga"/);
+  assert.match(h, /Välj ett annat habitatnätverk i listan ovan/);
+});

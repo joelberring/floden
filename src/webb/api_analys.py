@@ -402,6 +402,14 @@ def hamta_ekologi_analys(app: FlodenApiApp, query: Mapping[str, list[str]]) -> d
     )
 
 
+EKOLOGI_TIDSGRANS_RAD = (
+    "Ekologins tid växer med antalet habitatfläckar: välj ett annat habitatnätverk (större minsta "
+    "fläck eller kortare spridningsavstånd) eller ett mindre område, eller ange en grövre "
+    "cellstorlek_m."
+)
+"""Råd när ekologin når serverns tidsgräns (åtgärdsplan 3.2)."""
+
+
 def kor_ekologi_analys(
     app: FlodenApiApp, kropp_bytes: bytes, *, skrivskyddad: bool = False
 ) -> dict[str, Any]:
@@ -494,6 +502,10 @@ def kor_ekologi_analys(
             if markor in text:
                 text = text.split(markor, 1)[1]
             raise FlodenWebbFel(text, status_kod=400) from exc
+        if "tidsgräns" in str(exc):
+            raise FlodenWebbFel(
+                f"{exc} {EKOLOGI_TIDSGRANS_RAD}", status_kod=exc.status_kod
+            ) from exc
         raise
     return ekologi_svar(
         app.fragor,
