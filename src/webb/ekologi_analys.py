@@ -180,6 +180,8 @@ def ekologi_svar(
             "efter": flaskhalsar(efter_s),
             "minsta_avstand_m": flaskhals_avstand_m,
         },
-        "dPC_efter": efter["dPC"][:max_flackar],
+        # Fler fläckar än max_flackar kan räknas när gränsen följer området (åtgärdsplan 3.2):
+        # tabellen kortas då inte.
+        "dPC_efter": efter["dPC"][: max(max_flackar, len(efter["dPC"]))],
         "varningar": varningar,
     }

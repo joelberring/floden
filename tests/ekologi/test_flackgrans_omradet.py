@@ -178,7 +178,8 @@ def test_forhandsgranskningen_nekar_inte_langre_pa_forvalsgransen(
     def granska(par: dict[str, Any]) -> Any:
         fraga = fraga_fran_dict(
             {"kontrakt": "K20/v1", "fraga_id": "e32", "scenarier": {"bas": {"bas": str(bas)}},
-             "analyser": [{"id": "k", "losare": "ekologi.konnektivitet", "indata": {"nmd": str(nmd)},
+             "analyser": [{"id": "k", "losare": "ekologi.konnektivitet",
+                           "indata": {"nmd": str(nmd)},
                            "parametrar": {"natverk": "barrskog-nacka", **par}}]},
             tmp_path,
         )  # fmt: skip

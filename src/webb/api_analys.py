@@ -488,7 +488,12 @@ def kor_ekologi_analys(
             )
     except FlodenWebbFel as exc:
         if exc.status_kod == 500 and "LosarFel" in str(exc):
-            raise FlodenWebbFel(str(exc), status_kod=400) from exc
+            # W6: lösarens besked (med råd) utan körnings-id och feltyp framför.
+            text = str(exc)
+            markor = "ekologi.konnektivitet: "
+            if markor in text:
+                text = text.split(markor, 1)[1]
+            raise FlodenWebbFel(text, status_kod=400) from exc
         raise
     return ekologi_svar(
         app.fragor,
