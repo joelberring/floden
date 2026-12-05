@@ -645,20 +645,27 @@ def overvaka_barnprocess(
                     if pausad_sedan is None:
                         if paus.onskas(rss_mb):
                             paus.flagga.touch()
-                            post = las_framsteg(status_fil)
-                            nr = post.get("paus_nr") if post is not None else None
-                            if (
-                                post is not None
-                                and post.get("status") == "paus"
-                                and isinstance(nr, int)
-                                and nr > paus_nr
-                            ):
-                                paus_nr = nr
+                        else:
+                            paus.flagga.unlink(missing_ok=True)
+                        # Varje paus barnet går in i får klartecken, även om ingen längre vill
+                        # låna platsen (väntaren gav upp, vilominnet ryms inte): annars hänger
+                        # barnet till tidsgränsen (tredje granskningen av #268).
+                        post = las_framsteg(status_fil)
+                        nr = post.get("paus_nr") if post is not None else None
+                        if (
+                            post is not None
+                            and post.get("status") == "paus"
+                            and isinstance(nr, int)
+                            and nr > paus_nr
+                        ):
+                            paus_nr = nr
+                            if paus.onskas(rss_mb):
                                 pausad_sedan = nu
                                 senaste_puls = nu
                                 paus.slapp(rss_mb)
-                        else:
-                            paus.flagga.unlink(missing_ok=True)
+                            else:
+                                paus.flagga.unlink(missing_ok=True)
+                                _skriv_json_atomiskt(paus.klartecken, {"paus_nr": paus_nr})
                     if pausad_sedan is not None:
                         if paus.forsok_ta():
                             paus.flagga.unlink(missing_ok=True)

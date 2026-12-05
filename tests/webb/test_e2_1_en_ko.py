@@ -804,11 +804,12 @@ def test_annan_process_dommer_inte_en_korning_som_vantar_mellan_jobben(
 ) -> None:
     """Omgranskningen av #268: en annan instans dömde en frisk körning `fel` efter jobbgränsen +
     marginalen räknat från körningens start. Nu räknas den från senaste framsteget, och ägaren
-    förnyar framsteget medan körningen väntar på plats mellan jobben."""
+    förnyar framsteget (pulsen, `PAUS_PULS_S` = 5 s) medan körningen väntar på plats mellan
+    jobben. Pausen här (12 s) är längre än b:s fastnad-gräns (7 s): utan pulsen döms den `fel`."""
     from webb import subproc_kor
 
+    assert subproc_kor.PAUS_PULS_S < 7.0
     monkeypatch.setenv("FLODEN_MAX_SAMTIDIGA_BERAKNINGAR", "1")
-    monkeypatch.setattr(subproc_kor, "PAUS_PULS_S", 0.5)
     a = _tjanst(tmp_path)
     b = FragaTjanst(
         rot=REPO,
@@ -816,7 +817,7 @@ def test_annan_process_dommer_inte_en_korning_som_vantar_mellan_jobben(
         cachemapp=tmp_path / "cache",
         korningsmapp=tmp_path / "korningar",
         exekutor="process",
-        jobb_max_tid_s=3.0,
+        jobb_max_tid_s=7.0,
     )
     b.KOR_MARGINAL_S = 0.0  # type: ignore[misc]
     ursprunglig = fragor_mod.kor_fraga_i_barnprocess
@@ -832,15 +833,17 @@ def test_annan_process_dommer_inte_en_korning_som_vantar_mellan_jobben(
     def lana() -> None:
         with a.tung_plats("en analys mellan jobben"):
             lanat.set()
-            time.sleep(7.0)
+            time.sleep(12.0)
 
     try:
         s = a.starta_korning(FRAGA)
         assert barnet_startat.wait(30 * TIDSFAKTOR)
         trad, _ = _i_trad(lana)
         assert lanat.wait(60 * TIDSFAKTOR)  # körningen vilar mellan jobben
-        time.sleep(4.5)  # längre än b:s jobbgräns + marginal sedan körningens start
-        assert b.korning_status(s["korning_id"])["status"] == "kor"
+        slut_paus = time.monotonic() + 11.0
+        while time.monotonic() < slut_paus:  # längre än b:s gräns sedan pausens början
+            assert b.korning_status(s["korning_id"])["status"] == "kor"
+            time.sleep(0.5)
         trad.join(30)
         slut = time.monotonic() + 120 * TIDSFAKTOR
         while a.korning_status(s["korning_id"])["status"] in ("ko", "kor"):
@@ -891,4 +894,35 @@ def test_pausad_korning_visar_platsen_i_kon(
         assert "ko_plats" not in t.korning_status(s["korning_id"])
     finally:
         slapp.set()
+        t.stang()
+
+
+
+def test_barnet_far_klartecken_aven_nar_ingen_langre_vill_lana_platsen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tredje granskningen av #268: gav väntaren upp (eller slutade vilominnet rymmas) efter att
+    barnet läst flaggan och gått in i paus, fick barnet aldrig klartecken och hängde till
+    tidsgränsen. Nu får varje paus klartecken; lånar ingen platsen fortsätter barnet direkt."""
+    t = FragaTjanst(
+        rot=REPO,
+        fragemappar=[REPO / "exempel" / "fragor"],
+        cachemapp=tmp_path / "cache",
+        korningsmapp=tmp_path / "korningar",
+        exekutor="process",
+        jobb_max_tid_s=30.0 * TIDSFAKTOR,
+    )
+
+    def onskas(self: Any, _rss: float | None) -> bool:
+        # Vill pausa tills barnet har gått in i paus, sedan inte längre (väntaren gav upp).
+        post = fragor_mod.las_framsteg(self._k.mapp / "framsteg.json")
+        return not (post is not None and post.get("status") == "paus")
+
+    monkeypatch.setattr(fragor_mod._PlatsPaus, "onskas", onskas)
+    try:
+        t0 = time.monotonic()
+        status, _ = t.kor_synkront(FRAGA, "api-ekologi-hanger")
+        assert status["status"] == "klar"
+        assert time.monotonic() - t0 < 15.0 * TIDSFAKTOR
+    finally:
         t.stang()
