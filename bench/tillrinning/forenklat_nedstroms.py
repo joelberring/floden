@@ -92,11 +92,28 @@ def kor_2d(variant: str, f: int = 8) -> dict[str, Any]:
     else:
         fokus = proj
         m = f2.grov_mosaik(proj, f)
-        fac = json.loads((UT / "F8ned_vall.matt.json").read_text(encoding="utf-8"))
-        niva = float(fac["niva_sodra_kanten_rh2000_m"])
+        # Den dämda sträckan längs södra kanten: där facit med vall är minst 5 cm djupare än utan.
+        # Lösaren tar EN nivå, så den längsta sammanhängande sträckan väljs och nivån är medianen
+        # av facits vattenyta där. Nivån är alltså känd i förväg ur facit (bästa möjliga fall).
+        med = np.load(UT / "F8ned_vall.npy").astype(np.float64)[-1]
+        utan = np.load(UT / "F8ned.npy").astype(np.float64)[-1]
+        z_kant = np.asarray(m["mark_z"][-1], dtype=np.float64)
+        dammad = (med - utan) > 0.05
+        strackor: list[list[int]] = []
+        for c in np.flatnonzero(dammad).tolist():
+            if strackor and c == strackor[-1][-1] + 1:
+                strackor[-1].append(c)
+            else:
+                strackor.append([c])
+        langst = max(strackor, key=len)
+        niva = float(np.median((z_kant + med)[langst]))
         rec = np.zeros(m["mark_z"].shape, dtype=np.bool_)
-        rec[-1, :] = True
-        info["recipient"] = {"celler": int(rec.sum()), "niva_rh2000_m": niva, "kalla": "F8ned_vall, högsta vattenyta längs södra kanten"}
+        rec[-1, langst] = True
+        info["recipient"] = {
+            "celler": int(rec.sum()), "niva_rh2000_m": round(niva, 3),
+            "dammade_strackor": [[s_[0], s_[-1]] for s_ in strackor],
+            "kalla": "F8ned_vall: median av vattenytan på den längsta dämda sträckan av södra kanten",
+        }  # fmt: skip
     info["fokus_relativt_m"] = list(fokus)
     info["celler"] = int(m["mark_z"].size)
     t1 = time.perf_counter()

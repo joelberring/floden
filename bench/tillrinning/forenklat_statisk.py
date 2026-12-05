@@ -45,7 +45,7 @@ import forenklat_gemensamt as g  # noqa: E402
 import forenklat_inflode as fi  # noqa: E402
 
 UT = g.DATA / "forenklat"
-INAT_CELLER = 3
+INAT_CELLER = 1
 """Ingångscellen ligger i rutans yttersta rad/kolumn, som i sänkgrafen är fritt utlopp: vatten som
 läggs där rinner direkt ut igen. Volymen läggs därför `INAT_CELLER` celler in från kanten, rakt in
 från ingångscellen (2D-lösaren stänger i stället utloppet i ingångscellerna, `forbered_rand_inflode`)."""
