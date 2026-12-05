@@ -119,18 +119,20 @@ def test_rapport_skapa_nekar_korning_fran_annat_projekt(
 ) -> None:
     fore = len(mcp.ok("rapport_hamta")["rapporter"])
     original = mcp.app.projekt_for_korning
-    for annat in ("projekt-q", None):
-        monkeypatch.setattr(
-            mcp.app,
-            "projekt_for_korning",
-            lambda kid, _a=annat: _a if kid == "demo-vatten" else original(kid),
-        )
-        r = mcp.anropa("rapport_skapa", {"korningar": ["demo-vatten"]})
-        assert r.is_error, "körning från annat projekt godtogs"
-        text = r.content[0].text
-        assert "demo-vatten" in text and "hör inte till projektet 'demokvarteret'" in text, text
-    monkeypatch.setattr(mcp.app, "projekt_for_korning", original)
+    monkeypatch.setattr(
+        mcp.app,
+        "projekt_for_korning",
+        lambda kid: "projekt-q" if kid == "demo-vatten" else original(kid),
+    )
+    r = mcp.anropa("rapport_skapa", {"korningar": ["demo-vatten"]})
+    assert r.is_error, "körning från annat projekt godtogs"
+    text = r.content[0].text
+    assert "demo-vatten" in text and "hör inte till projektet 'demokvarteret'" in text, text
     assert len(mcp.ok("rapport_hamta")["rapporter"]) == fore  # ingen halv rapport sparad
+    # En körning utan projekt (testsviten, äldre körningar) går som förut.
+    monkeypatch.setattr(mcp.app, "projekt_for_korning", lambda kid: None)
+    assert mcp.ok("rapport_skapa", {"korningar": ["demo-vatten"]})["rapport_id"]
+    monkeypatch.setattr(mcp.app, "projekt_for_korning", original)
     # Projektets egen (demo-)körning går som förut.
     assert mcp.ok("rapport_skapa", {"korningar": ["demo-vatten"]})["rapport_id"]
 
