@@ -198,6 +198,104 @@ def kaskad(noder_forald: NDArray[np.int64], ut_lov: NDArray[np.int64], maxvol: N
     return {"rot": rot, "mott_rot": mott_rot, "in_m3": in_m3, "ut_m3": ut_m3, "kvar_m3": np.where(ar_rot, in_m3 - ut_m3, 0.0)}
 
 
+def overforingar(graf: Any, lov_in: NDArray[np.float64]) -> tuple[list[tuple[int, int, float]], float]:
+    """Samma fyll-och-spill som `sankgraf.fyllning.statisk_fyllning` (utan avtappning), men på
+    nodnivå och med varje överfall sparat: (från nod, till nod, m³). Ger också summan i sänkorna.
+
+    Kaskaden mellan rotsänkor (`kaskad`) räcker inte: inne i en stor sänka rinner vatten också över
+    mellan syskon, och ett syskon utanför rutan kan fylla ett i rutan. Det här ger alla överfall.
+    """
+    from sankgraf.fyllning import _djupaste_lov_i_graf
+
+    tol = 1e-12
+    noder = graf.noder
+    volym = {nid: float(lov_in[nid]) if n.ar_lov else 0.0 for nid, n in noder.items()}
+    maxv = {nid: n.max_volym_m3 for nid, n in noder.items()}
+    aktiv = {nid: n.ar_lov for nid, n in noder.items()}
+    mergad = dict.fromkeys(noder, False)
+    ut: list[tuple[int, int, float]] = []
+
+    def forfader(nid: int) -> int:
+        c = nid
+        while mergad[c]:
+            p = noder[c].forald_id
+            if p is None:
+                break
+            c = p
+        return c
+
+    def mottagare(k: int) -> int | None:
+        raw = graf.ut_lov_id.get(k)
+        if raw is not None and raw in noder:
+            return forfader(raw)
+        u = noder[k].ut_till_id
+        if u is None or u not in noder:
+            return None
+        if aktiv[u]:
+            return u
+        if mergad[u]:
+            return forfader(u)
+        return forfader(_djupaste_lov_i_graf(graf, u))
+
+    ko: deque[int] = deque()
+    i_ko: set[int] = set()
+
+    def lagg(n: int) -> None:
+        if n not in i_ko:
+            i_ko.add(n)
+            ko.append(n)
+
+    for nid in sorted(noder):
+        if aktiv[nid] and volym[nid] > maxv[nid] + tol:
+            lagg(nid)
+    while ko:
+        nid = ko.popleft()
+        i_ko.discard(nid)
+        if not aktiv[nid]:
+            continue
+        nod = noder[nid]
+        vm = maxv[nid]
+        over = volym[nid] - vm
+        if nod.forald_id is None:
+            if over <= tol:
+                continue
+            volym[nid] = vm
+            mt = mottagare(nid)
+            ut.append((nid, -1 if mt is None else mt, over))
+            if mt is not None:
+                volym[mt] += over
+                if volym[mt] > maxv[mt] + tol:
+                    lagg(mt)
+            continue
+        p_id = nod.forald_id
+        s_id = [c for c in noder[p_id].barn_id if c != nid][0]
+        if aktiv[s_id]:
+            if volym[nid] >= vm - tol and volym[s_id] + max(0.0, over) >= maxv[s_id] - tol:
+                tot = volym[nid] + volym[s_id]
+                mergad[nid] = mergad[s_id] = True
+                aktiv[nid] = aktiv[s_id] = False
+                volym[nid], volym[s_id] = vm, maxv[s_id]
+                aktiv[p_id] = True
+                volym[p_id] = tot
+                gp = noder[p_id].forald_id
+                if volym[p_id] > maxv[p_id] + tol or (gp is not None and volym[p_id] >= maxv[p_id] - tol):
+                    lagg(p_id)
+            elif over > tol:
+                volym[nid] = vm
+                volym[s_id] += over
+                ut.append((nid, s_id, over))
+        elif over > tol:
+            volym[nid] = vm
+            mt = mottagare(nid)
+            ut.append((nid, -1 if mt is None else mt, over))
+            if mt is not None:
+                volym[mt] += over
+                if volym[mt] > maxv[mt] + tol:
+                    lagg(mt)
+    kvar = sum(v for k, v in volym.items() if aktiv[k])
+    return ut, kvar
+
+
 def forbered(geografi: str) -> dict[str, Any]:
     t0 = time.perf_counter()
     mapp = UT / geografi
@@ -231,6 +329,8 @@ def forbered(geografi: str) -> dict[str, Any]:
     har = platt >= 0
     lov_in = np.bincount(platt[har], weights=vol.ravel()[har], minlength=n)
     k = kaskad(forald, ut_lov, maxvol, lov_in)
+    over, kvar_over = overforingar(graf, lov_in)
+    over_a = np.asarray(over, dtype=np.float64).reshape(-1, 3)
     # Bottencell per löv (lägsta cellen i lövets avrinningsområde).
     z = np.asarray(graf.mark_z, dtype=np.float32)
     idx = np.flatnonzero(har)
@@ -242,13 +342,13 @@ def forbered(geografi: str) -> dict[str, Any]:
     # Kontroll mot fyllningen: kvar i rötterna = lagrat, ut ur rötter till randen + direkt = ut.
     hav_direkt = float(vol.ravel()[platt == -1].sum())
     till_rand = float(k["ut_m3"][(forald < 0) & (k["mott_rot"] < 0)].sum())
-    kontroll = {"kvar_kaskad_m3": round(float(k["kvar_m3"].sum()), 1), "lagrat_fyllning_m3": round(res.lagrat_m3, 1),
+    kontroll = {"kvar_kaskad_m3": round(float(k["kvar_m3"].sum()), 1), "kvar_overforingar_m3": round(kvar_over, 1), "overforingar": len(over), "lagrat_fyllning_m3": round(res.lagrat_m3, 1),
                 "ut_kaskad_m3": round(till_rand + hav_direkt, 1), "ut_fyllning_m3": round(res.ut_m3, 1)}  # fmt: skip
     for namn, a in (("ct", ct), ("z", z), ("vol", vol)):
         np.save(mapp / f"{namn}.npy", a)
     np.savez(mapp / "noder.npz", forald=forald, ut_lov=ut_lov, overfall=overfall, maxvol=maxvol, niva=niva,
              ar_lov=ar_lov, barn=barn, lov_in=lov_in, botten=botten, rot=k["rot"], mott_rot=k["mott_rot"],
-             in_m3=k["in_m3"], ut_m3=k["ut_m3"])  # fmt: skip
+             in_m3=k["in_m3"], ut_m3=k["ut_m3"], overforingar=over_a)  # fmt: skip
     geo = graf.geo
     meta = {"geografi": geografi, "x_min": float(geo.x_min), "y_max": float(geo.y_max), "px": float(geo.pixelstorlek_x),
             "form": list(z.shape), "regn_mm": regn_mm, "noder": int(n), "rotsankor": int((forald < 0).sum())}  # fmt: skip
@@ -449,9 +549,14 @@ def kapade_dammar(f: Forberakning, hr: dict[str, Any], m: dict[str, Any], bbox: 
         o_set = np.zeros(nd["forald"].size, dtype=bool)
         o_set[o_lov] = True
         in_o = float(volF[mask & ~WF & o_set[np.maximum(ctF, 0)]].astype(np.float64).sum())
-        rotter = np.flatnonzero((nd["forald"] < 0) & (nd["ut_lov"] >= 0) & (nd["ut_m3"] > 0))
-        rotter = rotter[o_set[nd["ut_lov"][rotter]] & (nd["rot"][rotter] != nd["rot"][nid])]
-        in_o += float(nd["ut_m3"][rotter].sum())
+        i_n = np.zeros(nd["forald"].size, dtype=bool)
+        i_n[lov] = True
+        for src, dst, v in nd["overforingar"]:
+            if dst < 0:
+                continue
+            ls, ld = f.lov_under(int(src)), f.lov_under(int(dst))
+            if not i_n[ls].any() and o_set[ld].all():
+                in_o += float(v)
         netto = in_o - s_ut
         if w_lov.size:
             mal = int(w_lov[np.argmin(nd["niva"][w_lov] * 0 + f.z.ravel()[nd["botten"][w_lov]])])
@@ -523,14 +628,25 @@ def kor_projekt(geografi: str, hus: bool = False, tak_m: float = TAK_M, utan_inf
     i_rutan = np.bincount(ct_f[i_W], weights=vol_f[i_W], minlength=inj.size)
     inj[lov_W] += nd["lov_in"][lov_W] - i_rutan[lov_W]
     del_a = float(inj.sum())
-    # (b) Överfall från rotsänkor utanför rutan till ett löv i rutan.
-    rotter_ut = np.flatnonzero((nd["forald"] < 0) & (nd["ut_lov"] >= 0) & (nd["ut_m3"] > 0))
-    mott = nd["ut_lov"][rotter_ut]
-    rot_i_W = np.zeros(inj.size, dtype=bool)
-    rot_i_W[nd["rot"][lov_W]] = True
-    over = rotter_ut[lov_W_set[mott] & ~rot_i_W[rotter_ut]]
-    np.add.at(inj, nd["ut_lov"][over], nd["ut_m3"][over])
-    del_b = float(inj.sum()) - del_a
+    # (b) Överfall (alla nivåer, `overforingar`) från noder utanför rutan till noder i rutan.
+    del_b = 0.0
+    kapad_av = np.full(inj.size, -1, dtype=np.int64)
+    for k_nod in hr["kapade"]:
+        kapad_av[f.lov_under(k_nod)] = k_nod
+    zb = np.asarray(f.z).ravel()
+    for src, dst, v in nd["overforingar"]:
+        src, dst = int(src), int(dst)
+        if dst < 0:
+            continue
+        ls, ld = np.asarray(f.lov_under(src)), np.asarray(f.lov_under(dst))
+        if lov_W_set[ls].any() or not lov_W_set[ld].any():
+            continue
+        if kapad_av[ls[0]] >= 0 and kapad_av[ls[0]] == kapad_av[ld[0]]:
+            continue
+        ldw = ld[lov_W_set[ld]]
+        mal = int(ldw[np.argmin(zb[nd["botten"][ldw]])])
+        inj[mal] += v
+        del_b += v
     # (c) Celler i rutan som i rutans graf rinner ut men i förberäkningen till ett löv i rutan.
     ut_men_in = Wb & (ct_w == HAV_NOD_ID) & (ct_f >= 0) & lov_W_set[np.maximum(ct_f, 0)]
     np.add.at(inj, ct_f[ut_men_in], vol_f[ut_men_in])
