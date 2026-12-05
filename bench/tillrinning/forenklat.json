@@ -6301,6 +6301,60 @@
           "forsok": 1
         }
       ]
+    },
+    "2d_B8": {
+      "namn": "2d_B8",
+      "kommando": [
+        "forenklat_2d.py",
+        "--variant",
+        "B8",
+        "--cell-m",
+        "8"
+      ],
+      "matningar": [
+        {
+          "utfall": "tidsgrans",
+          "vaggtid_s": 300.0,
+          "cpu_s": 14.8,
+          "vagg_per_cpu": 20.33,
+          "topp_rss_mb_sampling": 406.7,
+          "maxrss_mb_barn_kumulativ": 370.7,
+          "belastning_fore": [
+            3.06,
+            3.19,
+            2.99
+          ],
+          "fel": null,
+          "gransar": {
+            "tid_s": 300.0,
+            "ram_mb": 2200.0
+          },
+          "matdatum": "2026-12-05T08:06:39+00:00",
+          "lage": "server",
+          "forsok": 1
+        },
+        {
+          "utfall": "ok",
+          "vaggtid_s": 429.0,
+          "cpu_s": 493.3,
+          "vagg_per_cpu": 0.87,
+          "topp_rss_mb_sampling": 448.6,
+          "maxrss_mb_barn_kumulativ": 415.1,
+          "belastning_fore": [
+            4.85,
+            4.35,
+            3.56
+          ],
+          "fel": null,
+          "gransar": {
+            "tid_s": 3600.0,
+            "ram_mb": 5000.0
+          },
+          "matdatum": "2026-12-05T08:13:51+00:00",
+          "lage": "utan_grans",
+          "forsok": 1
+        }
+      ]
     }
   }
 }

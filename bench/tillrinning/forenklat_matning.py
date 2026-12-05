@@ -120,9 +120,11 @@ def kor_en(kommando: list[str], tid_s: float, ram_mb: float) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def mat(namn: str, kommando: list[str]) -> dict[str, Any]:
+def mat(namn: str, kommando: list[str], lagen: tuple[str, ...] = ("server", "utan_grans")) -> dict[str, Any]:
     poster = []
     for lage, gr in (("server", SERVER), ("utan_grans", UTAN)):
+        if lage not in lagen:
+            continue
         for forsok in (1, 2):
             m = kor_en(kommando, gr["tid_s"], gr["ram_mb"])
             m.update({"lage": lage, "forsok": forsok})
@@ -139,11 +141,16 @@ def mat(namn: str, kommando: list[str]) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("--steg", choices=sorted(STEG), required=True)
+    p.add_argument("--lage", choices=("server", "utan_grans"), nargs="+", default=["server", "utan_grans"],
+                   help="Bara dessa lägen (en avbruten mätning kan tas om i delar; posterna läggs ihop).")
     a = p.parse_args(argv)
     for namn, kommando in STEG[a.steg]:
-        post = mat(namn, kommando)
+        post = mat(namn, kommando, tuple(a.lage))
         data = json.loads(JSON_UT.read_text(encoding="utf-8")) if JSON_UT.is_file() else {}
-        data.setdefault("matningar", {})[namn] = post
+        tidigare = data.setdefault("matningar", {}).get(namn)
+        if tidigare and set(a.lage) != {"server", "utan_grans"}:
+            post["matningar"] = [m for m in tidigare["matningar"] if m["lage"] not in a.lage] + post["matningar"]
+        data["matningar"][namn] = post
         JSON_UT.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return 0
 
