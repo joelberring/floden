@@ -169,6 +169,7 @@ def las_auto_stadare_konfig(
             max_alder_dagar=disk_konfig.max_alder_dagar,
             grace_minuter=disk_konfig.grace_minuter,
             aktuell_lager_version=disk_konfig.aktuell_lager_version,
+            rapport_rot=_gor_absolut_mot_rot(disk_konfig.rapport_rot, rot),
         )
 
     return AutoStadareKonfig(

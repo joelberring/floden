@@ -6,7 +6,7 @@ godkänd och felmeddelanden. **Ett enda fel stoppar exporten** (`rapport.skissex
 
 | Punkt | Vad som kontrolleras med dagens data |
 | --- | --- |
-| `sparbarhet` | Varje belägg hämtas på nytt ur Floden: samma värde (före avrundning), samma sha256 för resultatfil och K0-manifest. Inga siffror utanför platshållare. Kartorna ritas om och ska ge samma PNG (sha256). |
+| `sparbarhet` | Varje belägg hämtas på nytt ur Floden: samma värde (före avrundning), samma sha256 för resultatfil och K0-manifest. Inga siffror utanför platshållare. Kartorna: bildfilen är oförändrad och datan kartan ritades ur (raster, utbredning, byggnader, maskernas källor; `rapport.kartdata`) är densamma i körningen; ritningen i sig jämförs inte. Äldre kartor utan dataavtryck ritas om och jämförs, och godtas annars om bilden, körningens manifest och resultatfilerna mot sina manifest är oförändrade. |
 | `scenario` | Jämförelser och påståenden bygger på scenarier med samma analysparametrar (regn, avtappning, takvatten); ingen bedömning mot regel i nivå 1. |
 | `mottagare` | Ett påstående gäller en nämnare (hela området på mark, en namngiven mottagare, en körning); områdesbelägg pekar på rapportens mottagare. |
 | `matt` | Storhet, tidsdefinition, statistik och enhet finns; platshållarens enhet och avrundning följer belägget; ett maxdjup kallas inte vattennivå, ett största värde inte medelvärde. Luft: ett påstående om att normen klaras eller överskrids kräver att intervallet ligger helt under respektive över högsta antalet dygn; korsar det gränsen stoppas påståendet. |
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import math
 import re
 from collections.abc import Callable, Mapping
@@ -625,6 +626,97 @@ def _aldre_karta_matchar_utom_sidfotsversion(
     return False
 
 
+def _kartdatafel(k: Karta, tj: RapportTjanst) -> list[str]:
+    """Jämför kartans sparade dataavtryck (`meta['kartdata']`) med datan i körningen i dag."""
+    from rapport.kartdata import KARTDATA_VERSION, KartdataFel, andrade_delar, kartdata
+
+    lagrad = k.meta.get("kartdata")
+    if not isinstance(lagrad, Mapping) or lagrad.get("version") != KARTDATA_VERSION:
+        return [f"Kartan {k.kart_id}: dataavtrycket har okänt format och kan inte prövas."]
+    if lagrad.get("png_sha256") != k.png_sha256:
+        return [
+            f"Kartan {k.kart_id}: bilden är inte den som ritades ur körningens data "
+            "(sha256 stämmer inte med dataavtrycket)."
+        ]
+    try:
+        nu = kartdata(
+            tj,
+            korning_id=k.korning_id,
+            analys=k.analys,
+            typ=k.typ,
+            scenario=k.scenario,
+            lager_id=k.lager_id,
+            meta=k.meta,
+        )
+    except KartdataFel as exc:
+        return [f"Kartan {k.kart_id}: kartans data går inte att läsa ur körningen: {exc}."]
+    if nu["sha256"] == lagrad.get("sha256"):
+        return []
+    andrat = ", ".join(andrade_delar(lagrad, nu)) or "avtrycket"
+    return [
+        f"Kartan {k.kart_id} bygger inte längre på samma data i körningen {k.korning_id} "
+        f"({andrat} har ändrats sedan kartan ritades)."
+    ]
+
+
+def _aldre_karta_datafel(r: Rapport, k: Karta, tj: RapportTjanst) -> str | None:
+    """Äldre karta utan dataavtryck: styrker att datan den ritades ur är oförändrad, annars orsaken.
+
+    Kräver att körningen finns i rapporten med oförändrat K0-manifest, och att varje resultatfil som
+    lagret ritas ur (för en skillnadskarta: före- och efterlagret) finns och stämmer med sha256 i sitt
+    eget K0-manifest (`run.json` bredvid filen). Kartor ur projektets sparade analyser och VSC på fasad
+    kan inte styrkas så; de behöver ritas om.
+    """
+    kp = next((x for x in r.korningar if x.get("korning_id") == k.korning_id), None)
+    if kp is None:
+        return "körningen saknas i rapportens körningar"
+    try:
+        utmapp = tj.kalla.utmapp(k.korning_id)
+        res = tj.kalla._resultat(k.korning_id)  # noqa: SLF001
+    except BelaggFel as exc:
+        return str(exc)
+    if sha256_fil(utmapp / "run.json") != kp.get("manifest_sha256"):
+        return "körningens K0-manifest har ändrats"
+    lager = {str(la.get("id")): la for la in res.get("lager", [])}
+    la = lager.get(k.lager_id)
+    if la is None:
+        return f"lagret {k.lager_id} finns inte i körningen"
+    if la.get("typ") == "skillnad":
+        kallor = [
+            lager.get(f"{la.get('analys')}.{la.get(sid)}.{la.get('roll')}") for sid in ("fore", "efter")
+        ]
+    else:
+        kallor = [la]
+    for kalla in kallor:
+        if kalla is None or not kalla.get("geotiff"):
+            return f"resultatfilerna för {k.lager_id} går inte att hitta"
+        for g in kalla["geotiff"]:
+            rel = str(g.get("url") or "").split("/fil/", 1)
+            if len(rel) != 2 or not rel[1]:
+                return f"resultatfilerna för {k.lager_id} går inte att hitta"
+            f = utmapp / rel[1]
+            if not f.is_file() or not f.resolve().is_relative_to(utmapp.resolve()):
+                return f"resultatfilen {rel[1]} saknas"
+            try:
+                m = json.loads((f.parent / "run.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return f"K0-manifestet för {rel[1]} saknas"
+            lista = m.get("utdata") if isinstance(m, Mapping) else None
+            sha = next(
+                (
+                    p.get("sha256")
+                    for p in (lista if isinstance(lista, list) else [])
+                    if isinstance(p, Mapping) and p.get("fil") == f.name
+                ),
+                None,
+            )
+            if not sha:
+                return f"{rel[1]} står inte i sitt K0-manifest"
+            if sha256_fil(f) != sha:
+                return f"{rel[1]} stämmer inte med sitt K0-manifest"
+    return None
+
+
 def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
     from rapport.skissrapport import KART_PX
 
@@ -656,6 +748,10 @@ def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
         fil_ok = sha256_fil(fil) == k.png_sha256
         if not fil_ok:
             fel.append(f"Kartan {k.kart_id}: filen har ändrats (sha256 stämmer inte).")
+        if "kartdata" in k.meta:
+            # R1: kartan jämförs med datan den ritades ur, inte bildpunkt för bildpunkt.
+            fel += _kartdatafel(k, tj)
+            continue
         lagrad_kod = k.meta.get("kodversion")
         pin_kod = (
             lagrad_kod.strip()
@@ -704,10 +800,18 @@ def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
                 max_px=KART_PX,
             )
         ):
-            fel.append(
-                f"Kartan {k.kart_id} ritas inte likadant ur körningen i dag (figuren har ersatts "
-                "eller körningen ändrats)."
+            # Äldre karta utan dataavtryck som inte längre ritas likadant: godta den om bilden är
+            # oförändrad och körningens data stämmer med körningens egna manifest (R1).
+            orsak = (
+                _aldre_karta_datafel(r, k, tj)
+                if fil_ok
+                else "bildfilen är ändrad"
             )
+            if orsak is not None:
+                fel.append(
+                    f"Kartan {k.kart_id} ritas inte likadant ur körningen i dag (figuren har ersatts "
+                    f"eller körningen ändrats), och kartans data kan inte styrkas: {orsak}."
+                )
     for kp in r.korningar:
         try:
             utmapp = tj.kalla.utmapp(kp["korning_id"])

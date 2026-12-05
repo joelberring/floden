@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Paket 3.4 (R1): kontrollen jämför kartans data, inte bildpunkter.
 
 En ändrad ritning (ny driftsättning, ändrad teckenförklaring) får inte fälla en rapport vars kartor

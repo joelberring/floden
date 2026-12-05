@@ -227,6 +227,11 @@ def kor(args: argparse.Namespace) -> int:
                 f"Ledigt på disk: {disk_status['ledig_gb']:.2f} GB "
                 f"({disk_status['anvand_pct']:.1f} % använt)."
             )
+            verb = "skulle raderas" if disk_res.torrkor else "raderad"
+            for post in disk_res.planerade:
+                print(f"  {verb}: {post}")
+            for kid in disk_res.skyddade_av_rapport:
+                print(f"  skyddad (rapport pekar på körningen): {kid}")
             for varning in disk_res.varningar:
                 print(f"Varning: {varning}", file=sys.stderr)
             return 0

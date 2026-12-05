@@ -1479,6 +1479,30 @@ class RapportTjanst:
         }
         return png, meta
 
+    def _med_kartdata(self, k: Karta) -> Karta:
+        """Lägger kartans dataavtryck (`meta['kartdata']`, R1) direkt efter att kartan ritats.
+
+        Kontrollen inför export jämför sedan datan, inte bildpunkterna. Går datan inte att läsa
+        utelämnas avtrycket; kontrollen faller då tillbaka på omritningen som för äldre rapporter."""
+        from rapport.kartdata import KartdataFel, kartdata
+
+        if "kartdata" in k.meta:
+            return k
+        try:
+            kd = kartdata(
+                self,
+                korning_id=k.korning_id,
+                analys=k.analys,
+                typ=k.typ,
+                scenario=k.scenario,
+                lager_id=k.lager_id,
+                meta=k.meta,
+            )
+        except KartdataFel as exc:
+            _LOGG.warning("Kartan %s fick inget dataavtryck: %s", k.kart_id, exc)
+            return k
+        return replace(k, meta={**k.meta, "kartdata": {**kd, "png_sha256": k.png_sha256}})
+
     def _troskelkartor(
         self,
         rapport_id: str,
@@ -1653,7 +1677,7 @@ class RapportTjanst:
                         },
                     )
                 )
-        return ut
+        return [self._med_kartdata(k) for k in ut]
 
     def _kartor(
         self,
@@ -1980,7 +2004,7 @@ class RapportTjanst:
                     sedda_id=sedda_id,
                 )
             )
-        return ut
+        return [self._med_kartdata(k) for k in ut]
 
     def _vsc_fasad_kartor(
         self,

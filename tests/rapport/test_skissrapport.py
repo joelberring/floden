@@ -498,7 +498,7 @@ def test_manipulation_av_ny_rapport_png_eller_geotiff_stoppas(
             d["kartor"][0]["png_sha256"] = ny_sha
 
         m.andra(r, uppdatera_sha)
-        assert any("ritas inte likadant ur körningen i dag" in f for f in m.fel(r, "sparbarhet"))
+        assert any("inte den som ritades ur körningens data" in f for f in m.fel(r, "sparbarhet"))
 
         # Återställ fil & sha256, verifiera att kontrollen blir grön igen
         fil.write_bytes(orig_bytes)
@@ -519,7 +519,7 @@ def test_manipulation_av_ny_rapport_png_eller_geotiff_stoppas(
             return res
 
         monkeypatch.setattr(m.app.fragor, "lager_raster", andrat_raster)
-        assert any("ritas inte likadant ur körningen i dag" in f for f in m.fel(r, "sparbarhet"))
+        assert any("bygger inte längre på samma data" in f for f in m.fel(r, "sparbarhet"))
     finally:
         m.tjanst._kodversion = orig_kod
 
@@ -564,7 +564,7 @@ def test_aldre_rapport_utan_kodversion_klarar_ny_drift_men_stoppar_pixelmanipula
             d["kartor"][0]["png_sha256"] = ny_sha
 
         m.andra(r, uppdatera_sha)
-        assert any("ritas inte likadant ur körningen i dag" in f for f in m.fel(r, "sparbarhet"))
+        assert any("inte den som ritades ur körningens data" in f for f in m.fel(r, "sparbarhet"))
     finally:
         m.tjanst._kodversion = orig_kod
 
