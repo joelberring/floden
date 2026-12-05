@@ -293,3 +293,13 @@ def test_slumpsvep_aldrig_for_lite_vatten_utan_varning(tmp_path: Path, seed: int
     fel = _fel(f, z1, prc, res)
     varningar = sk.efter_fyllning(res.nod_volym_m3, res.ut_m3)["varningar"]
     assert float(fel.min()) > -0.05 or varningar
+
+
+def test_for_stor_geografi_ger_tydligt_fel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spärren före inläsningen: geografin större än gränsen ger fel som säger vad som behövs."""
+    f = _forb(tmp_path, _dal(), 0.04)
+    monkeypatch.setenv("FLODEN_MAX_UPPSTROMS_GEOGRAFI_CELLER", "10000")
+    with pytest.raises(UppstromsFel, match="för stor för den här servern"):
+        _metod(f, _dal(), DAL_RUTA, 0.04)
+    monkeypatch.setenv("FLODEN_MAX_UPPSTROMS_GEOGRAFI_CELLER", "20000")
+    _metod(f, _dal(), DAL_RUTA, 0.04)

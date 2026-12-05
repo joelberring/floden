@@ -234,10 +234,20 @@ visar det och är markerat som förväntat fel.
 
 ### Återstår innan metoden slås på
 
+Slutgranskningens lista (2026-12-05):
+
+- **Storlek:** projektkörningen läser hela geografin (uppmätt ca 600 MB bas + ca 90 byte per cell;
+  1,62 GB vid 11,4 M celler). En spärr före inläsningen ger nu tydligt fel över 12 M celler
+  (`FLODEN_MAX_UPPSTROMS_GEOGRAFI_CELLER`): "geografin är för stor för den här servern; flödesvägarna
+  in i rutan behöver förberäknas, eller jobbet köras på arbetaren". Förberäknade flödesvägar är inte byggda.
 - **Prov på verklig terräng**: en öppen geografi (till exempel en av Göteborgs exempelgeografier) med
-  facit från dynamisk 2D, jämfört cell för cell, och med Flodens egen fyllning av hela geografin.
-  Det går inte att göra i den här miljön: geografin finns bara på servern.
-- Förberedning på arbetaren och mätning av minne och tid för en hel geografi; förberäkning av
-  flödesvägarna in i rutan så att projektkörningen inte läser hela geografin.
-- Utreda överskattningen i slumpsvepets frö 33 (+0,054 m).
-- Takvatten vid rutans kant, öppna recipienter och brytlinjer utanför rutan.
+  facit från dynamisk 2D, jämfört cell för cell. Går bara på servern.
+- **Förberedningen på arbetaren**, med mätning av tid och minne för en hel kommungeografi.
+- **Öppna recipienter, brytlinjer utanför rutan och takvatten vid rutans kant.**
+- **Utloppsregeln** (sänka som inte är inkopplad räknas som utlopp) prövad på ett fall där facit har
+  vatten i rutan; granskarens konstruerade fall hade facit 0 i rutan och skilde inte.
+- **Överskattningar:** i granskarnas slumpsvep (totalt 80 fält) förekom upp till +1,1 m för mycket
+  vatten *med* varning (frö 77) och upp till +0,05 m *utan* varning (frö 33, +0,054 m). Inget fält gav
+  mer än 0,05 m för lite.
+- **K1-kontrollen ligger i kärnan**, inte i modulen: anropas `sankgraf.uppstroms` direkt (som i
+  benchskripten) kontrolleras bara ringen; granskarens fall 4d gav då −0,29 m.

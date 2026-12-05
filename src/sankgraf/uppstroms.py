@@ -55,6 +55,13 @@ STANDARD_MAX_ROTTER = 5000
 STANGD_HOJD_M = 1000.0
 """En stängd nod får en lodrät vägg så här hög ovanför tröskeln (vattnet stannar, varning)."""
 VARNING_UT_M3 = 0.1
+STANDARD_MAX_GEOGRAFI_CELLER = 12_000_000
+"""Största geografi (celler) som en projektkörning får läsa. Projektkörningen följer flödesvägarna
+in i rutan över hela geografin: uppmätt ca 600 MB bas + ca 90 byte per cell (1,62 GB vid
+11,4 M celler), så runt 14 M celler når den basserverns jobbgräns (2 200 MB). Ändras med
+`FLODEN_MAX_UPPSTROMS_GEOGRAFI_CELLER` (0 eller tomt = förval)."""
+_MAX_GEOGRAFI_ENV = "FLODEN_MAX_UPPSTROMS_GEOGRAFI_CELLER"
+_BAS_MB, _MB_PER_CELL = 600.0, 90.0 / 2**20
 """Vatten (m³) som lämnar via en stängd kant innan det blir en varning."""
 
 _OKAND = -4
@@ -497,6 +504,35 @@ class Skarvning:
         }
 
 
+def max_geografi_celler() -> int:
+    import os
+
+    raw = (os.environ.get(_MAX_GEOGRAFI_ENV) or "").strip()
+    if not raw or raw == "0":
+        return STANDARD_MAX_GEOGRAFI_CELLER
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise UppstromsFel(f"Ogiltigt värde i {_MAX_GEOGRAFI_ENV}={raw!r}.") from exc
+    if val < 0:
+        raise UppstromsFel(f"Ogiltigt värde i {_MAX_GEOGRAFI_ENV}={raw!r}.")
+    return val
+
+
+def kontrollera_storlek(f: Forberakning, max_celler: int | None = None) -> None:
+    """Spärr före inläsningen: väntat minne ur geografins cellantal mot gränsen (tydligt fel)."""
+    h, b = f.form
+    n = h * b
+    grans = max_geografi_celler() if max_celler is None else max_celler
+    if n > grans:
+        mb = _BAS_MB + _MB_PER_CELL * n
+        raise UppstromsFel(
+            f"Geografin är för stor för den här servern: {n} celler (gräns {grans}, "
+            f"{_MAX_GEOGRAFI_ENV}); projektkörningen väntas behöva ca {mb:.0f} MB. "
+            "Flödesvägarna in i projektrutan behöver förberäknas, eller jobbet köras på arbetaren."
+        )
+
+
 def skarva(
     f: Forberakning,
     projekt_rc: tuple[int, int, int, int],
@@ -509,6 +545,7 @@ def skarva(
     max_rotter: int = STANDARD_MAX_ROTTER,
     anvand_rust: bool | None = None,
     extra_rotter: tuple[int, ...] = (),
+    max_geografi: int | None = None,
 ) -> Skarvning:
     """Bygger projektrutans sänkgraf med yttre noder ur förberäkningen.
 
@@ -522,6 +559,7 @@ def skarva(
         slutna_omraden,
     )
 
+    kontrollera_storlek(f, max_geografi)
     rc = f.bbox(projekt_rc)
     r0, r1, c0, c1 = rc
     h, b = r1 - r0, c1 - c0
