@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -76,6 +76,7 @@ def statisk_fyllning(
     avtappning_mm_h: float | NDArray[np.float64] | None = None,
     varaktighet_s: float | None = None,
     recipient_mask: NDArray[np.bool_] | None = None,
+    extra_lov_m3: Mapping[int, float] | None = None,
 ) -> StatiskFyllningResultat:
     """Kör exakt volymbevarande Fill–Spill–Merge-fyllning för givet regn (meter).
 
@@ -90,6 +91,8 @@ def statisk_fyllning(
             i lövets celler); överfall från andra noder tappas inte (konservativt, se
             `docs/VATTEN.md`).
         varaktighet_s: Regnets varaktighet (s), bara för avtappningen.
+        extra_lov_m3: Valfritt extra vatten (m³) per lövnod, utöver regnet på cellerna
+            (P1c, `sankgraf.uppstroms`: vatten från noder utan celler). None = inget (förval).
 
     Takvattnet (`graf.takvatten`, `sankgraf.takvatten`) flyttar regnet på byggnadscellerna till
     markcellerna utanför fasaderna innan fyllningen; utan det räknas regn på tak inte.
@@ -159,6 +162,17 @@ def statisk_fyllning(
         "takvatten_till_ledning_m3": tak_ledning_m3,
     }
     kap_m3 = _avtappning_budget_m3(graf, aktiv, avtappning_mm_h, varaktighet_s)
+    tillagg: dict[int, float] = {}
+    if extra_lov_m3:
+        for nid_t, v_t in extra_lov_m3.items():
+            v_f = float(v_t)
+            if nid_t not in graf.noder or not graf.noder[nid_t].ar_lov:
+                raise SankGrafFel(f"extra_lov_m3: nod {nid_t} är inte en lövnod i grafen.")
+            if not math.isfinite(v_f) or v_f < 0.0:
+                raise SankGrafFel(f"extra_lov_m3: ogiltig volym {v_f} för nod {nid_t}.")
+            if v_f > 0.0:
+                tillagg[int(nid_t)] = tillagg.get(int(nid_t), 0.0) + v_f
+        in_m3 += sum(tillagg.values())
 
     if not graf.noder or in_m3 == 0.0:
         noll_djup = np.zeros((hojd, bredd), dtype=np.float32)
@@ -215,6 +229,8 @@ def statisk_fyllning(
                 volym[nid] = float(v_np)
             else:
                 ut_m3 += float(v_np)
+    for nid_t, v_t in tillagg.items():
+        volym[nid_t] += v_t
     avtappat_m3 = 0.0
     if kap_m3:
         for nid, budget in kap_m3.items():
