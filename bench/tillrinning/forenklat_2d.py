@@ -65,13 +65,15 @@ def fonster(f: int) -> tuple[tuple[float, float, float, float], tuple[float, flo
     return (0.0, g.SIDA_M - s, float(s), g.SIDA_M), (-float(b), g.SIDA_M - s, float(s), g.SIDA_M + b), n
 
 
-def grov_mosaik(fokus_rel: tuple[float, float, float, float], f: int) -> dict[str, Any]:
+def grov_mosaik(fokus_rel: tuple[float, float, float, float], f: int, hus: bool = False) -> dict[str, Any]:
     """Mosaiken för `fokus_rel` (öppningar tillämpade) nedskalad f gånger."""
     from sankgraf.hierarki import _applicera_oppningar
     from sankgraf.typer import MARKSLAG_BYGGNAD
     from testsvit.k1_io import GeoTransformInfo
 
     m = g.las_mosaik_sankgraf(g.fokus_abs(fokus_rel))
+    if hus:
+        fi.lagg_till_hus(m)
     z, ms = m["mark_z"], m["markslag"]
     if m["oppningar"]:
         z, ms = _applicera_oppningar(z, ms, m["geo"], m["oppningar"])
@@ -108,17 +110,28 @@ def kor(variant: str, f: int, slut: float | None) -> dict[str, Any]:
     tider, mmh, regn_mm = g.regn_serie()
     info: dict[str, Any] = {"variant": variant, "cell_m": f, "slut_tid_s": slut or tider[-1]}
     rand = None
+    hus = variant.endswith("_hus")
+    info["nytt_hus"] = hus
     proj, yttre, n = fonster(f)
     info["projektfonster_relativt_m"] = list(proj)
     info["yttre_fonster_relativt_m"] = list(yttre)
     if variant.startswith("B"):
-        m = grov_mosaik(yttre, f)
+        m = grov_mosaik(yttre, f, hus)
     else:
-        m = grov_mosaik(proj, f)
+        m = grov_mosaik(proj, f, hus)
+    if variant.startswith("E"):
+        # Förberäkningen: läs det sparade randinflödet (ur `D<f>f4`, utan nytt hus), räkna inget utanför.
+        from tvad.uppstroms_inflode import RandInflode
+
+        t1 = time.perf_counter()
+        kalla = g.DATA / "inflode" / f"D{f}f4.json"
+        rand = RandInflode.fran_dict(json.loads(kalla.read_text(encoding="utf-8")))
+        info["inflode"] = {"fil": str(kalla.relative_to(g.DATA)), "tid_las_s": round(time.perf_counter() - t1, 2),
+                           **rand.sammanfattning(tider[0], slut or tider[-1])}  # fmt: skip
     if variant.startswith(("C", "D")):
-        y = grov_mosaik(yttre, f)
+        y = grov_mosaik(yttre, f, hus)
         metod = "tid_area_manning" if variant.startswith("C") else "grov_2d"
-        kf = int(variant.split("f")[-1]) if variant.startswith("D") else 4
+        kf = int(variant.removesuffix("_hus").split("f")[-1]) if variant.startswith("D") else 4
         t1 = time.perf_counter()
         rand = extrahera_uppstroms_inflode(
             y["mark_z"], y["markslag"], y["geo"], m["geo"], tider, mmh, slut_tid_s=slut, metod=metod,

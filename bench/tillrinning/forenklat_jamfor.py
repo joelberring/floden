@@ -55,8 +55,10 @@ def kontrollpunkter(n: int) -> list[dict[str, Any]]:
     return ut
 
 
-def _topp(a: NDArray[np.float64], r: int, c: int) -> float:
-    return float(a[max(0, r - FONSTER) : r + FONSTER + 1, max(0, c - FONSTER) : c + FONSTER + 1].max())
+def _topp(a: NDArray[np.float64], r: int, c: int, cell_m: int = 1) -> float:
+    """Största djup inom ±15 m (på ett grövre rutnät: ±round(15 / cell_m) celler) runt punkten."""
+    r, c, w = r // cell_m, c // cell_m, max(1, round(FONSTER / cell_m)) if cell_m > 1 else FONSTER
+    return float(a[max(0, r - w) : r + w + 1, max(0, c - w) : c + w + 1].max())
 
 
 def _klass(d: float) -> int:
@@ -73,25 +75,26 @@ def las_variant(namn: str) -> NDArray[np.float64]:
     return g.omrade_ur(z, geo)
 
 
-def jamfor_en(d: NDArray[np.float64], f: NDArray[np.float64], punkter: list[dict[str, Any]]) -> dict[str, Any]:
+def jamfor_en(d: NDArray[np.float64], f: NDArray[np.float64], punkter: list[dict[str, Any]], cell_m: int = 1) -> dict[str, Any]:
     n = d.shape[0]
+    cy = float(cell_m * cell_m)
     pf = []
     for p in punkter:
-        a, b = _topp(d, p["rad"], p["kol"]), _topp(f, p["rad"], p["kol"])
+        a, b = _topp(d, p["rad"], p["kol"], cell_m), _topp(f, p["rad"], p["kol"], cell_m)
         pf.append({**p, "facit_m": round(b, 3), "variant_m": round(a, 3), "fel_m": round(a - b, 3),
                    "ratt_klass": _klass(a) == _klass(b)})  # fmt: skip
     fel = np.array([p["fel_m"] for p in pf])
     diff = d - f
-    vol_d, vol_f = float(d.sum()), float(f.sum())
+    vol_d, vol_f = float(d.sum()) * cy, float(f.sum()) * cy
     # Var felen sitter: band efter avstånd från närmaste uppströmskant (norra eller västra).
     rr, cc = np.indices(d.shape)
-    avst = np.minimum(rr, cc)
+    avst = np.minimum(rr, cc) * cell_m
     band = {}
-    for lo, hi in ((0, 100), (100, 300), (300, 700), (700, n)):
+    for lo, hi in ((0, 100), (100, 300), (300, 700), (700, 99999)):
         m = (avst >= lo) & (avst < hi)
-        band[f"{lo}-{hi if hi < n else 'slut'}m"] = {
-            "volymfel_m3": round(float(diff[m].sum()), 1),
-            "volym_facit_m3": round(float(f[m].sum()), 1),
+        band[f"{lo}-{hi if hi < 99999 else 'slut'}m"] = {
+            "volymfel_m3": round(float(diff[m].sum()) * cy, 1),
+            "volym_facit_m3": round(float(f[m].sum()) * cy, 1),
             "celler_fel_over_10cm": int((np.abs(diff[m]) > 0.10).sum()),
         }
     sankor_kant = [p for p in pf if p["punkt"].startswith("sanka") and min(p["rad"], p["kol"]) < 300]
@@ -128,14 +131,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--facit", default="statisk_upp1500")
     p.add_argument("--varianter", nargs="+", default=None)
     p.add_argument("--nyckel", default="jamforelse")
+    p.add_argument("--cell-m", type=int, default=1)
     a = p.parse_args(argv)
     f = las_variant(a.facit)
-    punkter = kontrollpunkter(f.shape[0])
+    punkter = kontrollpunkter(int(g.SIDA_M))
     varianter = a.varianter or (
         ["statisk_0", "statisk_upp100", "statisk_upp500", "statisk_runt1500", "dynamik_upp1500"]
         + sorted(x.stem for x in (g.DATA / "forenklat").glob("*.npy"))
     )
-    ut: dict[str, Any] = {"facit": a.facit, "kontrollpunkter": len(punkter), "fonster_m": FONSTER,
+    ut: dict[str, Any] = {"facit": a.facit, "kontrollpunkter": len(punkter), "fonster_m": FONSTER, "cell_m": a.cell_m,
                           "djupklasser_m": list(KLASSER_M), "varianter": {}}  # fmt: skip
     for v in varianter:
         try:
@@ -143,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as exc:
             ut["varianter"][v] = {"fel": str(exc)}
             continue
-        ut["varianter"][v] = jamfor_en(d, f, punkter)
+        ut["varianter"][v] = jamfor_en(d, f, punkter, a.cell_m)
         r = ut["varianter"][v]
         print(f"{v:28s} inom10cm={r['andel_inom_10cm']:.3f} klass={r['andel_ratt_djupklass']:.3f} "
               f"median={r['medianfel_m']:+.3f} vol={r['volymfel_procent']:+.1f}% "

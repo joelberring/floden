@@ -43,9 +43,10 @@ YTTRE = {
     "upp500": (-500.0, 0.0, g.SIDA_M, g.SIDA_M + 500.0),
     "runt1500": (-1500.0, -1500.0, g.SIDA_M + 1500.0, g.SIDA_M + 1500.0),
 }
-# Ett påhittat nytt hus inne i projektrutan (relativt sydvästra hörnet, m): 40 x 25 m, 300 m från
-# norra och 300 m från västra kanten, i en svacka nära uppströmskanten.
-NYTT_HUS_REL = (300.0, 340.0, g.SIDA_M - 325.0, g.SIDA_M - 300.0)
+# Ett påhittat nytt hus inne i projektrutan (x0, x1, y0, y1 relativt sydvästra hörnet, m): 40 x 25 m,
+# 120 m från norra kanten, i den svacka där tillrinningen utifrån höjer vattnet mest (facit B minus
+# dagens `0`: +0,39 m i medel över husets yta, B:s maxdjup där 1,86 m).
+NYTT_HUS_REL = (1560.0, 1600.0, g.SIDA_M - 145.0, g.SIDA_M - 120.0)
 NYTT_HUS_HOJD_M = 12.0
 
 
