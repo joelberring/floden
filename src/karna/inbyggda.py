@@ -55,7 +55,152 @@ _IDF_PARAMETRAR = {"aterkomsttid_ar", "klimatfaktor", "varaktighet_min", "regnty
 _VATTEN_ANTAGANDEN = {
     "takvatten", "takvatten_andel_ledning", "avtappning_mm_h", "avtappning_omraden",
 }
-_STATISK_PARAMETRAR = {"regn_mm", "persistens_faktor", "idf"} | _IDF_PARAMETRAR | _VATTEN_ANTAGANDEN
+_UPPSTROMS_PARAMETRAR = {
+    "uppstroms_forberakning",
+    "uppstroms_projektruta",
+    "uppstroms_tak_m",
+    "uppstroms_marginal_m",
+}
+"""P1c (`docs/UPPSTROMS-METOD.md`): avstängt som förval. Utan de här parametrarna är lösarna
+oförändrade; med dem räknas den hydrologiska rutan med inflöde ur en förberäkning
+(`sankgraf.uppstroms`). Kräver beslut innan de används i frågor (se dokumentet)."""
+_STATISK_PARAMETRAR = (
+    {"regn_mm", "persistens_faktor", "idf"}
+    | _IDF_PARAMETRAR
+    | _VATTEN_ANTAGANDEN
+    | _UPPSTROMS_PARAMETRAR
+)
+
+
+def validera_uppstroms(namn: str, parametrar: Mapping[str, Any]) -> dict[str, Any]:
+    """Parametrarna för P1c-vägen; tom dict när ingen anges (förvalet, oförändrat beteende)."""
+    givna = set(parametrar) & _UPPSTROMS_PARAMETRAR
+    if not givna:
+        return {}
+    if "uppstroms_forberakning" not in givna or "uppstroms_projektruta" not in givna:
+        raise LosarFel(
+            f"{namn}: 'uppstroms_forberakning' och 'uppstroms_projektruta' måste anges tillsammans."
+        )
+    mapp = parametrar["uppstroms_forberakning"]
+    if not isinstance(mapp, str) or not mapp:
+        raise LosarFel(f"{namn}: 'uppstroms_forberakning' måste vara en sökväg som text.")
+    ruta = parametrar["uppstroms_projektruta"]
+    if not isinstance(ruta, list | tuple) or len(ruta) != 4:
+        raise LosarFel(f"{namn}: 'uppstroms_projektruta' måste vara [x0, y0, x1, y1] (EPSG:3011).")
+    xy = [_tal({"v": v}, "v") for v in ruta]
+    if not (xy[0] < xy[2] and xy[1] < xy[3]):
+        raise LosarFel(f"{namn}: 'uppstroms_projektruta' måste ha x0 < x1 och y0 < y1.")
+    from sankgraf.uppstroms import STANDARD_MARGINAL_M, STANDARD_TAK_M
+
+    return {
+        "uppstroms_forberakning": mapp,
+        "uppstroms_projektruta": xy,
+        "uppstroms_tak_m": (
+            _tal(parametrar, "uppstroms_tak_m", minst=0.0)
+            if "uppstroms_tak_m" in parametrar
+            else STANDARD_TAK_M
+        ),
+        "uppstroms_marginal_m": (
+            _tal(parametrar, "uppstroms_marginal_m", minst=0.0)
+            if "uppstroms_marginal_m" in parametrar
+            else STANDARD_MARGINAL_M
+        ),
+    }
+
+
+class _Uppstroms:
+    """P1c-vägen för en körning: hydrologisk ruta, mosaikens förberedelse och inflödet."""
+
+    def __init__(self, namn: str, p: Mapping[str, Any], persistens_faktor: float | None) -> None:
+        from sankgraf.uppstroms import Forberakning, UppstromsFel, hydrologisk_ruta
+
+        if persistens_faktor is not None:
+            raise LosarFel(f"{namn}: uppströmsmetoden kräver persistens_faktor utan värde.")
+        self.namn = namn
+        self.marginal_m = float(p["uppstroms_marginal_m"])
+        try:
+            self.f = Forberakning.las(str(p["uppstroms_forberakning"]))
+            x0, y0, x1, y1 = (float(v) for v in p["uppstroms_projektruta"])
+            self.hr = hydrologisk_ruta(
+                self.f, self.f.rc(x0, y0, x1, y1),
+                tak_m=float(p["uppstroms_tak_m"]), marginal_m=self.marginal_m,
+            )  # fmt: skip
+        except UppstromsFel as exc:
+            raise LosarFel(f"{namn}: {exc}") from exc
+        self.rc = self.hr.bbox
+        self.bbox_xy = self.f.xy(*self.rc)
+        self.Wb: Any = None
+        self.kap_inj: dict[int, float] = {}
+        self.info: dict[str, Any] = {}
+
+    def forbered(self, geo: Any, mark: Any, rec: Any) -> tuple[Any, Any]:
+        from sankgraf.uppstroms import UppstromsFel, forbered_mosaik
+
+        r0, r1, c0, c1 = self.rc
+        px = self.f.px
+        if (
+            abs(float(geo.pixelstorlek_x) - px) > 1e-9
+            or abs(float(geo.x_min) - self.bbox_xy[0]) > 1e-6
+            or abs(float(geo.y_max) - self.bbox_xy[3]) > 1e-6
+            or mark.shape != (r1 - r0, c1 - c0)
+        ):
+            raise LosarFel(
+                f"{self.namn}: K1-rutorna täcker inte den hydrologiska rutan "
+                f"{tuple(round(v, 1) for v in self.bbox_xy)} i förberäkningens rutnät; "
+                "frågans fokus måste omfatta projektrutan plus taket."
+            )
+        try:
+            mark2, rec2, self.Wb, self.kap_inj, kap = forbered_mosaik(
+                self.f, self.hr, self.rc, mark, rec, marginal_m=self.marginal_m
+            )
+        except UppstromsFel as exc:
+            raise LosarFel(f"{self.namn}: {exc}") from exc
+        self.info = {"kapade_dammar": kap}
+        return mark2, rec2
+
+    def inflode(self, graf: Any, regn_m: float) -> Any:
+        from sankgraf.uppstroms import inflode
+
+        if abs(float(self.f.meta["regn_m"]) - regn_m) > 1e-9:
+            raise LosarFel(
+                f"{self.namn}: förberäkningen gäller regnet {self.f.meta['regn_m'] * 1000:.2f} mm, "
+                f"frågan {regn_m * 1000:.2f} mm."
+            )
+        inf = inflode(
+            self.f, self.hr, self.rc, self.Wb, graf.cell_till_nod, graf.markslag, graf.mark_z,
+            regn_m, self.kap_inj,
+        )  # fmt: skip
+        self.info.update(inf.info)
+        return inf
+
+    def matvarden(self, res_djup: Any, wse: Any, graf: Any) -> dict[str, Any]:
+        from sankgraf.uppstroms import lacka_vid_kanten
+
+        lacka = lacka_vid_kanten(res_djup, wse, graf.mark_z, self.Wb) if wse is not None else None
+        return {
+            "uppstroms": {
+                "celler_i_rutan": int(self.Wb.sum()),
+                "kapade_dammar": self.hr.kapade,
+                "tagna_dammar": self.hr.tagna_dammar,
+                "aterkommande_kedjor": self.hr.aterkommande_kedjor,
+                "lacker_vid_kanten_celler": lacka,
+                **self.info,
+            }
+        }
+
+    def varningar(self, lacka: int | None) -> tuple[str, ...]:
+        ut = []
+        if self.hr.kapade:
+            ut.append(
+                "Uppströmsmetoden: en eller flera dammar var större än taket; kanten stängdes där "
+                "och den avskurna delens magasin räknades på nulägets nivå."
+            )
+        if lacka:
+            ut.append(
+                "Uppströmsmetoden: vatten i rutan når kanten under vattenytan (dammen läcker ut); "
+                "förberäkningen kan behöva göras om för förslaget."
+            )
+        return tuple(ut)
 
 
 def validera_vattenantaganden(namn: str, parametrar: Mapping[str, Any]) -> dict[str, Any]:
@@ -136,6 +281,7 @@ class StatiskFyllning(Analyslosare):
             }
             if "varaktighet_min" in parametrar:
                 ut0["varaktighet_min"] = _tal(parametrar, "varaktighet_min", minst=0.0)
+            ut0.update(validera_uppstroms(self.namn, parametrar))
             return ut0
         # Regn ur en registrerad IDF-källa eller `dahlstrom-2010` (gemensamt.regn): källa,
         # återkomsttid, varaktighet och klimatfaktor är uttryckliga parametrar i nyckel och K0.
@@ -197,6 +343,7 @@ class StatiskFyllning(Analyslosare):
         except RegnFel as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc
         ut.update(vatten)
+        ut.update(validera_uppstroms(self.namn, parametrar))
         return ut
 
     @staticmethod
@@ -232,6 +379,11 @@ class StatiskFyllning(Analyslosare):
         rutor = kontext.scenario.rutor
         p = kontext.parametrar
         regn_mm, regn_matvarden = self._regn_mm(p)
+        upp = (
+            _Uppstroms(self.namn, p, p["persistens_faktor"])
+            if "uppstroms_forberakning" in p
+            else None
+        )
         graf, geo, sg_info = _bygg_sankgraf_for_rutor(
             self.namn,
             rutor,
@@ -239,14 +391,23 @@ class StatiskFyllning(Analyslosare):
             takvatten=bool(p["takvatten"]),
             takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
             fokus=kontext.fokus,
+            uppstroms=upp,
         )
         avt_raster, avt_info, varaktighet_s = avtappning_for_kontext(self.namn, kontext, geo)
+        regn_in: Any = regn_mm / 1000.0
+        if upp is not None:
+            regn_in = upp.inflode(graf, regn_mm / 1000.0).regn_m
         res = statisk_fyllning(
             graf,
-            regn_mm / 1000.0,
+            regn_in,
             avtappning_mm_h=avt_raster,
             varaktighet_s=varaktighet_s,
         )
+        upp_matt: dict[str, Any] = {}
+        upp_varn: tuple[str, ...] = ()
+        if upp is not None:
+            upp_matt = upp.matvarden(res.djup_m, res.vattenniva_rh2000, graf)
+            upp_varn = upp.varningar(upp_matt["uppstroms"]["lacker_vid_kanten_celler"])
         try:
             rim = kontrollera_skyfall_rimlighet(
                 res.djup_m, graf.mark_z, graf.markslag, geo, max_hastighet_m_s=None
@@ -282,11 +443,13 @@ class StatiskFyllning(Analyslosare):
                 "volymbalans": res.volymbalans(),
                 **_sankgraf_info_matvarden(sg_info),
                 **rim.till_matvarden(),
+                **upp_matt,
             },
             varningar=(
                 *slutsanka_varningar(res.slutsankor),
                 *takvatten_varningar(graf.takvatten),
                 *rim.varningar,
+                *upp_varn,
             ),
         )
 
@@ -356,6 +519,7 @@ _DYNAMIK_PARAMETRAR = (
     {"regn_tid_s", "regn_mm_h", "slut_tid_s", "persistens_faktor", "idf"}
     | _IDF_PARAMETRAR
     | _VATTEN_ANTAGANDEN
+    | _UPPSTROMS_PARAMETRAR
 )
 
 
@@ -402,6 +566,7 @@ class Dynamik(Analyslosare):
                       "avtappning_angiven", "persistens_faktor"):
                 idf.pop(k, None)
             ut.update(idf)
+            ut.update(validera_uppstroms(self.namn, parametrar))
             return ut
         tider = parametrar.get("regn_tid_s")
         mm_h = parametrar.get("regn_mm_h")
@@ -418,6 +583,7 @@ class Dynamik(Analyslosare):
                     f"Parametern 'regntyp' måste vara 'block' eller 'cds', fick {typ!r}."
                 )
             ut["regntyp"] = typ
+        ut.update(validera_uppstroms(self.namn, parametrar))
         return ut
 
     def kor(self, kontext: LosarKontext) -> LosarUtdata:
@@ -449,6 +615,11 @@ class Dynamik(Analyslosare):
             else:
                 regntyp = "block" if (max(mm_h) - min(mm_h)) <= 1e-9 else "anpassad"
             varaktighet_min = float(tider[-1] - tider[0]) / 60.0
+        upp = (
+            _Uppstroms(self.namn, p, p["persistens_faktor"])
+            if "uppstroms_forberakning" in p
+            else None
+        )
         graf, geo, sg_info = _bygg_sankgraf_for_rutor(
             self.namn,
             rutor,
@@ -456,7 +627,22 @@ class Dynamik(Analyslosare):
             takvatten=bool(p["takvatten"]),
             takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
             fokus=kontext.fokus,
+            uppstroms=upp,
         )
+        upp_matt: dict[str, Any] = {}
+        if upp is not None:
+            # Inflödet utifrån som extra avrinningsyta på lövet det rinner till (samma
+            # regnförlopp, rätt volym; ingen fördröjning för överfall utifrån).
+            from sankgraf.fyllning import berakna_total_regn_m
+
+            regn_tot_m = berakna_total_regn_m(list(zip(tider, mm_h, strict=True)))
+            inf = upp.inflode(graf, regn_tot_m)
+            extra = inf.extra_yta_m2(graf.cell_till_nod, regn_tot_m)
+            noder = dict(graf.noder)
+            for nid, yta in extra.items():
+                noder[nid] = replace(noder[nid], avrinningsyta_m2=noder[nid].avrinningsyta_m2 + yta)
+            graf = replace(graf, noder=noder)
+            upp_matt = upp.matvarden(None, None, graf)
         # Avtappningen i dynamiken behöver ingen varaktighet; den gäller hela förloppet.
         p_avt = dict(p)
         p_avt.setdefault("varaktighet_min", 1.0)
@@ -536,8 +722,10 @@ class Dynamik(Analyslosare):
                 "volymbalans": res.volymbalans(),
                 **_sankgraf_info_matvarden(sg_info),
                 **rim.till_matvarden(),
+                **upp_matt,
             },
             varningar=(
+                *(upp.varningar(None) if upp is not None else ()),
                 *((SLUTSANKA_VARNING,) if res.slutsankor else ()),
                 *takvatten_varningar(graf.takvatten),
                 *rim.varningar,
@@ -1322,8 +1510,13 @@ def _bygg_sankgraf_for_rutor(
     takvatten: bool,
     takvatten_andel_ledning: float,
     fokus: tuple[float, float, float, float] | None = None,
+    uppstroms: _Uppstroms | None = None,
 ) -> tuple[Any, Any, _SankgrafByggInfo]:
-    """Bygger en global `SankGraf` för en eller flera K1-rutor (inkrementellt för 1 ruta)."""
+    """Bygger en global `SankGraf` för en eller flera K1-rutor (inkrementellt för 1 ruta).
+
+    Med `uppstroms` (P1c, avstängt som förval) går byggandet alltid flerrutsvägen: mosaiken
+    beskärs till den hydrologiska rutans omslutande rektangel och förbereds (`_Uppstroms`).
+    """
     from lapp.kontrakt import LappFel
     from lapp.lokal_omrakning import uppdatera_sankgraf_lokalt
     from sankgraf.hierarki import _applicera_oppningar, bygg_sankgraf
@@ -1339,7 +1532,7 @@ def _bygg_sankgraf_for_rutor(
     if uppskattade is not None and not (len(rutor) > 1 and fokus is not None):
         kontrollera_sankgraf_celler(uppskattade, len(rutor), max_celler)
 
-    if len(rutor) == 1:
+    if len(rutor) == 1 and uppstroms is None:
         ruta = rutor[0]
         egna_nycklar, bas_nycklar = _las_ruta_nycklar(ruta)
 
@@ -1541,7 +1734,14 @@ def _bygg_sankgraf_for_rutor(
     glob_geo, glob_mark, glob_osak, glob_slag, brytlinjer, oppningar, glob_rec = (
         _las_sammanfogade_rutor_med_recipient(namn, rutor)
     )
-    if fokus is not None:
+    if uppstroms is not None:
+        glob_geo, glob_mark, glob_osak_ny, glob_slag, glob_rec = _beskar_mosaik_till_fokus(
+            glob_geo, glob_mark, glob_osak, glob_slag, glob_rec, uppstroms.bbox_xy
+        )
+        assert glob_osak_ny is not None
+        glob_osak = glob_osak_ny
+        glob_mark, glob_rec = uppstroms.forbered(glob_geo, glob_mark, glob_rec)
+    elif fokus is not None:
         glob_geo, glob_mark, glob_osak_ny, glob_slag, glob_rec = _beskar_mosaik_till_fokus(
             glob_geo, glob_mark, glob_osak, glob_slag, glob_rec, fokus
         )

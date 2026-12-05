@@ -994,5 +994,188 @@
         }
       ]
     }
+  },
+  "karna": {
+    "statisk_tak150": {
+      "losare": "vatten.statisk_fyllning",
+      "tak_m": 150.0,
+      "celltak": 4500000,
+      "utfall": "ok",
+      "kortid_s": 21.0,
+      "topp_rss_mb": 1119.6,
+      "jamfort_med": "huvud_metod_tak150.npy",
+      "storsta_skillnad_m": 0.0,
+      "lika_byte_for_byte": true,
+      "uppstroms": {
+        "a_regn_utanfor_lovens_omrade_m3": 52272.4,
+        "aterkommande_kedjor": 5,
+        "b_overfall_utifran_m3": 0.0,
+        "c_rinner_ut_och_in_m3": 3241.6,
+        "celler_i_rutan": 3690153,
+        "d_kapade_dammar_m3": 2560.7,
+        "ej_placerat_m3": 0.0,
+        "kapade_dammar": {
+          "127": {
+            "in_avskuren_del_m3": 0.0,
+            "kvar_avskuren_del_m3": 0.0,
+            "netto_m3": 0.0,
+            "niva_nulage_m": 25.763,
+            "vaggceller": 41
+          },
+          "237": {
+            "in_avskuren_del_m3": 9142.0,
+            "kvar_avskuren_del_m3": 7636.5,
+            "netto_m3": 1505.4,
+            "niva_nulage_m": 20.841,
+            "vaggceller": 134
+          },
+          "273": {
+            "in_avskuren_del_m3": 22677.1,
+            "kvar_avskuren_del_m3": 21621.9,
+            "netto_m3": 1055.3,
+            "niva_nulage_m": 23.953,
+            "vaggceller": 170
+          },
+          "277": {
+            "in_avskuren_del_m3": 0.0,
+            "kvar_avskuren_del_m3": 885.7,
+            "netto_m3": -885.7,
+            "niva_nulage_m": 24.374,
+            "vaggceller": 163
+          },
+          "279": {
+            "in_avskuren_del_m3": 0.0,
+            "kvar_avskuren_del_m3": 2866.1,
+            "netto_m3": -2866.1,
+            "niva_nulage_m": 24.756,
+            "vaggceller": 207
+          },
+          "285": {
+            "in_avskuren_del_m3": 30255.2,
+            "kvar_avskuren_del_m3": 110398.8,
+            "netto_m3": -80143.6,
+            "niva_nulage_m": 25.898,
+            "vaggceller": 7540
+          }
+        },
+        "lacker_vid_kanten_celler": 0,
+        "tagna_dammar": 8
+      }
+    },
+    "statisk_tak300": {
+      "losare": "vatten.statisk_fyllning",
+      "tak_m": 300.0,
+      "celltak": 6000000,
+      "utfall": "ok",
+      "kortid_s": 22.0,
+      "topp_rss_mb": 1177.9,
+      "jamfort_med": "huvud_metod.npy",
+      "storsta_skillnad_m": 0.0,
+      "lika_byte_for_byte": true,
+      "uppstroms": {
+        "a_regn_utanfor_lovens_omrade_m3": 55453.1,
+        "aterkommande_kedjor": 5,
+        "b_overfall_utifran_m3": 0.0,
+        "c_rinner_ut_och_in_m3": 3241.6,
+        "celler_i_rutan": 3793442,
+        "d_kapade_dammar_m3": 19894.4,
+        "ej_placerat_m3": 0.0,
+        "kapade_dammar": {
+          "237": {
+            "in_avskuren_del_m3": 0.0,
+            "kvar_avskuren_del_m3": 158.7,
+            "netto_m3": -158.7,
+            "niva_nulage_m": 20.841,
+            "vaggceller": 103
+          },
+          "273": {
+            "in_avskuren_del_m3": 22677.1,
+            "kvar_avskuren_del_m3": 2782.7,
+            "netto_m3": 19894.4,
+            "niva_nulage_m": 23.953,
+            "vaggceller": 121
+          },
+          "285": {
+            "in_avskuren_del_m3": 27502.0,
+            "kvar_avskuren_del_m3": 48605.3,
+            "netto_m3": -21103.4,
+            "niva_nulage_m": 25.898,
+            "vaggceller": 14135
+          }
+        },
+        "lacker_vid_kanten_celler": 0,
+        "tagna_dammar": 8
+      }
+    },
+    "dynamik_tak300": {
+      "losare": "vatten.dynamik",
+      "tak_m": 300.0,
+      "celltak": 6000000,
+      "utfall": "ok",
+      "kortid_s": 33.4,
+      "topp_rss_mb": 1062.4,
+      "jamfort_med": "huvud_dyn_metod.npy",
+      "storsta_skillnad_m": 0.0,
+      "lika_byte_for_byte": true,
+      "uppstroms": {
+        "a_regn_utanfor_lovens_omrade_m3": 55453.1,
+        "aterkommande_kedjor": 5,
+        "b_overfall_utifran_m3": 0.0,
+        "c_rinner_ut_och_in_m3": 3241.6,
+        "celler_i_rutan": 3793442,
+        "d_kapade_dammar_m3": 19894.4,
+        "ej_placerat_m3": 0.0,
+        "kapade_dammar": {
+          "237": {
+            "in_avskuren_del_m3": 0.0,
+            "kvar_avskuren_del_m3": 158.7,
+            "netto_m3": -158.7,
+            "niva_nulage_m": 20.841,
+            "vaggceller": 103
+          },
+          "273": {
+            "in_avskuren_del_m3": 22677.1,
+            "kvar_avskuren_del_m3": 2782.7,
+            "netto_m3": 19894.4,
+            "niva_nulage_m": 23.953,
+            "vaggceller": 121
+          },
+          "285": {
+            "in_avskuren_del_m3": 27502.0,
+            "kvar_avskuren_del_m3": 48605.3,
+            "netto_m3": -21103.4,
+            "niva_nulage_m": 25.898,
+            "vaggceller": 14135
+          }
+        },
+        "lacker_vid_kanten_celler": null,
+        "tagna_dammar": 8
+      }
+    }
+  },
+  "e_band": {
+    "fokus_relativt_m": [
+      0.0,
+      0.0,
+      1874.0,
+      1874.0
+    ],
+    "egna_rutor": 16,
+    "egna_rutors_utstrackning_relativt_m": [
+      0.0,
+      0.0,
+      2000.0,
+      2000.0
+    ],
+    "yttre_mosaik_celler": 9000000,
+    "celler_i_egna_rutor_utanfor_fokus": 488124,
+    "varav_utan_hojd_nan": 488124,
+    "bandets_bredd_m": {
+      "norr": 126.0,
+      "oster": 126.0,
+      "soder": 0.0,
+      "vaster": 0.0
+    },
+    "nan_utanfor_egna_rutor": 0
   }
 }
