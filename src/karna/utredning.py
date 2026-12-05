@@ -194,6 +194,24 @@ def _okanda(data: Mapping[str, Any], tillatna: set[str], sammanhang: str) -> Non
         raise FragaFel(f"{sammanhang}: okända fält {okanda} (stavfel?).")
 
 
+def _kontrollera_jamforbar(jf: Jamforelse, losarnamn: str, ctx: str) -> None:
+    """En jämförelse får bara peka på en rasterutdata som lösaren lämnar (åtgärdsplan 3.1).
+
+    Felet kommer när frågan läses, inte efter att alla jobb räknats. En okänd lösare lämnas åt
+    `planera`, som ger sitt eget fel.
+    """
+    from karna.analyslosare import LosarFel, hamta_losare
+    from karna.jamfor import jamforbar_utdata
+
+    try:
+        losare = hamta_losare(losarnamn)
+    except LosarFel:
+        return
+    orsak = jamforbar_utdata(losare.namn, tuple(losare.utdataroller), jf.utdata)
+    if orsak is not None:
+        raise FragaFel(f"{ctx}: analysen '{jf.analys}' kan inte jämföras: {orsak}.")
+
+
 def fraga_fran_dict(data: Any, rot: Path, kalla: Path | None = None) -> KorbarFraga:
     """Validerar en deserialiserad fråga. Inga tysta fel: okända fält ger fel."""
     if not isinstance(data, dict):
@@ -298,6 +316,7 @@ def fraga_fran_dict(data: Any, rot: Path, kalla: Path | None = None) -> KorbarFr
         for s in (jf.fore, jf.efter):
             if s not in a_scen:
                 raise FragaFel(f"{ctx}: analysen '{jf.analys}' körs inte för scenario '{s}'.")
+        _kontrollera_jamforbar(jf, next(x for x in analyser if x.id == jf.analys).losare, ctx)
         jamforelser.append(jf)
 
     fraga = KorbarFraga(
