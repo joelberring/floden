@@ -96,8 +96,9 @@ export async function lasJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   if (!svar.ok) {
-    const felObj = data as { fel?: string };
-    throw new ApiFel(felObj.fel ?? `API-fel HTTP ${svar.status}`, svar.status, retryAfterMs(svar));
+    const felObj = data as { fel?: string; atgarder?: unknown };
+    const atgarder = Array.isArray(felObj.atgarder) ? felObj.atgarder.filter((x): x is string => typeof x === "string") : [];
+    throw new ApiFel(felObj.fel ?? `API-fel HTTP ${svar.status}`, svar.status, retryAfterMs(svar), atgarder);
   }
   return data as T;
 }

@@ -9,6 +9,7 @@
  *   uttryckligen av användaren; klienten hittar aldrig på trafik.
  * - Noll WebGL-/Vite-specifika statiska importer så hela modulen kan testas direkt i Node (`npm test`).
  */
+import { lasarRad, lasarSparr } from "./roll.ts";
 import type { Teckenforklaring, Utbredning } from "../fragor-typer.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
@@ -244,6 +245,8 @@ export interface BullerPanelTillstand {
   trafikFel?: string | null;
   valdVaning?: number | "alla";
   tabellSortering?: BullerTabellSortering;
+  /** Rollen läsare (W12): Beräkna och Spara trafikuppgifter är avstängda med förklaring. */
+  lasare?: boolean;
 }
 
 const avrunda01 = (v: number): number => Math.round(v * 10) / 10;
@@ -617,6 +620,7 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
         laddar: t.trafikLaddar,
         sparar: t.trafikSparar,
         fel: t.trafikFel,
+        lasare: t.lasare,
       })
     : "";
 
@@ -681,7 +685,8 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
           </div>
         </details>
         <div class="ar-vs-atgarder">
-          <button type="button" class="flode-knapp svart liten" id="ar-bl-kor"${t.laddar ? " disabled" : ""}>${t.laddar ? "Beräknar …" : "Beräkna bullerskiss"}</button>
+          <button type="button" class="flode-knapp svart liten" id="ar-bl-kor"${t.lasare ? lasarSparr(true) : t.laddar ? " disabled" : ""}>${t.laddar ? "Beräknar …" : "Beräkna bullerskiss"}</button>
+          ${lasarRad(t.lasare)}
         </div>
         <div id="ar-bl-ut">${kropp}</div>
       </div>
@@ -697,6 +702,8 @@ export interface BullerKopplingOpts {
   signal: AbortSignal;
   hamtaAktivDoman?: () => string;
   onRitaVagAndrad?: (aktiv: boolean) => void;
+  /** Sant för rollen läsare (W12). */
+  hamtaLasare?: () => boolean;
   onVagLinjeAndrad?: (linje: BullerVagLinjeVy | null) => void;
   onStatusAndrad?: () => void;
   onValdaTrafikAndrade?: (valda: readonly TrafikValdLank[], lage: TrafikScenarioLage) => void;
@@ -777,6 +784,7 @@ export function kopplaBullerPanel(
 
   const rita = (): void => {
     state.aktivtLage = opts.hamtaLage();
+    state.lasare = Boolean(opts.hamtaLasare?.());
     if (aktivDoman !== null && aktivDoman !== "buller") {
       behallare.hidden = true;
       behallare.innerHTML = "";
