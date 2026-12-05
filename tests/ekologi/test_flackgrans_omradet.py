@@ -132,7 +132,7 @@ def test_fler_an_120_som_ryms_ger_samma_resultat_som_hojd_grans(tmp_path: Path) 
 def test_grovre_cell_valjs_lika_for_fore_och_efter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _budget(monkeypatch, 12.0)  # liten tidsgräns: 144 fläckar ryms inte vid 10 m
+    _budget(monkeypatch, 24.0)  # liten tidsgräns: 144 fläckar ryms inte vid 10 m
     assert ekologi_flackgrans(PERIOD * RUTOR * PERIOD * RUTOR, 3) < 144
     fore = _kor(tmp_path, "fore", {})
     efter = _kor(tmp_path, "efter", {}, hus=True)
@@ -140,7 +140,13 @@ def test_grovre_cell_valjs_lika_for_fore_och_efter(
     assert fore["cellstorlek_m"] % 10.0 == 0.0
     assert fore["cellstorlek_m"] <= 5000.0**0.5  # minsta fläcken täcker minst en cell
     v = next(x for x in fore["varningar"] if "valdes automatiskt" in x)
-    assert "144 habitatfläckar vid 10 m" in v and "ange cellstorlek_m" in v
+    assert "144 habitatfläckar vid 10 m" in v and "Ange cellstorlek_m" in v
+    # Vad det betyder i tal (granskningen av #276, punkt 4): fläckar före och efter bytet.
+    c = fore["cellstorlek_m"]
+    assert f"144 fläckar vid 10 m blev {fore['antal_flackar']} vid {c:g} m" in v
+    # Beskedet säger inte emot sig självt (punkt 1): gränsen i texten är den som valet prövade.
+    g_mal = ekologi_flackgrans(PERIOD * RUTOR * PERIOD * RUTOR, 3)
+    assert f"(högst {g_mal} vid den cellstorleken" in v and g_mal < 144
     # Samma rutnät före och efter: jämförelsen (K20 [[jamforelser]]) går att göra.
     from testsvit.k1_io import las_geotiff
 
@@ -152,7 +158,7 @@ def test_grovre_cell_valjs_lika_for_fore_och_efter(
 def test_beskedet_nar_inget_ryms_sager_vad_anvandaren_kan_gora(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _budget(monkeypatch, 3.0)  # inte ens 0 fläckar ryms
+    _budget(monkeypatch, 6.0)  # inte ens 0 fläckar ryms
     with pytest.raises(LosarFel) as fel:
         _kor(tmp_path, "inget", {})
     text = str(fel.value)
@@ -190,7 +196,52 @@ def test_forhandsgranskningen_nekar_inte_langre_pa_forvalsgransen(
     assert not any("habitatfläckar" in h for h in res.hinder)
     fast = granska({"max_flackar": 100})  # uttrycklig gräns: nekas som förut
     assert fast.godkand is False and any("144 habitatfläckar" in h for h in fast.hinder)
-    _budget(monkeypatch, 12.0)
+    _budget(monkeypatch, 24.0)
     res2 = granska({})
     assert not any("habitatfläckar" in h for h in res2.hinder)
     assert any("väljer en grövre cellstorlek själv" in a for a in res2.atgarder)
+
+
+def _budget_for_grans(monkeypatch: pytest.MonkeyPatch, celler: int, grans: int) -> None:
+    for tiondel in range(100, 3000):
+        _budget(monkeypatch, tiondel / 10.0)
+        if ekologi_flackgrans(celler, 3) == grans:
+            return
+    raise AssertionError(f"ingen budget ger gränsen {grans}")
+
+
+def test_fore_och_efter_far_samma_cellstorlek_nar_huset_tar_bort_en_flack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Huset i `efter` tar bort en fläck (144 -> 143). Med gränsen 143 skulle ett val på
+    scenariots egna fläckar ge 10 m för efter men grövre för före (olika rutnät); valet görs på
+    markunderlaget (144) och ger samma, grövre cell för båda (granskningen av #276, punkt 3)."""
+    _budget_for_grans(monkeypatch, PERIOD * RUTOR * PERIOD * RUTOR, 143)
+    fore = _kor(tmp_path, "fore", {})
+    efter = _kor(tmp_path, "efter", {}, hus=True)
+    assert fore["cellstorlek_m"] == efter["cellstorlek_m"] > 10.0
+    assert any("144 habitatfläckar vid 10 m" in v for v in fore["varningar"])
+    assert any("143 habitatfläckar vid 10 m" in v and "144 i markunderlaget" in v
+               for v in efter["varningar"])
+
+
+def test_uttrycklig_cellstorlek_valjs_aldrig_om(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Med `cellstorlek_m` angiven byts den aldrig, även när en grövre cell skulle rymmas."""
+    _budget(monkeypatch, 24.0)
+    assert _kor(tmp_path, "auto", {})["cellstorlek_m"] > 10.0  # utan uttrycklig cell: grövre
+    with pytest.raises(LosarFel, match="Ta bort cellstorlek_m"):
+        _kor(tmp_path, "angiven", {"cellstorlek_m": 10.0})
+
+
+def test_budgeten_galler_hela_korningen_med_fore_och_efter() -> None:
+    """Tidsgränsen (300 s) gäller körningen, där före och efter räknas efter varandra."""
+    assert el.EKOLOGI_JOBB_PER_KORNING == 2
+    for n in (2_209, 35_344, 220_900):
+        g = ekologi_flackgrans(n, 3, el.EKOLOGI_GRANS_ANDEL)
+        t, _ = skattad_ekologikostnad(g, n, 3)
+        assert 2 * t <= el.EKOLOGI_GRANS_ANDEL * el.EKOLOGI_BUDGET_TID_S
+    # Granskarens fall: 289 fläckar vid 23 409 celler mätte 92 s CPU och 179 s väggtid för ETT
+    # scenario; det ska inte längre släppas igenom (två scenarier gick över 300 s).
+    assert ekologi_flackgrans(23_409, 3, el.EKOLOGI_GRANS_ANDEL) < 289

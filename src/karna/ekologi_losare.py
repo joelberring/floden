@@ -39,16 +39,25 @@ STANDARD_SPRIDNING_FAKTOR = (0.8, 1.25)
 
 # --- Fläckgränsen följer området (åtgärdsplan 3.2, fynd L2/G6/W6/T3) -----------------------------
 # `max_flackar` = STANDARD_MAX_FLACKAR (förval, även uttryckligt 120) betyder: upp till 120 fläckar
-# räknas som förut; fler fläckar prövas mot serverns standardgränser per jobb med kostnadsmodellen
-# nedan i stället för att nekas. Ett annat uttryckligt `max_flackar` är en fast gräns som förut.
-# Budgeten är serverns standard per jobb (docker-compose.prod.yml, webb.subproc_kor), fast i koden
-# så att samma fråga alltid ger samma val (resultatet beror inte på maskinen som räknar).
+# räknas som förut; fler fläckar prövas mot serverns standardgränser med kostnadsmodellen nedan i
+# stället för att nekas. Ett annat uttryckligt `max_flackar` är en fast gräns som förut.
+# Alla konstanter för budgeten står här. Tidsgränsen gäller hela körningen (räknetid utan väntan
+# mellan jobben, webb.subproc_kor), och före och efter räknas i samma körning: budgeten delas därför
+# på EKOLOGI_JOBB_PER_KORNING jobb. Värdena är serverns förval (docker-compose.prod.yml) och står fast
+# i koden så att samma fråga alltid ger samma val; modellen följer INTE med om FLODEN_JOBB_MAX_TID_S
+# eller FLODEN_JOBB_MAX_RAM_MB ändras i driften.
 EKOLOGI_BUDGET_TID_S = 300.0
+"""Serverns tidsgräns för en körning (s), förvalet för FLODEN_JOBB_MAX_TID_S."""
 EKOLOGI_BUDGET_RAM_MB = 2200.0
+"""Serverns minnesgräns per barnprocess (MB); jobben räknas efter varandra, så den delas inte."""
+EKOLOGI_JOBB_PER_KORNING = 2
+"""Före och efter (ett ritat förslag) i samma körning; läget idag (ett jobb) räknas lika försiktigt
+så att valet blir detsamma i alla körningar av samma underlag."""
 EKOLOGI_MAL_ANDEL = 0.5
-"""Upplösningen väljs så att skattningen är högst halva gränsen (serverns vCPU kan vara långsammare)."""
-EKOLOGI_GRANS_ANDEL = 0.8
-"""Hård kontroll efter att förslagets hus lagts in: högst 80 % av gränsen."""
+"""Upplösningen väljs så att körningens skattning är högst halva gränsen (serverns vCPU kan vara
+långsammare och delad: väggtiden har uppmätts till två gånger CPU-tiden under last)."""
+EKOLOGI_GRANS_ANDEL = 0.6
+"""Hård kontroll efter att förslagets hus lagts in (husen kan dela fläckar): högst 60 %."""
 # Kostnadsmodell, kalibrerad på bench/verklig_storlek (matning_ekologi.json, 2026-12-05, CPU-tid i
 # serverns barnprocessväg; barrskog-nacka, 3 beräkningar): 2 209–220 900 celler, 41–150 fläckar,
 # 2,0–76,9 s CPU, toppminne 448–457 MB oberoende av cellantalet. dPC-steget växer med cirka m^3,5
@@ -86,11 +95,15 @@ def skattad_ekologikostnad(flackar: int, celler: int, berakningar: int) -> tuple
 
 
 def ekologi_flackgrans(celler: int, berakningar: int, andel: float = EKOLOGI_MAL_ANDEL) -> int:
-    """Största fläckantal vars skattade kostnad ryms i `andel` av serverns tid och minne."""
+    """Största fläckantal per jobb där körningen (EKOLOGI_JOBB_PER_KORNING jobb efter varandra) ryms
+    i `andel` av serverns tidsgräns och varje jobb i `andel` av minnesgränsen."""
 
     def ryms(m: int) -> bool:
         t, r = skattad_ekologikostnad(m, celler, berakningar)
-        return t <= andel * EKOLOGI_BUDGET_TID_S and r <= andel * EKOLOGI_BUDGET_RAM_MB
+        return (
+            EKOLOGI_JOBB_PER_KORNING * t <= andel * EKOLOGI_BUDGET_TID_S
+            and r <= andel * EKOLOGI_BUDGET_RAM_MB
+        )
 
     if not ryms(0):
         return 0
@@ -111,7 +124,10 @@ def flackgrans_foljer_omradet(parametrar: Mapping[str, Any]) -> bool:
 
 def _budget_text(flackar: int, celler: int, berakningar: int) -> str:
     t, _ = skattad_ekologikostnad(flackar, celler, berakningar)
-    return f"skattat {t:.0f} s av serverns {EKOLOGI_BUDGET_TID_S:g} s"
+    return (
+        f"skattat {EKOLOGI_JOBB_PER_KORNING * t:.0f} s för före och efter av serverns "
+        f"{EKOLOGI_BUDGET_TID_S:g} s"
+    )
 _PARAMETRAR = {
     "artprofil",
     "natverk",
@@ -997,12 +1013,12 @@ def _valj_cell_for_flackar(
     """Fler fläckar än förvalsgränsen (åtgärdsplan 3.2): gränsen följer området och serverns
     tidsgräns. Anropas bara där lösaren tidigare nekade (fläckar > `STANDARD_MAX_FLACKAR`).
 
-    1. Ryms fläckarna i markunderlaget vid `cell0` i målet (halva gränsen) räknas det vid `cell0`.
+    1. Ryms fläckarna i markunderlaget vid `cell0` i målet (EKOLOGI_MAL_ANDEL) räknas det vid `cell0`.
     2. Annars, om `cellstorlek_m` inte angavs: grövre celler (multiplar av underlagets cell, högst
        så grova att nätverkets minsta fläck täcker en cell) tills fläckarna ryms i målet.
     3. Annars ett fel med vad som ryms och vad användaren kan göra.
     Valet görs på markunderlaget (lika för före och efter); efter husen kontrolleras de verkliga
-    fläckarna mot den hårda gränsen (80 %)."""
+    fläckarna mot den hårda gränsen (EKOLOGI_GRANS_ANDEL)."""
     from ekologi import EkologiFel
 
     n_ber = max(1, len(nv.scenarier) + len(nv.habitatvarianter))
@@ -1029,12 +1045,14 @@ def _valj_cell_for_flackar(
     except EkologiFel as exc:
         raise LosarFel(f"{namn}: {exc}") from exc
     n0 = int(forb0[0].size)
-    g0 = ekologi_flackgrans(n0, n_ber, EKOLOGI_GRANS_ANDEL)
+    # Gränsen som valet faktiskt prövades mot (målet, i markunderlaget vid cell0).
+    g_mal0 = ekologi_flackgrans(n_mark, n_ber)
+    mark_txt = "" if m_mark == m_fore else f"; {m_mark} i markunderlaget utan husen"
     if vald is None:
         rad = (
             f"{namn}: {m_fore} habitatfläckar för nätverket {nv.natverk_id} i området ({n0} celler à "
-            f"{cell0:g} m). Serverns tidsgräns räcker till högst {g0} fläckar vid den upplösningen "
-            f"({_budget_text(m_fore, n0, n_ber)}). "
+            f"{cell0:g} m{mark_txt}). Serverns tidsgräns för före och efter räcker till högst "
+            f"{g_mal0} fläckar vid den cellstorleken ({_budget_text(m_mark, n_mark, n_ber)}). "
         )
         if cell_angiven:
             raise LosarFel(
@@ -1054,21 +1072,22 @@ def _valj_cell_for_flackar(
     if m > g:
         raise LosarFel(
             f"{namn}: {m} habitatfläckar vid {vald:g} m ({n} celler) efter att husen lagts in, fler "
-            f"än serverns tidsgräns räcker till ({g}; {_budget_text(m, n, n_ber)}). Välj ett annat "
-            "habitatnätverk eller ett mindre område."
+            f"än serverns tidsgräns för före och efter räcker till ({g}; "
+            f"{_budget_text(m, n, n_ber)}). Välj ett annat habitatnätverk eller ett mindre område."
         )
     if vald == cell0:
         text = (
             f"{m} habitatfläckar, fler än förvalsgränsen {STANDARD_MAX_FLACKAR}: gränsen följer i "
-            f"stället området ({n} celler à {vald:g} m ryms med högst {g} fläckar, "
-            f"{_budget_text(m, n, n_ber)}). Räknat med oförändrad cellstorlek."
+            f"stället området ({n} celler à {vald:g} m ger högst {g_mal0} fläckar för före och "
+            f"efter, {_budget_text(m, n, n_ber)}). Räknat med oförändrad cellstorlek."
         )
     else:
         text = (
-            f"{m_fore} habitatfläckar vid {cell0:g} m ryms inte inom serverns tidsgräns (högst {g0}); "
-            f"cellstorleken valdes automatiskt till {vald:g} m ({m} fläckar, {n} celler, "
-            f"{_budget_text(m, n, n_ber)}). Resultatet är grövre; ange cellstorlek_m för en annan "
-            "upplösning."
+            f"{m_fore} habitatfläckar vid {cell0:g} m ryms inte inom serverns tidsgräns för före "
+            f"och efter (högst {g_mal0} vid den cellstorleken{mark_txt}); cellstorleken valdes "
+            f"automatiskt till {vald:g} m. Resultatet är grövre: {m_fore} fläckar vid {cell0:g} m "
+            f"blev {m} vid {vald:g} m (sammanslagna eller under minsta fläckarean; {n} celler, "
+            f"{_budget_text(m, n, n_ber)}). Ange cellstorlek_m för en annan upplösning."
         )
     return vald, (*forb[:4], [*forb[4], text], forb[5])
 
