@@ -588,22 +588,16 @@ def skarva(
     gf_h, gf_b = f.form
     ct_alla = np.asarray(f.ct)
     vald_lov = vald_rot[rot] & nd["ar_lov"]
-    sel_hel = (ct_alla >= 0) & vald_lov[np.maximum(ct_alla, 0)]
-    sel_hel[pr0:pr1, pc0:pc1] = False
-    rr_s, cc_s = np.nonzero(sel_hel)
-    del sel_hel
-    o0 = max(0, min(int(rr_s.min()) if rr_s.size else r0, r0) - 1)
-    o1 = min(gf_h, max(int(rr_s.max()) + 1 if rr_s.size else r1, r1) + 1)
-    q0 = max(0, min(int(cc_s.min()) if cc_s.size else c0, c0) - 1)
-    q1 = min(gf_b, max(int(cc_s.max()) + 1 if cc_s.size else c1, c1) + 1)
-    del rr_s, cc_s
+    # Hela geografin: också celler som i nuläget rinner ut ur geografin (utlopp) genom rutan
+    # kan ett förslag fånga upp, och deras väg kan börja långt bort.
+    o0, o1, q0, q1 = 0, gf_h, 0, gf_b
     oh, ob = o1 - o0, q1 - q0
-    ct_o = np.asarray(ct_alla[o0:o1, q0:q1], dtype=np.int32)
-    z_o = np.asarray(f.z[o0:o1, q0:q1], dtype=np.float32)
-    akt_o = np.asarray(f.aktiv[o0:o1, q0:q1], dtype=bool)
+    ct_o = np.asarray(ct_alla, dtype=np.int32)
+    z_o = np.asarray(f.z, dtype=np.float32)
+    akt_o = np.asarray(f.aktiv, dtype=bool)
     ruta_o = np.zeros((oh, ob), dtype=bool)
     ruta_o[pr0 - o0 : pr1 - o0, pc0 - q0 : pc1 - q0] = True
-    sel = (ct_o >= 0) & vald_lov[np.maximum(ct_o, 0)] & ~ruta_o
+    kand = akt_o & ~ruta_o & ((ct_o == HAV_NOD_ID) | ((ct_o >= 0) & vald_lov[np.maximum(ct_o, 0)]))
     n_o = oh * ob
     # Brantaste fallriktning (fyra grannar, strikt lägre, ordning N S V Ö som i sänkgrafen).
     ityp = np.int32 if n_o < 2**31 - 1 else np.int64
@@ -624,12 +618,12 @@ def skarva(
         nv[lagre] = idx2[sb][lagre]
     del bast
     fall_f = fall_till
-    sel_f = sel.ravel()
+    kand_f = kand.ravel()
     ruta_f = ruta_o.ravel()
-    ingang = sel_f & ruta_f[fall_f]
+    ingang = kand_f & ruta_f[fall_f]
     fall_f[ingang] = np.flatnonzero(ingang)
-    fall_f[~sel_f] = np.flatnonzero(~sel_f)
-    fall_f[sel_f & ~sel_f[fall_f]] = np.flatnonzero(sel_f & ~sel_f[fall_f])
+    fall_f[~kand_f] = np.flatnonzero(~kand_f)
+    fall_f[kand_f & ~kand_f[fall_f]] = np.flatnonzero(kand_f & ~kand_f[fall_f])
     for _ in range(int(math.ceil(math.log2(max(n_o, 2)))) + 2):
         ny = fall_f[fall_f]
         if np.array_equal(ny, fall_f):
@@ -637,7 +631,10 @@ def skarva(
         fall_f = ny
     slut_o = fall_f
     del fall_till
-    in_rutan = sel_f & ingang[slut_o]
+    in_rutan = kand_f & ingang[slut_o]
+    ct_of0 = ct_o.ravel()
+    sel_f = kand_f & ((ct_of0 >= 0) | in_rutan)
+    del kand, kand_f
     # Del-id: ingångscellens index för celler som rinner in i rutan, annars lövet (negativt kodat).
     nyckel = np.where(in_rutan, slut_o, -1 - ct_o.ravel())
     sel_idx = np.flatnonzero(sel_f)

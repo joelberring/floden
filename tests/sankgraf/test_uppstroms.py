@@ -221,3 +221,31 @@ def test_forberakningens_antaganden_kontrolleras(tmp_path: Path) -> None:
     assert noter and "avtappning" in noter[0]
     with pytest.raises(UppstromsFel):
         Forberakning.las(tmp_path / "saknas")
+
+
+def _platt_med_damm(n: int = 400) -> np.ndarray:
+    """Granskarens fält (f): nästan plant, svagt lutande söderut, en damm U strax norr om rutan och
+    en skål i rutan. Vatten från ytorna kring dammen rinner i nuläget genom rutan ut ur fältet."""
+    rr, cc = np.meshgrid(np.arange(n) + 0.5, np.arange(n) + 0.5, indexing="ij")
+    z = 25.0 + 0.0005 * np.sin(0.7 * cc + 1.3 * rr) - 0.002 * rr
+    for r_, c_, rad, d in ((125, 200, 22, 1.0), (215, 200, 10, 0.6)):
+        z -= d * np.clip(1 - (np.hypot(rr - r_, cc - c_) / rad) ** 2, 0, None)
+    return np.asarray(z, dtype=np.float32)
+
+
+@pytest.mark.parametrize("regn", [0.07, 0.1, 0.12])
+def test_sankt_troskel_pa_kanten_fangar_vatten_som_forut_rann_genom_rutan(
+    tmp_path: Path, regn: float
+) -> None:
+    """Granskarens fall (f): förslaget sänker rutans kant (0,5 m) nedanför dammen U. Vatten från
+    ytorna kring U, som i nuläget rann genom rutan och ut ur fältet, fångas nu i diket.
+    Bär: celler som i nuläget rinner ut ur geografin genom rutan blir yttre delar (före rättelsen
+    −0,065 till −0,114 m, utan varning)."""
+    z0 = _platt_med_damm()
+    z1 = z0.copy()
+    z1[150:154, 185:215] -= 0.5
+    prc = (150, 250, 150, 250)
+    f = _forb(tmp_path, z0, regn)
+    _, res = _metod(f, z1, prc, regn, utoka=True)
+    fel = _fel(f, z1, prc, res)
+    assert float(fel.min()) > -1e-4 and float(fel.max()) < 1e-4
