@@ -525,14 +525,15 @@ def bygg_server(
                     raise ToolError(f"Ogiltiga indata i {namn}: {msg}. {_FEL_PREFIX}fel_indata") from exc
                 except (ToolError, MCPError):
                     raise
-                except Exception as exc:  # noqa: BLE001 - R8: annars släpper SDK:n feltexten
-                    # SDK:n gör allt utom ToolError till "Error executing tool X" utan text. Klienten får
-                    # typen, en kort text utan sökvägar och hemligheter och en referens som står i serverns logg.
+                except Exception as exc:  # noqa: BLE001 - R8: annars släpper SDK:n all feltext
+                    # SDK:n gör allt utom ToolError till "Error executing tool X" utan text. Klienten får typen,
+                    # en fast mening och en referens; undantagets egen text (som kan innehålla sökvägar, tokens
+                    # eller andra projekts id) stannar i serverns logg med stackspår.
                     ref = uuid.uuid4().hex[:12]
                     _logg.exception("verktyget %s gav ett oväntat fel (felreferens %s)", namn, ref)
                     raise ToolError(
-                        f"Oväntat fel i {namn}: {type(exc).__name__}: {_kort_ovantad_feltext(exc)} "
-                        f"(felreferens {ref}). {_FEL_PREFIX}ovantat_fel"
+                        f"Oväntat fel i {namn} ({type(exc).__name__}). Felet är loggat på servern med "
+                        f"felreferens {ref}; försök igen eller ange referensen. {_FEL_PREFIX}ovantat_fel"
                     ) from exc
                 if isinstance(svar, dict):
                     if namn in utan_projekt:
@@ -2570,19 +2571,6 @@ def _rapport_utdrag(
 def _feltext(exc: BaseException, reserv: str) -> str:
     text = " ".join(str(exc).split())
     return text or reserv
-
-
-_SOKVAG_RE = re.compile(r"(?:[A-Za-z]:\\|/)[^\s'\"]*[/\\][^\s'\"]*")
-
-
-def _kort_ovantad_feltext(exc: BaseException, max_tecken: int = 300) -> str:
-    """Kort feltext för ett oväntat undantag (R8): utan filsökvägar, e-post och tokens."""
-    if isinstance(exc, OSError) and exc.strerror:
-        text = str(exc.strerror)  # filnamnet (sökvägen) lämnas på servern
-    else:
-        text = _feltext(exc, "ingen feltext")
-    text = redigera_text(_SOKVAG_RE.sub("[sökväg]", text))
-    return text if len(text) <= max_tecken else text[: max_tecken - 1] + "…"
 
 
 def _hel_feltext(d: Mapping[str, Any]) -> str:

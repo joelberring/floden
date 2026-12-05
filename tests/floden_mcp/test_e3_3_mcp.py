@@ -69,34 +69,57 @@ def test_vanta_tar_korning_id_och_korning_ids(mcp: Mcp) -> None:
 # ------------------------------------------------------------------ R8: feltexten följer med
 
 
-def test_ovantat_fel_ger_typ_och_text_utan_sokvag(
-    demo: Demo, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+_HEMLIGT = (
+    "/srv/min katalog/data/x.json",
+    "C:\\Users\\anna\\Dokument\\x.json",
+    "./hemlig.txt",
+    "floden_pat_AbCdEf1234567890xyz",
+    "tok_9f8e7d6c5b4a",
+    "projekt-hemligt-q",
+)
+
+
+@pytest.mark.parametrize(
+    "fel",
+    [
+        OSError(2, "Filen saknas", "/srv/min katalog/data/x.json"),
+        RuntimeError(
+            "kunde inte läsa /srv/min katalog/data/x.json, C:\\Users\\anna\\Dokument\\x.json och "
+            "./hemlig.txt med token=floden_pat_AbCdEf1234567890xyz i projekt-hemligt-q"
+        ),
+        KeyError(
+            "SELECT * FROM t WHERE token='tok_9f8e7d6c5b4a' AND projekt='projekt-hemligt-q' "
+            "/srv/min katalog/data/x.json"
+        ),
+    ],
+    ids=["OSError", "RuntimeError", "KeyError"],
+)
+def test_ovantat_fel_ger_typ_och_referens_men_aldrig_undantagets_text(
+    demo: Demo, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, fel: Exception
 ) -> None:
     m = Mcp(demo, tmp_path / "r8")
 
     def _krasch(*_a: Any, **_k: Any) -> Any:
-        raise OSError(2, "Filen saknas", "/srv/floden/data/lokal/hemlig/korning.json")
+        raise fel
 
     monkeypatch.setattr(m.tjanst, "vanta", _krasch)
     m.server = bygg_server(m.tjanst, logg=m.logg, miljo={})
-    r = m.anropa("vanta", {"korning_ids": ["demo-vatten"], "tidsgrans_s": 0})
+    with caplog.at_level("ERROR", logger="floden_mcp.server"):
+        r = m.anropa("vanta", {"korning_ids": ["demo-vatten"], "tidsgrans_s": 0})
     assert r.is_error
     text = r.content[0].text
-    assert "FileNotFoundError" in text and "Filen saknas" in text, text
-    assert "/srv/floden" not in text and "hemlig" not in text, text
-    assert "[floden]ovantat_fel" in text, text
+    assert type(fel).__name__ in text and "[floden]ovantat_fel" in text, text
     ref = re.search(r"felreferens ([0-9a-f]{12})", text)
     assert ref is not None, text
+    logg_fil = (tmp_path / "r8" / "mcp" / "korlogg.jsonl").read_text(encoding="utf-8")
+    for bit in (*_HEMLIGT, "katalog", "Dokument", "Filen saknas", "SELECT"):
+        assert bit not in text, (bit, text)
+        assert bit not in logg_fil, (bit, logg_fil)
     rad = m.logg.las(verktyg="vanta")[-1]
-    assert rad["utfall"] == "fel" and "FileNotFoundError" in str(rad.get("fel"))
-
-    def _nyckel(*_a: Any, **_k: Any) -> Any:
-        raise KeyError("jamforelser")
-
-    monkeypatch.setattr(m.tjanst, "vanta", _nyckel)
-    m.server = bygg_server(m.tjanst, logg=m.logg, miljo={})
-    r = m.anropa("vanta", {"korning_ids": ["demo-vatten"], "tidsgrans_s": 0})
-    assert r.is_error and "KeyError" in r.content[0].text and "jamforelser" in r.content[0].text
+    assert rad["utfall"] == "fel" and ref.group(1) in str(rad.get("fel"))
+    # Serverns egen logg har texten och stackspåret, med samma referens.
+    poster = [p for p in caplog.records if ref.group(1) in p.getMessage()]
+    assert poster and poster[0].exc_info is not None
 
 
 # ------------------------------------------------------------------ R4: auto-påståenden i demon
