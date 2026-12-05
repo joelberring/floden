@@ -138,7 +138,9 @@ def test_validering_utan_uppstroms_ger_samma_parametrar() -> None:
     p = inb.StatiskFyllning().validera_parametrar({"regn_mm": 10.0})
     assert not any(k.startswith("uppstroms") for k in p)
     with pytest.raises(inb.LosarFel, match="tillsammans"):
-        inb.StatiskFyllning().validera_parametrar({"regn_mm": 10.0, "uppstroms_tak_m": 50.0})
+        inb.StatiskFyllning().validera_parametrar(
+            {"regn_mm": 10.0, "uppstroms_projektruta": [0.0, 0.0, 1.0, 1.0]}
+        )
 
 
 @pytest.mark.parametrize("losare", ["vatten.statisk_fyllning", "vatten.dynamik"])
@@ -149,52 +151,40 @@ def test_nya_vagen_ger_facit_i_projektrutan(tmp_path: Path, losare: str) -> None
     hela = [X0, Y0, X0 + RUTA * N, Y0 + RUTA * N]
     facit = _projektdel(*_kor(tmp_path, bas, losare, hela, {})[:2])
     idag = _projektdel(*_kor(tmp_path, bas, losare, PROJEKT, {})[:2])
-    tak = 20.0
-    fokus = [PROJEKT[0] - tak - 1, PROJEKT[1] - tak - 1, PROJEKT[2] + tak + 1, PROJEKT[3] + tak + 1]
-    extra = {"uppstroms_forberakning": str(mapp), "uppstroms_projektruta": PROJEKT,
-             "uppstroms_tak_m": tak}  # fmt: skip
+    fokus = [PROJEKT[0] - 1, PROJEKT[1] - 1, PROJEKT[2] + 1, PROJEKT[3] + 1]
+    extra = {"uppstroms_forberakning": str(mapp), "uppstroms_projektruta": PROJEKT}
     d, geo, mv = _kor(tmp_path, bas, losare, fokus, extra)
     ny = _projektdel(d, geo)
     # Fallet är meningsfullt: i dag saknas vatten vid norra kanten.
     assert float((facit - idag).max()) > 0.1
     assert float(np.abs(ny - facit).max()) < 1e-4
     info = mv["uppstroms"]
-    assert info["tagna_dammar"] >= 1
-    assert info["a_regn_utanfor_lovens_omrade_m3"] + info["b_overfall_utifran_m3"] > 0.0
+    assert info["yttre_rotsankor"] >= 1 and info["regn_pa_yttre_lov_m3"] > 0.0
 
 
 def test_karnans_vag_ger_modulens_resultat(tmp_path: Path) -> None:
     """Kärnans väg = modulens funktioner direkt (som prototypen i bench/tillrinning anropar dem)."""
     from sankgraf.fyllning import statisk_fyllning
-    from sankgraf.hierarki import bygg_sankgraf
-    from sankgraf.uppstroms import Forberakning, forbered_mosaik, hydrologisk_ruta, inflode
+    from sankgraf.uppstroms import Forberakning, skarva
 
     inb.rensa_sankgraf_cache()
     bas = _skapa_rutor(tmp_path)
     mapp = _forbered(tmp_path)
-    tak = 20.0
-    fokus = [PROJEKT[0] - tak - 1, PROJEKT[1] - tak - 1, PROJEKT[2] + tak + 1, PROJEKT[3] + tak + 1]
-    extra = {"uppstroms_forberakning": str(mapp), "uppstroms_projektruta": PROJEKT,
-             "uppstroms_tak_m": tak}  # fmt: skip
+    fokus = [PROJEKT[0] - 1, PROJEKT[1] - 1, PROJEKT[2] + 1, PROJEKT[3] + 1]
+    extra = {"uppstroms_forberakning": str(mapp), "uppstroms_projektruta": PROJEKT}
     d_karna, geo_k, _ = _kor(tmp_path, bas, "vatten.statisk_fyllning", fokus, extra)
 
     f = Forberakning.las(mapp)
-    hr = hydrologisk_ruta(f, f.rc(*PROJEKT), tak_m=tak)
-    r0, r1, c0, c1 = hr.bbox
+    prc = f.rc(*PROJEKT)
+    r0, r1, c0, c1 = f.bbox(prc)
     z = _varld()[r0:r1, c0:c1]
-    x0, _, _, y1 = f.xy(*hr.bbox)
+    x0, _, _, y1 = f.xy(r0, r1, c0, c1)
     geo = GeoTransformInfo(
         bredd=z.shape[1], hojd=z.shape[0], x_min=x0, y_max=y1,
         pixelstorlek_x=1.0, pixelstorlek_y=1.0, epsg=3011, dtype="float32",
     )  # fmt: skip
-    z2, rec, Wb, kap, _ = forbered_mosaik(f, hr, hr.bbox, z, None)
-    graf = bygg_sankgraf(
-        z2, np.full_like(z2, 0.02), np.ones(z.shape, dtype=np.uint8), geo,
-        recipient_mask=rec, anvand_rust=False,
-    )  # fmt: skip
-    inf = inflode(f, hr, hr.bbox, Wb, graf.cell_till_nod, graf.markslag, graf.mark_z,
-                  REGN_MM / 1000.0, kap)  # fmt: skip
-    res = statisk_fyllning(graf, inf.regn_m)
+    sk = skarva(f, prc, z, np.ones(z.shape, dtype=np.uint8), geo, anvand_rust=False)
+    res = statisk_fyllning(sk.graf, sk.regn_raster(REGN_MM / 1000.0), extra_lov_m3=sk.extra_lov_m3)
     assert (geo_k.x_min, geo_k.y_max) == (geo.x_min, geo.y_max)
     assert np.array_equal(np.asarray(d_karna, dtype=np.float32), res.djup_m)
 

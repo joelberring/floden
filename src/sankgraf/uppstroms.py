@@ -474,14 +474,16 @@ class Skarvning:
         return np.where(self.W, regn_m, 0.0)
 
     def dynamik_graf(self, graf: SankGraf, regn_m: float) -> SankGraf:
-        """Grafen för `vatten.dynamik`: de yttre lövens avrinningsyta = deras vatten / regnet."""
+        """Grafen för `vatten.dynamik`: lövens avrinningsyta = rutans celler som rinner dit plus
+        vattnet utifrån / regnet (de yttre lövens celler ligger inte i rutnätet)."""
+        ct = np.asarray(graf.cell_till_nod)
+        akt = self.W & _aktiv(graf.mark_z, graf.markslag) & (ct >= 0)
+        yta = float(graf.geo.pixelstorlek_x) * float(graf.geo.pixelstorlek_y)
+        per = np.bincount(ct[akt], minlength=max(graf.noder) + 1) * yta
         noder = dict(graf.noder)
-        for nid, v in self.extra_lov_m3.items():
-            bas = 0.0 if nid in self.info["virtuella_lov"] else noder[nid].avrinningsyta_m2
-            noder[nid] = replace(noder[nid], avrinningsyta_m2=bas + v / regn_m)
-        for nid in self.info["virtuella_lov"]:
-            if nid not in self.extra_lov_m3:
-                noder[nid] = replace(noder[nid], avrinningsyta_m2=0.0)
+        for nid in set(self.info["virtuella_lov"]) | set(self.extra_lov_m3):
+            a_ny = float(per[nid]) + self.extra_lov_m3.get(nid, 0.0) / regn_m
+            noder[nid] = replace(noder[nid], avrinningsyta_m2=a_ny)
         return replace(graf, noder=noder)
 
     def efter_fyllning(self, nod_volym_m3: dict[int, float], ut_m3: float) -> dict[str, Any]:
@@ -867,10 +869,16 @@ def skarva(
                 while nd["barn"][t, 0] >= 0:
                     t = int(nd["barn"][t, 0])
             if vid[t] >= 0:
-                extra[int(vid[t])] = extra.get(int(vid[t]), 0.0) + v_
-                inflode_m3 += v_
+                mal_id = int(vid[t])
             else:
-                ej_placerat += v_
+                # Lövet ligger helt i rutan: vattnet hamnar i rutans löv där lövets lägsta cell är.
+                kand = np.flatnonzero((ctf_f == t) & Wf & (ct >= 0))
+                if not kand.size:
+                    ej_placerat += v_
+                    continue
+                mal_id = int(ct[kand[np.argmin(eff_z.ravel()[kand])]])
+            extra[mal_id] = extra.get(mal_id, 0.0) + v_
+            inflode_m3 += v_
     virtuella = list(range(n_w, n_tot))
     graf = SankGraf(
         noder=noder, cell_till_nod=ct2, flodesvagar=[], geo=geo, filtrerad=False,

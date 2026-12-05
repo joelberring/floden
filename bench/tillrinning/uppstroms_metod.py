@@ -124,11 +124,32 @@ def andra_varlden(m: dict[str, Any], geografi: str) -> dict[str, Any]:
     return info
 
 
-def _mosaik(rel: tuple[float, float, float, float], geografi: str, hus: bool = False) -> dict[str, Any]:
+FORSLAG = ("hus", "mur", "fyll")
+"""Påhittade förslag i projektrutan: P1b:s hus; `mur` = 3 m hög mur 5–8 m innanför södra kanten,
+x 600–1 200 m (vattnet måste ut någon annanstans); `fyll` = marken +1 m i ett 60 m brett band längs
+södra kanten (vattnet som stod där trycks ut och höjer dammen utanför)."""
+
+
+def lagg_forslag(m: dict[str, Any], forslag: str) -> dict[str, Any]:
+    if forslag == "hus":
+        return {"nytt_hus_celler": fi.lagg_till_hus(m)}
+    z = m["mark_z"]
+    x, y = _xy(m["geo"], z.shape)
+    if forslag == "mur":
+        r, c = (y >= 5.0) & (y < 8.0), (x >= 600.0) & (x < 1200.0)
+    elif forslag == "fyll":
+        r, c = (y >= 0.0) & (y < 60.0), (x >= 0.0) & (x < g.SIDA_M)
+    else:
+        raise ValueError(forslag)
+    z[np.ix_(r, c)] += np.float32(3.0 if forslag == "mur" else 1.0)
+    return {f"{forslag}_celler": int(r.sum() * c.sum())}
+
+
+def _mosaik(rel: tuple[float, float, float, float], geografi: str, forslag: str = "") -> dict[str, Any]:
     m = g.las_mosaik_sankgraf(g.fokus_abs(rel))
     m["andring"] = andra_varlden(m, geografi)
-    if hus:
-        m["andring"]["nytt_hus_celler"] = fi.lagg_till_hus(m)
+    if forslag:
+        m["andring"].update(lagg_forslag(m, forslag))
     return m
 
 
@@ -154,7 +175,11 @@ def forbered(geografi: str) -> dict[str, Any]:
     regn_m = regn_mm / 1000.0
     graf, res = g.statisk_fyllning_fran_mosaik(m, regn_m)
     t_graf = time.perf_counter() - t0
-    meta = src_forbered(graf, res.nod_niva_rh2000, regn_m, UT / geografi, lagrat_m3=res.lagrat_m3)
+    from gemensamt.hash import sha256_fil
+
+    k1 = {r.ruta_id: sha256_fil(Path(r.mapp) / "mark.tif") for r in m["rutor"]}
+    meta = src_forbered(graf, res.nod_niva_rh2000, regn_m, UT / geografi, lagrat_m3=res.lagrat_m3,
+                        brytlinjer=tuple(m["brytlinjer"]), k1_kontrollsummor=k1)
     np.save(UT / f"{geografi}_facit.npy", g.omrade_ur(res.djup_m, graf.geo).astype(np.float32))
     info = {"steg": "forbered", "geografi": geografi, **meta, "andring": m["andring"], "celler": int(graf.mark_z.size),
             "tid_graf_och_fyllning_s": round(t_graf, 1), "kontroll": {"kvar_overforingar_m3": round(meta["kvar_i_sankor_m3"], 1),
@@ -166,17 +191,11 @@ def forbered(geografi: str) -> dict[str, Any]:
 # ---------------------------------------------------------------- kostnad per projekt
 
 
-def dynamik_ur_graf(graf: Any, extra_yta_m2: dict[int, float] | None = None) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
-    """`vatten.dynamik` (händelsestyrd, Stockholms förvalsregn) på en färdig graf; inflödet utifrån
-    som extra avrinningsyta på lövet det rinner till (samma regnförlopp, rätt volym, ingen fördröjning).
-    Ger maxdjup och tid till 0,1 m i projektrutan."""
+def dynamik_ur_graf(graf: Any) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """`vatten.dynamik` (händelsestyrd, Stockholms förvalsregn) på en färdig graf: maxdjup och
+    tid till 0,1 m i projektrutan."""
     from dynamik.handelsestyrd import kor_dynamik_handelsestyrd
 
-    if extra_yta_m2:
-        noder = dict(graf.noder)
-        for nid, a in extra_yta_m2.items():
-            noder[nid] = replace(noder[nid], avrinningsyta_m2=noder[nid].avrinningsyta_m2 + a)
-        graf = replace(graf, noder=noder)
     tider, mm_h, _ = g.regn_serie()
     res = kor_dynamik_handelsestyrd(graf, tider, mm_h)
     d = g.omrade_ur(res.max_djup_m, graf.geo).astype(np.float32)
@@ -188,60 +207,60 @@ def dynamik_ur_graf(graf: Any, extra_yta_m2: dict[int, float] | None = None) -> 
     return d, t[r0 : r0 + n, c0 : c0 + n].astype(np.float32)
 
 
-def kor_projekt(geografi: str, hus: bool = False, tak_m: float = TAK_M, utan_inflode: bool = False,
-                marginal_m: float = 0.3, dynamik: bool = False) -> dict[str, Any]:  # fmt: skip
-    """En projektkörning med `sankgraf.uppstroms` (samma funktioner som kärnans avstängda väg)."""
-    from sankgraf.hierarki import bygg_sankgraf
-    from sankgraf.uppstroms import (
-        Forberakning,
-        forbered_mosaik,
-        hydrologisk_ruta,
-        inflode,
-        lacka_vid_kanten,
-    )
+def kor_projekt(geografi: str, forslag: str = "", dynamik: bool = False) -> dict[str, Any]:
+    """En projektkörning med `sankgraf.uppstroms.skarva` (samma funktion som kärnans avstängda väg)."""
+    from sankgraf.fyllning import statisk_fyllning
+    from sankgraf.uppstroms import Forberakning, skarva
 
     t0 = time.perf_counter()
     f = Forberakning.las(UT / geografi)
     prc = f.rc(*g.fokus_abs(PROJEKT_REL))
-    hr = hydrologisk_ruta(f, prc, tak_m=tak_m, marginal_m=marginal_m)
-    rc = hr.bbox
+    rc = f.bbox(prc)
     x0, y0, x1, y1 = f.xy(*rc)
-    m = _mosaik((x0 - g.E0_M, y0 - g.N0_M, x1 - g.E0_M, y1 - g.N0_M), geografi, hus)
-    m["mark_z"], m["recipient"], Wb, kap_inj, kap_info = forbered_mosaik(f, hr, rc, m["mark_z"], m["recipient"], marginal_m=marginal_m)
+    m = _mosaik((x0 - g.E0_M, y0 - g.N0_M, x1 - g.E0_M, y1 - g.N0_M), geografi, forslag)
     t_las = time.perf_counter() - t0
     _, _, regn_mm = g.regn_serie()
     regn_m = regn_mm / 1000.0
     t1 = time.perf_counter()
-    graf_w = bygg_sankgraf(m["mark_z"], m["osak_z"], m["markslag"], m["geo"], brytlinjer=m["brytlinjer"],
-                           oppningar=m["oppningar"], recipient_mask=m["recipient"])  # fmt: skip
-    inf = inflode(f, hr, rc, Wb, graf_w.cell_till_nod, graf_w.markslag, graf_w.mark_z, regn_m, kap_inj)
-    del graf_w
-    graf, res = g.statisk_fyllning_fran_mosaik(m, regn_m if utan_inflode else inf.regn_m)
+    sk = skarva(f, prc, m["mark_z"], m["markslag"], m["geo"], brytlinjer=tuple(m["brytlinjer"]),
+                oppningar=tuple(m["oppningar"]))  # fmt: skip
+    t_skarv = time.perf_counter() - t1
+    graf = _med_takvatten(sk.graf, m)
+    noter = f.kontrollera(regn_m=regn_m, takvatten=graf.takvatten is not None, avtappning=False, cellstorlek_m=f.px)
+    res = statisk_fyllning(graf, sk.regn_raster(regn_m), extra_lov_m3=sk.extra_lov_m3)
     t_fyll = time.perf_counter() - t1
     d = g.omrade_ur(res.djup_m, graf.geo).astype(np.float32)
+    ef = sk.efter_fyllning(res.nod_volym_m3, res.ut_m3)
     dyn_info: dict[str, Any] = {}
+    sfx = f"_{forslag}" if forslag else ""
     if dynamik:
         t2 = time.perf_counter()
-        extra = inf.extra_yta_m2(graf.cell_till_nod, regn_m)
-        dd, tt = dynamik_ur_graf(graf, extra)
-        dyn_info = {"tid_dynamik_s": round(time.perf_counter() - t2, 1), "extra_yta_m2": round(sum(extra.values()), 1)}
-        sfx = "_hus" if hus else ""
+        dd, tt = dynamik_ur_graf(sk.dynamik_graf(graf, regn_m))
+        dyn_info = {"tid_dynamik_s": round(time.perf_counter() - t2, 1)}
         np.save(UT / f"{geografi}_dyn_metod{sfx}.npy", dd)
         np.save(UT / f"{geografi}_dyn_metod{sfx}_t01.npy", tt)
-    lacka = lacka_vid_kanten(res.djup_m, res.vattenniva_rh2000, graf.mark_z, Wb)
-    namn = (f"{geografi}_metod" + ("_hus" if hus else "") + (f"_tak{int(tak_m)}" if tak_m != TAK_M else "")
-            + (f"_marg{marginal_m:g}" if marginal_m != 0.3 else "") + ("_utan_inflode" if utan_inflode else ""))
+    namn = f"{geografi}_metod{sfx}"
     np.save(UT / f"{namn}.npy", d)
-    info = {"steg": "projekt", "variant": namn, "celler_ruta": int(Wb.size), "celler_W": int(Wb.sum()),
-            "bbox_rel_m": [round(x0 - g.E0_M, 1), round(y0 - g.N0_M, 1), round(x1 - g.E0_M, 1), round(y1 - g.N0_M, 1)],
-            "hydrologisk_ruta": {"kapade": hr.kapade, "tagna_dammar": hr.tagna_dammar, "aterkommande_kedjor": hr.aterkommande_kedjor,
-                                 "tak_m": tak_m, "marginal_m": marginal_m},
-            "inflode_m3": {**inf.info, "kapade_dammar": kap_info}, "lacker_vid_kanten_celler": lacka, "dynamik": dyn_info,
-            "tid_las_s": round(t_las, 1), "tid_graf_och_fyllning_s": round(t_fyll, 1),
-            "volymbalans": {"in_m3": round(res.in_m3, 1), "lagrat_m3": round(res.lagrat_m3, 1), "ut_m3": round(res.ut_m3, 1)},
+    mv = {k: v for k, v in ef["matvarden"].items() if k != "virtuella_lov"}
+    info = {"steg": "projekt", "variant": namn, "celler_utsnitt": int(sk.W.size), "celler_ruta": int(sk.W.sum()),
+            "noder": len(graf.noder), "uppstroms": mv, "varningar": ef["varningar"], "noter": noter, "dynamik": dyn_info,
+            "tid_las_s": round(t_las, 1), "tid_skarvning_s": round(t_skarv, 1), "tid_graf_och_fyllning_s": round(t_fyll, 1),
+            "volymbalans": {"in_m3": round(res.in_m3, 1), "lagrat_i_rutans_celler_m3": round(res.lagrat_m3, 1),
+                            "ut_m3": round(res.ut_m3, 1)},
             "andring": m["andring"], **_matt(t0)}  # fmt: skip
     (UT / f"{namn}.matt.json").write_text(json.dumps(info, indent=2, ensure_ascii=False))
     return info
+
+
+def _med_takvatten(graf: Any, m: dict[str, Any]) -> Any:
+    """Takvatten på grafen som i kärnans flerrutsväg (`_bygg_sankgraf_for_rutor`)."""
+    from sankgraf.takvatten import bygg_takvatten
+    from sankgraf.typer import MARKSLAG_BYGGNAD
+
+    oppning_mask = np.asarray((m["markslag"] == MARKSLAG_BYGGNAD) & (graf.markslag != MARKSLAG_BYGGNAD), dtype=np.bool_)
+    tv = bygg_takvatten(graf.mark_z, graf.markslag, graf.geo, byggnader=m["takpolygoner"], andel_ledning=0.0,
+                        oppning_mask=oppning_mask if np.any(oppning_mask) else None)  # fmt: skip
+    return replace(graf, takvatten=tv)
 
 
 def kor_jamforelse(geografi: str, fall: str) -> dict[str, Any]:
@@ -250,9 +269,8 @@ def kor_jamforelse(geografi: str, fall: str) -> dict[str, Any]:
     t0 = time.perf_counter()
     dyn = fall.startswith("dyn_")
     bas = fall[4:] if dyn else fall
-    rel = {"idag": PROJEKT_REL, "hus_idag": PROJEKT_REL, "upp500": UPP500_REL, "hus_facit": GEOGRAFI_REL[geografi],
-           "facit": GEOGRAFI_REL[geografi]}[bas]  # fmt: skip
-    m = _mosaik(rel, geografi, hus=bas.startswith("hus"))
+    rel = (PROJEKT_REL if bas.endswith("idag") else UPP500_REL if bas == "upp500" else GEOGRAFI_REL[geografi])
+    m = _mosaik(rel, geografi, next((x for x in FORSLAG if bas.startswith(x + "_")), ""))
     _, _, regn_mm = g.regn_serie()
     graf, res = g.statisk_fyllning_fran_mosaik(m, regn_mm / 1000.0)
     d = g.omrade_ur(res.djup_m, graf.geo).astype(np.float32)
@@ -271,10 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("steg", choices=("forbered", "projekt", "jamforelse"))
     p.add_argument("--geografi", choices=sorted(GEOGRAFI_REL), required=True)
-    p.add_argument("--hus", action="store_true")
-    p.add_argument("--tak-m", type=float, default=TAK_M)
-    p.add_argument("--utan-inflode", action="store_true")
-    p.add_argument("--marginal-m", type=float, default=0.3)
+    p.add_argument("--forslag", choices=FORSLAG, default="")
     p.add_argument("--dynamik", action="store_true")
     p.add_argument("--fall", default="idag")
     a = p.parse_args(argv)
@@ -282,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.steg == "forbered":
         info = forbered(a.geografi)
     elif a.steg == "projekt":
-        info = kor_projekt(a.geografi, a.hus, a.tak_m, a.utan_inflode, a.marginal_m, a.dynamik)
+        info = kor_projekt(a.geografi, a.forslag, a.dynamik)
     else:
         info = kor_jamforelse(a.geografi, a.fall)
     print(json.dumps(info, ensure_ascii=False))
