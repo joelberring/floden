@@ -1436,26 +1436,32 @@ def _atgard_for_losare(
     losare: str,
     rek_cell: float | None,
     *,
+    orsak: str = "tid",
     sol_alternativ: Sequence[tuple[float, float, float, float]] = (),
     ram_grans_mb: float | None = None,
     tid_grans_s: float | None = None,
 ) -> str:
     """Ett råd som går att följa (etapp 4.2): varje inställning som nämns går att ändra i
-    webben eller i frågan, och står det vilket. Råden har prövats mot `bench/forhandsgranskning`."""
+    webben eller i frågan, och det står var. `orsak` är "tid", "ram" eller "celltak".
+    Råden är prövade i `bench/forhandsgranskning` (README.md, "Råden")."""
     if losare == "vatten.2d":
         return (
             "Välj skyfallsmetoden graf i stället för 2D (webben: skyfallsmetod), eller ange "
             "subgrid_faktor=2 (eller högre) i frågan; webben väljer subgrid_faktor själv för "
-            "större områden. " + _ATGARD_MINDRE_OMRADE
+            "större områden. Eller: " + _ATGARD_MINDRE_OMRADE
         )
-    if losare == "vatten.dynamik":
+    if losare == "vatten.dynamik" and orsak == "tid":
+        # Statisk fyllning är snabbare (15 mot 23 s vid 3,5 M) men kräver mer minne (827 mot
+        # 725 MB, bench/tillrinning): rådet gäller bara tiden.
         return (
             "Välj statisk beräkning i stället för dynamisk (webben: beräkningstyp statisk), "
             "eller: " + _ATGARD_MINDRE_OMRADE
         )
     if losare.startswith("vatten."):
         return _ATGARD_MINDRE_OMRADE
-    if losare in ("dagsljus.soltimmar_mark", "dagsljus.soltimmar_sammanhangande"):
+    if losare in ("dagsljus.soltimmar_mark", "dagsljus.soltimmar_sammanhangande") and (
+        orsak != "celltak"
+    ):
         ryms = [
             a
             for a in sol_alternativ
@@ -1470,20 +1476,18 @@ def _atgard_for_losare(
                 "soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- "
                 "och sluttimme; i frågan: start_timme och slut_timme). "
                 "Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning "
-                "(solen passerar samma riktningar)."
+                "(solen passerar samma riktningar). Eller " + _ATGARD_CELLSTORLEK + "."
             )
-        return (
-            "Inte ens ett tidsfönster på 11–13 ryms. " + _ATGARD_MINDRE_OMRADE
-            + " Eller " + _ATGARD_CELLSTORLEK + "."
+        return "Inte ens tidsfönstret 11–13 ryms. " + _ATGARD_CELLSTORLEK[0].upper() + (
+            _ATGARD_CELLSTORLEK[1:] + "."
         )
     if losare.startswith("dagsljus."):
-        return (
-            "Kör dagsljusanalyserna var för sig (välj en analys i taget). "
-            + _ATGARD_MINDRE_OMRADE + " Eller " + _ATGARD_CELLSTORLEK + "."
-        )
+        # Ett dagsljusjobb är en K1-ruta med horisontbuffert: en mindre avgränsning ger färre
+        # jobb men inte mindre jobb. Grövre celler hjälper (sol 1 874 m: 509 s i 1 m, 54 s i 2 m).
+        return _ATGARD_CELLSTORLEK[0].upper() + _ATGARD_CELLSTORLEK[1:] + "."
     if losare.startswith("ekologi."):
         cell = f"minst {rek_cell:g} m" if rek_cell is not None else "ett större värde"
-        return f"Ange cellstorlek_m = {cell} i frågan. " + _ATGARD_MINDRE_OMRADE
+        return f"Ange cellstorlek_m = {cell} i frågan. Eller: " + _ATGARD_MINDRE_OMRADE
     if losare.startswith("luft."):
         return (
             "Vindlösaren (LBM) är tung på serverns processor: minska riktningar eller "
@@ -1765,13 +1769,15 @@ def forhandsgranska(
                         "med rött osäkerhetsraster (osaker_data).",
                     )
 
-            atgard = _atgard_for_losare(
+            atgard = functools.partial(
+                _atgard_for_losare,
                 losare,
                 rek_cell,
                 sol_alternativ=sol_alternativ,
                 ram_grans_mb=ram_grans,
                 tid_grans_s=tid_grans,
             )
+
             if celltak is not None and celltak[0] > celltak[1]:
                 # Lösaren stoppar själv över taket: säkert hinder, oavsett skattningen.
                 _lagg_till(
@@ -1779,7 +1785,7 @@ def forhandsgranska(
                     f"{j.etikett}: {celltak[0]} celler överstiger serverns celltak "
                     f"{celltak[1]} ({celltak[2]}); lösaren stoppar jobbet innan det räknar.",
                 )
-                _lagg_till(atgarder, atgard)
+                _lagg_till(atgarder, atgard(orsak="celltak"))
             f_ram = OSAKERHET_OKALIBRERAD if osaker else OSAKERHET_RAM
             f_tid = OSAKERHET_OKALIBRERAD if (osaker or osaker_tid) else OSAKERHET_TID
             alla_skal = [*osaker, *osaker_tid]
@@ -1791,7 +1797,7 @@ def forhandsgranska(
                         f"{j.etikett}: uppskattad topp-RAM {ram_mb:.1f} MB ({celler} celler) "
                         f"överstiger gränsen {ram_grans:.1f} MB.",
                     )
-                    _lagg_till(atgarder, atgard)
+                    _lagg_till(atgarder, atgard(orsak="ram"))
                 else:
                     _lagg_till(
                         varningar,
@@ -1808,7 +1814,7 @@ def forhandsgranska(
                         f"{j.etikett}: uppskattad körtid {tid_s:.1f} s ({celler} celler) "
                         f"överstiger gränsen {tid_grans:.1f} s.",
                     )
-                    _lagg_till(atgarder, atgard)
+                    _lagg_till(atgarder, atgard(orsak="tid"))
                 else:
                     _lagg_till(
                         varningar,
@@ -1858,8 +1864,9 @@ def forhandsgranska(
             )
             _lagg_till(
                 alla_atgarder,
-                "Kör analyserna var för sig (välj en analys i taget i webben, eller ange en "
-                "analys i analyser till MCP:s kor); tidsgränsen gäller hela körningen.",
+                "Tidsgränsen gäller hela körningen: kör analyserna var för sig (välj en analys "
+                "i taget i webben, eller en analys i analyser till MCP:s kor), eller: "
+                + _ATGARD_MINDRE_OMRADE,
             )
         else:
             _lagg_till(

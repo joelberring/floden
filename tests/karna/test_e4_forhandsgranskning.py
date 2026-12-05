@@ -235,3 +235,25 @@ def test_inga_rad_som_inte_gar_att_folja(
     assert "fokusområde" not in rad
     for namn in re.findall(r"\b(cellstorlek_m|subgrid_faktor|start_timme|slut_timme)\b", rad):
         hamta_losare(losare).validera_parametrar({**parametrar, namn: 2})
+
+
+def test_rad_beror_pa_orsaken(tmp_path: Path, ruta_500: Path) -> None:
+    """Statisk fyllning är snabbare än dynamik men kräver mer minne (bench/tillrinning): rådet
+    om statisk ges bara när tiden är för lång. Ett dagsljusjobb är en ruta med buffert, så en
+    mindre avgränsning gör inte jobbet mindre: då råds grövre celler i stället."""
+    dyn = _plan(
+        tmp_path,
+        ruta_500,
+        "vatten.dynamik",
+        {"regn_tid_s": [0.0, 3600.0], "regn_mm_h": [50.0, 0.0]},
+    )
+    bara_ram = forhandsgranska(dyn, ram_grans_mb=100.0, tid_grans_s=300.0)
+    assert not bara_ram.godkand
+    assert not any("statisk" in a for a in bara_ram.atgarder)
+    bara_tid = forhandsgranska(dyn, ram_grans_mb=2200.0, tid_grans_s=0.01)
+    assert any("statisk" in a for a in bara_tid.atgarder)
+
+    svf = _plan(tmp_path, ruta_500, "dagsljus.svf_mark", {"cellstorlek_m": 1})
+    res = forhandsgranska(svf, ram_grans_mb=2200.0, tid_grans_s=1.0)
+    assert not res.godkand
+    assert all("avgränsning" not in a and "cellstorlek_m = 2" in a for a in res.atgarder)

@@ -124,6 +124,31 @@ alltid som osäker (bara grova rutnät och en riktning är mätta).
    avgörs av servermätningen nedan.
 5. VSC, skyfall och ekologi är linjära i cellantalet; ekologin dessutom i antalet fläckpar.
 
+## Råden (etapp 4.2)
+
+Varje råd som förhandsgranskningen kan ge (`_atgard_for_losare` och de samlade råden i
+`forhandsgranska`), var inställningen ändras och hur rådet är prövat. Borttaget: "kör via
+bakgrundsarbetare" (arbetaren är inte driftsatt, K9), "minska fokusområdet" (fokus är projektets
+avgränsning och går inte att ändra; ersatt med ett nytt projekt) och "minska azimutriktningar"
+(lösaren varnar själv under 128 riktningar för skuggstudier).
+
+| Lösare (orsak) | Rådet | Var det ändras | Prövat |
+|---|---|---|---|
+| sol (tid eller minne) | kortare tidsfönster; förhandsgranskningen prövar 8–16, 9–15, 10–14 och 11–13 och nämner det första som ryms, med skattning | webben: solinställningarnas start- och sluttimme; frågan: `start_timme`, `slut_timme` | 1 874 m: 10–14 skattat 219 s, uppmätt 157 s CPU (nekat utan: 509 s) |
+| sol (inget fönster ryms), SVF, VSC, horisont | `cellstorlek_m = 2` i en egen fråga (K20, MCP:s `fraga_skapa`); webben kan inte ändra cellstorleken | frågan | sol 1 874 m: 509 → 54 s, 1 673 → 630 MB |
+| sol | ett datum i stället för två hjälper inte vid dagjämningarna (står i rådet) | – | 500 och 1 000 m: samma tid och 91 riktningar |
+| vatten.dynamik (tid) | statisk beräkning | webben: beräkningstyp statisk | `bench/tillrinning`: 15 mot 23 s vid 3,5 M (statisk kräver mer minne, därför bara vid tid) |
+| vatten.2d | skyfallsmetod graf, eller `subgrid_faktor=2` i frågan (webben väljer den själv för större områden) | webben: skyfallsmetod; frågan | inte mätt här (2D är okalibrerad, därför varning i stället för nekande nära gränsen) |
+| vatten.statisk/dynamik (minne, celltak), ekologi, buller, övrigt | nytt projekt med mindre avgränsning | webben eller MCP:s `projekt_skapa` | skattningen är linjär i cellantalet (träffbilden) |
+| ekologi | `cellstorlek_m` i frågan (systemet väljer den själv när den inte anges) | frågan | inte ändrat här (fläckgränsen ägs av paket 3.2) |
+| luft | färre `riktningar`, mindre `genomstromningar` eller större `dx_m` | frågan | tiden ∝ riktningar × genomströmningar × dx⁻⁴ (`matning_luft.json`) |
+| flera jobb (summan) | kör analyserna var för sig, eller ett projekt med mindre avgränsning (färre rutor) | webben: en analys i taget; MCP: `analyser` till `kor` | – |
+| höjdluckor (NaN) | oförändrat: mappa om rutorna eller flytta projektet till en godkänd geografiversion | administratör; `POST /api/projekt/<id>/flytta` | – |
+
+Testerna i `tests/karna/test_e4_forhandsgranskning.py` kontrollerar att inga råd nämner
+bakgrundsarbetare eller fokusområde, att parametrar som nämns godtas av lösaren, att solens
+tidsfönster i rådet faktiskt ryms när det väljs, och att rådet beror på orsaken.
+
 ## Provkörningar på servern (för samordnaren)
 
 Konstanterna är mätta på CPU-tid på en annan maskin. Tidsgränsen på servern gäller väggtiden. Kör på
