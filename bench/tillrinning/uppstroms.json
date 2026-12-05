@@ -34,6 +34,11 @@
         },
         "punkter_mer_an_en_klass_for_lag": 3,
         "storsta_cellfel_m": 0.995,
+        "cellfel_min_m": -0.9954,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 94701,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.9749,
         "facit": "huvud_facit",
         "variant": "statisk_0"
       },
@@ -70,6 +75,11 @@
         },
         "punkter_mer_an_en_klass_for_lag": 0,
         "storsta_cellfel_m": 0.299,
+        "cellfel_min_m": -0.2992,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 262,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.9999,
         "facit": "huvud_facit",
         "variant": "statisk_upp500"
       },
@@ -77,93 +87,19 @@
         "andel_inom_10cm": 1.0,
         "andel_ratt_djupklass": 1.0,
         "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 2,
-        "medianfel_bland_dem_m": 0.016,
+        "punkter_med_fel_minst_1cm": 0,
+        "medianfel_bland_dem_m": 0.0,
         "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.016,
-        "volymfel_procent": 0.1,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 319.7,
-            "volym_facit_m3": 23275.9,
-            "celler_fel_over_10cm": 0
-          },
-          "100-300m": {
-            "volymfel_m3": 41.5,
-            "volym_facit_m3": 40086.3,
-            "celler_fel_over_10cm": 0
-          },
-          "300-700m": {
-            "volymfel_m3": -0.0,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 0
-          },
-          "700-slutm": {
-            "volymfel_m3": 0.0,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 0
-          }
-        },
-        "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.016,
-        "facit": "huvud_facit",
-        "variant": "huvud_metod"
-      },
-      "metoden utan inflöde (bara hydrologisk ruta)": {
-        "andel_inom_10cm": 0.966,
-        "andel_ratt_djupklass": 0.983,
-        "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 5,
-        "medianfel_bland_dem_m": -0.262,
-        "storsta_underskattning_m": -0.353,
         "storsta_overskattning_m": 0.0,
-        "volymfel_procent": -8.3,
+        "volymfel_procent": -0.0,
         "fel_per_avstand_fran_uppstromskant": {
           "0-100m": {
-            "volymfel_m3": -11466.2,
-            "volym_facit_m3": 23275.9,
-            "celler_fel_over_10cm": 42422
-          },
-          "100-300m": {
-            "volymfel_m3": -8520.0,
-            "volym_facit_m3": 40086.3,
-            "celler_fel_over_10cm": 34460
-          },
-          "300-700m": {
-            "volymfel_m3": -726.0,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 3306
-          },
-          "700-slutm": {
-            "volymfel_m3": 0.0,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 0
-          }
-        },
-        "punkter_mer_an_en_klass_for_lag": 1,
-        "storsta_cellfel_m": 0.353,
-        "facit": "huvud_facit",
-        "variant": "huvud_metod_utan_inflode"
-      }
-    },
-    "huvud_tak": {
-      "tak 300 m (förval)": {
-        "andel_inom_10cm": 1.0,
-        "andel_ratt_djupklass": 1.0,
-        "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 2,
-        "medianfel_bland_dem_m": 0.016,
-        "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.016,
-        "volymfel_procent": 0.1,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 319.7,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 23275.9,
             "celler_fel_over_10cm": 0
           },
           "100-300m": {
-            "volymfel_m3": 41.5,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 40086.3,
             "celler_fel_over_10cm": 0
           },
@@ -179,81 +115,14 @@
           }
         },
         "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.016,
+        "storsta_cellfel_m": 0.0,
+        "cellfel_min_m": -0.0,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 0,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 1.0,
         "facit": "huvud_facit",
         "variant": "huvud_metod"
-      },
-      "tak 150 m": {
-        "andel_inom_10cm": 1.0,
-        "andel_ratt_djupklass": 1.0,
-        "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 2,
-        "medianfel_bland_dem_m": 0.035,
-        "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.035,
-        "volymfel_procent": 0.3,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 579.7,
-            "volym_facit_m3": 23275.9,
-            "celler_fel_over_10cm": 0
-          },
-          "100-300m": {
-            "volymfel_m3": 73.0,
-            "volym_facit_m3": 40086.3,
-            "celler_fel_over_10cm": 0
-          },
-          "300-700m": {
-            "volymfel_m3": -0.0,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 0
-          },
-          "700-slutm": {
-            "volymfel_m3": 0.0,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 0
-          }
-        },
-        "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.035,
-        "facit": "huvud_facit",
-        "variant": "huvud_metod_tak150"
-      },
-      "tak 100 m": {
-        "andel_inom_10cm": 0.983,
-        "andel_ratt_djupklass": 0.991,
-        "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 4,
-        "medianfel_bland_dem_m": 0.102,
-        "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.156,
-        "volymfel_procent": 1.9,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 4155.4,
-            "volym_facit_m3": 23275.9,
-            "celler_fel_over_10cm": 18098
-          },
-          "100-300m": {
-            "volymfel_m3": 545.0,
-            "volym_facit_m3": 40086.3,
-            "celler_fel_over_10cm": 2284
-          },
-          "300-700m": {
-            "volymfel_m3": -0.0,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 0
-          },
-          "700-slutm": {
-            "volymfel_m3": 0.0,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 0
-          }
-        },
-        "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.316,
-        "facit": "huvud_facit",
-        "variant": "huvud_metod_tak100"
       }
     },
     "huvud_hus": {
@@ -290,26 +159,31 @@
         },
         "punkter_mer_an_en_klass_for_lag": 3,
         "storsta_cellfel_m": 0.995,
+        "cellfel_min_m": -0.9954,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 94798,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.9749,
         "facit": "huvud_hus_facit",
         "variant": "huvud_hus_idag"
       },
-      "metoden, med hus (kaskaden ej omräknad)": {
+      "metoden, med hus (förberäkningen ej omräknad)": {
         "andel_inom_10cm": 1.0,
         "andel_ratt_djupklass": 1.0,
         "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 2,
-        "medianfel_bland_dem_m": 0.016,
+        "punkter_med_fel_minst_1cm": 0,
+        "medianfel_bland_dem_m": 0.0,
         "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.016,
-        "volymfel_procent": 0.1,
+        "storsta_overskattning_m": 0.0,
+        "volymfel_procent": -0.0,
         "fel_per_avstand_fran_uppstromskant": {
           "0-100m": {
-            "volymfel_m3": 319.7,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 24113.2,
             "celler_fel_over_10cm": 0
           },
           "100-300m": {
-            "volymfel_m3": 41.5,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 39005.9,
             "celler_fel_over_10cm": 0
           },
@@ -325,45 +199,14 @@
           }
         },
         "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.016,
+        "storsta_cellfel_m": 0.0,
+        "cellfel_min_m": -0.0,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 0,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 1.0,
         "facit": "huvud_hus_facit",
         "variant": "huvud_metod_hus"
-      },
-      "metoden tak 150 m, med hus": {
-        "andel_inom_10cm": 1.0,
-        "andel_ratt_djupklass": 1.0,
-        "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 2,
-        "medianfel_bland_dem_m": 0.035,
-        "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.035,
-        "volymfel_procent": 0.3,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 579.7,
-            "volym_facit_m3": 24113.2,
-            "celler_fel_over_10cm": 0
-          },
-          "100-300m": {
-            "volymfel_m3": 73.0,
-            "volym_facit_m3": 39005.9,
-            "celler_fel_over_10cm": 0
-          },
-          "300-700m": {
-            "volymfel_m3": -0.0,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 0
-          },
-          "700-slutm": {
-            "volymfel_m3": 0.0,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 0
-          }
-        },
-        "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.035,
-        "facit": "huvud_hus_facit",
-        "variant": "huvud_metod_hus_tak150"
       },
       "riktning": {
         "i dag": {
@@ -372,11 +215,6 @@
           "storsta_skillnad_i_andring_m": 0.393
         },
         "metoden": {
-          "celler_dar_facit_andras_over_5cm": 21208,
-          "andel_ratt_tecken": 1.0,
-          "storsta_skillnad_i_andring_m": 0.0
-        },
-        "metoden tak 150 m": {
           "celler_dar_facit_andras_over_5cm": 21208,
           "andel_ratt_tecken": 1.0,
           "storsta_skillnad_i_andring_m": 0.0
@@ -417,6 +255,11 @@
         },
         "punkter_mer_an_en_klass_for_lag": 4,
         "storsta_cellfel_m": 0.984,
+        "cellfel_min_m": -0.9842,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 100595,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.9735,
         "facit": "vall_upp_facit",
         "variant": "statisk_0"
       },
@@ -453,6 +296,11 @@
         },
         "punkter_mer_an_en_klass_for_lag": 0,
         "storsta_cellfel_m": 0.0,
+        "cellfel_min_m": 0.0,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 0,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 1.0,
         "facit": "vall_upp_facit",
         "variant": "vall_upp_upp500"
       },
@@ -463,16 +311,16 @@
         "punkter_med_fel_minst_1cm": 0,
         "medianfel_bland_dem_m": 0.0,
         "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.003,
-        "volymfel_procent": 0.0,
+        "storsta_overskattning_m": 0.0,
+        "volymfel_procent": -0.0,
         "fel_per_avstand_fran_uppstromskant": {
           "0-100m": {
-            "volymfel_m3": 45.4,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 24201.8,
             "celler_fel_over_10cm": 0
           },
           "100-300m": {
-            "volymfel_m3": 8.9,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 38976.3,
             "celler_fel_over_10cm": 0
           },
@@ -488,45 +336,14 @@
           }
         },
         "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.017,
+        "storsta_cellfel_m": 0.0,
+        "cellfel_min_m": -0.0,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 0,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 1.0,
         "facit": "vall_upp_facit",
         "variant": "vall_upp_metod"
-      },
-      "metoden tak 150 m": {
-        "andel_inom_10cm": 1.0,
-        "andel_ratt_djupklass": 1.0,
-        "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 2,
-        "medianfel_bland_dem_m": 0.013,
-        "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.013,
-        "volymfel_procent": 0.1,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 195.5,
-            "volym_facit_m3": 24201.8,
-            "celler_fel_over_10cm": 0
-          },
-          "100-300m": {
-            "volymfel_m3": 22.8,
-            "volym_facit_m3": 38976.3,
-            "celler_fel_over_10cm": 0
-          },
-          "300-700m": {
-            "volymfel_m3": -0.0,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 0
-          },
-          "700-slutm": {
-            "volymfel_m3": 0.0,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 0
-          }
-        },
-        "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.017,
-        "facit": "vall_upp_facit",
-        "variant": "vall_upp_metod_tak150"
       }
     },
     "flack": {
@@ -563,6 +380,11 @@
         },
         "punkter_mer_an_en_klass_for_lag": 5,
         "storsta_cellfel_m": 1.854,
+        "cellfel_min_m": -1.8539,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 120962,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.9675,
         "facit": "flack_facit",
         "variant": "statisk_0"
       },
@@ -599,6 +421,11 @@
         },
         "punkter_mer_an_en_klass_for_lag": 1,
         "storsta_cellfel_m": 0.868,
+        "cellfel_min_m": -0.8684,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 43500,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.992,
         "facit": "flack_facit",
         "variant": "flack_upp500"
       },
@@ -606,19 +433,19 @@
         "andel_inom_10cm": 1.0,
         "andel_ratt_djupklass": 1.0,
         "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 1,
-        "medianfel_bland_dem_m": 0.01,
+        "punkter_med_fel_minst_1cm": 0,
+        "medianfel_bland_dem_m": 0.0,
         "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.01,
-        "volymfel_procent": 0.0,
+        "storsta_overskattning_m": 0.0,
+        "volymfel_procent": -0.0,
         "fel_per_avstand_fran_uppstromskant": {
           "0-100m": {
-            "volymfel_m3": 108.7,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 39397.4,
             "celler_fel_over_10cm": 0
           },
           "100-300m": {
-            "volymfel_m3": 10.8,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 42655.1,
             "celler_fel_over_10cm": 0
           },
@@ -634,45 +461,14 @@
           }
         },
         "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.01,
+        "storsta_cellfel_m": 0.0,
+        "cellfel_min_m": -0.0,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 0,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 1.0,
         "facit": "flack_facit",
         "variant": "flack_metod"
-      },
-      "metoden tak 150 m": {
-        "andel_inom_10cm": 1.0,
-        "andel_ratt_djupklass": 0.991,
-        "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 3,
-        "medianfel_bland_dem_m": 0.035,
-        "storsta_underskattning_m": -0.002,
-        "storsta_overskattning_m": 0.035,
-        "volymfel_procent": 0.3,
-        "fel_per_avstand_fran_uppstromskant": {
-          "0-100m": {
-            "volymfel_m3": 738.8,
-            "volym_facit_m3": 39397.4,
-            "celler_fel_over_10cm": 0
-          },
-          "100-300m": {
-            "volymfel_m3": 159.4,
-            "volym_facit_m3": 42655.1,
-            "celler_fel_over_10cm": 0
-          },
-          "300-700m": {
-            "volymfel_m3": -0.0,
-            "volym_facit_m3": 83049.6,
-            "celler_fel_over_10cm": 0
-          },
-          "700-slutm": {
-            "volymfel_m3": 0.0,
-            "volym_facit_m3": 103778.1,
-            "celler_fel_over_10cm": 0
-          }
-        },
-        "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.035,
-        "facit": "flack_facit",
-        "variant": "flack_metod_tak150"
       }
     },
     "huvud_dynamik": {
@@ -709,6 +505,11 @@
         },
         "punkter_mer_an_en_klass_for_lag": 3,
         "storsta_cellfel_m": 0.995,
+        "cellfel_min_m": -0.9954,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 94701,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.9749,
         "facit": "huvud_dyn_facit",
         "variant": "huvud_dyn_idag",
         "tid_till_0_1m": {
@@ -754,6 +555,11 @@
         },
         "punkter_mer_an_en_klass_for_lag": 0,
         "storsta_cellfel_m": 0.299,
+        "cellfel_min_m": -0.2992,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 262,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.9999,
         "facit": "huvud_dyn_facit",
         "variant": "huvud_dyn_upp500",
         "tid_till_0_1m": {
@@ -766,23 +572,23 @@
           "vat_bara_i_varianten": 0
         }
       },
-      "metoden (inflöde som extra yta)": {
+      "metoden": {
         "andel_inom_10cm": 1.0,
         "andel_ratt_djupklass": 1.0,
         "medianfel_m": 0.0,
-        "punkter_med_fel_minst_1cm": 2,
-        "medianfel_bland_dem_m": 0.016,
+        "punkter_med_fel_minst_1cm": 0,
+        "medianfel_bland_dem_m": 0.0,
         "storsta_underskattning_m": 0.0,
-        "storsta_overskattning_m": 0.016,
-        "volymfel_procent": 0.1,
+        "storsta_overskattning_m": 0.0,
+        "volymfel_procent": -0.0,
         "fel_per_avstand_fran_uppstromskant": {
           "0-100m": {
-            "volymfel_m3": 319.7,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 23275.9,
             "celler_fel_over_10cm": 0
           },
           "100-300m": {
-            "volymfel_m3": 41.5,
+            "volymfel_m3": -0.0,
             "volym_facit_m3": 40086.3,
             "celler_fel_over_10cm": 0
           },
@@ -798,14 +604,19 @@
           }
         },
         "punkter_mer_an_en_klass_for_lag": 0,
-        "storsta_cellfel_m": 0.016,
+        "storsta_cellfel_m": 0.0,
+        "cellfel_min_m": -0.0,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 0,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 1.0,
         "facit": "huvud_dyn_facit",
         "variant": "huvud_dyn_metod",
         "tid_till_0_1m": {
           "punkter_vata_i_bada": 61,
           "medianfel_min": 0.0,
           "storsta_senare_min": 0.9,
-          "storsta_tidigare_min": -1.5,
+          "storsta_tidigare_min": -0.2,
           "andel_inom_5_min": 1.0,
           "vat_bara_i_facit": 0,
           "vat_bara_i_varianten": 0
@@ -846,6 +657,11 @@
         },
         "punkter_mer_an_en_klass_for_lag": 0,
         "storsta_cellfel_m": 1.211,
+        "cellfel_min_m": -1.2113,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 29912,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.9918,
         "facit": "vall_ned_facit",
         "variant": "statisk_0"
       },
@@ -882,10 +698,58 @@
         },
         "punkter_mer_an_en_klass_for_lag": 0,
         "storsta_cellfel_m": 0.0,
+        "cellfel_min_m": -0.0,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 0,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 1.0,
         "facit": "vall_ned_facit",
         "variant": "vall_ned_metod"
+      }
+    },
+    "vall_ned_mur": {
+      "i dag, med mur": {
+        "andel_inom_10cm": 0.983,
+        "andel_ratt_djupklass": 1.0,
+        "medianfel_m": 0.0,
+        "punkter_med_fel_minst_1cm": 2,
+        "medianfel_bland_dem_m": -0.358,
+        "storsta_underskattning_m": -0.591,
+        "storsta_overskattning_m": 0.0,
+        "volymfel_procent": -4.2,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 4927.6,
+            "celler_fel_over_10cm": 0
+          },
+          "100-300m": {
+            "volymfel_m3": -4481.7,
+            "volym_facit_m3": 34857.9,
+            "celler_fel_over_10cm": 9012
+          },
+          "300-700m": {
+            "volymfel_m3": -3120.6,
+            "volym_facit_m3": 85379.1,
+            "celler_fel_over_10cm": 6384
+          },
+          "700-slutm": {
+            "volymfel_m3": -2187.9,
+            "volym_facit_m3": 106209.8,
+            "celler_fel_over_10cm": 12600
+          }
+        },
+        "punkter_mer_an_en_klass_for_lag": 0,
+        "storsta_cellfel_m": 1.211,
+        "cellfel_min_m": -1.2113,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 28954,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 0.992,
+        "facit": "vall_ned_mur_facit",
+        "variant": "vall_ned_mur_idag"
       },
-      "metoden tak 150 m": {
+      "metoden, med mur": {
         "andel_inom_10cm": 1.0,
         "andel_ratt_djupklass": 1.0,
         "medianfel_m": 0.0,
@@ -902,24 +766,137 @@
           },
           "100-300m": {
             "volymfel_m3": -0.0,
-            "volym_facit_m3": 34853.9,
+            "volym_facit_m3": 34857.9,
             "celler_fel_over_10cm": 0
           },
           "300-700m": {
             "volymfel_m3": -0.0,
-            "volym_facit_m3": 85376.3,
+            "volym_facit_m3": 85379.1,
             "celler_fel_over_10cm": 0
           },
           "700-slutm": {
             "volymfel_m3": -0.0,
-            "volym_facit_m3": 106459.8,
+            "volym_facit_m3": 106209.8,
             "celler_fel_over_10cm": 0
           }
         },
         "punkter_mer_an_en_klass_for_lag": 0,
         "storsta_cellfel_m": 0.0,
-        "facit": "vall_ned_facit",
-        "variant": "vall_ned_metod_tak150"
+        "cellfel_min_m": -0.0,
+        "cellfel_max_m": 0.0,
+        "celler_for_laga_over_5cm": 0,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 1.0,
+        "facit": "vall_ned_mur_facit",
+        "variant": "vall_ned_metod_mur"
+      },
+      "riktning": {
+        "i dag": {
+          "celler_dar_facit_andras_over_5cm": 1098,
+          "andel_ratt_tecken": 0.8042,
+          "storsta_skillnad_i_andring_m": 0.992
+        },
+        "metoden": {
+          "celler_dar_facit_andras_over_5cm": 1098,
+          "andel_ratt_tecken": 1.0,
+          "storsta_skillnad_i_andring_m": 0.0
+        }
+      }
+    },
+    "vall_ned_fyll": {
+      "i dag, med fyllning": {
+        "andel_inom_10cm": 0.983,
+        "andel_ratt_djupklass": 1.0,
+        "medianfel_m": 0.0,
+        "punkter_med_fel_minst_1cm": 2,
+        "medianfel_bland_dem_m": -0.012,
+        "storsta_underskattning_m": -0.125,
+        "storsta_overskattning_m": 0.102,
+        "volymfel_procent": -0.2,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 4927.6,
+            "celler_fel_over_10cm": 0
+          },
+          "100-300m": {
+            "volymfel_m3": 715.1,
+            "volym_facit_m3": 33726.6,
+            "celler_fel_over_10cm": 6709
+          },
+          "300-700m": {
+            "volymfel_m3": 545.9,
+            "volym_facit_m3": 84983.8,
+            "celler_fel_over_10cm": 5145
+          },
+          "700-slutm": {
+            "volymfel_m3": -1616.4,
+            "volym_facit_m3": 105893.7,
+            "celler_fel_over_10cm": 12276
+          }
+        },
+        "punkter_mer_an_en_klass_for_lag": 0,
+        "storsta_cellfel_m": 0.211,
+        "cellfel_min_m": -0.2113,
+        "cellfel_max_m": 0.1024,
+        "celler_for_laga_over_5cm": 12649,
+        "celler_for_hoga_over_5cm": 12316,
+        "celler_inom_10cm_andel": 0.9931,
+        "facit": "vall_ned_fyll_facit",
+        "variant": "vall_ned_fyll_idag"
+      },
+      "metoden, med fyllning": {
+        "andel_inom_10cm": 1.0,
+        "andel_ratt_djupklass": 1.0,
+        "medianfel_m": 0.0,
+        "punkter_med_fel_minst_1cm": 0,
+        "medianfel_bland_dem_m": 0.0,
+        "storsta_underskattning_m": 0.0,
+        "storsta_overskattning_m": 0.0,
+        "volymfel_procent": 0.1,
+        "fel_per_avstand_fran_uppstromskant": {
+          "0-100m": {
+            "volymfel_m3": 0.0,
+            "volym_facit_m3": 4927.6,
+            "celler_fel_over_10cm": 0
+          },
+          "100-300m": {
+            "volymfel_m3": -0.0,
+            "volym_facit_m3": 33726.6,
+            "celler_fel_over_10cm": 0
+          },
+          "300-700m": {
+            "volymfel_m3": -0.0,
+            "volym_facit_m3": 84983.8,
+            "celler_fel_over_10cm": 0
+          },
+          "700-slutm": {
+            "volymfel_m3": 225.6,
+            "volym_facit_m3": 105893.7,
+            "celler_fel_over_10cm": 0
+          }
+        },
+        "punkter_mer_an_en_klass_for_lag": 0,
+        "storsta_cellfel_m": 0.008,
+        "cellfel_min_m": -0.0,
+        "cellfel_max_m": 0.0078,
+        "celler_for_laga_over_5cm": 0,
+        "celler_for_hoga_over_5cm": 0,
+        "celler_inom_10cm_andel": 1.0,
+        "facit": "vall_ned_fyll_facit",
+        "variant": "vall_ned_metod_fyll"
+      },
+      "riktning": {
+        "i dag": {
+          "celler_dar_facit_andras_over_5cm": 19479,
+          "andel_ratt_tecken": 0.7525,
+          "storsta_skillnad_i_andring_m": 1.0
+        },
+        "metoden": {
+          "celler_dar_facit_andras_over_5cm": 19479,
+          "andel_ratt_tecken": 1.0,
+          "storsta_skillnad_i_andring_m": 0.008
+        }
       }
     }
   },

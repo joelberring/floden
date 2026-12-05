@@ -29,19 +29,20 @@ JSON_UT = HAR / "uppstroms.json"
 # (rad i tabellen, facit, variant). `statisk_*` är P1:s körningar, övriga ligger i data/p1c/.
 FALL: dict[str, list[tuple[str, str, str]]] = {
     "huvud": [("i dag", "huvud_facit", "statisk_0"), ("500 m riktig omgivning", "huvud_facit", "statisk_upp500"),
-              ("metoden", "huvud_facit", "huvud_metod"), ("metoden utan inflöde (bara hydrologisk ruta)", "huvud_facit", "huvud_metod_utan_inflode")],
-    "huvud_tak": [("tak 300 m (förval)", "huvud_facit", "huvud_metod"), ("tak 150 m", "huvud_facit", "huvud_metod_tak150"),
-                  ("tak 100 m", "huvud_facit", "huvud_metod_tak100")],
-    "huvud_hus": [("i dag, med hus", "huvud_hus_facit", "huvud_hus_idag"), ("metoden, med hus (kaskaden ej omräknad)", "huvud_hus_facit", "huvud_metod_hus"),
-                  ("metoden tak 150 m, med hus", "huvud_hus_facit", "huvud_metod_hus_tak150")],
+              ("metoden", "huvud_facit", "huvud_metod")],
+    "huvud_hus": [("i dag, med hus", "huvud_hus_facit", "huvud_hus_idag"),
+                  ("metoden, med hus (förberäkningen ej omräknad)", "huvud_hus_facit", "huvud_metod_hus")],
     "vall_upp": [("i dag", "vall_upp_facit", "statisk_0"), ("500 m riktig omgivning", "vall_upp_facit", "vall_upp_upp500"),
-                 ("metoden", "vall_upp_facit", "vall_upp_metod"), ("metoden tak 150 m", "vall_upp_facit", "vall_upp_metod_tak150")],
+                 ("metoden", "vall_upp_facit", "vall_upp_metod")],
     "flack": [("i dag", "flack_facit", "statisk_0"), ("500 m riktig omgivning", "flack_facit", "flack_upp500"),
-              ("metoden", "flack_facit", "flack_metod"), ("metoden tak 150 m", "flack_facit", "flack_metod_tak150")],
+              ("metoden", "flack_facit", "flack_metod")],
     "huvud_dynamik": [("i dag", "huvud_dyn_facit", "huvud_dyn_idag"), ("500 m riktig omgivning", "huvud_dyn_facit", "huvud_dyn_upp500"),
-                      ("metoden (inflöde som extra yta)", "huvud_dyn_facit", "huvud_dyn_metod")],
-    "vall_ned": [("i dag", "vall_ned_facit", "statisk_0"), ("metoden", "vall_ned_facit", "vall_ned_metod"),
-                 ("metoden tak 150 m", "vall_ned_facit", "vall_ned_metod_tak150")],
+                      ("metoden", "huvud_dyn_facit", "huvud_dyn_metod")],
+    "vall_ned": [("i dag", "vall_ned_facit", "statisk_0"), ("metoden", "vall_ned_facit", "vall_ned_metod")],
+    "vall_ned_mur": [("i dag, med mur", "vall_ned_mur_facit", "vall_ned_mur_idag"),
+                     ("metoden, med mur", "vall_ned_mur_facit", "vall_ned_metod_mur")],
+    "vall_ned_fyll": [("i dag, med fyllning", "vall_ned_fyll_facit", "vall_ned_fyll_idag"),
+                      ("metoden, med fyllning", "vall_ned_fyll_facit", "vall_ned_metod_fyll")],
 }
 
 
@@ -117,28 +118,38 @@ def main() -> int:
             r = fj.jamfor_en(d, f, punkter)
             k = kort(r)
             k["punkter_mer_an_en_klass_for_lag"] = klass_for_lag(d, f, punkter)
-            k["storsta_cellfel_m"] = round(float(np.abs(d - f).max()), 3)
+            e = d - f
+            k["storsta_cellfel_m"] = round(float(np.abs(e).max()), 3)
+            k["cellfel_min_m"] = round(float(e.min()), 4)
+            k["cellfel_max_m"] = round(float(e.max()), 4)
+            k["celler_for_laga_over_5cm"] = int((e < -0.05).sum())
+            k["celler_for_hoga_over_5cm"] = int((e > 0.05).sum())
+            k["celler_inom_10cm_andel"] = round(float(np.mean(np.abs(e) <= 0.10)), 4)
             k["facit"], k["variant"] = facit, variant
             ut[fall][rad] = k
             print(f"{fall:10s} {rad:48s} inom10={k['andel_inom_10cm']:.3f} klass={k['andel_ratt_djupklass']:.3f} "
                   f"med1cm={k['medianfel_bland_dem_m']:+.3f} (n={k['punkter_med_fel_minst_1cm']}) under={k['storsta_underskattning_m']:+.3f} "
-                  f"over={k['storsta_overskattning_m']:+.3f} vol={k['volymfel_procent']:+.1f}% cellmax={k['storsta_cellfel_m']:.3f}")  # fmt: skip
-    for rad, var in (("i dag", "huvud_dyn_idag"), ("500 m riktig omgivning", "huvud_dyn_upp500"), ("metoden (inflöde som extra yta)", "huvud_dyn_metod")):
+                  f"over={k['storsta_overskattning_m']:+.3f} vol={k['volymfel_procent']:+.1f}% celler {k['cellfel_min_m']:+.4f}..{k['cellfel_max_m']:+.4f} <-5cm {k['celler_for_laga_over_5cm']} inom10 {k['celler_inom_10cm_andel']:.4f}")  # fmt: skip
+    for rad, var in (("i dag", "huvud_dyn_idag"), ("500 m riktig omgivning", "huvud_dyn_upp500"), ("metoden", "huvud_dyn_metod")):
         try:
             r = ankomst(las(var + "_t01"), las("huvud_dyn_facit_t01"), punkter)
         except (OSError, FileNotFoundError):
             continue
         ut["huvud_dynamik"][rad]["tid_till_0_1m"] = r
         print("ankomst", rad, r)
-    try:
-        ut["huvud_hus"]["riktning"] = {
-            "i dag": riktning(las("huvud_facit"), las("huvud_hus_facit"), las("statisk_0"), las("huvud_hus_idag")),
-            "metoden": riktning(las("huvud_facit"), las("huvud_hus_facit"), las("huvud_metod"), las("huvud_metod_hus")),
-            "metoden tak 150 m": riktning(las("huvud_facit"), las("huvud_hus_facit"), las("huvud_metod_tak150"), las("huvud_metod_hus_tak150")),
-        }
-        print("riktning", ut["huvud_hus"]["riktning"])
-    except (OSError, FileNotFoundError):
-        pass
+    for fall, fore_f, efter_f, fore_i, efter_i, fore_m, efter_m in (
+        ("huvud_hus", "huvud_facit", "huvud_hus_facit", "statisk_0", "huvud_hus_idag", "huvud_metod", "huvud_metod_hus"),
+        ("vall_ned_mur", "vall_ned_facit", "vall_ned_mur_facit", "statisk_0", "vall_ned_mur_idag", "vall_ned_metod", "vall_ned_metod_mur"),
+        ("vall_ned_fyll", "vall_ned_facit", "vall_ned_fyll_facit", "statisk_0", "vall_ned_fyll_idag", "vall_ned_metod", "vall_ned_metod_fyll"),
+    ):  # fmt: skip
+        try:
+            ut[fall]["riktning"] = {
+                "i dag": riktning(las(fore_f), las(efter_f), las(fore_i), las(efter_i)),
+                "metoden": riktning(las(fore_f), las(efter_f), las(fore_m), las(efter_m)),
+            }
+            print("riktning", fall, ut[fall]["riktning"])
+        except (OSError, FileNotFoundError):
+            pass
     data["jamforelse"] = ut
     JSON_UT.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return 0

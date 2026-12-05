@@ -861,7 +861,17 @@ def skarva(
         src = over[:, 0].astype(np.int64)
         dst = over[:, 1].astype(np.int64)
         vol = over[:, 2]
-        ok = (dst >= 0) & ~vald_rot[rot[src]] & vald_rot[rot[np.maximum(dst, 0)]]
+        # Rötter med celler i rutan räknas av rutans egen graf; bara sänkor helt utanför rutan
+        # (och utanför de inkopplade) ger överfall som läggs till här.
+        i_rutan_rot = np.zeros(n_f, dtype=bool)
+        i_rutan_rot[rot[ctf_f[Wf & (ctf_f >= 0)]]] = True
+        kalla_rot = rot[src]
+        ok = (
+            (dst >= 0)
+            & ~vald_rot[kalla_rot]
+            & ~i_rutan_rot[kalla_rot]
+            & vald_rot[rot[np.maximum(dst, 0)]]
+        )
         for s_, d_, v_ in zip(src[ok].tolist(), dst[ok].tolist(), vol[ok].tolist(), strict=True):
             t = int(ut_lov_f[s_])
             if t < 0 or not nd["ar_lov"][t]:
