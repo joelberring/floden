@@ -37,8 +37,11 @@ Mätt (lokalt, delad maskin):
   tröskelkartan); alla tio diskstädartester (ett hoppas över som root) föll, bl.a. raderades en 30 dygn
   gammal körning som en rapport pekade på.
 - Efter: `test_e3_4_kartdata.py` 6/6, `test_skissrapport.py` + `test_e2_nyckeltal_troskel_a4.py` +
-  kartdatatesterna 41/41, `test_e3_4_rapportskydd.py` + `test_lokal_diskstadare.py` + diskdelen av
-  `tests/drift` 29/29 (en hoppad). ruff och mypy rena.
+  kartdatatesterna 41/41; `test_e3_4_rapportskydd.py` + `test_lokal_diskstadare.py` 18/18 (en hoppad);
+  `tests/drift/test_arbetare_och_autostadare.py` godkänd; `test_gyf_utci_rapport.py`,
+  `test_m3_dagsljus_fasad.py`, `test_luft_rapport.py`, `test_samlad_rapport.py`, `test_resonemang.py`,
+  `test_rapportstil.py` 104/104; `tests/e2e_req/test_tier2_boundaries.py` godkänd utom fem fall som
+  kräver `.venv/bin` och `webb/node_modules` i arbetskopian (miljön, inte ändringen). ruff och mypy rena.
 Öppet:
 - Den som kan skriva i `rapport.json` kan fortfarande byta både bild och sha256 i avtrycket; det
   skyddet fanns förut bara så länge ritkoden var oförändrad. För äldre kartor gäller samma sak.
