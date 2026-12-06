@@ -126,16 +126,36 @@ def test_uppstart_markerar_jobb_utan_agare_som_fel_men_inte_jobb_som_ags(v: Varl
     assert app.rapportjobb.status(DEMO, "j-cccccccccccc")["status"] == "fel"
 
 
-def test_steg_som_hanger_blir_fel_och_rapporten_ofullstandig(v: Varld, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Ett steg som inte blir klart i tid: jobbet blir `fel` med besked medan steget fortfarande hänger,
-    rapporten märks som ofullständig, och när steget till slut blir klart skrivs varken `klar` eller filer."""
+def _rapportfil(v: Varld, rid: str) -> dict[str, Any]:
+    return json.loads((v.rot / "rapporter" / rid / "rapport.json").read_text(encoding="utf-8"))
+
+
+def _ar_markerad(r: Mapping[str, Any]) -> bool:
+    k = r.get("kontroll") or {}
+    return (
+        k.get("godkand") is False
+        and (k.get("punkter") or [{}])[0].get("id") == "rapportjobb"
+        and HANDELSE in [h["handelse"] for h in r["handelser"]]
+    )
+
+
+HANDELSE = "jobb_avbrutet"
+
+
+def test_steg_som_hanger_doms_av_vakten_ensam_och_kon_gar_vidare(v: Varld, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ett steg som inte blir klart i tid: vakten (timern) gör jobbet `fel` utan att någon frågar efter det,
+    rapporten märks, en ny arbetare tar nästa jobb medan tråden hänger, och när tråden till slut släpps skriver
+    den varken i jobbet eller i rapporten (märkningen står kvar)."""
     import rapport.webbflode as wf
 
     slapp = threading.Event()
     original = wf.pastaenden_for
+    hangande = threading.Event()
 
     def hanger(rt: Any, r: Any) -> Any:
-        slapp.wait(30)
+        if not hangande.is_set():  # bara första jobbet hänger
+            hangande.set()
+            slapp.wait(300)
         return original(rt, r)
 
     monkeypatch.setattr(wf, "pastaenden_for", hanger)
@@ -143,26 +163,89 @@ def test_steg_som_hanger_blir_fel_och_rapporten_ofullstandig(v: Varld, monkeypat
     rj.steg_max_s = {**rj.steg_max_s, "paastaenden": 1.0}
     s, d = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", SKYFALL)
     assert s == 202, d
+    # Ingen statusfråga här: bara jobbfilen läses.
     _vanta_tills(lambda: _las_jobb(v, d["jobb_id"])["status"] == "fel", max_s=120)
-    st = v.json(v.anna, "GET", d["status_url"])[1]
-    assert st["status"] == "fel" and "tidsgräns" in st["fel"] and "påståenden" in st["fel"], st
-    rid = st["rapport_id"]
-    assert rid is not None
-    # Rapporten är märkt: underkänd kontroll med en punkt om jobbet, och en händelse.
-    r = json.loads((v.rot / "rapporter" / rid / "rapport.json").read_text(encoding="utf-8"))
-    assert r["kontroll"]["godkand"] is False
-    assert r["kontroll"]["punkter"][0]["id"] == "rapportjobb"
-    assert "jobb_avbrutet" in [h["handelse"] for h in r["handelser"]]
+    assert hangande.is_set() and not slapp.is_set()
+    p = _las_jobb(v, d["jobb_id"])
+    assert "tidsgräns" in p["fel"] and "påståenden" in p["fel"], p
+    rid = p["rapport_id"]
+    assert rid is not None and _ar_markerad(_rapportfil(v, rid))
     lista = v.json(v.anna, "GET", f"/api/projekt/{DEMO}/rapporter")[1]["rapporter"]
     assert lista[0]["rapport_id"] == rid and lista[0]["kontroll"]["godkand"] is False
     with pytest.raises(RapportFel, match="ofullständig"):
         rj.rt.exportera(rid, "pdf", av="test")
-    # Steget blir klart: jobbet stannar som fel, och ingen export görs.
+    # Samma rapport kan beställas igen: det dömda jobbet räknas inte som pågående, och en ny arbetare tar det.
+    s2, d2 = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", SKYFALL)
+    assert s2 == 202, d2
+    slut2 = v.vanta(v.anna, d2)
+    assert slut2["status"] == "klar" and slut2["kontroll"]["exporterad"], slut2
+    assert not slapp.is_set()
+    # Tråden släpps: den försöker skriva påståenden, men märkningen står kvar och jobbet förblir fel.
     slapp.set()
-    _vanta_tills(lambda: not rj._aktiva, max_s=300)  # noqa: SLF001
+    _vanta_tills(lambda: d["jobb_id"] not in rj._aktiva, max_s=300)  # noqa: SLF001
     p = _las_jobb(v, d["jobb_id"])
     assert p["status"] == "fel" and "tidsgräns" in p["fel"], p
+    r = _rapportfil(v, rid)
+    assert _ar_markerad(r) and r["pastaenden"] == [], r["kontroll"]
     assert not (v.rot / "rapporter" / rid / "export").exists()
+
+
+def test_kat_jobb_har_en_tidsgrans_som_vakten_ensam_haller(v: Varld, monkeypatch: pytest.MonkeyPatch) -> None:
+    import rapport.webbflode as wf
+
+    slapp = threading.Event()
+    original = wf.pastaenden_for
+
+    def hanger(rt: Any, r: Any) -> Any:
+        slapp.wait(300)
+        return original(rt, r)
+
+    monkeypatch.setattr(wf, "pastaenden_for", hanger)
+    rj = v.app.rapportjobb
+    rj.steg_max_s = {**rj.steg_max_s, "ko": 1.0}
+    s1, d1 = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", SKYFALL)
+    _vanta_tills(lambda: _las_jobb(v, d1["jobb_id"])["steg"] == "paastaenden", max_s=120)
+    s2, d2 = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", {"amne": "dagsljus"})
+    assert s1 == 202 and s2 == 202, (d1, d2)
+    _vanta_tills(lambda: _las_jobb(v, d2["jobb_id"])["status"] == "fel", max_s=30)
+    p2 = _las_jobb(v, d2["jobb_id"])
+    assert "kö" in p2["fel"] and p2["rapport_id"] is None and p2["start"] is None, p2
+    slapp.set()
+    assert v.vanta(v.anna, d1)["status"] == "klar"
+    _vanta_tills(lambda: not rj._aktiva, max_s=60)  # noqa: SLF001
+    assert _las_jobb(v, d2["jobb_id"])["start"] is None  # startades aldrig
+
+
+def test_tidsgrans_i_skapar_knyter_och_marker_rapporten(v: Varld, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tidsgränsen i steget "skapar", både när rapporten redan finns och när den sparas först efter domen."""
+    rj = v.app.rapportjobb
+    rj.steg_max_s = {**rj.steg_max_s, "skapar": 1.0}
+    original = rj.rt.skapa
+    slapp = threading.Event()
+    lage = {"fore": False}
+
+    def skapa_hanger(*a: Any, **k: Any) -> Any:
+        if lage["fore"]:
+            slapp.wait(300)
+            return original(*a, **k)
+        r = original(*a, **k)
+        slapp.wait(300)
+        return r
+
+    monkeypatch.setattr(rj.rt, "skapa", skapa_hanger)
+    for fore in (False, True):
+        slapp.clear()
+        lage["fore"] = fore
+        s, d = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", SKYFALL)
+        assert s == 202, d
+        _vanta_tills(lambda d=d: _las_jobb(v, d["jobb_id"])["status"] == "fel", max_s=120)
+        slapp.set()
+        _vanta_tills(lambda d=d: d["jobb_id"] not in rj._aktiva, max_s=300)  # noqa: SLF001
+        p = _las_jobb(v, d["jobb_id"])
+        assert p["status"] == "fel" and "tidsgräns" in p["fel"] and p["rapport_id"], (fore, p)
+        assert _ar_markerad(_rapportfil(v, p["rapport_id"])), fore
+        with pytest.raises(RapportFel, match="ofullständig"):
+            rj.rt.exportera(p["rapport_id"], "pdf", av="test")
 
 
 def test_fel_efter_att_rapporten_skapats_gor_den_ofullstandig_och_ej_exporterbar(
@@ -185,24 +268,25 @@ def test_fel_efter_att_rapporten_skapats_gor_den_ofullstandig_och_ej_exporterbar
     assert lista[0]["kontroll"]["godkand"] is False
 
 
-def test_avbrutet_jobb_fran_aldre_version_gor_rapporten_oexporterbar_utan_att_andra_den(v: Varld) -> None:
-    """Ett jobb som dog utan ägarlås (skrivet av en äldre version): jobbet blir `fel`, rapportfilen lämnas
-    orörd (den kan behövas för att utreda vad som hände), men exporten vägras ändå."""
+def test_rapport_fran_jobb_som_aldre_kod_skrev_exporteras_som_forut(v: Varld) -> None:
+    """Ett jobb som dog utan ägarlås (skrivet av en äldre version): jobbet blir `fel`, men rapporten är inte
+    märkt, lämnas orörd och exporteras efter den vanliga kontrollen. Bara den nya märkningen spärrar."""
     s, d = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", SKYFALL)
     slut = v.vanta(v.anna, d)
     assert slut["status"] == "klar"
     rid = slut["rapport_id"]
     jobbmapp = v.rot / "rapporter" / "jobb"
-    (jobbmapp / "j-dddddddddddd.json").write_text(
-        json.dumps(_jobbpost("j-dddddddddddd", steg="kontrollerar", rapport_id=rid)), encoding="utf-8"
-    )
+    for jid, status in (("j-dddddddddddd", "kor"), ("j-ffffffffffff", "fel")):
+        (jobbmapp / f"{jid}.json").write_text(
+            json.dumps(_jobbpost(jid, status=status, steg="kontrollerar", rapport_id=rid)), encoding="utf-8"
+        )
     rapportfil = v.rot / "rapporter" / rid / "rapport.json"
     fore = rapportfil.read_bytes()
     app = _ny_app(v)
     assert app.rapportjobb.status(DEMO, "j-dddddddddddd")["status"] == "fel"
     assert rapportfil.read_bytes() == fore
-    with pytest.raises(RapportFel, match="ofullständig"):
-        app.rapportjobb.rt.exportera(rid, "pdf", av="test")
+    fil = app.rapportjobb.rt.exportera(rid, "pdf", av="test")
+    assert fil.is_file() and fil.read_bytes().startswith(b"%PDF")
 
 
 # ---------------------------------------------------------------- AI-steget har en tidsgräns

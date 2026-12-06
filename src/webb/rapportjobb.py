@@ -32,12 +32,12 @@ import json
 import logging
 import math
 import os
+import queue
 import re
 import threading
 import time
 import urllib.parse
 from collections.abc import Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields as dataclass_fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -73,13 +73,14 @@ LOKAL_NYCKEL_MILJO: Final = "FLODEN_ANTHROPIC_NYCKEL"
 _JOBB_RE = re.compile(r"^j-[0-9a-f]{12}$")
 
 STEG_MAX_S: Final[dict[str, float]] = {
+    "ko": 3600.0,
     "skapar": 1800.0,
     "paastaenden": 900.0,
     "resonemang": 1800.0,
     "kontrollerar": 1200.0,
     "exporterar": 1800.0,
 }
-"""Tidsgräns per steg i sekunder (3.6). För `resonemang` gäller gränsen anropen till språkmodellen; kontrollen av
+"""Tidsgräns per steg i sekunder (3.6); `ko` är längsta tiden i kö. För `resonemang` gäller gränsen anropen till språkmodellen; kontrollen av
 texten efteråt får `RESONEMANG_MARGINAL_S` till innan jobbet räknas som fastnat."""
 RESONEMANG_MARGINAL_S: Final = 600.0
 MILJO_MAX_PER_TIMME: Final = "FLODEN_RAPPORT_MAX_PER_TIMME"
@@ -154,25 +155,20 @@ def _alder_s(p: Mapping[str, Any], nu: datetime) -> float:
 
 
 def ofullstandig_orsak(rapportmapp: str | Path, rapport: Any) -> str | None:
-    """Varför rapporten är ofullständig, eller None. Ofullständig är en rapport vars rapportjobb i webben inte blev
-    klart: händelsen `jobb_avbrutet` finns, eller jobbet som skapade den är `fel` eller står som köat/pågående utan
-    att någon process äger det. Används av `RapportTjanst.exportera`: en sådan rapport exporteras inte."""
+    """Varför rapporten är ofullständig, eller None. Bara rapporter som den här koden har märkt räknas: händelsen
+    `jobb_avbrutet` eller kontrollpunkten `rapportjobb` (ett rapportjobb som dömdes som `fel` efter att rapporten
+    skapats). Rapporter från jobb som äldre kod skrev exporteras efter den vanliga kontrollen, som förut.
+    Används av `RapportTjanst.exportera`. `rapportmapp` används inte längre men behålls i anropet."""
+    del rapportmapp
     for h in getattr(rapport, "handelser", ()) or ():
         if isinstance(h, Mapping) and h.get("handelse") == HANDELSE_AVBRUTET:
             return str(h.get("detalj") or "rapportjobbet blev inte klart")
-    jobbmapp = Path(rapportmapp) / "jobb"
-    if not jobbmapp.is_dir():
-        return None
-    rid = str(getattr(rapport, "rapport_id", ""))
-    for fil in sorted(jobbmapp.glob("j-*.json")):
-        p = _las_jobbfil(fil)
-        if p is None or p.get("rapport_id") != rid:
-            continue
-        status = p.get("status")
-        if status == "fel":
-            return f"rapportjobbet {p.get('jobb_id')} slutade med fel ({p.get('fel') or 'okänt fel'})"
-        if status in ("ko", "kor") and fcntl is not None and not _agare_lever(fil.with_suffix(".las")):
-            return f"rapportjobbet {p.get('jobb_id')} avbröts innan rapporten blev klar"
+    kontroll = getattr(rapport, "kontroll", None)
+    if isinstance(kontroll, Mapping):
+        for q in kontroll.get("punkter", []) or []:
+            if isinstance(q, Mapping) and q.get("id") == "rapportjobb" and not q.get("godkand"):
+                fel = q.get("fel") or []
+                return str(fel[0]) if fel else "rapportjobbet blev inte klart"
     return None
 
 
@@ -554,7 +550,13 @@ class RapportJobbTjanst:
         self._lock = threading.RLock()
         self._aktiva: set[str] = set()
         self._stangd = False
-        self._exekutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floden-rapport")
+        # En arbetare i taget. Döms ett jobb medan dess tråd hänger kvar ersätts arbetaren av en ny tråd; den
+        # gamla får inte skriva i jobbet eller rapporten (`_satt`, `_spara_vaktat`) och slutar efter steget.
+        self._ko: queue.Queue[str | None] = queue.Queue()
+        self._arbetare: threading.Thread | None = None
+        self._antal_arbetare = 0
+        self._kor_i: dict[str, threading.Thread] = {}
+        self._trad = threading.local()
         self._rt: RapportTjanst | None = None
         # Vem som bad om AI-skrivet resonemang, per jobb. Bara i minnet: kontot skrivs inte i
         # jobbfilen, och nyckeln läses först när steget körs.
@@ -641,6 +643,11 @@ class RapportJobbTjanst:
 
     @staticmethod
     def _tidsgrans_text(steg: str, grans_s: float) -> str:
+        if steg == "ko":
+            return (
+                f"Jobbet väntade i kö längre än tidsgränsen ({grans_s:g} s) och startades aldrig. "
+                "Skapa rapporten igen."
+            )
         namn = dict((*STEG, STEG_RESONEMANG)).get(steg, steg)
         return (
             f"Steget ”{namn}” blev inte klart inom tidsgränsen ({grans_s:g} s). Jobbet avbröts; "
@@ -694,7 +701,9 @@ class RapportJobbTjanst:
 
     def _avsluta_med_fel(self, jobb_id: str, text: str) -> None:
         """Jobbet blir `fel` med beskedet (om det inte redan har en slutstatus), och rapporten, om den hann
-        skapas, märks som ofullständig."""
+        skapas, märks som ofullständig. Allt under låset som jobbtrådens skrivningar också tar: efter domen
+        skriver tråden varken i jobbet eller i rapporten. Döms jobbet av någon annan än tråden som kör det
+        (vakten, en statusfråga) ersätts arbetaren, så att kön inte står still bakom en hängande tråd."""
         with self._lock:
             p = self._las(jobb_id)
             if p is None or p.get("status") not in ("ko", "kor"):
@@ -702,8 +711,17 @@ class RapportJobbTjanst:
             p.update(status="fel", fel=text, slut=_nu())
             self._skriv(p)
             rid = p.get("rapport_id")
-        if rid:
-            self._markera_ofullstandig(str(rid), text)
+            if rid:
+                self._markera_ofullstandig(str(rid), text)
+            trad = self._kor_i.get(jobb_id)
+            if (
+                trad is not None
+                and trad is self._arbetare
+                and trad is not threading.current_thread()
+                and not self._stangd
+            ):
+                _logg.warning("rapportjobb arbetaren ersätts, tråden hänger i jobb=%s", jobb_id)
+                self._ny_arbetare()
 
     def _markera_ofullstandig(self, rapport_id: str, text: str) -> None:
         """Märker rapporten: en underkänd kontrollpunkt `rapportjobb` först i kontrollen (syns i listan och i
@@ -730,7 +748,12 @@ class RapportJobbTjanst:
                 "punkter": [punkt, *[q for q in gammal.get("punkter", []) if q.get("id") != "rapportjobb"]],
             }
             handelse = {"tid": _nu(), "handelse": HANDELSE_AVBRUTET, "av": "webb", "modell": None, "detalj": text}
-            arkiv.spara(r.med(kontroll=kontroll, handelser=(*r.handelser, handelse)))
+            fri_fore = getattr(self._trad, "fri", False)
+            self._trad.fri = True  # märkningen går förbi vakten i `_spara_vaktat`
+            try:
+                arkiv.spara(r.med(kontroll=kontroll, handelser=(*r.handelser, handelse)))
+            finally:
+                self._trad.fri = fri_fore
         except (RapportFel, OSError, ValueError, TypeError, AttributeError):
             _logg.exception("rapportjobb kunde inte märka rapport=%s som ofullständig", rapport_id)
 
@@ -896,12 +919,76 @@ class RapportJobbTjanst:
         return ut
 
     def stang(self, *, vanta: bool = True) -> None:
-        """Stänger bakgrundsexekutorn rent vid serveravstängning (idempotent)."""
+        """Stänger arbetaren rent vid serveravstängning (idempotent). Köade jobb startas inte; de står kvar som
+        `ko` och blir `fel` vid nästa uppstart."""
         with self._lock:
             if self._stangd:
                 return
             self._stangd = True
-        self._exekutor.shutdown(wait=vanta, cancel_futures=True)
+            trad = self._arbetare
+            self._arbetare = None
+        with contextlib.suppress(queue.Empty):
+            while True:
+                self._ko.get_nowait()
+        self._ko.put(None)
+        if vanta and trad is not None and trad is not threading.current_thread():
+            trad.join()
+
+    # ------------------------------------------------------------------ arbetaren (3.6)
+
+    def _ny_arbetare(self) -> None:
+        """Startar en ny arbetartråd (anropas under låset). En tidigare arbetare slutar efter sitt jobb."""
+        self._antal_arbetare += 1
+        trad = threading.Thread(
+            target=self._arbeta, name=f"floden-rapport-{self._antal_arbetare}", daemon=True
+        )
+        self._arbetare = trad
+        trad.start()
+
+    def _arbeta(self) -> None:
+        jag = threading.current_thread()
+        while True:
+            with self._lock:
+                if self._arbetare is not jag:
+                    return
+            jobb_id = self._ko.get()
+            if jobb_id is None:
+                return
+            with self._lock:
+                if self._arbetare is not jag:  # ersatt medan den väntade: lämna jobbet åt den nya
+                    self._ko.put(jobb_id)
+                    return
+                self._kor_i[jobb_id] = jag
+            try:
+                self._kor(jobb_id)
+            finally:
+                with self._lock:
+                    self._kor_i.pop(jobb_id, None)
+
+    def _spara_vaktat(self, spara: Any, rapport: Any) -> Path:
+        """`RapportArkiv.spara` för jobbtrådarna: under låset, och bara så länge jobbet inte är dömt. Sparas
+        rapporten första gången knyts den till jobbet (`rapport_id`) direkt; skapas den efter domen sparas
+        den, knyts och märks som ofullständig, och tråden avbryts."""
+        jid = getattr(self._trad, "jobb", None)
+        if jid is None or getattr(self._trad, "fri", False):
+            return spara(rapport)  # type: ignore[no-any-return]
+        rid = str(rapport.rapport_id)
+        with self._lock:
+            p = self._las(jid)
+            if p is None:
+                return spara(rapport)  # type: ignore[no-any-return]
+            if p.get("status") == "fel":
+                if not p.get("rapport_id"):
+                    spara(rapport)
+                    p["rapport_id"] = rid
+                    self._skriv(p)
+                    self._markera_ofullstandig(rid, str(p.get("fel") or ""))
+                raise _JobbAvbrutet(jid)
+            fil: Path = spara(rapport)
+            if not p.get("rapport_id"):
+                p["rapport_id"] = rid
+                self._skriv(p)
+            return fil
 
     @property
     def rt(self) -> RapportTjanst:
@@ -925,11 +1012,18 @@ class RapportJobbTjanst:
                     except KonfigFel:
                         konfig = None
                 tjanst.oppenhet = Oppenhet.for_tjanst(tjanst, konfig=konfig)
-                self._rt = RapportTjanst(
+                rt = RapportTjanst(
                     tjanst,
                     rapportmapp=self.app.rapportmapp,
                     projekt_oppen=tjanst.projekt_oppen,
                 )
+                spara = rt.arkiv.spara
+
+                def vaktad(rapport: Any) -> Path:
+                    return self._spara_vaktat(spara, rapport)
+
+                rt.arkiv.spara = vaktad  # type: ignore[method-assign]
+                self._rt = rt
             return self._rt
 
     # ------------------------------------------------------------------ vad som går att skapa
@@ -1518,7 +1612,10 @@ class RapportJobbTjanst:
             self._ta_agarlas(jobb_id)
             self._skriv(post)
             self._aktiva.add(jobb_id)
-            self._exekutor.submit(self._kor, jobb_id)
+            self._satt_frist(jobb_id, "ko")
+            if self._arbetare is None:
+                self._ny_arbetare()
+            self._ko.put(jobb_id)
         _logg.info("rapportjobb startat jobb=%s projekt=%s amne=%s", jobb_id, projekt, amne)
         return self._svar(post)
 
@@ -1607,23 +1704,18 @@ class RapportJobbTjanst:
     # ------------------------------------------------------------------ köra
 
     def _satt(self, jobb_id: str, **andringar: Any) -> dict[str, Any]:
-        rid_sen: str | None = None
         with self._lock:
             p = self._las(jobb_id) or {}
-            if p.get("status") == "fel" and andringar.get("status") != "fel":
-                # Tidsgränsen hann före: beskedet står kvar. En rapport som skapades under tiden knyts till
-                # jobbet och märks som ofullständig.
-                if andringar.get("rapport_id") and not p.get("rapport_id"):
-                    p["rapport_id"] = andringar["rapport_id"]
-                    self._skriv(p)
-                    rid_sen = str(andringar["rapport_id"])
-                text = str(p.get("fel") or "")
-            else:
+            if p.get("status") != "fel" or andringar.get("status") == "fel":
                 p.update(andringar)
                 self._skriv(p)
                 return p
-        if rid_sen is not None:
-            self._markera_ofullstandig(rid_sen, text)
+            # Jobbet är dömt: beskedet står kvar. En rapport som skapades under tiden knyts till jobbet och
+            # märks som ofullständig.
+            if andringar.get("rapport_id") and not p.get("rapport_id"):
+                p["rapport_id"] = andringar["rapport_id"]
+                self._skriv(p)
+                self._markera_ofullstandig(str(andringar["rapport_id"]), str(p.get("fel") or ""))
         raise _JobbAvbrutet(jobb_id)
 
     def _kor(self, jobb_id: str) -> None:
@@ -1632,11 +1724,12 @@ class RapportJobbTjanst:
         from rapport.skissexport import ExportStoppad
         from rapport.skissrapport import RapportFel
 
+        self._trad.jobb = jobb_id
         try:
             with self._lock:
                 p = self._las(jobb_id)
-            if p is None:
-                return
+            if p is None or p.get("status") != "ko":
+                return  # dömt i kön (tidsgränsen): startas inte
             self._kor_inre(p)
         except _JobbAvbrutet:
             _logg.info("rapportjobb tråden slutade efter tidsgränsen jobb=%s", jobb_id)
@@ -1652,6 +1745,7 @@ class RapportJobbTjanst:
             self._avsluta_med_fel(jobb_id, f"Oväntat fel ({type(exc).__name__}).")
             _logg.exception("rapportjobb oväntat fel jobb=%s", jobb_id)
         finally:
+            self._trad.jobb = None
             self._avsluta_frist(jobb_id)
             # Låset släpps efter att slutstatus är skriven: en annan process som tar det ser den.
             self._slapp_agarlas(jobb_id)
