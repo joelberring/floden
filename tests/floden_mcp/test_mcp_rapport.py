@@ -388,6 +388,7 @@ def test_mcp_samlad_ett_amne_bestallning_och_amnen_filtrering(
             shutil.copytree(post, multi_mapp / "resultat" / post.name)
     kj = json.loads((multi_mapp / "korning.json").read_text(encoding="utf-8"))
     kj["korning_id"] = "multi-sky-eko"
+    kj["projekt_id"] = "demokvarteret"  # rapport_skapa kräver att körningen hör till projektet (R10)
     (multi_mapp / "korning.json").write_text(
         json.dumps(kj, ensure_ascii=False, indent=2), encoding="utf-8"
     )
