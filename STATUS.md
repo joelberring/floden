@@ -2,6 +2,69 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-05 – Etapp 4 (4.1–4.2) – Förhandsgranskningen kalibrerad, varnar vid osäkerhet, råd som går att följa (K5, T2, L6, G7)
+Gjort (gren `e4-forhandsgranskning`, PR #274):
+- **4.1:** konstanterna samlade på ett ställe (`KALIBRERING`, `TIDSFAKTOR_SERVER`, `OSAKERHET_*` i
+  `src/karna/korplan.py`). Dagsljus skattas ur horisontpassets cellsteg (målcell × solens riktningar ×
+  strålsteg inom mosaiken, ur mosaikens geometri och lösarens eget riktningsurval), minnet ur kuben
+  (4 byte × riktningar × målceller; med förberäknad horisont 5 byte × alla riktningar). VSC, skyfall,
+  ekologi (fläckpar) och luft (3D-celler × LBM-steg × riktningar, L6) har egna former. Celltaken
+  (`FLODEN_MAX_SANKGRAF_CELLER`, `FLODEN_MAX_DAGSLJUS_CELLER`) ger säkert hinder. Nekande bara när även
+  skattning / 1,5 (tid) eller / 1,15 (minne) är över gränsen (gränsen per jobb ur minnesbudgeten, 2.2), och
+  för osäkra skattningar (inte mätta, eller utanför det uppmätta området) / 3; annars en varning. Nytt
+  additivt fält per jobb: `skattning_osaker`.
+- **4.2:** råden beror på orsaken (tid, minne, celltak) och nämner bara inställningar som finns (webben eller
+  frågan). Borttaget: bakgrundsarbetare, fokusområde, azimutriktningar. Sol: förhandsgranskningen prövar
+  tidsfönster och föreslår det första som ryms, med skattning. Lista och prövning i
+  `bench/forhandsgranskning/README.md`.
+- Mätskript och mätdata i `bench/forhandsgranskning/` (matning, matning_luft, matning_demovarld, analys).
+Mätt (molnmaskin 2 kärnor, Python 3.13, delad, belastning 2–8; tid = barnprocessens CPU-tid):
+- Träffbild skattat/uppmätt i 21 fall (0,25–3,5 M celler): tid 1,07–1,94, minne 1,02–1,29 (inget under 1);
+  `bench/tillrinning` (3,5–23,8 M): skyfall tid 1,01–1,27, minne 1,01–1,13. Före: sol 1 000 m 3,3 gånger
+  för högt, VSC 1 874 m 56 gånger, skyfallets minne 0,66 och ekologins 0,10.
+- Sol 1 874 m: 545 s skattat / 509 s uppmätt, nekad (ryms inte i 300 s); rådet 10–14 skattat 219 s,
+  uppmätt 157 s CPU. Ett datum mot två: samma tid (dagjämningarna ger samma 91 riktningar).
+- Förberäknad horisont: 9–21 gånger snabbare men mer minne (1 000 m: 1 119 mot 635 MB), eftersom alla 180
+  riktningar läses in; för en ruta på 3,5 M målceller ca 3,5 GB (räknat).
+- 515 s här mot 135 s i genomlysningen: inte förklarat av värld (demovärlden 1 000 m: 86 mot 90 s CPU),
+  datum eller förberäknad horisont; kvar är maskinens hastighet per kärna. Avgörs av servermätningen.
+- Tester: `tests/karna/test_e4_forhandsgranskning.py` 16 (de 15 första föll på gamla koden); gröna även
+  `tests/karna/test_e3_korplan_a9_a10.py`, `test_sg2_korplan_nan_tillatet.py`, `test_vatten_fokus_beskarning.py`,
+  `tests/webb/test_e2_2_minnesbudget.py`, `test_k3_k6_utkast_och_forhandsgranska.py`, `test_kartverktyg.py`,
+  `test_fragor.py`, `tests/floden_mcp/test_mcp.py`. ruff och mypy rena.
+Ändrat test: `test_forhandsgranska_dagsljus_skiljer_mosaikbuffert_fran_malfonster_och_horisont` låste sol
+och SVF till exakt 75,0 s (gamla formeln). Nu: sol 30–75 s och SVF = sol × 180/91, enligt cellstegsmodellen.
+Öppet:
+- Servermätningen (kommandon i `bench/forhandsgranskning/README.md`) och därefter `TIDSFAKTOR_SERVER`.
+- Varningar vid godkänd körning syns bara i plan-svaret (`forhandsgranskning.varningar`), inte i 202-svaret.
+- Förslag (lösarens kod, inte gjort): läs bara solens riktningar ur förberäknad horisont (minnet).
+- Systemet väljer inte själv grövre celler för dagsljus (G7): det ändrar resultatet och kräver beslut.
+Rättat efter CI (#274): summan över jobb räknade barnprocessens fasta starttid (1–2 s) en gång per jobb
+och nekade två små jobb vid tidsgränsen 1 s, så att testerna av tidsgränsvakten
+(`test_timeout_dodar_hangande_barnprocess_och_frigor_koplats`, `test_e2e_timeout_kill_…`) aldrig nådde
+barnprocessen. Den fasta delen räknas nu en gång per körning; testerna är oförändrade.
+Rättat efter granskningen av #274 (underkänd på 20413d5):
+- Tid och minne bedöms var för sig (omätt minne gav förut också tiden den vida gråzonen: sammanhängande sol
+  3,5 M godkändes). Kalibrerade lösare nekas över gränsen och varnas i bandet 0,8–1 × gränsen; den vida
+  gråzonen (/3) gäller bara omätt tid eller minne. Marginal per lösare ur dess egen spridning (sol 1,15,
+  VSC 1,6) och `SAKERHETSMARGINAL_TID` 1,25 tills servern är mätt (granskarens maskin gav 24 % längre CPU-tid).
+  Inget mätt fall (mitt, granskarens, demovärlden, `bench/verklig_storlek`, `bench/tillrinning`) ligger nu
+  under skattningen; test med numeriska gränser för alla kalibrerade lösare (halverade konstanter fångas).
+- Sol (en ruta): godkänd till ca 1 120 m sida, varning ca 1 130–1 240 m, nekad från ca 1 250 m.
+- Solfasad omätt (granskaren: VSC-formen 2,9 gånger för låg). Sammanhängande sol och skuggmask mätta (500 och
+  1 000 m) och minnet kalibrerat (skuggmasken skattades förut 5 346 MB vid 3,5 M).
+- Råd om tidsfönster och grövre celler bara när förhandsgranskningen själv skattar att de ryms; sänkgrafens
+  cellantal räknas som lösaren (pixeljusterad beskärning).
+- Summan över jobb ger bara varning (varje jobb ryms; klara jobb sparas). Under 10 s tidsgräns bedöms bara
+  jobbets egen tid.
+- Varningarna följer med i startsvaret: nytt additivt fält `forhandsgranskning_varningar` i
+  `POST /api/fragor/<ref>/kor` (202), i kartverktygets `kor`/`lage-idag/kor` (per fråga, under `korning`) och
+  i MCP:s `kor` (per körning); webben visar dem som besked under körningen. Kontraktsrad för ägaren (ej gjord):
+  `docs/DATAKONTRAKT.md`, avsnittet U5a, kan nämna att `fragor[].korning` kan ha `forhandsgranskning_varningar`
+  (lista av text) i svaret på `.../lage-idag/kor` och `.../scenarier/<slug>/kor`.
+- Kvar omätt: luft i projektstorlek, solfasad, 2D, buller; 3 × 3 rutor överskattas ca 2,8 gånger (tidigt avbrott
+  i horisontpasset räknas inte), vilket bara ger varning på summan.
+Nästa: servermätningen; granskning enligt A12.
 ## 2026-12-05 – Etapp 3, paket 3.4 – Kartkontrollen jämför signerad data, diskstädaren skyddar rapporternas körningar (R1, R2, K10)
 Gjort (gren `e3-4-rapportkontroll`, PR #275, rättad efter granskning 2026-12-05):
 - **R1 (kartkontrollen):** varje ny rapportkarta får när den ritas ett dataavtryck i `meta.kartdata`

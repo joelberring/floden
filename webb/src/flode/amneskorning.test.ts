@@ -18,7 +18,9 @@ import type { KorningPost, KorningRegnInfo, KorningSolInfo, ProjektInfo, RegnPar
 import type { ProjektVy } from "../types.ts";
 import {
   arPagaende,
+  avbrytVantan,
   filtreraStartadeKorningar,
+  forhandsVarningar,
   senasteKlaraAvsnitt,
   startaKorning,
   startaLageIdag,
@@ -585,4 +587,41 @@ test("flode.css: .flode-segment sträcker alla knappar symmetriskt utan hårdlå
   assert.match(litenMatch[1]!, /min-height:\s*28px/);
   assert.match(litenMatch[1]!, /padding:\s*4px\s+6px/);
   assert.doesNotMatch(litenMatch[1]!, /(?:^|[;\s])height:\s*28px/, ".flode-segment.liten button får inte ha hårdlåst height: 28px");
+});
+
+test("Etapp 4: förhandsgranskningens varningar i startsvaret visas som besked medan körningen pågår", async () => {
+  const varning =
+    "sol/fore/mm_1: körningen kan komma att avbrytas av tidsgränsen: uppskattad körtid 260.0 s (1000000 celler) mot gränsen 300.0 s.";
+  const svar = {
+    lage: "idag",
+    fragor: [
+      { mall: "dagsljus", korning: { korning_id: "k-sol-v", forhandsgranskning_varningar: [varning] } },
+      { mall: "vatten", korning: { korning_id: "k-vat-v" } },
+    ],
+  };
+  assert.deepEqual(forhandsVarningar(svar), [varning]);
+  assert.deepEqual(forhandsVarningar({ fragor: [{ korning: { korning_id: "x" } }] }), []);
+  assert.deepEqual(forhandsVarningar(null), []);
+
+  const t = tillstandFor("e4-forhandsvarning");
+  let beskedUnderKorning: string | null | undefined;
+  const api: KorningApi = {
+    intervallMs: 5,
+    korLageIdag: async () => svar,
+    korScenario: async () => ({}),
+    lageIdagStatus: async () => {
+      beskedUnderKorning = t.korning?.besked;
+      return {
+        korningar: [
+          { mall: "dagsljus", status: { korning_id: "k-sol-v", status: "kor", framsteg: { klara: 0, totalt: 1 } }, vyer: [] },
+        ],
+      };
+    },
+    scenarioStatus: async () => ({ korningar: [] }),
+  };
+  await startaLageIdag(t, ["dagsljus.sol"], api);
+  assert.match(String(beskedUnderKorning), /Förhandsgranskningen: .*kan komma att avbrytas av tidsgränsen/);
+  assert.equal(t.korning?.klar, false);
+  assert.match(String(t.korning?.besked), /avbrytas av tidsgränsen/);
+  avbrytVantan(t);
 });
