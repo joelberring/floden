@@ -2874,6 +2874,14 @@ class RapportTjanst:
 
         if fmt not in ("word", "pdf"):
             raise RapportFel("format ska vara 'word' eller 'pdf'.")
+        from webb.rapportjobb import ofullstandig_orsak
+
+        # Ett rapportjobb som inte blev klart lämnar en halvfärdig rapport; den exporteras aldrig (3.6).
+        orsak = ofullstandig_orsak(self.arkiv.mapp, self.hamta(rapport_id))
+        if orsak is not None:
+            raise RapportFel(
+                f"Rapporten är ofullständig och kan inte exporteras: {orsak}. Skapa en ny rapport."
+            )
         resultat = self.kontrollera(rapport_id, av=av)
         r = self.hamta(rapport_id)
         if not resultat["godkand"]:
