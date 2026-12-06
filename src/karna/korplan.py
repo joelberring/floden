@@ -2016,7 +2016,11 @@ def forhandsgranska(
                         + (
                             f" Skattningen är osäker: {'; '.join(omatt)}."
                             if omatt
-                            else " Skattningen har marginal men servern är inte uppmätt."
+                            else (
+                                " Skattningen har marginal men servern är inte uppmätt."
+                                if vad == "tid"
+                                else " Skattningen har marginal."
+                            )
                         ),
                     )
 

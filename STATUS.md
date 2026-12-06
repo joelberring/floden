@@ -43,6 +43,27 @@ Rättat efter CI (#274): summan över jobb räknade barnprocessens fasta startti
 och nekade två små jobb vid tidsgränsen 1 s, så att testerna av tidsgränsvakten
 (`test_timeout_dodar_hangande_barnprocess_och_frigor_koplats`, `test_e2e_timeout_kill_…`) aldrig nådde
 barnprocessen. Den fasta delen räknas nu en gång per körning; testerna är oförändrade.
+Rättat efter granskningen av #274 (underkänd på 20413d5):
+- Tid och minne bedöms var för sig (omätt minne gav förut också tiden den vida gråzonen: sammanhängande sol
+  3,5 M godkändes). Kalibrerade lösare nekas över gränsen och varnas i bandet 0,8–1 × gränsen; den vida
+  gråzonen (/3) gäller bara omätt tid eller minne. Marginal per lösare ur dess egen spridning (sol 1,15,
+  VSC 1,6) och `SAKERHETSMARGINAL_TID` 1,25 tills servern är mätt (granskarens maskin gav 24 % längre CPU-tid).
+  Inget mätt fall (mitt, granskarens, demovärlden, `bench/verklig_storlek`, `bench/tillrinning`) ligger nu
+  under skattningen; test med numeriska gränser för alla kalibrerade lösare (halverade konstanter fångas).
+- Sol (en ruta): godkänd till ca 1 120 m sida, varning ca 1 130–1 240 m, nekad från ca 1 250 m.
+- Solfasad omätt (granskaren: VSC-formen 2,9 gånger för låg). Sammanhängande sol och skuggmask mätta (500 och
+  1 000 m) och minnet kalibrerat (skuggmasken skattades förut 5 346 MB vid 3,5 M).
+- Råd om tidsfönster och grövre celler bara när förhandsgranskningen själv skattar att de ryms; sänkgrafens
+  cellantal räknas som lösaren (pixeljusterad beskärning).
+- Summan över jobb ger bara varning (varje jobb ryms; klara jobb sparas). Under 10 s tidsgräns bedöms bara
+  jobbets egen tid.
+- Varningarna följer med i startsvaret: nytt additivt fält `forhandsgranskning_varningar` i
+  `POST /api/fragor/<ref>/kor` (202), i kartverktygets `kor`/`lage-idag/kor` (per fråga, under `korning`) och
+  i MCP:s `kor` (per körning); webben visar dem som besked under körningen. Kontraktsrad för ägaren (ej gjord):
+  `docs/DATAKONTRAKT.md`, avsnittet U5a, kan nämna att `fragor[].korning` kan ha `forhandsgranskning_varningar`
+  (lista av text) i svaret på `.../lage-idag/kor` och `.../scenarier/<slug>/kor`.
+- Kvar omätt: luft i projektstorlek, solfasad, 2D, buller; 3 × 3 rutor överskattas ca 2,8 gånger (tidigt avbrott
+  i horisontpasset räknas inte), vilket bara ger varning på summan.
 Nästa: servermätningen; granskning enligt A12.
 
 ## 2026-12-04 – Etapp 2, paket 2.1–2.2 – En kö och en minnesbudget (W5, L8, T6, K8, K3)

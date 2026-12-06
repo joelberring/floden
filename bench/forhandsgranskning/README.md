@@ -4,7 +4,7 @@ Förhandsgranskningen (`karna.korplan.forhandsgranska`, HTTP 422 vid nekande) sk
 varje jobb före körningen. Före etapp 4 byggde skattningen på okalibrerade konstanter (celler × s/cell) och
 nekade jobb som ryms: sol 1 054 s / 2 596 MB skattat mot 509 s / 1 673 MB uppmätt, VSC 500 s mot 11 s
 (`bench/verklig_storlek`). Här mäts lösarna i flera storlekar, och skattningen bygger nu på mätningarna.
-Alla konstanter står på ett ställe: `KALIBRERING`, `TIDSFAKTOR_SERVER` och `OSAKERHET_*` i
+Alla konstanter står på ett ställe: `KALIBRERING`, `TIDSFAKTOR_SERVER`, `SAKERHETSMARGINAL_TID`, `VARNINGSBAND` och `OSAKERHET_OMATT` i
 `src/karna/korplan.py`.
 
 ```
@@ -35,71 +35,106 @@ Data genereras i `/tmp` och tas bort efteråt. Sänkgrafens Rust-kärna behövs 
 
 ## Skattningens form
 
-| Lösare | Tid | Minne (utöver barnprocessens 260 MB) |
-|---|---|---|
-| sol, SVF, horisont (kallt) | 2 s + 2,5·10⁻⁹ s × cellsteg | 50 MB/M mosaikceller + 25 MB/M K1-celler + 4 byte × riktningar × målceller |
-| d:o med förberäknad horisont | 2 s + 1,5·10⁻⁸ s × riktningar × målceller | som ovan, men 5 byte × **alla** riktningar × målceller |
-| VSC (fasad) | 1,5 s + 3,3·10⁻⁶ s × mosaikceller | 65 MB/M mosaikceller |
-| skyfall statisk / dynamik | 1 s + 4,6 / 7,0·10⁻⁶ s × celler | 180 / 145 MB/M celler |
-| ekologi | 1,5 s + 1,6·10⁻³ s × fläckpar + 1 s/M K1-celler | 65 MB/M K1-celler |
-| luft (LBM) | 2 s + 8,5·10⁻⁸ s × 3D-celler × tidssteg × riktningar | 200 byte × 3D-celler |
-| 2D, buller, övrigt | gamla konstanter (inte mätta) | gamla konstanter |
+Skattningen är modellen nedan gånger marginaler: tid × `TIDSFAKTOR_SERVER` (1,0, servern omätt) ×
+`SAKERHETSMARGINAL_TID` (1,25) × lösarens `marginal_tid`; minne × lösarens `marginal_ram`.
+
+| Lösare | Modell: tid | Modell: minne (utöver barnprocessens 260 MB) | marginal tid / minne |
+|---|---|---|---|
+| sol, SVF, horisont (kallt) | 2 s + 2,5·10⁻⁹ s × cellsteg | 50 MB/M mosaikceller + 25 MB/M K1-celler + 4 byte × riktningar × målceller | 1,15 / 1,05 |
+| sammanhängande sol, skuggmask | som ovan (samma horisontpass) | som ovan, men 0,4 byte × solläge × målcell i stället för kuben | 1,15 / 1,05 |
+| d:o med förberäknad horisont | 2 s + 1,5·10⁻⁸ s × riktningar × målceller | 5 byte × **alla** riktningar × målceller + mosaiken | 1,1 / 1,0 |
+| VSC (fasad) | 1,5 s + 3,3·10⁻⁶ s × mosaikceller | 65 MB/M mosaikceller | 1,6 / 1,15 |
+| skyfall statisk / dynamik | 1 s + 4,6 / 7,0·10⁻⁶ s × celler (räknade som lösaren: pixeljusterad beskärning till fokus) | 180 / 145 MB/M celler | 1,1 och 1,05 / 1,0 |
+| ekologi | 1,5 s + 1,6·10⁻³ s × fläckpar + 1 s/M K1-celler | 65 MB/M K1-celler | 1,1 / 1,0 |
+| luft (LBM) | 2 s + 8,5·10⁻⁸ s × 3D-celler × tidssteg × riktningar | 200 byte × 3D-celler | omätt |
+| solfasad, 2D, buller, övrigt | gamla konstanter (solfasad: VSC:s form) | gamla konstanter | omätt |
 
 - **Cellsteg** = summan över solens riktningar av (målcell, strålsteg) där strålen ligger inom mosaiken, alltså
-  exakt de operationer horisontpasset gör (`dagsljus.horisont.horisont_riktning_ruta`, utan dess tidiga
-  avbrott). Förhandsgranskningen räknar dem ur mosaikens geometri (`dagsljus.ruta._planera_mosaik`) och
-  strålens cellföljd. Solens riktningar räknas som lösaren gör (`SoltimmarAckumulator.aktiva_riktningar`):
-  91 av 180 för Stockholms två datum. Har en ruta byggnader med standardhöjd körs passet två gånger (×2).
-- **Celltaken** är nu kända: sänkgrafen (`FLODEN_MAX_SANKGRAF_CELLER`, 4,5 M) och dagsljusmosaiken
-  (`FLODEN_MAX_DAGSLJUS_CELLER`, 4,5 M). Över taket nekas jobbet säkert (lösaren stoppar ändå).
-- **Neka eller varna:** verklig tid antas ligga i [skattning / 1,5, skattning] och verkligt minne i
-  [skattning / 1,15, skattning] när lösaren är mätt och jobbet ligger inom det uppmätta området. Nekas gör
-  förhandsgranskningen bara när även den nedre gränsen är över (jobbet ryms säkert inte); ligger bara
-  skattningen över blir det en varning. För osäkra skattningar (lösaren inte mätt, eller utanför det uppmätta
-  området) är faktorn 3. Varje jobb redovisar orsaken i det nya fältet `skattning_osaker` (tomt = kalibrerad).
+  de operationer horisontpasset gör (`dagsljus.horisont.horisont_riktning_ruta`, utan dess tidiga avbrott).
+  Räknas ur mosaikens geometri (`dagsljus.ruta._planera_mosaik`, samma som lösaren) och lösarens eget
+  riktningsurval (`SoltimmarAckumulator.aktiva_riktningar`: 91 av 180 för Stockholms två datum). Har en ruta
+  byggnader med standardhöjd körs passet två gånger (×2).
+- **Marginalerna per lösare** är satta så att skattningen inte ligger under något uppmätt fall, också
+  granskarens omkörning på en annan maskin och demovärlden (tabellen nedan). Sol behöver 1,15 (granskarens
+  sol i 2 m: modellen 0,90 av uppmätt), VSC 1,6 (demovärlden: modellen 0,66; VSC beror på antalet
+  fasadpunkter, som formen inte räknar).
+- **`SAKERHETSMARGINAL_TID` = 1,25** gäller tills servern är mätt: samma kod och fall tog 24 % längre CPU-tid
+  på granskarens maskin (sol 500 m: 19,9 mot 16,1 s), och servern har 2 delade vCPU.
+- **Celltaken** är kända: sänkgrafen (`FLODEN_MAX_SANKGRAF_CELLER`, 4,5 M) och dagsljusmosaiken
+  (`FLODEN_MAX_DAGSLJUS_CELLER`, 4,5 M). Över taket nekas jobbet (lösaren stoppar ändå).
+- **Neka eller varna** (tid och minne bedöms var för sig):
+  - kalibrerad: över gränsen nekas; mellan 0,8 × gränsen och gränsen varnas ("körningen kan komma att
+    avbrytas av tidsgränsen/minnesvakten"); under det godkänns utan varning;
+  - omätt (lösaren, eller bara dess tid eller minne, inte mätt): nekas över 3 × gränsen, varnas över gränsen / 3;
+  - utanför det uppmätta området bedöms skattningen som kalibrerad men redovisas i `skattning_osaker`;
+  - summan över flera jobb ger bara en varning (varje jobb ryms; klara jobb sparas och en ny körning
+    fortsätter); barnprocessens fasta start räknas en gång per körning;
+  - under 10 s tidsgräns (konstgjorda gränser i tester av vakten) bedöms bara jobbets egen tid.
+- Varningarna följer med i startsvaret (`forhandsgranskning_varningar`, additivt) och visas i webben under
+  körningen.
 
 ## Träffbild (skattat / uppmätt; tid mot CPU-tid)
 
-`traffbild.json` (skapad av `analys.py` med konstanterna i koden). Alla kvoter ≥ 1 ("hellre lite över").
+`traffbild.json` (`analys.py`, konstanterna i koden, mätmaskinens fall) och fallen nedan från andra
+källor. Min–max av kvoten skattat/uppmätt per lösare över **alla** mätta fall:
 
-| Sida | Fall | Tid skattat / uppmätt | Kvot | Minne skattat / uppmätt (MB) | Kvot |
-|---:|---|---:|---:|---:|---:|
-| 500 | skyfall | 2,1 / 1,5 s | 1,43 | 305 / 265 | 1,15 |
-| 500 | VSC | 2,3 / 1,2 s | 1,94 | 276 / 245 | 1,13 |
-| 500 | ekologi (5 fläckar) | 1,8 / 1,2 s | 1,47 | 276 / 246 | 1,12 |
-| 500 | sol | 19,0 / 16,1 s | 1,18 | 366 / 327 | 1,12 |
-| 500 | sol, 2 m-celler | 4,1 / 3,7 s | 1,12 | 291 / 263 | 1,11 |
-| 500 | SVF | 35,8 / 32,6 s | 1,10 | 450 / 408 | 1,10 |
-| 500 | sol, förberäknad horisont | 2,7 / 1,8 s | 1,49 | 493 / 445 | 1,11 |
-| 1 000 | skyfall | 5,6 / 3,7 s | 1,51 | 440 / 397 | 1,11 |
-| 1 000 | VSC | 4,8 / 2,7 s | 1,78 | 325 / 318 | 1,02 |
-| 1 000 | ekologi (25 fläckar) | 3,0 / 2,6 s | 1,15 | 325 / 292 | 1,11 |
-| 1 000 | sol | 123 / 90 s | 1,37 | 682 / 635 | 1,07 |
-| 1 000 | sol, 2 m-celler | 17,1 / 15,6 s | 1,10 | 384 / 338 | 1,14 |
-| 1 000 | SVF | 242 / 181 s | 1,33 | 1 022 / 963 | 1,06 |
-| 1 000 | sol, förberäknad horisont | 4,7 / 4,3 s | 1,09 | 1 193 / 1 119 | 1,07 |
-| 1 874 | skyfall | 17,2 / 12,1 s | 1,42 | 892 / 851 | 1,05 |
-| 1 874 | VSC | 13,1 / 8,9 s | 1,47 | 488 / 379 | 1,29 |
-| 1 874 | ekologi (150 fläckar) | 22,9 / 15,6 s | 1,47 | 488 / 450 | 1,08 |
-| 1 874 | sol, 2 m-celler | 69,8 / 54,2 s | 1,29 | 697 / 630 | 1,11 |
-| 1 874 | sol (`bench/verklig_storlek`) | 545 / 509 s | 1,07 | 1 743 / 1 673 | 1,04 |
-| 1 874 | sol 10–14 (rådet prövat) | 219 / 157 s | 1,39 | 1 019 / 945 | 1,08 |
+| Lösare | Tid | Minne | Fall |
+|---|---|---|---|
+| sol, SVF, sol 2 m, sol 10–14, sammanhängande (tid) | 1,28–2,06 | 1,09–1,19 | 500–1 874 m; mätmaskinen, granskaren, demovärlden, `bench/verklig_storlek` |
+| d:o, 3 × 3 rutor à 500 m (granskaren) | 2,84 | ca 1,37 | tidigt avbrott i horisontpasset räknas inte: överskattar, ger bara varning på summan |
+| förberäknad horisont | 1,50–2,04 | 1,07–1,11 | 500 och 1 000 m |
+| sammanhängande sol, skuggmask (minne) | 1,66–1,68 (skuggmask) | 1,09–1,19 | 500 och 1 000 m |
+| VSC | 1,34–3,88 | 1,03–1,48 | 500–1 874 m; demovärlden |
+| skyfall statisk | 1,39–2,08 | 1,01–1,15 | 0,25–23,8 M celler (`bench/tillrinning`), granskaren |
+| skyfall dynamik | 1,34–1,67 | 1,02–1,13 | 3,5–23,8 M celler |
+| ekologi | 1,58–2,02 | 1,08–1,12 | 5–150 fläckar |
+| solfasad | 0,70 (under) | – | omätt; demovärlden, granskaren |
+| luft | – | – | omätt (bara grova rutnät, `matning_luft.json`) |
 
-Rådet för 1 874 m-solen (nekad: 545 s) är tidsfönstret 10–14, skattat till 219 s; uppmätt 157 s CPU
-(väggtiden var 390 s på den belastade maskinen, belastning ca 7 på 2 kärnor, se servermätningen nedan).
+Inget kalibrerat fall ligger under 1. Testerna `test_horisontpass_inte_under_nagot_uppmatt_fall` och
+`test_kalibrerade_losare_inte_under_nagot_uppmatt_fall` låser detta (och fångar halverade konstanter).
 
-Skyfall i `bench/tillrinning` (CPU-tid, 3,5–23,8 M celler, med formeln ovan): statisk tid 1,01–1,16 och
-minne 1,01–1,08; dynamik tid 1,02–1,27 och minne 1,02–1,13.
+Mätmaskinens fall (`traffbild.json`):
 
-Före etapp 4 var kvoterna för samma fall: sol 1 000 m 300 / 90 s (3,3) och 992 / 635 MB; VSC 1 874 m
-500 / 8,9 s (56); skyfall 1 874 m 88 / 12 s (7,3) och 560 / 851 MB (0,66, alltså för lågt); ekologi
-1 874 m 32 / 16 s och 44 / 450 MB (0,10).
+| Sida | Fall | Tid skattat / uppmätt | Minne skattat / uppmätt (MB) |
+|---:|---|---:|---:|
+| 500 | skyfall | 3,0 / 1,5 s | 305 / 265 |
+| 500 | VSC | 4,7 / 1,2 s | 318 / 245 |
+| 500 | ekologi | 2,4 / 1,2 s | 276 / 246 |
+| 500 | sol | 27,4 / 16,1 s | 384 / 327 |
+| 500 | sol, 2 m | 5,9 / 3,7 s | 306 / 263 |
+| 500 | SVF | 51,4 / 32,6 s | 473 / 408 |
+| 500 | sol, förberäknad horisont | 3,7 / 1,8 s | 493 / 445 |
+| 500 | skuggmask | 4,8 / 2,9 s | 293 / 247 |
+| 500 | sammanhängande sol | 27,4 / 19,3 s | 322 / 277 |
+| 1 000 | skyfall | 7,7 / 3,7 s | 440 / 397 |
+| 1 000 | VSC | 9,6 / 2,7 s | 374 / 318 |
+| 1 000 | ekologi | 4,1 / 2,6 s | 325 / 292 |
+| 1 000 | sol | 177 / 90 s | 716 / 635 |
+| 1 000 | sol, 2 m | 24,6 / 15,6 s | 404 / 338 |
+| 1 000 | SVF | 348 / 181 s (nekas) | 1 073 / 963 |
+| 1 000 | sol, förberäknad horisont | 6,5 / 4,3 s | 1 193 / 1 119 |
+| 1 000 | skuggmask | 16,8 / 10,0 s | 353 / 299 |
+| 1 000 | sammanhängande sol | 177 / 101 s | 467 / 430 |
+| 1 874 | skyfall | 23,6 / 12,1 s | 892 / 851 |
+| 1 874 | VSC | 26,2 / 8,9 s | 562 / 379 |
+| 1 874 | ekologi | 31,5 / 15,6 s | 488 / 450 |
+| 1 874 | sol, 2 m | 100 / 54 s | 731 / 630 |
+| 1 874 | sol 10–14 | 315 / 157 s (nekas) | 1 070 / 945 |
+| 1 874 | sol (`bench/verklig_storlek`) | 783 / 509 s (nekas) | 1 830 / 1 673 |
+
+Andra källor: granskarens omkörning (annan maskin) sol 500 m 19,9 s, sol 2 m 4,6 s, skyfall 1,9 s, sol
+1 500 m 253,5 s och 1 149 MB, 3 × 3 rutor sol 173,7 s; demovärlden 500 m sol 20,4 s, sammanhängande 21,2 s,
+VSC 3,5 s och 309 MB, solfasad 6,7 s; demovärlden 1 000 m sol 86,1 s (`matning_demovarld.json`).
+
+**Sol (Stockholms förval, en ruta, gränsen 300 s och 1 928 MB):** godkänns utan varning upp till ca
+1 120 m sida (1,25 M celler, skattat 240 s), varnas ca 1 130–1 240 m, nekas från ca 1 250 m (1,55 M celler).
+Granskarens 1 500 m (253,5 s CPU) nekas alltså: marginalens pris tills servern är mätt. 1 700 m (ca 390 s)
+hade dött på tidsgränsen och nekas. Serverns vanliga rutor (500 m med grannar) skattas 36–58 s per jobb.
 
 Luft (`matning_luft.json`, en riktning, 500 m, numpy): dx 16, 12 och 8 m gav 1,0·10⁸, 2,3·10⁸ och
-9,8·10⁸ cellsteg på 8,6, 16,4 och 65,8 s CPU, alltså 6,7–8,3·10⁻⁸ s per cellsteg. Förhandsgranskningens
-rutnät och tidssteg stämmer exakt med lösarens för dessa fall (47 × 40 × 6 och 9 228 steg vid dx 16).
-Ett område på 1 km² med förvalen (dx 4 m, 4 riktningar) blir ca 10⁵ s: nekas (L6). Skattningen räknas
-alltid som osäker (bara grova rutnät och en riktning är mätta).
+9,8·10⁸ cellsteg på 8,6, 16,4 och 65,8 s CPU (6,7–8,3·10⁻⁸ s per cellsteg). Rutnät och tidssteg stämmer
+exakt med lösarens. 1 km² med förvalen (dx 4 m, 4 riktningar) skattas till ca 10⁵ s och nekas (L6).
 
 ## Vad mätningarna visar
 
@@ -134,8 +169,8 @@ avgränsning och går inte att ändra; ersatt med ett nytt projekt) och "minska 
 
 | Lösare (orsak) | Rådet | Var det ändras | Prövat |
 |---|---|---|---|
-| sol (tid eller minne) | kortare tidsfönster; förhandsgranskningen prövar 8–16, 9–15, 10–14 och 11–13 och nämner det första som ryms, med skattning | webben: solinställningarnas start- och sluttimme; frågan: `start_timme`, `slut_timme` | 1 874 m: 10–14 skattat 219 s, uppmätt 157 s CPU (nekat utan: 509 s) |
-| sol (inget fönster ryms), SVF, VSC, horisont | `cellstorlek_m = 2` i en egen fråga (K20, MCP:s `fraga_skapa`); webben kan inte ändra cellstorleken | frågan | sol 1 874 m: 509 → 54 s, 1 673 → 630 MB |
+| sol (tid eller minne) | kortare tidsfönster; förhandsgranskningen prövar 8–16, 9–15, 10–14 och 11–13 och nämner det första som ryms med samma marginal, med skattning | webben: solinställningarnas start- och sluttimme; frågan: `start_timme`, `slut_timme` | 1 874 m: 10–14 uppmätt 157 s CPU (390 s vägg under last); med marginalen skattas det 315 s och föreslås inte längre, i stället 11–13 (153 s) |
+| dagsljus (tid, minne, celltak) | `cellstorlek_m` 2 (eller 4) gånger grövre i en egen fråga (K20, MCP:s `fraga_skapa`), bara när förhandsgranskningen själv skattar att det ryms; annars står det att jobbet inte går att räkna med prövade inställningar | frågan | sol 1 874 m: 509 → 54 s, 1 673 → 630 MB |
 | sol | ett datum i stället för två hjälper inte vid dagjämningarna (står i rådet) | – | 500 och 1 000 m: samma tid och 91 riktningar |
 | vatten.dynamik (tid) | statisk beräkning | webben: beräkningstyp statisk | `bench/tillrinning`: 15 mot 23 s vid 3,5 M (statisk kräver mer minne, därför bara vid tid) |
 | vatten.2d | skyfallsmetod graf, eller `subgrid_faktor=2` i frågan (webben väljer den själv för större områden) | webben: skyfallsmetod; frågan | inte mätt här (2D är okalibrerad, därför varning i stället för nekande nära gränsen) |
@@ -147,7 +182,8 @@ avgränsning och går inte att ändra; ersatt med ett nytt projekt) och "minska 
 
 Testerna i `tests/karna/test_e4_forhandsgranskning.py` kontrollerar att inga råd nämner
 bakgrundsarbetare eller fokusområde, att parametrar som nämns godtas av lösaren, att solens
-tidsfönster i rådet faktiskt ryms när det väljs, och att rådet beror på orsaken.
+tidsfönster i rådet faktiskt ryms när det väljs, att grövre celler bara föreslås när de ryms, och att
+rådet beror på orsaken.
 
 ## Provkörningar på servern (för samordnaren)
 
@@ -179,7 +215,11 @@ PYTHONPATH=src python bench/forhandsgranskning/analys.py --matning bench/forhand
   --ut bench/forhandsgranskning/traffbild-server.json --tid vagg
 ```
 
-Sätt sedan `TIDSFAKTOR_SERVER` i `src/karna/korplan.py` till det största värdet av (serverns väggtid /
-CPU-tiden här) för sol, SVF och skyfall i 1 000 och 1 874 m (avrundat uppåt till en decimal), så att
-`kvot_tid` i `traffbild-server.json` blir minst 1. Ligger minneskvoterna under 1, höj respektive
-`ram_mb_per_mcell` i `KALIBRERING`. Visa `skattning_osaker` för luften tills den är mätt på servern.
+Sätt sedan i `src/karna/korplan.py`:
+1. `TIDSFAKTOR_SERVER` = största kvoten (serverns väggtid / CPU-tiden här) för sol, SVF, sol 2 m och
+   skyfall i 1 000 och 1 874 m, avrundad uppåt till en decimal (väggtid, eftersom tidsgränsen gäller den).
+2. `SAKERHETSMARGINAL_TID` från 1,25 till 1,1 (spridningen mellan körningar på samma maskin).
+3. Kontrollera `kvot_tid` och `kvot_ram` i `traffbild-server.json`: inget fall under 1. Ligger ett minne
+   under 1, höj lösarens `marginal_ram` eller `ram_mb_per_mcell` i `KALIBRERING`.
+4. Lägg serverns fall i tabellerna i `tests/karna/test_e4_forhandsgranskning.py` (källa "servern") och kör dem.
+Luften förblir omätt tills den är mätt i projektstorlek.
