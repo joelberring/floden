@@ -355,6 +355,21 @@ export function luftMedVyHtml(indata: {
   })}${steg2Extra}`;
 }
 
+/**
+ * Felet från `/api/analys/ekologi` i ekologipanelen. När nätverket ger fler habitatfläckar än serverns
+ * tidsgräns räcker till (åtgärdsplan 3.2, W6) visas lösarens besked som en förklaring, med det
+ * användaren kan göra här: välja ett annat habitatnätverk i listan ovanför (räknas om direkt).
+ */
+export function ekologiFelHtml(fel: string, kanBytaNatverk: boolean): string {
+  if (!/habitatfläckar|tidsgräns/.test(fel)) {
+    return `<p class="flode-liten flode-fel" role="alert">Ekologikonnektivitet kunde inte hämtas: ${esc(fel)}</p>`;
+  }
+  const rad = kanBytaNatverk
+    ? `<p class="flode-liten" id="ar-eko-rad">Välj ett annat habitatnätverk i listan ovan, så räknas ekologin om.</p>`
+    : "";
+  return `<p class="flode-ruta varning flode-liten" role="alert" id="ar-eko-for-manga">Ekologin går inte att räkna för det valda nätverket i det här området: ${esc(fel)}</p>${rad}`;
+}
+
 export function ekologiUtanVyHtml(indata: {
   info: ProjektInfo | null;
   harUnderlag: boolean;
@@ -405,7 +420,7 @@ export function ekologiUtanVyHtml(indata: {
   }
   if (indata.ekologiFel) {
     return `${natverkValDirekt}<h1 class="flode-h" id="ar-rubrik">Ekologi &amp; GYF</h1>
-            <p class="flode-liten flode-fel" role="alert">Ekologikonnektivitet kunde inte hämtas: ${esc(indata.ekologiFel)}</p>
+            ${ekologiFelHtml(indata.ekologiFel, indata.natverkLista.length > 1)}
             <p class="flode-liten flode-dampad">Du kan ändå använda Skrivbordskontroll och Grönytefaktor (GYF) nedan.</p>`;
   }
   if (indata.ekologiLaddar) {

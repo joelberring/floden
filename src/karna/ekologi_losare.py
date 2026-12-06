@@ -36,6 +36,98 @@ STANDARD_MAX_FLACKAR = 120
 STANDARD_MAX_CELLER = 250_000
 STANDARD_SPRIDNING_FAKTOR = (0.8, 1.25)
 """Spridningsavståndets faktorer för intervallet (kärnans standard)."""
+
+# --- Fläckgränsen följer området (åtgärdsplan 3.2, fynd L2/G6/W6/T3) -----------------------------
+# `max_flackar` = STANDARD_MAX_FLACKAR (förval, även uttryckligt 120) betyder: upp till 120 fläckar
+# räknas som förut; fler fläckar prövas mot serverns standardgränser med kostnadsmodellen nedan i
+# stället för att nekas. Ett annat uttryckligt `max_flackar` är en fast gräns som förut.
+# Alla konstanter för budgeten står här. Tidsgränsen gäller hela körningen (räknetid utan väntan
+# mellan jobben, webb.subproc_kor), och före och efter räknas i samma körning: budgeten delas därför
+# på EKOLOGI_JOBB_PER_KORNING jobb. Värdena är serverns förval (docker-compose.prod.yml) och står fast
+# i koden så att samma fråga alltid ger samma val; modellen följer INTE med om FLODEN_JOBB_MAX_TID_S
+# eller FLODEN_JOBB_MAX_RAM_MB ändras i driften.
+EKOLOGI_BUDGET_TID_S = 300.0
+"""Serverns tidsgräns för en körning (s), förvalet för FLODEN_JOBB_MAX_TID_S."""
+EKOLOGI_BUDGET_RAM_MB = 2200.0
+"""Serverns minnesgräns per barnprocess (MB); jobben räknas efter varandra, så den delas inte."""
+EKOLOGI_JOBB_PER_KORNING = 2
+"""Före och efter (ett ritat förslag) i samma körning; läget idag (ett jobb) räknas lika försiktigt
+så att valet blir detsamma i alla körningar av samma underlag."""
+EKOLOGI_MAL_ANDEL = 0.5
+"""Upplösningen väljs så att körningens skattning är högst halva gränsen (serverns vCPU kan vara
+långsammare och delad: väggtiden har uppmätts till två gånger CPU-tiden under last)."""
+EKOLOGI_GRANS_ANDEL = 0.6
+"""Hård kontroll efter att förslagets hus lagts in (husen kan dela fläckar): högst 60 %."""
+# Kostnadsmodell, kalibrerad på bench/verklig_storlek (matning_ekologi.json, 2026-12-05, CPU-tid i
+# serverns barnprocessväg; barrskog-nacka, 3 beräkningar): 2 209–220 900 celler, 41–150 fläckar,
+# 2,0–76,9 s CPU, toppminne 448–457 MB oberoende av cellantalet. dPC-steget växer med cirka m^3,5
+# till m^4 (150, 300, 450 fläckar: 6,1, 65, 352 s); modellen räknar med m^4 över 150 (försiktigt).
+_T_BAS_S = 1.5
+_T_PER_FLACK_OCH_CELL_S = 5.0e-7
+_T_PER_CELL_S = 1.0e-4
+_T_DPC_150_S = 2.9
+_RAM_BAS_MB = 460.0
+_RAM_PER_CELL_MB = 5.0e-4
+_RAM_PER_PAR_MB = 12 * 8 / 2**20
+
+
+def antal_ekologiberakningar(parametrar: Mapping[str, Any]) -> int:
+    """Antal konnektivitetsberäkningar per jobb: nätverkets scenarier och habitatvarianter, annars
+    tre (artprofil med intervallets två ändpunkter)."""
+    natverk = parametrar.get("natverk")
+    if natverk is None:
+        return 3
+    from ekologi import hamta_natverk
+
+    nv = hamta_natverk(str(natverk))
+    return max(1, len(nv.scenarier) + len(nv.habitatvarianter))
+
+
+def skattad_ekologikostnad(flackar: int, celler: int, berakningar: int) -> tuple[float, float]:
+    """Skattad tid (s) och toppminne (MB) för ett ekologijobb (kostnadsmodellen ovan)."""
+    m = max(0, int(flackar))
+    n = max(1, int(celler))
+    q = m / 150.0
+    dpc = _T_DPC_150_S * (q**4 if q > 1.0 else q**3)
+    tid = _T_BAS_S + berakningar * (_T_PER_FLACK_OCH_CELL_S * m * n + dpc) + _T_PER_CELL_S * n
+    ram = _RAM_BAS_MB + _RAM_PER_CELL_MB * n + _RAM_PER_PAR_MB * m * m
+    return tid, ram
+
+
+def ekologi_flackgrans(celler: int, berakningar: int, andel: float = EKOLOGI_MAL_ANDEL) -> int:
+    """Största fläckantal per jobb där körningen (EKOLOGI_JOBB_PER_KORNING jobb efter varandra) ryms
+    i `andel` av serverns tidsgräns och varje jobb i `andel` av minnesgränsen."""
+
+    def ryms(m: int) -> bool:
+        t, r = skattad_ekologikostnad(m, celler, berakningar)
+        return (
+            EKOLOGI_JOBB_PER_KORNING * t <= andel * EKOLOGI_BUDGET_TID_S
+            and r <= andel * EKOLOGI_BUDGET_RAM_MB
+        )
+
+    if not ryms(0):
+        return 0
+    lo, hi = 0, 10_000
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if ryms(mid):
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def flackgrans_foljer_omradet(parametrar: Mapping[str, Any]) -> bool:
+    """Sant när `max_flackar` är förvalet: gränsen följer då området och serverns budget."""
+    return int(parametrar.get("max_flackar", STANDARD_MAX_FLACKAR)) == STANDARD_MAX_FLACKAR
+
+
+def _budget_text(flackar: int, celler: int, berakningar: int) -> str:
+    t, _ = skattad_ekologikostnad(flackar, celler, berakningar)
+    return (
+        f"skattat {EKOLOGI_JOBB_PER_KORNING * t:.0f} s för före och efter av serverns "
+        f"{EKOLOGI_BUDGET_TID_S:g} s"
+    )
 _PARAMETRAR = {
     "artprofil",
     "natverk",
@@ -383,11 +475,28 @@ class Konnektivitet(Analyslosare):
             habitat = extrahera_habitatflackar(
                 slag, profil, cell_m=cell, x_min_m=mos.x_min_m, y_max_m=mos.y_max_m, kronhojd_m=kron
             )
-            if len(habitat.flackar) > int(p["max_flackar"]):
-                raise LosarFel(
-                    f"{self.namn}: {len(habitat.flackar)} habitatfläckar, över max_flackar="
-                    f"{p['max_flackar']}. Antalet fläckpar växer kvadratiskt; höj max_flackar, "
-                    "öka cellstorlek_m eller välj en profil med större min_area_m2."
+            m_fl = len(habitat.flackar)
+            if m_fl > int(p["max_flackar"]):
+                if not flackgrans_foljer_omradet(p):
+                    raise LosarFel(
+                        f"{self.namn}: {m_fl} habitatfläckar, över max_flackar="
+                        f"{p['max_flackar']}. Antalet fläckpar växer kvadratiskt; höj max_flackar, "
+                        "öka cellstorlek_m eller välj en profil med större min_area_m2."
+                    )
+                grans = ekologi_flackgrans(int(slag.size), 3, EKOLOGI_GRANS_ANDEL)
+                if m_fl > grans:
+                    rek = cell * max(2, math.ceil(math.sqrt(m_fl / max(grans, 1))))
+                    raise LosarFel(
+                        f"{self.namn}: {m_fl} habitatfläckar i området ({slag.size} celler à "
+                        f"{cell:g} m); serverns tidsgräns räcker till högst {grans} fläckar "
+                        f"({_budget_text(m_fl, int(slag.size), 3)}). Öka cellstorlek_m till "
+                        f"ungefär {rek:g} m, minska området eller välj en profil med större "
+                        "min_area_m2."
+                    )
+                varningar.append(
+                    f"{m_fl} habitatfläckar, fler än förvalsgränsen {STANDARD_MAX_FLACKAR}: "
+                    f"gränsen följer i stället området ({slag.size} celler à {cell:g} m ger högst "
+                    f"{grans} fläckar, {_budget_text(m_fl, int(slag.size), 3)})."
                 )
             res = berakna_konnektivitet(
                 slag,
@@ -646,85 +755,104 @@ def _kor_natverk(losare: Konnektivitet, k: LosarKontext) -> LosarUtdata:
     if hus_kod is None:
         raise LosarFel(f"{namn}: 'biotop_klasskoder' saknar klassen 'byggnad'.")
     konfig = las_markslagskonfig()
-    try:
-        mos = bygg_ytmosaik([r.mapp for r in k.scenario.rutor], cell, omsampling="max")
-    except GeometriFel as exc:
-        raise LosarFel(f"{namn}: {exc}") from exc
-    slag, _ = konfig.oversatt(mos.markslag, None)
-    hus_mask = slag == 2
-    klasser, andrade = lagg_hus_som_nmd51(
-        NmdLager(klasser, x0, y1, cell), hus_mask, mos.x_min_m, mos.y_max_m, cell, int(hus_kod)
-    )
-    rensade = 0
-    if not biotop:
-        klasser, rensade = rensa_rivna_hus_i_nmd(
-            klasser,
-            x0,
-            y1,
-            cell,
-            mos.markslag,
-            mos.x_min_m,
-            mos.y_max_m,
-            cell,
-            hus_kod=int(hus_kod),
+
+    def forbered(
+        cell: float, klasser: NDArray[np.uint8]
+    ) -> tuple[NDArray[np.uint8], NDArray[np.bool_] | None, dict[str, Any] | None, int, list[str], Any]:
+        """Hus, VMI och trädlager på klassrastret vid `cell`, och habitatfläckarna."""
+        varningar: list[str] = []
+        try:
+            mos = bygg_ytmosaik([r.mapp for r in k.scenario.rutor], cell, omsampling="max")
+        except GeometriFel as exc:
+            raise LosarFel(f"{namn}: {exc}") from exc
+        slag, _ = konfig.oversatt(mos.markslag, None)
+        hus_mask = slag == 2
+        klasser, andrade = lagg_hus_som_nmd51(
+            NmdLager(klasser, x0, y1, cell), hus_mask, mos.x_min_m, mos.y_max_m, cell, int(hus_kod)
         )
-        if rensade:
-            varningar.append(
-                f"{andrade} celler lades som byggnad ur K1/K9 (NMD 51) och {rensade} rivna "
-                "byggnadsceller rensades från NMD 51 till öppen mark/grönyta enligt K1/K9."
+        rensade = 0
+        if not biotop:
+            klasser, rensade = rensa_rivna_hus_i_nmd(
+                klasser,
+                x0,
+                y1,
+                cell,
+                mos.markslag,
+                mos.x_min_m,
+                mos.y_max_m,
+                cell,
+                hus_kod=int(hus_kod),
             )
+            if rensade:
+                varningar.append(
+                    f"{andrade} celler lades som byggnad ur K1/K9 (NMD 51) och {rensade} rivna "
+                    "byggnadsceller rensades från NMD 51 till öppen mark/grönyta enligt K1/K9."
+                )
+            else:
+                varningar.append(
+                    f"{andrade} celler lades som byggnad ur K1/K9 (NMD 51); inga byggnadsceller "
+                    "rensades från NMD 51."
+                )
         else:
             varningar.append(
-                f"{andrade} celler lades som byggnad ur K1/K9 (NMD 51); inga byggnadsceller "
-                "rensades från NMD 51."
+                f"{andrade} celler lades som byggnad ur K1/K9 (klassen byggnad); "
+                "rivna hus tas inte bort ur biotopunderlaget."
             )
-    else:
-        varningar.append(
-            f"{andrade} celler lades som byggnad ur K1/K9 (klassen byggnad); "
-            "rivna hus tas inte bort ur biotopunderlaget."
-        )
-    if p.get("anvand_vmi"):
-        vfil = k.indata.get("kand_vatmark")
-        vmi_lager = geo_mark.vmi if geo_mark is not None else None
-        if (vfil is None and vmi_lager is None) or nv.vmi_klass is None or klasskoder is None:
-            raise LosarFel(
-                f"{namn}: anvand_vmi kräver indata 'kand_vatmark' (eller VMI-lager i geografin), ett "
-                "nätverk med vmi_klass och 'biotop_klasskoder'."
+        if p.get("anvand_vmi"):
+            vfil = k.indata.get("kand_vatmark")
+            vmi_lager = geo_mark.vmi if geo_mark is not None else None
+            if (vfil is None and vmi_lager is None) or nv.vmi_klass is None or klasskoder is None:
+                raise LosarFel(
+                    f"{namn}: anvand_vmi kräver indata 'kand_vatmark' (eller VMI-lager i geografin), ett "
+                    "nätverk med vmi_klass och 'biotop_klasskoder'."
+                )
+            if vmi_lager is None:
+                assert vfil is not None  # kontrollerat ovan
+                vmi_lager = las_vmi_mask(vfil)
+            vm = stampla_pa_grid(vmi_lager, x0, y1, cell, klasser.shape)
+            klasser = np.where(vm & (klasser != hus_kod), np.uint8(klasskoder[nv.vmi_klass]), klasser)
+            varningar.append(
+                "Känd våtmark ur VMI (äldre inventering, 1981-2005) används som habitat; lagret kan vara inaktuellt."
             )
-        if vmi_lager is None:
-            assert vfil is not None  # kontrollerat ovan
-            vmi_lager = las_vmi_mask(vfil)
-        vm = stampla_pa_grid(vmi_lager, x0, y1, cell, klasser.shape)
-        klasser = np.where(vm & (klasser != hus_kod), np.uint8(klasskoder[nv.vmi_klass]), klasser)
-        varningar.append(
-            "Känd våtmark ur VMI (äldre inventering, 1981-2005) används som habitat; lagret kan vara inaktuellt."
-        )
-    trad_dok: dict[str, Any] | None = None
-    undantag: NDArray[np.bool_] | None = None
-    tfil = k.indata.get("tradpunkter")
-    if tfil is not None and not p.get("anvand_trad"):
-        raise LosarFel(f"{namn}: indata 'tradpunkter' kräver parametern anvand_trad = true.")
-    if p.get("anvand_trad"):
-        klasser, undantag, trad_dok, trad_varn = _tradlager_i_raster(
-            namn, nv, klasser, x0, y1, cell, geo_mark, tfil, int(hus_kod)
-        )
-        varningar += trad_varn
-    ok = set(profil.motstand_per_markslag)
-    saknade = int(np.count_nonzero(~np.isin(klasser, sorted(ok))))
-    if saknade:
-        varningar.append(
-            f"{saknade} celler har en klass som saknas i nätverkets tabell: standardmotstånd "
-            f"({profil.standard_motstand:g}) gäller där (flaggat antagande)."
-        )
-    try:
-        habitat = extrahera_habitatflackar(
-            klasser, profil, cell_m=cell, x_min_m=x0, y_max_m=y1, undantag_min_area=undantag
-        )
-        if len(habitat.flackar) > int(p["max_flackar"]):
+        trad_dok: dict[str, Any] | None = None
+        undantag: NDArray[np.bool_] | None = None
+        tfil = k.indata.get("tradpunkter")
+        if tfil is not None and not p.get("anvand_trad"):
+            raise LosarFel(f"{namn}: indata 'tradpunkter' kräver parametern anvand_trad = true.")
+        if p.get("anvand_trad"):
+            klasser, undantag, trad_dok, trad_varn = _tradlager_i_raster(
+                namn, nv, klasser, x0, y1, cell, geo_mark, tfil, int(hus_kod)
+            )
+            varningar += trad_varn
+        ok = set(profil.motstand_per_markslag)
+        saknade = int(np.count_nonzero(~np.isin(klasser, sorted(ok))))
+        if saknade:
+            varningar.append(
+                f"{saknade} celler har en klass som saknas i nätverkets tabell: standardmotstånd "
+                f"({profil.standard_motstand:g}) gäller där (flaggat antagande)."
+            )
+        try:
+            habitat = extrahera_habitatflackar(
+                klasser, profil, cell_m=cell, x_min_m=x0, y_max_m=y1, undantag_min_area=undantag
+            )
+        except EkologiFel as exc:
+            raise LosarFel(f"{namn}: {exc}") from exc
+        return klasser, undantag, trad_dok, rensade, varningar, habitat
+
+    forb = forbered(cell, klasser)
+    m_fl = len(forb[5].flackar)
+    if m_fl > int(p["max_flackar"]):
+        if not flackgrans_foljer_omradet(p):
             raise LosarFel(
-                f"{namn}: {len(habitat.flackar)} habitatfläckar, över max_flackar={p['max_flackar']}. "
+                f"{namn}: {m_fl} habitatfläckar, över max_flackar={p['max_flackar']}. "
                 "Antalet fläckpar växer kvadratiskt; höj max_flackar eller öka cellstorlek_m."
             )
+        cell, forb = _valj_cell_for_flackar(
+            namn, nv, profil, lager, cell, forb, forbered, cell_angiven=p["cellstorlek_m"] is not None
+        )
+    klasser, undantag, trad_dok, rensade, forb_varn, habitat = forb
+    varningar += forb_varn
+    try:
         res = {}
         for sid, pr in profiler.items():
             res[sid] = berakna_konnektivitet(
@@ -856,6 +984,112 @@ def _kor_natverk(losare: Konnektivitet, k: LosarKontext) -> LosarUtdata:
         },
         varningar=tuple(varningar),
     )
+
+
+def _flackar_i_markunderlaget(lager: Any, cell: float, profil: Any) -> tuple[int, int]:
+    """Fläckar och celler i markunderlaget vid `cell`, utan hus, VMI och träd.
+
+    Underlaget är detsamma för före och efter, så valet av cellstorlek blir detsamma i båda."""
+    from ekologi import extrahera_habitatflackar
+
+    kl = lager.klasser if abs(cell - lager.cell_m) <= 1e-9 else _omsampla(lager, cell)
+    hab = extrahera_habitatflackar(
+        kl, profil, cell_m=cell, x_min_m=lager.x_min_m, y_max_m=lager.y_max_m
+    )
+    return len(hab.flackar), int(kl.size)
+
+
+def _valj_cell_for_flackar(
+    namn: str,
+    nv: Any,
+    profil: Any,
+    lager: Any,
+    cell0: float,
+    forb0: tuple[Any, ...],
+    forbered: Any,
+    *,
+    cell_angiven: bool,
+) -> tuple[float, tuple[Any, ...]]:
+    """Fler fläckar än förvalsgränsen (åtgärdsplan 3.2): gränsen följer området och serverns
+    tidsgräns. Anropas bara där lösaren tidigare nekade (fläckar > `STANDARD_MAX_FLACKAR`).
+
+    1. Ryms fläckarna i markunderlaget vid `cell0` i målet (EKOLOGI_MAL_ANDEL) räknas det vid `cell0`.
+    2. Annars, om `cellstorlek_m` inte angavs: grövre celler (multiplar av underlagets cell, högst
+       så grova att nätverkets minsta fläck täcker en cell) tills fläckarna ryms i målet.
+    3. Annars ett fel med vad som ryms och vad användaren kan göra.
+    Valet görs på markunderlaget (lika för före och efter); efter husen kontrolleras de verkliga
+    fläckarna mot den hårda gränsen (EKOLOGI_GRANS_ANDEL)."""
+    from ekologi import EkologiFel
+
+    n_ber = max(1, len(nv.scenarier) + len(nv.habitatvarianter))
+    # Grövst: nätverkets minsta fläck täcker minst en cell (multipel av underlagets cell).
+    cell_max = float(lager.cell_m) * max(
+        1, math.floor(math.sqrt(float(profil.min_area_m2)) / float(lager.cell_m) + 1e-9)
+    )
+    m_fore = len(forb0[5].flackar)
+    try:
+        m_mark, n_mark = _flackar_i_markunderlaget(lager, cell0, profil)
+        if m_mark <= ekologi_flackgrans(n_mark, n_ber):
+            vald: float | None = cell0
+        else:
+            vald = None
+            if not cell_angiven:
+                f = math.floor(cell0 / float(lager.cell_m) + 1e-9) + 1
+                while float(lager.cell_m) * f <= cell_max + 1e-9:
+                    c = float(lager.cell_m) * f
+                    m_c, n_c = _flackar_i_markunderlaget(lager, c, profil)
+                    if m_c <= ekologi_flackgrans(n_c, n_ber):
+                        vald = c
+                        break
+                    f += 1
+    except EkologiFel as exc:
+        raise LosarFel(f"{namn}: {exc}") from exc
+    n0 = int(forb0[0].size)
+    # Gränsen som valet faktiskt prövades mot (målet, i markunderlaget vid cell0).
+    g_mal0 = ekologi_flackgrans(n_mark, n_ber)
+    mark_txt = "" if m_mark == m_fore else f"; {m_mark} i markunderlaget utan husen"
+    if vald is None:
+        rad = (
+            f"{namn}: {m_fore} habitatfläckar för nätverket {nv.natverk_id} i området ({n0} celler à "
+            f"{cell0:g} m{mark_txt}). Serverns tidsgräns för före och efter räcker till högst "
+            f"{g_mal0} fläckar vid den cellstorleken ({_budget_text(m_mark, n_mark, n_ber)}). "
+        )
+        if cell_angiven:
+            raise LosarFel(
+                rad + "Ta bort cellstorlek_m så väljer Floden en grövre cellstorlek själv, "
+                "eller välj ett annat habitatnätverk eller ett mindre område."
+            )
+        raise LosarFel(
+            rad + f"Inte heller grövre celler upp till {cell_max:g} m (nätverkets minsta fläck, "
+            f"{profil.min_area_m2:g} m², ska täcka minst en cell) räcker. Välj ett annat "
+            "habitatnätverk (med större minsta fläck eller kortare spridningsavstånd) eller ett "
+            "mindre område."
+        )
+    forb = forb0 if vald == cell0 else forbered(vald, _omsampla(lager, vald))
+    m = len(forb[5].flackar)
+    n = int(forb[0].size)
+    g = ekologi_flackgrans(n, n_ber, EKOLOGI_GRANS_ANDEL)
+    if m > g:
+        raise LosarFel(
+            f"{namn}: {m} habitatfläckar vid {vald:g} m ({n} celler) efter att husen lagts in, fler "
+            f"än serverns tidsgräns för före och efter räcker till ({g}; "
+            f"{_budget_text(m, n, n_ber)}). Välj ett annat habitatnätverk eller ett mindre område."
+        )
+    if vald == cell0:
+        text = (
+            f"{m} habitatfläckar, fler än förvalsgränsen {STANDARD_MAX_FLACKAR}: gränsen följer i "
+            f"stället området ({n} celler à {vald:g} m ger högst {g_mal0} fläckar för före och "
+            f"efter, {_budget_text(m, n, n_ber)}). Räknat med oförändrad cellstorlek."
+        )
+    else:
+        text = (
+            f"{m_fore} habitatfläckar vid {cell0:g} m ryms inte inom serverns tidsgräns för före "
+            f"och efter (högst {g_mal0} vid den cellstorleken{mark_txt}); cellstorleken valdes "
+            f"automatiskt till {vald:g} m. Resultatet är grövre: {m_fore} fläckar vid {cell0:g} m "
+            f"blev {m} vid {vald:g} m (sammanslagna eller under minsta fläckarean; {n} celler, "
+            f"{_budget_text(m, n, n_ber)}). Ange cellstorlek_m för en annan upplösning."
+        )
+    return vald, (*forb[:4], [*forb[4], text], forb[5])
 
 
 def _tradlager_i_raster(

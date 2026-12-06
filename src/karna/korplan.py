@@ -57,6 +57,8 @@ _STANDARD_NAN_TROSKEL_ANDEL = MAX_TILLATEN_KARNA_NAN_ANDEL
 _MAX_EKOLOGI_FLACK_RASTER_CELLER = 2_000_000
 _STANDARD_EKOLOGI_MAX_CELLER = 250_000
 _STANDARD_EKOLOGI_MAX_FLACKAR = 40
+_LOSARENS_MAX_FLACKAR = 120
+"""= `ekologi_losare.STANDARD_MAX_FLACKAR`: då följer fläckgränsen området (åtgärdsplan 3.2)."""
 _ADAPTIV_KRETS_MAL_CELLER = 30_000
 
 
@@ -1010,7 +1012,27 @@ def _ekologi_detaljer(
             atgarder.append(
                 f"Öka cellstorlek_m till minst {rek_cell:g} m eller minska fokusområdet."
             )
-    if flackar is not None and flackar > effektiv_max_flackar:
+    if (
+        flackar is not None
+        and flackar > effektiv_max_flackar
+        and max_ekologi_flackar is None
+        and p.get("max_flackar") == _LOSARENS_MAX_FLACKAR
+    ):
+        # Åtgärdsplan 3.2: med lösarens förval följer fläckgränsen området och serverns tidsgräns;
+        # lösaren väljer själv cellstorlek (eller nekar med besked). Ingen hinder här.
+        from karna.ekologi_losare import antal_ekologiberakningar, ekologi_flackgrans
+
+        try:
+            grans = ekologi_flackgrans(celler, antal_ekologiberakningar(p))
+        except Exception:  # noqa: BLE001 - förhandsgranskningen faller inte på uppskattningen
+            grans = effektiv_max_flackar
+        if flackar > grans:
+            atgarder.append(
+                f"{j.etikett}: {flackar} habitatfläckar ryms inte vid cellstorlek {cell_m:g} m "
+                f"(högst {grans}); lösaren väljer en grövre cellstorlek själv eller nekar med "
+                "besked."
+            )
+    elif flackar is not None and flackar > effektiv_max_flackar:
         faktor_f = max(2, math.ceil(math.sqrt(flackar / effektiv_max_flackar)))
         cand = float(cell_m * faktor_f)
         rek_cell = cand if rek_cell is None else max(rek_cell, cand)
