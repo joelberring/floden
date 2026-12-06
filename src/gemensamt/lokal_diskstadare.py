@@ -866,8 +866,7 @@ def samla_skyddade_korningar(
                     skyddade.update(_extrahera_korning_ids(data))
             if olasbara:
                 varn.append(
-                    f"Oläsbar mapp under projektroten ({', '.join(sorted(set(olasbara)))}); "
-                    "alla körningar skyddas."
+                    "En mapp under projektroten gick inte att läsa; alla körningar skyddas."
                 )
                 skydda_alla_projekt = True
 

@@ -89,6 +89,7 @@ Nästa – ägaren på servern, efter sammanslagning och när den nya avbildning
 5. Först när listan ser rätt ut: ta bort raden `FLODEN_AUTO_STADA_DISK=0` ur `.env` (eller sätt den till
    `1`) och kör `docker compose -f docker-compose.prod.yml up -d`. Följ sedan loggen efter första
    svepet: `docker compose -f docker-compose.prod.yml logs floden | grep "diskstädning"`.
+- Granskarens två sista noteringar (2026-12-06): kartavtryckets hemlighet (och varje del i en kommaseparerad) måste vara minst `konto.nycklar.MIN_LANGD` tecken, annars signeras inget och kontrollen ritar om som utan hemlighet; städarens varning om oläsbar projektmapp nämner inte längre mappnamnet (testet kontrollerar det).
 
 ## 2026-12-04 – Etapp 2, paket 2.1–2.2 – En kö och en minnesbudget (W5, L8, T6, K8, K3)
 Gjort (två commits, en PR, gren `e2-1-ko`):

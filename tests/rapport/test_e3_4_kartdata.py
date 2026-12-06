@@ -10,6 +10,7 @@ avtryck och fel hemlighet ska stoppa exporten. Utan giltig signatur är kontroll
 from __future__ import annotations
 
 import hashlib
+import hmac
 import io
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -19,6 +20,7 @@ from PIL import Image
 
 import floden_mcp.karna_api as karna_api
 import rapport.figurer as figurer
+import rapport.kartdata as kartdata
 from tests.demovarld.test_demo import Demo
 from tests.rapport.test_skissrapport import Miljo
 
@@ -239,6 +241,35 @@ def test_fel_hemlighet_ger_omritning_och_bytt_hemlighet_med_gammal_kvar_godtas(
     # Byte enligt docs/DRIFT.md: ny först, gammal efter komma -> gamla signaturer gäller.
     monkeypatch.setenv(HEMLIGHET, "hemlighet-b,hemlighet-a")
     assert m.fel(r, SPAR) == []
+
+
+@pytest.mark.parametrize("kort", ["a", "ab", "1234567"])
+def test_kort_hemlighet_ger_ingen_signatur_och_godtas_inte(
+    m: Miljo, monkeypatch: pytest.MonkeyPatch, kort: str
+) -> None:
+    """Kortare än `konto.nycklar.MIN_LANGD`: signaturen skulle gå att gissa fram offline."""
+    monkeypatch.setenv(HEMLIGHET, kort)
+    r = _rapport(m)
+    assert all("signatur" not in k.meta["kartdata"] for k in r.kartor)
+    # Kommaseparerat: en kort del ger ingen nyckel, den långa fungerar.
+    monkeypatch.setenv(HEMLIGHET, f"{kort},hemlighet-a")
+    r2 = _rapport(m)
+    assert all(isinstance(k.meta["kartdata"].get("signatur"), str) for k in r2.kartor)
+    # En signatur gjord med den korta hemligheten godtas inte, ens när den är rätt beräknad.
+    monkeypatch.setenv(HEMLIGHET, "hemlighet-a")
+    k = r2.kartor[0]
+    innehall = dict(
+        rapport_id=r2.rapport_id, kart_id=k.kart_id, korning_id=k.korning_id, lager_id=k.meta.get("lager_id", ""),
+        typ=k.typ, analys=k.analys, scenario=k.scenario, png_sha256="x", avtryck=k.meta["kartdata"],
+    )  # fmt: skip
+    falsk = hmac.new(
+        hmac.new(kort.encode(), b"floden-kartdata-v1", hashlib.sha256).digest(),
+        kartdata._signaturinnehall(**innehall),
+        hashlib.sha256,
+    ).hexdigest()
+    monkeypatch.setenv(HEMLIGHET, kort)
+    assert kartdata.signatur_stammer(falsk, innehall) is False
+    assert kartdata.signera(innehall) is None
 
 
 def test_hemligheten_hamnar_inte_i_rapporten(m: Miljo, monkeypatch: pytest.MonkeyPatch) -> None:

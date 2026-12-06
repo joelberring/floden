@@ -268,7 +268,7 @@ def test_oläsbar_mapp_under_projektroten_skyddar_alla_korningar(
     res = stada_lokal_disk(konfig, torrkor=False, nu_ts=NU)
     monkeypatch.undo()
     assert a.is_dir()
-    assert any("Oläsbar mapp under projektroten" in v for v in res.varningar), res.varningar
+    assert any("mapp under projektroten gick inte att läsa" in v for v in res.varningar), res.varningar
 
 
 def test_oläsbar_rapportfil_skyddar_alla_korningar(
@@ -455,4 +455,5 @@ def test_resultatet_har_inga_absoluta_sokvagar(
         assert res.varningar, fall
         assert str(tmp_path) not in text, text
         assert "/tmp" not in text and str(Path.home()) not in text, text
+        assert "p1" not in text, text  # projektmappens namn (kan vara ett projektnamn)
     monkeypatch.undo()

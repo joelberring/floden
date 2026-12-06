@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Final
 import numpy as np
 
 from gemensamt.hash import sha256_fil
+from konto.nycklar import MIN_LANGD
 
 if TYPE_CHECKING:
     from rapport.skissrapport import RapportTjanst
@@ -78,12 +79,16 @@ _SIGNATURETIKETT: Final[bytes] = b"floden-kartdata-v1"
 
 
 def _signeringsnycklar(miljo: Mapping[str, str] | None = None) -> list[bytes]:
-    """Nycklar härledda ur serverns hemlighet (första signerar, alla prövas); tom lista utan hemlighet."""
+    """Nycklar härledda ur serverns hemlighet (första signerar, alla prövas); tom lista utan hemlighet.
+
+    Delar kortare än `konto.nycklar.MIN_LANGD` ger ingen nyckel: en kort hemlighet går att gissa fram
+    offline ur signaturen i rapport.json, så då signeras inget och inget godtas.
+    """
     raw = (os.environ if miljo is None else miljo).get(HEMLIGHET_MILJOVARIABEL) or ""
     return [
         hmac.new(d.strip().encode("utf-8"), _SIGNATURETIKETT, hashlib.sha256).digest()
         for d in raw.split(",")
-        if d.strip()
+        if len(d.strip()) >= MIN_LANGD
     ]
 
 
