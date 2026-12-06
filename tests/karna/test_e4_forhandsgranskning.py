@@ -71,11 +71,12 @@ def test_vsc_godkanns_nar_den_ryms(tmp_path: Path, ruta_500: Path) -> None:
 def test_sol_skattning_nara_uppmatt_och_hellre_over(tmp_path: Path, ruta_500: Path) -> None:
     """T2/G7: sol skattades till 75 s och 443 MB (uppmätt 16 s CPU och 327 MB)."""
     plan = _plan(tmp_path, ruta_500, "dagsljus.soltimmar_mark", SOL)
-    res = forhandsgranska(plan, ram_grans_mb=400.0, tid_grans_s=60.0)
+    res = forhandsgranska(plan, ram_grans_mb=500.0, tid_grans_s=60.0)
     assert res.godkand, res.hinder
     j = res.jobb[0]
-    assert 16.1 <= j.uppskattad_tid_s <= 1.5 * 16.1
-    assert 327.3 <= j.uppskattad_ram_mb <= 1.15 * 327.3
+    # Över både mätmaskinens (16,1 s) och granskarens (19,9 s) CPU-tid, med marginal.
+    assert 19.9 <= j.uppskattad_tid_s <= 2.0 * 16.1
+    assert 327.3 <= j.uppskattad_ram_mb <= 1.25 * 327.3
     assert j.skattning_osaker == ()
 
 
@@ -150,7 +151,7 @@ def test_osaker_skattning_varnar_i_stallet_for_att_neka(tmp_path: Path) -> None:
     tid = forhandsgranska(plan).jobb[0].uppskattad_tid_s
     strax = forhandsgranska(plan, ram_grans_mb=2200.0, tid_grans_s=0.8 * tid)
     assert strax.godkand, strax.hinder
-    assert any("felmarginal" in v and "osäker" in v for v in strax.varningar)
+    assert any("avbrytas" in v and "osäker" in v for v in strax.varningar)
     assert strax.jobb[0].skattning_osaker
     langt = forhandsgranska(plan, ram_grans_mb=2200.0, tid_grans_s=0.2 * tid)
     assert not langt.godkand
@@ -159,12 +160,15 @@ def test_osaker_skattning_varnar_i_stallet_for_att_neka(tmp_path: Path) -> None:
 def test_kalibrerad_skattning_nekas_bara_utanfor_felmarginalen(
     tmp_path: Path, ruta_500: Path
 ) -> None:
+    """Kalibrerad lösare (granskningen av #274): över gränsen nekas, i bandet strax under
+    varnas, längre ned godkänns utan varning. Ingen gråzon över gränsen."""
     plan = _plan(tmp_path, ruta_500, "dagsljus.soltimmar_mark", SOL)
     tid = forhandsgranska(plan).jobb[0].uppskattad_tid_s
-    nara = forhandsgranska(plan, tid_grans_s=tid / (0.5 * (1.0 + korplan_mod.OSAKERHET_TID)))
-    assert nara.godkand and nara.varningar
-    over = forhandsgranska(plan, tid_grans_s=0.9 * tid / korplan_mod.OSAKERHET_TID)
-    assert not over.godkand
+    assert not forhandsgranska(plan, tid_grans_s=0.99 * tid).godkand
+    nara = forhandsgranska(plan, tid_grans_s=tid / (0.5 * (1.0 + korplan_mod.VARNINGSBAND)))
+    assert nara.godkand and any("avbrytas av tidsgränsen" in v for v in nara.varningar)
+    langt = forhandsgranska(plan, tid_grans_s=2.0 * tid)
+    assert langt.godkand and not langt.varningar
 
 
 def test_luft_lbm_pa_en_kvadratkilometer_nekas(tmp_path: Path) -> None:
@@ -187,12 +191,12 @@ def test_luft_lbm_pa_en_kvadratkilometer_nekas(tmp_path: Path) -> None:
 def test_rad_for_sol_ger_ett_tidsfonster_som_ryms(tmp_path: Path, ruta_500: Path) -> None:
     """K5: rådet nämnde cellstorlek_m och azimutriktningar, som webben inte kan ändra."""
     plan = _plan(tmp_path, ruta_500, "dagsljus.soltimmar_mark", SOL)
-    res = forhandsgranska(plan, ram_grans_mb=2200.0, tid_grans_s=6.0)
+    res = forhandsgranska(plan, ram_grans_mb=2200.0, tid_grans_s=15.0)
     assert not res.godkand
     rad = " ".join(res.atgarder)
     m = re.search(r"med (\d+)–(\d+) skattas (\d+) s och (\d+) MB", rad)
     assert m is not None, rad
-    assert int(m.group(3)) <= 6
+    assert int(m.group(3)) <= 15
     # Inställningarna som rådet nämner finns i webben och i frågan.
     from webb.kartverktyg import _SOL_NYCKLAR
 
@@ -205,7 +209,7 @@ def test_rad_for_sol_ger_ett_tidsfonster_som_ryms(tmp_path: Path, ruta_500: Path
             {**SOL, "start_timme": int(m.group(1)), "slut_timme": int(m.group(2))},
         ),
         ram_grans_mb=2200.0,
-        tid_grans_s=6.0,
+        tid_grans_s=15.0,
     )
     assert kort.godkand, kort.hinder
     assert "azimutriktningar" not in rad
@@ -253,10 +257,18 @@ def test_rad_beror_pa_orsaken(tmp_path: Path, ruta_500: Path) -> None:
     bara_tid = forhandsgranska(dyn, ram_grans_mb=2200.0, tid_grans_s=0.01)
     assert any("statisk" in a for a in bara_tid.atgarder)
 
-    svf = _plan(tmp_path, ruta_500, "dagsljus.svf_mark", {"cellstorlek_m": 1})
-    res = forhandsgranska(svf, ram_grans_mb=2200.0, tid_grans_s=1.0)
+    svf = _plan(
+        tmp_path, ruta_500, "dagsljus.svf_mark", {"cellstorlek_m": 1, "azimutriktningar": 180}
+    )
+    res = forhandsgranska(svf, ram_grans_mb=2200.0, tid_grans_s=30.0)
     assert not res.godkand
     assert all("avgränsning" not in a and "cellstorlek_m = 2" in a for a in res.atgarder)
+    # Rådet om grövre celler ges bara när förhandsgranskningen skattar att det ryms.
+    m = re.search(r"cellstorlek_m = 2: skattas (\d+) s", " ".join(res.atgarder))
+    assert m is not None and int(m.group(1)) <= 30
+    ingen = forhandsgranska(svf, ram_grans_mb=250.0, tid_grans_s=300.0)
+    assert ingen.atgarder and all("cellstorlek_m = 2:" not in a for a in ingen.atgarder)
+    assert any("Inte heller" in a for a in ingen.atgarder)
 
 
 def test_fasta_starttiden_raknas_en_gang_per_korning(tmp_path: Path) -> None:
@@ -283,3 +295,138 @@ def test_fasta_starttiden_raknas_en_gang_per_korning(tmp_path: Path) -> None:
     bas_s = korplan_mod.KALIBRERING["vatten.statisk_fyllning"].tid_bas_s
     assert res.total_uppskattad_tid_s < sum(j.uppskattad_tid_s for j in res.jobb)
     assert res.total_uppskattad_tid_s >= bas_s
+
+
+# --------------------------------------------------------------------------- 4.1 numeriska gränser
+# Alla uppmätta fall (CPU-tid s, toppminne MB; None = inte mätt): bench/forhandsgranskning
+# (mätmaskinen), granskarens omkörning av #274 (annan maskin), demovärlden, bench/verklig_storlek
+# och bench/tillrinning. Skattningen (med marginaler) får inte ligga under något av dem, och inte
+# över 3,5 gånger (då nekas för mycket). Halverade konstanter fångas här.
+
+_SOL_FALL = [
+    # (sida m, cellstorlek m, riktningar: "sol" | "alla" | (start, slut), cpu_s, ram_mb, källa)
+    (500, 1, "sol", 16.1, 327.3, "mätmaskinen"),
+    (500, 1, "sol", 19.9, None, "granskaren"),
+    (500, 1, "sol", 20.4, None, "demovärlden, granskaren"),
+    (1000, 1, "sol", 90.2, 634.8, "mätmaskinen"),
+    (1000, 1, "sol", 86.1, 635.9, "demovärlden"),
+    (1500, 1, "sol", 253.5, 1149.0, "granskaren"),
+    (1874, 1, "sol", 508.9, 1673.1, "bench/verklig_storlek"),
+    (1874, 1, (10, 14), 157.0, 945.4, "mätmaskinen, rådet"),
+    (500, 2, "sol", 3.7, 262.7, "mätmaskinen"),
+    (500, 2, "sol", 4.6, None, "granskaren"),
+    (1000, 2, "sol", 15.6, 338.4, "mätmaskinen"),
+    (1874, 2, "sol", 54.2, 629.8, "mätmaskinen"),
+    (500, 1, "alla", 32.6, 408.0, "mätmaskinen, SVF"),
+    (1000, 1, "alla", 181.4, 963.3, "mätmaskinen, SVF"),
+]
+
+
+def _sol_geometri(sida: int, cell: int, rikt: Any) -> tuple[int, int, int]:
+    """(riktningar, målceller, cellsteg) för en ensam K1-ruta som i mätfallet."""
+    n = round(sida / cell)
+    radie = 60.0 / __import__("math").tan(__import__("math").radians(5.0))
+    if rikt == "alla":
+        riktningar: Any = range(180)
+    else:
+        start, slut = (0.0, 24.0) if rikt == "sol" else rikt
+        riktningar = korplan_mod._sol_riktningar(  # noqa: SLF001
+            SOL, 180, 150_000.0 + sida / 2, 6_575_000.0 + sida / 2, start, slut
+        )
+    steg = korplan_mod._cellsteg_per_riktning(  # noqa: SLF001
+        180, riktningar, radie / cell, (n, n), (0, n, 0, n)
+    )
+    return len(riktningar), n * n, sum(steg.values())
+
+
+def _ra(kal: Any, tid: float, ram: float) -> tuple[float, float]:
+    """Modellen utan marginaler: på mätmaskinen (där konstanterna anpassades "hellre över")
+    ska den ligga på eller över det uppmätta; då fångas en halverad konstant även när
+    marginalerna annars skulle dölja den."""
+    f = korplan_mod.TIDSFAKTOR_SERVER * korplan_mod.SAKERHETSMARGINAL_TID * kal.marginal_tid
+    return tid / f, ram / kal.marginal_ram
+
+
+_EGNA = ("mätmaskinen", "verklig_storlek", "bench/verklig_storlek", "tillrinning")
+
+
+@pytest.mark.parametrize(("sida", "cell", "rikt", "cpu_s", "ram_mb", "kalla"), _SOL_FALL)
+def test_horisontpass_inte_under_nagot_uppmatt_fall(
+    sida: int, cell: int, rikt: Any, cpu_s: float, ram_mb: float | None, kalla: str
+) -> None:
+    kal = korplan_mod.KALIBRERING["dagsljus.horisontpass"]
+    n_rikt, mal, cellsteg = _sol_geometri(sida, cell, rikt)
+    tid = korplan_mod._tid_s(kal, cellsteg)  # noqa: SLF001
+    assert cpu_s <= tid <= 3.5 * cpu_s, (kalla, tid)
+    k1 = mal * cell * cell
+    ram = korplan_mod._ram_mb(  # noqa: SLF001
+        kal, mal, 4.0 * n_rikt * mal + kal.ram_mb_per_mcell_k1 * k1 * 2**20 / 1e6
+    )
+    ra_tid, ra_ram = _ra(kal, tid, ram)
+    if kalla.startswith(_EGNA):
+        assert ra_tid >= cpu_s, (kalla, ra_tid)
+    if ram_mb is not None:
+        assert ram_mb <= ram <= 1.5 * ram_mb, (kalla, ram)
+        if kalla.startswith(_EGNA):
+            assert ra_ram >= ram_mb, (kalla, ra_ram)
+
+
+@pytest.mark.parametrize(
+    ("namn", "arbete", "celler", "cpu_s", "ram_mb", "kalla"),
+    [
+        ("vatten.statisk_fyllning", 250_000, 250_000, 1.5, 265.2, "mätmaskinen"),
+        ("vatten.statisk_fyllning", 250_000, 250_000, 1.9, None, "granskaren"),
+        ("vatten.statisk_fyllning", 1_000_000, 1_000_000, 3.7, 396.7, "mätmaskinen"),
+        ("vatten.statisk_fyllning", 3_511_876, 3_511_876, 14.9, 855.5, "verklig_storlek"),
+        ("vatten.statisk_fyllning", 4_301_476, 4_301_476, 18.6, 965.4, "tillrinning"),
+        ("vatten.statisk_fyllning", 11_383_876, 11_383_876, 52.9, 2297.3, "tillrinning"),
+        ("vatten.statisk_fyllning", 23_755_876, 23_755_876, 103.5, 4262.7, "tillrinning"),
+        ("vatten.dynamik", 3_511_876, 3_511_876, 22.5, 724.6, "tillrinning"),
+        ("vatten.dynamik", 3_896_676, 3_896_676, 22.3, 762.9, "tillrinning"),
+        ("vatten.dynamik", 5_635_876, 5_635_876, 37.7, 1057.4, "tillrinning"),
+        ("vatten.dynamik", 11_383_876, 11_383_876, 76.9, 1879.4, "tillrinning"),
+        ("vatten.dynamik", 23_755_876, 23_755_876, 155.5, 3288.2, "tillrinning"),
+        ("dagsljus.vsc_fasad", 250_000, 250_000, 1.2, 245.4, "mätmaskinen"),
+        ("dagsljus.vsc_fasad", 250_000, 250_000, 3.5, 309.0, "demovärlden, granskaren"),
+        ("dagsljus.vsc_fasad", 1_000_000, 1_000_000, 2.7, 317.5, "mätmaskinen"),
+        ("dagsljus.vsc_fasad", 3_511_876, 3_511_876, 11.3, 378.2, "verklig_storlek"),
+        ("ekologi.konnektivitet", 10, 250_000, 1.2, 246.1, "mätmaskinen, 5 fläckar"),
+        ("ekologi.konnektivitet", 300, 1_000_000, 2.6, 291.6, "mätmaskinen, 25 fläckar"),
+        ("ekologi.konnektivitet", 11_175, 3_511_876, 19.5, 452.1, "verklig_storlek, 150"),
+        ("dagsljus.forberaknad_horisont", 180 * 250_000, 250_000, 1.8, None, "mätmaskinen, sol_varm"),
+        ("dagsljus.forberaknad_horisont", 180 * 1_000_000, 1_000_000, 4.3, None, "mätmaskinen, sol_varm"),
+    ],
+)
+def test_kalibrerade_losare_inte_under_nagot_uppmatt_fall(
+    namn: str, arbete: int, celler: int, cpu_s: float, ram_mb: float | None, kalla: str
+) -> None:
+    kal = korplan_mod.KALIBRERING[namn]
+    tid = korplan_mod._tid_s(kal, arbete, celler if namn.startswith("ekologi") else 0.0)  # noqa: SLF001
+    # VSC beror på antalet fasadpunkter, inte bara cellerna: samma storlek tog 1,2 och 3,5 s i två
+    # världar, så den övre gränsen är vidare (VSC är billig; överskattningen nekar inget).
+    tak = 4.0 if namn == "dagsljus.vsc_fasad" else 3.5
+    assert cpu_s <= tid <= tak * cpu_s, (kalla, tid)
+    ram = korplan_mod._ram_mb(kal, celler)  # noqa: SLF001
+    ra_tid, ra_ram = _ra(kal, tid, ram)
+    if kalla.startswith(_EGNA):
+        assert ra_tid >= cpu_s, (kalla, ra_tid)
+    if ram_mb is not None:
+        assert ram_mb <= ram <= 1.5 * ram_mb, (kalla, ram)
+        if kalla.startswith(_EGNA):
+            assert ra_ram >= ram_mb, (kalla, ra_ram)
+
+
+def test_tidens_osakerhet_ar_skild_fran_minnets(tmp_path: Path, ruta_500: Path) -> None:
+    """Granskningen av #274: omätt minne (sammanhängande sol) gav också tiden den vida
+    gråzonen (/3), så ett jobb över tidsgränsen godkändes. Tiden är horisontpassets och
+    kalibrerad: över gränsen nekas."""
+    plan = _plan(tmp_path, ruta_500, "dagsljus.soltimmar_sammanhangande", SOL)
+    tid = forhandsgranska(plan).jobb[0].uppskattad_tid_s
+    res = forhandsgranska(plan, tid_grans_s=0.9 * tid)
+    assert not res.godkand, res.varningar
+
+
+def test_solfasaden_ar_omatt(tmp_path: Path, ruta_500: Path) -> None:
+    plan = _plan(tmp_path, ruta_500, "dagsljus.soltimmar_fasad", {"cellstorlek_m": 1})
+    j = forhandsgranska(plan).jobb[0]
+    assert any("soltimmar_fasad" in o for o in j.skattning_osaker)

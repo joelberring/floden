@@ -20,6 +20,7 @@ Fall (`--fall`):
   fläckgränsen inte stoppar mätningen; gränsen ägs av paket 3.2).
 - `sol_2m`: sol med `cellstorlek_m = 2` (rådet "öka cellstorlek_m" prövat).
 - `sol_1datum`: sol med bara första datumet (20 mars), som i genomlysningens röktest.
+- `sol_sammanhangande`, `skuggmask` (kl. 9, 12, 15, 18): samma horisontpass, eget minne.
 - `sol_10_14`: sol med tidsfönstret 10–14 (rådet som förhandsgranskningen ger för 1 874 m).
 - `sol_varm`: sol med förberäknad horisont (`geografi.mappa_horisont.berakna_horisont_for_ruta`,
   samma funktion som geografibygget); förberäkningens egen tid och minne mäts också.
@@ -46,7 +47,7 @@ REPO = HAR.parents[1]
 VS = REPO / "bench" / "verklig_storlek"
 STANDARD_SIDOR = (500.0, 1000.0, 1874.0)
 STANDARD_FALL = ("skyfall", "vsc", "ekologi", "sol", "sol_1datum", "sol_2m", "svf", "sol_varm")
-EXTRA_FALL = ("sol_10_14",)
+EXTRA_FALL = ("sol_10_14", "sol_sammanhangande", "skuggmask")
 """Rådet för sol prövat: tidsfönstret 10–14 som förhandsgranskningen föreslår för 1 874 m."""
 
 
@@ -94,6 +95,19 @@ def _skriv_extra_fragor(data: Path) -> None:
         sol.replace("h_min_grader = 5 }", "h_min_grader = 5, start_timme = 10, slut_timme = 14 }"),
         encoding="utf-8",
     )
+    (fdir / "sol_sammanhangande.toml").write_text(
+        sol.replace('"dagsljus.soltimmar_mark"', '"dagsljus.soltimmar_sammanhangande"'),
+        encoding="utf-8",
+    )
+    rader = sol.splitlines()
+    rader = [
+        'losare = "dagsljus.skuggmask_vid_klockslag"' if r.startswith("losare =")
+        else 'parametrar = { datum = "2026-03-20", klockslag = [9, 12, 15, 18], '
+        "azimutriktningar = 180, cellstorlek_m = 1, hojd_max_m = 60, h_min_grader = 5 }"
+        if r.startswith("parametrar =") else r
+        for r in rader
+    ]  # fmt: skip
+    (fdir / "skuggmask.toml").write_text("\n".join(rader) + "\n", encoding="utf-8")
     eko = (fdir / "ekologi_max500.toml").read_text(encoding="utf-8")
     (fdir / "ekologi.toml").write_text(eko, encoding="utf-8")
 

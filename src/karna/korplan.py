@@ -72,12 +72,16 @@ _ADAPTIV_KRETS_MAL_CELLER = 30_000
 class Kalibrering:
     """Skattningens konstanter för en lösarfamilj (etapp 4.1).
 
-    `tid_s = TIDSFAKTOR_SERVER * (tid_bas_s + tid_per_enhet_s * arbete + tid_s_per_mcell *
-    celler / 1e6)`, där `arbete` mäts i `enhet`;
-    `ram_mb = _BAS_RAM_MB + ram_mb_per_mcell * celler / 1e6` (dagsljus lägger till
-    horisontkuben, se `_dagsljus_skattning`). `matt_max_celler` är största uppmätta fall: över
-    det, och när `kalibrerad` är falskt, räknas skattningen som osäker och förhandsgranskningen
-    varnar i stället för att neka (utom långt över gränsen, se `OSAKERHET_*`)."""
+    `tid_s = TIDSFAKTOR_SERVER * SAKERHETSMARGINAL_TID * marginal_tid * (tid_bas_s +
+    tid_per_enhet_s * arbete + tid_s_per_mcell * celler / 1e6)`, där `arbete` mäts i `enhet`;
+    `ram_mb = marginal_ram * (_BAS_RAM_MB + ram_mb_per_mcell * celler / 1e6 + ...)` (dagsljus
+    lägger till horisontkuben, se `_dagsljus_skattning`).
+
+    `marginal_tid`/`marginal_ram` täcker lösarens egen uppmätta spridning (andra världar och
+    maskiner, se bench/forhandsgranskning/README.md): skattningen ska inte ligga under något
+    uppmätt fall. `kalibrerad`/`kalibrerad_ram` falskt betyder att tiden/minnet inte är mätt: då
+    gäller den vida gråzonen (`OSAKERHET_OMATT`). `matt_max_celler` är största uppmätta fall; över
+    det redovisas skattningen som en extrapolation (men bedöms som kalibrerad)."""
 
     tid_bas_s: float
     tid_per_enhet_s: float
@@ -90,19 +94,39 @@ class Kalibrering:
     ram_mb_per_mcell_k1: float = 0.0
     """Dagsljus: minne per miljon K1-celler (1 m) som läses in till mosaiken, utöver
     `ram_mb_per_mcell` per mosaikcell (skiljer sig när cellstorlek_m är större än K1)."""
+    marginal_tid: float = 1.0
+    marginal_ram: float = 1.0
+    kalibrerad_ram: bool | None = None
+    """Minnet mätt (None: som `kalibrerad`)."""
+    ram_byte_per_enhet: float = 0.0
+    """Minne per lösarspecifik enhet (sammanhängande sol och skuggmask: per solläge × målcell)."""
+
+    @property
+    def ram_kalibrerad(self) -> bool:
+        return self.kalibrerad if self.kalibrerad_ram is None else self.kalibrerad_ram
 
 
 TIDSFAKTOR_SERVER = 1.0
-"""Serverns tid relativt mätmaskinen (CPU-tid i bench). Sätts efter provkörningarna på servern."""
+"""Serverns tid per kärna relativt mätmaskinens CPU-tid. INTE mätt: sätts ur provkörningarna på
+servern (bench/forhandsgranskning/README.md, "Provkörningar på servern")."""
 
-OSAKERHET_TID = 1.5
-"""Kalibrerad tidsskattning: verklig tid antas ligga i [skattning / 1,5, skattning] (delad CPU,
-annan terräng, servern ej mätt). Nekas bara när även skattning / 1,5 är över gränsen."""
-OSAKERHET_RAM = 1.15
-"""Kalibrerad minnesskattning: verkligt toppminne antas ligga i [skattning / 1,15, skattning]."""
-OSAKERHET_OKALIBRERAD = 3.0
-"""Osäker skattning (lösaren inte mätt, eller utanför det uppmätta området): nekas bara när
-skattningen är mer än tre gånger gränsen ("långt över"); annars en varning."""
+SAKERHETSMARGINAL_TID = 1.25
+"""Uttalad säkerhetsmarginal på all tid tills servern är mätt. Samma kod och fall gav 24 % längre
+CPU-tid på granskarens maskin än på mätmaskinen (sol 500 m: 19,9 mot 16,1 s), och servern har
+2 delade vCPU. Sänks (t.ex. till 1,1) när `TIDSFAKTOR_SERVER` är satt ur servermätningen."""
+
+VARNINGSBAND = 0.8
+"""Kalibrerad skattning: över gränsen nekas, mellan 0,8 × gränsen och gränsen varnas (körningen
+kan komma att avbrytas), under det godkänns utan varning."""
+
+MIN_BEDOMBAR_TIDSGRANS_S = 10.0
+"""Under 10 s (samma golv som den mjuka gränsen i `kor_utredning`) bedöms bara jobbets egen tid,
+inte barnprocessens fasta start (1–2 s): så korta gränser är konstgjorda (tester av vakten,
+`FLODEN_TIDSFAKTOR`), och då ska jobbet nå barnprocessen och vakten."""
+
+OSAKERHET_OMATT = 3.0
+"""Omätt tid eller minne (lösaren inte mätt): nekas först över 3 × gränsen, varnas över
+gränsen / 3 (vid gråzon)."""
 
 KALIBRERING: dict[str, Kalibrering] = {
     "vatten.statisk_fyllning": Kalibrering(
@@ -113,6 +137,7 @@ KALIBRERING: dict[str, Kalibrering] = {
         matt_max_celler=23_755_876,
         kalibrerad=True,
         kalla="bench/forhandsgranskning (0,25–3,5 M) och bench/tillrinning (3,5–23,8 M)",
+        marginal_tid=1.1,
     ),
     "vatten.dynamik": Kalibrering(
         tid_bas_s=1.0,
@@ -122,6 +147,7 @@ KALIBRERING: dict[str, Kalibrering] = {
         matt_max_celler=23_755_876,
         kalibrerad=True,
         kalla="bench/tillrinning (3,5–23,8 M)",
+        marginal_tid=1.05,
     ),
     "vatten.2d": Kalibrering(
         tid_bas_s=0.0,
@@ -141,6 +167,8 @@ KALIBRERING: dict[str, Kalibrering] = {
         matt_max_celler=3_511_876,
         kalibrerad=True,
         kalla="bench/forhandsgranskning sol, sol_2m, svf (0,06–3,5 M målceller)",
+        marginal_tid=1.15,
+        marginal_ram=1.05,
     ),
     "dagsljus.forberaknad_horisont": Kalibrering(
         tid_bas_s=2.0,
@@ -151,6 +179,7 @@ KALIBRERING: dict[str, Kalibrering] = {
         matt_max_celler=1_000_000,
         kalibrerad=True,
         kalla="bench/forhandsgranskning sol_varm (0,25–1 M)",
+        marginal_tid=1.1,
     ),
     "dagsljus.vsc_fasad": Kalibrering(
         tid_bas_s=1.5,
@@ -160,6 +189,8 @@ KALIBRERING: dict[str, Kalibrering] = {
         matt_max_celler=3_511_876,
         kalibrerad=True,
         kalla="bench/forhandsgranskning vsc (0,25–3,5 M)",
+        marginal_tid=1.6,
+        marginal_ram=1.15,
     ),
     "ekologi.konnektivitet": Kalibrering(
         tid_bas_s=1.5,
@@ -170,6 +201,30 @@ KALIBRERING: dict[str, Kalibrering] = {
         kalibrerad=True,
         kalla="bench/forhandsgranskning ekologi (5–150 fläckar, K1 0,25–3,5 M)",
         tid_s_per_mcell=1.0,
+        marginal_tid=1.1,
+    ),
+    "dagsljus.solsynlighet": Kalibrering(
+        tid_bas_s=2.0,
+        tid_per_enhet_s=2.5e-9,
+        enhet="cellsteg (som horisontpasset); minnet: solläge × målcell",
+        ram_mb_per_mcell=50.0,
+        ram_mb_per_mcell_k1=25.0,
+        matt_max_celler=1_000_000,
+        kalibrerad=True,
+        kalla="bench/forhandsgranskning sol_sammanhangande och skuggmask (0,25–1 M); tiden som "
+        "horisontpasset",
+        ram_byte_per_enhet=0.4,
+        marginal_tid=1.15,
+        marginal_ram=1.05,
+    ),
+    "dagsljus.soltimmar_fasad": Kalibrering(
+        tid_bas_s=1.5,
+        tid_per_enhet_s=3.3e-6,
+        enhet="mosaikcell (VSC:s form, inte uppmätt för solfasad)",
+        ram_mb_per_mcell=65.0,
+        matt_max_celler=0,
+        kalibrerad=False,
+        kalla="omätt; granskaren mätte 2,9 gånger längre tid än VSC-formen (demovärlden 500 m)",
     ),
     "luft": Kalibrering(
         tid_bas_s=2.0,
@@ -1061,13 +1116,57 @@ def _kal(namn: str) -> Kalibrering:
 
 
 def _tid_s(k: Kalibrering, arbete: float, celler: float = 0.0) -> float:
-    return TIDSFAKTOR_SERVER * (
-        k.tid_bas_s + k.tid_per_enhet_s * float(arbete) + k.tid_s_per_mcell * float(celler) / 1e6
+    return (
+        TIDSFAKTOR_SERVER
+        * SAKERHETSMARGINAL_TID
+        * k.marginal_tid
+        * (
+            k.tid_bas_s
+            + k.tid_per_enhet_s * float(arbete)
+            + k.tid_s_per_mcell * float(celler) / 1e6
+        )
     )
 
 
 def _ram_mb(k: Kalibrering, celler: float, extra_bytes: float = 0.0) -> float:
-    return _BAS_RAM_MB + k.ram_mb_per_mcell * float(celler) / 1e6 + extra_bytes / 2**20
+    return k.marginal_ram * (
+        _BAS_RAM_MB + k.ram_mb_per_mcell * float(celler) / 1e6 + extra_bytes / 2**20
+    )
+
+
+def _bedom(skattning: float, grans: float | None, kalibrerad: bool) -> str | None:
+    """"hinder", "varning" eller None för en skattning mot en gräns (etapp 4.1, granskningen)."""
+    if grans is None:
+        return None
+    if kalibrerad:
+        if skattning > grans:
+            return "hinder"
+        return "varning" if skattning > VARNINGSBAND * grans else None
+    if skattning > OSAKERHET_OMATT * grans:
+        return "hinder"
+    return "varning" if skattning * OSAKERHET_OMATT > grans else None
+
+
+def _sankgraf_celler(
+    box: tuple[float, float, float, float],
+    dx: float,
+    fokus: tuple[float, float, float, float] | None,
+) -> int:
+    """Sänkgrafens cellantal räknat som lösaren gör: hela mosaiken, och för flera rutor beskuren
+    pixeljusterat till fokus (`karna.inbyggda._beskar_mosaik_till_fokus`: floor/ceil)."""
+    x0, y0, x1, y1 = box
+    bredd = max(1, round((x1 - x0) / dx))
+    hojd = max(1, round((y1 - y0) / dx))
+    if fokus is None:
+        return bredd * hojd
+    fx0, fy0, fx1, fy1 = (float(c) for c in fokus)
+    c0 = max(0, int(math.floor((fx0 - x0) / dx)))
+    c1 = min(bredd, int(math.ceil((fx1 - x0) / dx)))
+    r0 = max(0, int(math.floor((y1 - fy1) / dx)))
+    r1 = min(hojd, int(math.ceil((y1 - fy0) / dx)))
+    if c1 <= c0 or r1 <= r0:
+        return bredd * hojd
+    return (c1 - c0) * (r1 - r0)
 
 
 @dataclass(frozen=True)
@@ -1169,16 +1268,18 @@ class _DagsljusSkattning:
     mosaik_celler: int
     ram_mb: float
     tid_s: float
-    osaker: list[str]
-    """Osäkerhet i både tid och minne."""
+    omatt_tid: list[str]
+    """Varför tiden inte är mätt (tom: kalibrerad)."""
     riktningar: int
     cellsteg: int
     forberaknad: bool
     tva_pass: bool
     sol_alternativ: list[tuple[float, float, float, float]] = field(default_factory=list)
     """(start_timme, slut_timme, tid_s, ram_mb) för de tidsfönster som prövats i rådet (4.2)."""
-    osaker_tid: list[str] = field(default_factory=list)
-    """Osäkerhet bara i tiden (minnet är kubens kända storlek)."""
+    omatt_ram: list[str] = field(default_factory=list)
+    """Varför minnet inte är mätt (tom: kalibrerat)."""
+    utanfor: list[str] = field(default_factory=list)
+    """Extrapolationer utanför det uppmätta området (upplysning, bedöms som kalibrerade)."""
     tid_bas_s: float = 0.0
     """Den fasta delen av `tid_s` (barnprocessens start och import), en gång per körning."""
 
@@ -1196,8 +1297,9 @@ def _dagsljus_skattning(
     ux0, uy0, ux1, uy1 = box
     cell_m = max(1e-6, float(p.get("cellstorlek_m", max(dx_base, 1.0))))
     az = int(p.get("azimutriktningar", 36))
-    osaker: list[str] = []
-    osaker_tid: list[str] = []
+    omatt_tid: list[str] = []
+    omatt_ram: list[str] = []
+    utanfor: list[str] = []
     radie_m = float(j.radie_m or 0.0)
     form: tuple[int, int] | None = None
     fonster: tuple[int, int, int, int] | None = None
@@ -1262,7 +1364,7 @@ def _dagsljus_skattning(
             )
         except Exception:  # noqa: BLE001 - alla riktningar som övre gräns
             riktningar = range(az)
-            osaker.append("solens riktningar kunde inte räknas fram")
+            utanfor.append("solens riktningar kunde inte räknas fram (alla räknade)")
     elif losare == "dagsljus.skuggmask_vid_klockslag":
         riktningar = range(min(az, 2 * max(1, len(p.get("klockslag", [0])))))
     else:
@@ -1273,28 +1375,29 @@ def _dagsljus_skattning(
     rmax_c = radie_m / cell_m if radie_m > 0 else 0.0
     per_riktning: dict[int, int] = {}
     if losare in ("dagsljus.vsc_fasad", "dagsljus.soltimmar_fasad"):
-        kal = _kal("dagsljus.vsc_fasad")
+        kal = _kal(losare)
         tid = _tid_s(kal, mosaik * pass_faktor)
-        tid_bas = kal.tid_bas_s
+        tid_bas = _tid_s(kal, 0.0)
         ram = _ram_mb(kal, mosaik * pass_faktor)
         cellsteg = 0
-        if losare == "dagsljus.soltimmar_fasad":
-            osaker.append("solfasaden är inte uppmätt")
-        if mosaik > kal.matt_max_celler:
-            osaker.append(f"{mosaik} mosaikceller, fler än uppmätt ({kal.matt_max_celler})")
+        if not kal.kalibrerad:
+            omatt_tid.append(f"{losare} är inte uppmätt")
+            omatt_ram.append(f"{losare} är inte uppmätt")
+        elif mosaik > kal.matt_max_celler:
+            utanfor.append(f"{mosaik} mosaikceller, fler än uppmätt ({kal.matt_max_celler})")
     else:
         if rmax_c > 0 and len(riktningar) > 0:
             try:
                 per_riktning = _cellsteg_per_riktning(az, riktningar, rmax_c, form, fonster)
             except Exception:  # noqa: BLE001 - övre gräns: hela strålen för varje målcell
                 per_riktning = {int(i): int(mal * rmax_c * 1.42) for i in riktningar}
-                osaker.append("strålarnas längd kunde inte räknas fram")
+                utanfor.append("strålarnas längd kunde inte räknas fram (hela strålen räknad)")
         cellsteg = sum(per_riktning.values()) * pass_faktor
         kub_bytes = 4.0 * len(riktningar) * mal * pass_faktor
         if forberaknad:
             kal_f = _kal("dagsljus.forberaknad_horisont")
             tid = _tid_s(kal_f, az * mal * pass_faktor)
-            tid_bas = kal_f.tid_bas_s
+            tid_bas = _tid_s(kal_f, 0.0)
             # Förberäknad horisont läses in för alla riktningar, inte bara solens (4 byte), och
             # lösaren kontrollerar kuben med `isfinite` (1 byte per värde, tillfälligt). Minnet
             # är kubens kända storlek; bara tiden är osäker utanför det uppmätta området.
@@ -1303,25 +1406,39 @@ def _dagsljus_skattning(
                 * 2**20 / 1e6
             )
             if mal > kal_f.matt_max_celler:
-                osaker_tid.append(
+                utanfor.append(
                     f"förberäknad horisont med {mal} målceller, fler än uppmätt "
                     f"({kal_f.matt_max_celler})"
                 )
         else:
             tid = _tid_s(kal_pass, cellsteg)
-            tid_bas = kal_pass.tid_bas_s
+            tid_bas = _tid_s(kal_pass, 0.0)
             k1_bytes = kal_pass.ram_mb_per_mcell_k1 * k1_celler * 2**20 / 1e6
             if losare in _HORISONTLOSARE_MED_KUB:
                 ram = _ram_mb(kal_pass, mosaik, kub_bytes + k1_bytes)
             else:
-                # Sammanhängande sol och skuggmask: en synlighetsbit per solläge och målcell.
-                n_lagen = max(1, len(p.get("datum", [0]))) * max(
-                    1, round(1440.0 / float(p.get("steg_min", 10.0)))
+                # Sammanhängande sol och skuggmask: en synlighetsbyte (bool) per solläge och
+                # målcell (`SolsynlighetAckumulator`). Tiden är horisontpassets.
+                kal_s = _kal("dagsljus.solsynlighet")
+                if losare == "dagsljus.skuggmask_vid_klockslag":
+                    n_lagen = max(1, len(p.get("klockslag", [9.0, 12.0, 15.0, 18.0])))
+                else:
+                    n_lagen = len(p.get("datum", ["2026-03-20"])) * max(
+                        1, round(1440.0 / float(p.get("steg_min", 10.0)))
+                    )
+                ram = _ram_mb(
+                    kal_s,
+                    mosaik,
+                    kal_s.ram_byte_per_enhet * n_lagen * mal * pass_faktor + k1_bytes,
                 )
-                ram = _ram_mb(kal_pass, mosaik, float(n_lagen) * mal * pass_faktor + k1_bytes)
-                osaker.append("minnet för sammanhängande sol och skuggmask är inte uppmätt")
+                if not kal_s.ram_kalibrerad:
+                    omatt_ram.append(f"minnet för {losare} är inte uppmätt")
+                elif mal > kal_s.matt_max_celler:
+                    utanfor.append(
+                        f"minnet: {mal} målceller, fler än uppmätt ({kal_s.matt_max_celler})"
+                    )
             if mal > kal_pass.matt_max_celler:
-                osaker.append(f"{mal} målceller, fler än uppmätt ({kal_pass.matt_max_celler})")
+                utanfor.append(f"{mal} målceller, fler än uppmätt ({kal_pass.matt_max_celler})")
 
     alternativ: list[tuple[float, float, float, float]] = []
     if sol_losare and not forberaknad and per_riktning and rmax_c > 0:
@@ -1361,14 +1478,15 @@ def _dagsljus_skattning(
         mosaik_celler=int(mosaik),
         ram_mb=float(ram),
         tid_s=float(tid),
-        osaker=osaker,
+        omatt_tid=omatt_tid,
         riktningar=len(riktningar),
         cellsteg=int(cellsteg),
         forberaknad=bool(forberaknad),
         tva_pass=bool(tva_pass),
         sol_alternativ=alternativ,
-        osaker_tid=osaker_tid,
-        tid_bas_s=TIDSFAKTOR_SERVER * tid_bas,
+        omatt_ram=omatt_ram,
+        utanfor=utanfor,
+        tid_bas_s=tid_bas,
     )
 
 
@@ -1428,14 +1546,56 @@ def _luft_skattning(
     return celler_max, _tid_s(kal, arbete), _ram_mb(kal, 0.0, 200.0 * celler_max)
 
 
+def _dagsljus_cellalternativ(
+    j: Jobb,
+    synliga_rutor: tuple[Ruta, ...],
+    box: tuple[float, float, float, float],
+    dx_base: float,
+    bygg_memo: dict[Path, _K1Byggnader],
+    ram_grans: float | None,
+    tid_grans: float | None,
+    celltak: tuple[int, int, str] | None,
+) -> tuple[float, float, float] | None:
+    """Minsta grövre cellstorlek (2 eller 4 gånger) som ryms enligt förhandsgranskningen själv:
+    (cellstorlek_m, tid_s, ram_mb), eller None (4.2: rådet ges bara om det ryms)."""
+    cell = float(j.parametrar.get("cellstorlek_m", max(dx_base, 1.0)))
+    for faktor in (2, 4):
+        ny = cell * faktor
+        try:
+            alt = _dagsljus_skattning(
+                replace(j, parametrar={**j.parametrar, "cellstorlek_m": ny}),
+                synliga_rutor,
+                box,
+                dx_base,
+                bygg_memo,
+            )
+        except Exception:  # noqa: BLE001 - rådet utelämnas hellre än gissas
+            continue
+        if (
+            (tid_grans is None or alt.tid_s <= tid_grans)
+            and (ram_grans is None or alt.ram_mb <= ram_grans)
+            and (celltak is None or alt.mosaik_celler <= celltak[1])
+        ):
+            return ny, round(alt.tid_s, 1), round(alt.ram_mb, 1)
+    return None
+
+
 _ATGARD_MINDRE_OMRADE = (
     "Skapa ett projekt med mindre avgränsning (i webben eller med MCP:s projekt_skapa); "
     "ett befintligt projekts avgränsning går inte att ändra."
 )
-_ATGARD_CELLSTORLEK = (
-    "räkna i en egen fråga (K20, MCP:s fraga_skapa) med parametern cellstorlek_m = 2; "
-    "cellstorleken går inte att ändra i webben"
-)
+def _cell_rad(cell_alternativ: tuple[float, float, float] | None) -> str:
+    if cell_alternativ is None:
+        return (
+            "Inte heller med 2 eller 4 gånger grövre celler ryms jobbet enligt "
+            "förhandsgranskningen; det går inte att räkna på servern med de inställningar som "
+            "prövats."
+        )
+    cell, tid_s, ram_mb = cell_alternativ
+    return (
+        f"Räkna i en egen fråga (K20, MCP:s fraga_skapa) med cellstorlek_m = {cell:g}: skattas "
+        f"{tid_s:.0f} s och {ram_mb:.0f} MB. Cellstorleken går inte att ändra i webben."
+    )
 
 
 def _atgard_for_losare(
@@ -1444,11 +1604,13 @@ def _atgard_for_losare(
     *,
     orsak: str = "tid",
     sol_alternativ: Sequence[tuple[float, float, float, float]] = (),
+    cell_alternativ: tuple[float, float, float] | None = None,
     ram_grans_mb: float | None = None,
     tid_grans_s: float | None = None,
 ) -> str:
     """Ett råd som går att följa (etapp 4.2): varje inställning som nämns går att ändra i
-    webben eller i frågan, och det står var. `orsak` är "tid", "ram" eller "celltak".
+    webben eller i frågan, och det står var. `orsak` är "tid", "ram" eller "celltak". Råd som
+    byter en inställning ges bara när förhandsgranskningen själv skattar att den nya ryms.
     Råden är prövade i `bench/forhandsgranskning` (README.md, "Råden")."""
     if losare == "vatten.2d":
         return (
@@ -1482,15 +1644,14 @@ def _atgard_for_losare(
                 "soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- "
                 "och sluttimme; i frågan: start_timme och slut_timme). "
                 "Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning "
-                "(solen passerar samma riktningar). Eller " + _ATGARD_CELLSTORLEK + "."
+                "(solen passerar samma riktningar)."
+                + (" Eller: " + _cell_rad(cell_alternativ) if cell_alternativ else "")
             )
-        return "Inte ens tidsfönstret 11–13 ryms. " + _ATGARD_CELLSTORLEK[0].upper() + (
-            _ATGARD_CELLSTORLEK[1:] + "."
-        )
+        return "Inte ens tidsfönstret 11–13 ryms. " + _cell_rad(cell_alternativ)
     if losare.startswith("dagsljus."):
         # Ett dagsljusjobb är en K1-ruta med horisontbuffert: en mindre avgränsning ger färre
         # jobb men inte mindre jobb. Grövre celler hjälper (sol 1 874 m: 509 s i 1 m, 54 s i 2 m).
-        return _ATGARD_CELLSTORLEK[0].upper() + _ATGARD_CELLSTORLEK[1:] + "."
+        return _cell_rad(cell_alternativ)
     if losare.startswith("ekologi."):
         cell = f"minst {rek_cell:g} m" if rek_cell is not None else "ett större värde"
         return f"Ange cellstorlek_m = {cell} i frågan. Eller: " + _ATGARD_MINDRE_OMRADE
@@ -1573,9 +1734,11 @@ def forhandsgranska(
         )
         ekologi_flackar: int | None = None
         rek_cell: float | None = None
-        osaker: list[str] = []
-        osaker_tid: list[str] = []
+        omatt_tid: list[str] = []
+        omatt_ram: list[str] = []
+        utanfor: list[str] = []
         tid_bas = 0.0
+        dagsljus: _DagsljusSkattning | None = None
         celltak: tuple[int, int, str] | None = None
         sol_alternativ: list[tuple[float, float, float, float]] = []
         box = (ux0, uy0, ux1, uy1)
@@ -1595,26 +1758,28 @@ def forhandsgranska(
             )
             if ekologi_flackar is None:
                 n_par = 0
-                osaker.append("antalet habitatfläckar kunde inte räknas fram")
+                omatt_tid.append("antalet habitatfläckar kunde inte räknas fram")
             else:
                 n_par = ekologi_flackar * (ekologi_flackar - 1) // 2
                 if ekologi_flackar > _EKOLOGI_MATT_MAX_FLACKAR:
-                    osaker.append(
+                    utanfor.append(
                         f"{ekologi_flackar} habitatfläckar, fler än uppmätt "
                         f"({_EKOLOGI_MATT_MAX_FLACKAR})"
                     )
             if k1_celler > kal.matt_max_celler:
-                osaker.append(f"{k1_celler} K1-celler, fler än uppmätt ({kal.matt_max_celler})")
+                utanfor.append(f"{k1_celler} K1-celler, fler än uppmätt ({kal.matt_max_celler})")
             tid_skattad = _tid_s(kal, n_par, k1_celler)
-            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
+            tid_bas = _tid_s(kal, 0.0)
             ram_skattad = _ram_mb(kal, k1_celler)
         elif losare.startswith("dagsljus.") and synliga_rutor:
             d = _dagsljus_skattning(j, synliga_rutor, box, dx_base, bygg_memo)
             celler = d.mal_celler
             tid_skattad, ram_skattad = d.tid_s, d.ram_mb
-            osaker.extend(d.osaker)
-            osaker_tid.extend(d.osaker_tid)
+            omatt_tid.extend(d.omatt_tid)
+            omatt_ram.extend(d.omatt_ram)
+            utanfor.extend(d.utanfor)
             tid_bas = d.tid_bas_s
+            dagsljus = d
             sol_alternativ = d.sol_alternativ
             try:
                 from dagsljus.floden_losare import max_dagsljus_celler
@@ -1638,9 +1803,10 @@ def forhandsgranska(
             dx_eff = max(0.25, dx_base * subgrid)
             kal = _kal("vatten.2d")
             tid_skattad = _tid_s(kal, celler * max(0.25, varakt_min / 60.0) / dx_eff)
-            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
+            tid_bas = _tid_s(kal, 0.0)
             ram_skattad = _ram_mb(kal, celler)
-            osaker.append("2D-lösaren är inte uppmätt")
+            omatt_tid.append("2D-lösaren är inte uppmätt")
+            omatt_ram.append("2D-lösaren är inte uppmätt")
         elif losare in ("vatten.dynamik", "vatten.statisk_fyllning") and synliga_rutor:
             bx0, by0, bx1, by1 = ux0, uy0, ux1, uy1
             if len(synliga_rutor) > 1 and j.analys.fokus is not None:
@@ -1648,13 +1814,17 @@ def forhandsgranska(
                 cx0, cy0, cx1, cy1 = max(bx0, fx0), max(by0, fy0), min(bx1, fx1), min(by1, fy1)
                 if cx1 > cx0 and cy1 > cy0:
                     bx0, by0, bx1, by1 = cx0, cy0, cx1, cy1
-            celler = max(1, round((bx1 - bx0) / dx_base)) * max(1, round((by1 - by0) / dx_base))
+            celler = _sankgraf_celler(
+                (ux0, uy0, ux1, uy1),
+                dx_base,
+                j.analys.fokus if len(synliga_rutor) > 1 else None,
+            )
             kal = _kal(losare)
             tid_skattad = _tid_s(kal, celler)
-            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
+            tid_bas = _tid_s(kal, 0.0)
             ram_skattad = _ram_mb(kal, celler)
             if celler > kal.matt_max_celler:
-                osaker.append(f"{celler} celler, fler än uppmätt ({kal.matt_max_celler})")
+                utanfor.append(f"{celler} celler, fler än uppmätt ({kal.matt_max_celler})")
             try:
                 from karna.inbyggda import max_sankgraf_celler
 
@@ -1665,22 +1835,25 @@ def forhandsgranska(
             celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
             kal = _kal("vatten.statisk_fyllning")
             tid_skattad = _tid_s(kal, celler)
-            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
+            tid_bas = _tid_s(kal, 0.0)
             ram_skattad = _ram_mb(kal, celler)
-            osaker.append(f"{losare} är inte uppmätt")
+            omatt_tid.append(f"{losare} är inte uppmätt")
+            omatt_ram.append(f"{losare} är inte uppmätt")
         elif losare.startswith("luft.") and synliga_rutor:
             celler, tid_skattad, ram_skattad = _luft_skattning(
                 j, synliga_rutor, box, dx_base, bygg_memo
             )
-            tid_bas = TIDSFAKTOR_SERVER * _kal("luft").tid_bas_s
-            osaker.append("luftens vindlösare är bara uppmätt på grova rutnät")
+            tid_bas = _tid_s(_kal("luft"), 0.0)
+            omatt_tid.append("luftens vindlösare är bara uppmätt på grova rutnät")
+            omatt_ram.append("luftens minne är inte uppmätt i projektstorlek")
         elif synliga_rutor:
             celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
             kal = _kal("buller" if losare.startswith("buller.") else "ovrigt")
             tid_skattad = _tid_s(kal, celler)
-            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
+            tid_bas = _tid_s(kal, 0.0)
             ram_skattad = _ram_mb(kal, celler)
-            osaker.append(f"{losare} är inte uppmätt")
+            omatt_tid.append(f"{losare} är inte uppmätt")
+            omatt_ram.append(f"{losare} är inte uppmätt")
         else:
             celler = 0
             tid_skattad = 0.0
@@ -1692,7 +1865,7 @@ def forhandsgranska(
         else:
             ram_mb = round(ram_skattad, 2)
             tid_s = round(tid_skattad, 3)
-            if osaker or osaker_tid:
+            if omatt_tid:
                 alla_osakra.add(j.etikett)
             jobb_bas_s.append(min(tid_bas, tid_s))
 
@@ -1785,11 +1958,21 @@ def forhandsgranska(
                         "med rött osäkerhetsraster (osaker_data).",
                     )
 
+            cell_alternativ: tuple[float, float, float] | None = None
+            if dagsljus is not None and (
+                (tid_grans is not None and tid_s > tid_grans)
+                or (ram_grans is not None and ram_mb > ram_grans)
+                or (celltak is not None and celltak[0] > celltak[1])
+            ):
+                cell_alternativ = _dagsljus_cellalternativ(
+                    j, synliga_rutor, box, dx_base, bygg_memo, ram_grans, tid_grans, celltak
+                )
             atgard = functools.partial(
                 _atgard_for_losare,
                 losare,
                 rek_cell,
                 sol_alternativ=sol_alternativ,
+                cell_alternativ=cell_alternativ,
                 ram_grans_mb=ram_grans,
                 tid_grans_s=tid_grans,
             )
@@ -1802,42 +1985,39 @@ def forhandsgranska(
                     f"{celltak[1]} ({celltak[2]}); lösaren stoppar jobbet innan det räknar.",
                 )
                 _lagg_till(atgarder, atgard(orsak="celltak"))
-            f_ram = OSAKERHET_OKALIBRERAD if osaker else OSAKERHET_RAM
-            f_tid = OSAKERHET_OKALIBRERAD if (osaker or osaker_tid) else OSAKERHET_TID
-            alla_skal = [*osaker, *osaker_tid]
-            osaker_text = f" Skattningen är osäker: {'; '.join(alla_skal)}." if alla_skal else ""
-            if ram_grans is not None and ram_mb > ram_grans:
-                if ram_mb / f_ram > ram_grans:
+            tid_bedomd = (
+                tid_s - min(tid_bas, tid_s)
+                if tid_grans is not None and tid_grans < MIN_BEDOMBAR_TIDSGRANS_S
+                else tid_s
+            )
+            for vad, skattat, bedomt, grans, omatt, enhet in (
+                ("ram", ram_mb, ram_mb, ram_grans, omatt_ram, "MB"),
+                ("tid", tid_s, tid_bedomd, tid_grans, omatt_tid, "s"),
+            ):
+                bedomning = _bedom(bedomt, grans, not omatt)
+                if bedomning is None or grans is None:
+                    continue
+                namn = "topp-RAM" if vad == "ram" else "körtid"
+                if bedomning == "hinder":
                     _lagg_till(
                         hinder,
-                        f"{j.etikett}: uppskattad topp-RAM {ram_mb:.1f} MB ({celler} celler) "
-                        f"överstiger gränsen {ram_grans:.1f} MB.",
+                        f"{j.etikett}: uppskattad {namn} {skattat:.1f} {enhet} ({celler} celler) "
+                        f"överstiger gränsen {grans:.1f} {enhet}."
+                        + (f" Skattningen är osäker: {'; '.join(omatt)}." if omatt else ""),
                     )
-                    _lagg_till(atgarder, atgard(orsak="ram"))
+                    _lagg_till(atgarder, atgard(orsak=vad))
                 else:
+                    vakt = "minnesvakten" if vad == "ram" else "tidsgränsen"
                     _lagg_till(
                         varningar,
-                        f"{j.etikett}: uppskattad topp-RAM {ram_mb:.1f} MB ({celler} celler) "
-                        f"är över gränsen {ram_grans:.1f} MB, men inom skattningens "
-                        f"felmarginal; körningen tillåts och stoppas av minnesvakten om den "
-                        f"inte ryms.{osaker_text}",
-                    )
-
-            if tid_grans is not None and tid_s > tid_grans:
-                if tid_s / f_tid > tid_grans:
-                    _lagg_till(
-                        hinder,
-                        f"{j.etikett}: uppskattad körtid {tid_s:.1f} s ({celler} celler) "
-                        f"överstiger gränsen {tid_grans:.1f} s.",
-                    )
-                    _lagg_till(atgarder, atgard(orsak="tid"))
-                else:
-                    _lagg_till(
-                        varningar,
-                        f"{j.etikett}: uppskattad körtid {tid_s:.1f} s ({celler} celler) är "
-                        f"över gränsen {tid_grans:.1f} s, men inom skattningens felmarginal; "
-                        f"körningen tillåts och avbryts vid tidsgränsen om den inte hinner."
-                        f"{osaker_text}",
+                        f"{j.etikett}: körningen kan komma att avbrytas av {vakt}: uppskattad "
+                        f"{namn} {skattat:.1f} {enhet} ({celler} celler) mot gränsen "
+                        f"{grans:.1f} {enhet}."
+                        + (
+                            f" Skattningen är osäker: {'; '.join(omatt)}."
+                            if omatt
+                            else " Skattningen har marginal men servern är inte uppmätt."
+                        ),
                     )
 
         for h in hinder:
@@ -1864,7 +2044,7 @@ def forhandsgranska(
                 hinder=tuple(hinder),
                 atgarder=tuple(atgarder),
                 varningar=tuple(varningar),
-                skattning_osaker=() if j.i_cache else (*osaker, *osaker_tid),
+                skattning_osaker=() if j.i_cache else (*omatt_tid, *omatt_ram, *utanfor),
             )
         )
 
@@ -1875,27 +2055,28 @@ def forhandsgranska(
         3,
     )
     max_ram = round(max((j.uppskattad_ram_mb for j in jobb_ut), default=0.0), 2)
-    if tid_grans is not None and total_tid > tid_grans and len(jobb_ut) > 1:
-        f_tot = OSAKERHET_OKALIBRERAD if alla_osakra else OSAKERHET_TID
-        if total_tid / f_tot > tid_grans:
-            _lagg_till(
-                alla_hinder,
-                f"Total uppskattad körtid för {len(jobb_ut)} jobb är {total_tid:.1f} s, "
-                f"över tidsgränsen {tid_grans:.1f} s.",
-            )
-            _lagg_till(
-                alla_atgarder,
-                "Tidsgränsen gäller hela körningen: kör analyserna var för sig (välj en analys "
-                "i taget i webben, eller en analys i analyser till MCP:s kor), eller: "
-                + _ATGARD_MINDRE_OMRADE,
-            )
-        else:
-            _lagg_till(
-                alla_varningar,
-                f"Total uppskattad körtid för {len(jobb_ut)} jobb är {total_tid:.1f} s, över "
-                f"tidsgränsen {tid_grans:.1f} s men inom skattningens felmarginal; körningen "
-                "tillåts och avbryts vid tidsgränsen om den inte hinner (klara jobb sparas).",
-            )
+    # Varje jobb ryms (annars finns redan ett hinder). Når summan tidsgränsen avbryts körningen,
+    # men klara jobb ligger kvar i cachen och en ny körning fortsätter (A10).
+    if (
+        tid_grans is not None
+        and len(jobb_ut) > 1
+        and not alla_hinder
+        and _bedom(
+            total_tid - max(jobb_bas_s, default=0.0)
+            if tid_grans < MIN_BEDOMBAR_TIDSGRANS_S
+            else total_tid,
+            tid_grans,
+            not alla_osakra,
+        )
+        is not None
+    ):
+        _lagg_till(
+            alla_varningar,
+            f"Körningen kan komma att avbrytas av tidsgränsen: total uppskattad körtid för "
+            f"{len(jobb_ut)} jobb är {total_tid:.1f} s mot gränsen {tid_grans:.1f} s (gränsen "
+            "gäller hela körningen). Klara jobb sparas; starta körningen igen så fortsätter "
+            "den, eller kör analyserna var för sig.",
+        )
 
     return ForhandsgranskningResultat(
         godkand=not alla_hinder,
