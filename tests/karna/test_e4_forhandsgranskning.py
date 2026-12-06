@@ -393,8 +393,8 @@ def test_horisontpass_inte_under_nagot_uppmatt_fall(
         ("ekologi.konnektivitet", 10, 250_000, 1.2, 246.1, "mätmaskinen, 5 fläckar"),
         ("ekologi.konnektivitet", 300, 1_000_000, 2.6, 291.6, "mätmaskinen, 25 fläckar"),
         ("ekologi.konnektivitet", 11_175, 3_511_876, 19.5, 452.1, "verklig_storlek, 150"),
-        ("dagsljus.forberaknad_horisont", 180 * 250_000, 250_000, 1.8, None, "mätmaskinen, sol_varm"),
-        ("dagsljus.forberaknad_horisont", 180 * 1_000_000, 1_000_000, 4.3, None, "mätmaskinen, sol_varm"),
+        ("dagsljus.forberaknad_horisont", 180 * 250_000, 250_000, 1.8, None, "mätmaskinen, varm"),
+        ("dagsljus.forberaknad_horisont", 180_000_000, 1_000_000, 4.3, None, "mätmaskinen, varm"),
     ],
 )
 def test_kalibrerade_losare_inte_under_nagot_uppmatt_fall(

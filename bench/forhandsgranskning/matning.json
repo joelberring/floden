@@ -1,17 +1,19 @@
 {
   "paket": "4.1 (åtgärdsplanen 2026-12-03): kalibrering av förhandsgranskningen",
   "beskrivning": "Påhittat område (bench/verklig_storlek/generera.py) i flera storlekar, läget idag, ett fall per körning i egen barnprocess, tom cache, serverns barnprocessväg och RAM-gräns; tidsgränsen höjd så att varje fall mäts klart.",
-  "datum": "2026-12-05T21:07:10+00:00",
+  "datum": "2026-12-06T06:20:50+00:00",
   "maskin": {
     "karnor": 2,
     "ram_mb": 8024,
     "swap": "ingen",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "os": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
     "python": "3.13.18",
     "numpy": "2.1.3",
-    "commit": "a54122f6e1f20741ca9dc784ad4772556270e7ce",
-    "andrade_filer_utanfor_bench": [],
+    "commit": "20413d596f5545c921a154da16477d184a62dc24",
+    "andrade_filer_utanfor_bench": [
+      " M src/karna/korplan.py"
+    ],
     "sankgraf_karna": "/home/claude/wt-p1c/rust/sankgraf_karna/target/release/sankgraf_karna",
     "delad_maskin": "Ja: maskinen delas med två andra agenter. Ämnena kördes ett i taget, men andra processer kan ha tagit CPU under mätningen (se belastning per ämne)."
   },
@@ -46,8 +48,8 @@
         "ekologi": "fragor/ekologi.toml",
         "ekologi_max500": "fragor/ekologi_max500.toml"
       },
-      "tid_k1_s": 0.9,
-      "tid_totalt_s": 0.9
+      "tid_k1_s": 0.8,
+      "tid_totalt_s": 0.8
     },
     "1000": {
       "kodversion": "bench-verklig-storlek/1",
@@ -79,8 +81,8 @@
         "ekologi": "fragor/ekologi.toml",
         "ekologi_max500": "fragor/ekologi_max500.toml"
       },
-      "tid_k1_s": 1.9,
-      "tid_totalt_s": 1.9
+      "tid_k1_s": 1.8,
+      "tid_totalt_s": 1.8
     },
     "1874": {
       "kodversion": "bench-verklig-storlek/1",
@@ -632,6 +634,126 @@
       }
     },
     {
+      "amne": "skuggmask",
+      "fraga": "fragor/skuggmask.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 622.07,
+        "uppskattad_tid_s": 3.341,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.skuggmask_vid_klockslag",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 622.07,
+            "uppskattad_tid_s": 3.341,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.08
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 2.9,
+        "topp_rss_mb_vakt": 242.3,
+        "topp_rss_mb_sampling": 242.8,
+        "maxrss_mb_karna": 246.6,
+        "cpu_s_barn": 2.9,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          1.0,
+          1.11,
+          1.02
+        ],
+        "belastning_efter": [
+          1.08,
+          1.12,
+          1.03
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 1.8,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "skuggmask",
+      "matdatum": "2026-12-06T06:18:32+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_sammanhangande",
+      "fraga": "fragor/sol_sammanhangande.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 347.41,
+        "uppskattad_tid_s": 19.045,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_sammanhangande",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 347.41,
+            "uppskattad_tid_s": 19.045,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.08
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 19.6,
+        "topp_rss_mb_vakt": 277.4,
+        "topp_rss_mb_sampling": 277.4,
+        "maxrss_mb_karna": 277.2,
+        "cpu_s_barn": 19.3,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          1.08,
+          1.12,
+          1.03
+        ],
+        "belastning_efter": [
+          1.27,
+          1.16,
+          1.04
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 18.3,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "sol_sammanhangande",
+      "matdatum": "2026-12-06T06:18:52+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
       "amne": "skyfall",
       "fraga": "fragor/skyfall.toml",
       "skattning": {
@@ -1106,6 +1228,126 @@
       "sida_m": 1000.0,
       "fall": "sol_varm",
       "matdatum": "2026-12-05T20:51:15+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "skuggmask",
+      "fraga": "fragor/skuggmask.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 1708.29,
+        "uppskattad_tid_s": 11.699,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.skuggmask_vid_klockslag",
+            "uppskattat_celler": 1000000,
+            "uppskattad_ram_mb": 1708.29,
+            "uppskattad_tid_s": 11.699,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.1
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 10.2,
+        "topp_rss_mb_vakt": 294.8,
+        "topp_rss_mb_sampling": 294.8,
+        "maxrss_mb_karna": 299.4,
+        "cpu_s_barn": 10.0,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          1.27,
+          1.16,
+          1.04
+        ],
+        "belastning_efter": [
+          1.5,
+          1.22,
+          1.06
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 9.1,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "skuggmask",
+      "matdatum": "2026-12-06T06:19:06+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "sol_sammanhangande",
+      "fraga": "fragor/sol_sammanhangande.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 609.66,
+        "uppskattad_tid_s": 123.172,
+        "jobb": [
+          {
+            "jobb": "sol/bas/mm_150000_6575000",
+            "losare": "dagsljus.soltimmar_sammanhangande",
+            "uppskattat_celler": 1000000,
+            "uppskattad_ram_mb": 609.66,
+            "uppskattad_tid_s": 123.172,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.13
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 103.3,
+        "topp_rss_mb_vakt": 429.9,
+        "topp_rss_mb_sampling": 429.9,
+        "maxrss_mb_karna": 429.7,
+        "cpu_s_barn": 101.1,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          1.5,
+          1.22,
+          1.06
+        ],
+        "belastning_efter": [
+          1.9,
+          1.45,
+          1.16
+        ],
+        "jobb": [
+          {
+            "analys": "sol",
+            "scenario": "bas",
+            "ruta": "mm_150000_6575000",
+            "kortid_s": 102.1,
+            "antal_varningar": 1
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "sol_sammanhangande",
+      "matdatum": "2026-12-06T06:20:50+00:00",
       "granser": {
         "jobb_max_ram_mb": 2200.0,
         "jobb_max_tid_s": 3000.0

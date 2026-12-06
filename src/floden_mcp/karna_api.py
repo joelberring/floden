@@ -2321,6 +2321,8 @@ class FlodenTjanst:
                 if not granskning.godkand:
                     raise ForhandsgranskningFel(granskning)
                 svar = self.fragor.starta_korning(fraga, projekt)
+                if granskning.varningar:
+                    svar = {**svar, "forhandsgranskning_varningar": list(granskning.varningar)}
             return {
                 "korningar": [self._start_post(svar, fraga=fraga)],
                 "nasta_steg": "Anropa vanta med körnings-id, sedan resultat_sammanfattning.",
@@ -2348,6 +2350,13 @@ class FlodenTjanst:
             "fraga_id": svar["fraga_id"],
             "jobb_totalt": svar["jobb_totalt"],
             "ateranvande_pagaende_korning": bool(svar.get("ateranvand")),
+            # Additivt (etapp 4): förhandsgranskningens varningar, t.ex. att körningen kan
+            # komma att avbrytas av tidsgränsen.
+            **(
+                {"forhandsgranskning_varningar": list(svar["forhandsgranskning_varningar"])}
+                if svar.get("forhandsgranskning_varningar")
+                else {}
+            ),
             **extra,
         }
 

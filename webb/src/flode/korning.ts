@@ -133,6 +133,29 @@ function mallarFranAnalyser(analyser: readonly string[]): Set<string> {
   return ut;
 }
 
+/**
+ * Förhandsgranskningens varningar ur startsvaren (etapp 4, additivt fält
+ * `forhandsgranskning_varningar` per fråga), t.ex. att körningen kan komma att avbrytas av
+ * tidsgränsen. Visas som besked medan körningen pågår; serverns ord, ingen egen tolkning.
+ */
+export function forhandsVarningar(svar: unknown): string[] {
+  const ut: string[] = [];
+  if (!svar || typeof svar !== "object" || !Array.isArray((svar as { fragor?: unknown }).fragor)) return ut;
+  for (const post of (svar as { fragor: unknown[] }).fragor) {
+    const v = (post as { korning?: { forhandsgranskning_varningar?: unknown } | null } | null)?.korning
+      ?.forhandsgranskning_varningar;
+    if (!Array.isArray(v)) continue;
+    for (const t of v) if (typeof t === "string" && t.trim() && !ut.includes(t.trim())) ut.push(t.trim());
+  }
+  return ut;
+}
+
+/** Sätter förhandsgranskningens varningar som besked på den pågående körningen. */
+function medForhandsVarningar(t: FlodeTillstand, svar: unknown): void {
+  const v = forhandsVarningar(svar);
+  if (v.length > 0 && t.korning) t.korning = { ...t.korning, besked: `Förhandsgranskningen: ${v.join(" ")}` };
+}
+
 function extraktStartatFilter(svar: unknown, analyser: readonly string[]): AktivKorningFilter {
   const korningIds = new Set<string>();
   const mallar = new Set<string>();
@@ -478,6 +501,7 @@ export async function startaKorning(
   }
   if (utfall.ejStartade.length > 0) ejStartadePerProjekt.set(t.projekt, utfall.ejStartade);
   aktivaFilter.set(t.projekt, extraktStartatFilter(utfall.svar, utfall.startade));
+  medForhandsVarningar(t, utfall.svar);
   await borjaFolja(t, kApi);
 }
 
@@ -532,6 +556,7 @@ export async function startaLageIdag(
   }
   if (utfall.ejStartade.length > 0) ejStartadePerProjekt.set(t.projekt, utfall.ejStartade);
   aktivaFilter.set(t.projekt, extraktStartatFilter(utfall.svar, utfall.startade));
+  medForhandsVarningar(t, utfall.svar);
   await borjaFolja(t, kApi);
 }
 
