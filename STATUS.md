@@ -2,6 +2,95 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-05 – Etapp 3, paket 3.4 – Kartkontrollen jämför signerad data, diskstädaren skyddar rapporternas körningar (R1, R2, K10)
+Gjort (gren `e3-4-rapportkontroll`, PR #275, rättad efter granskning 2026-12-05):
+- **R1 (kartkontrollen):** varje ny rapportkarta får när den ritas ett dataavtryck i `meta.kartdata`
+  (`src/rapport/kartdata.py`): sha256 för rastrets värden, takmask, osäker data, lagrets id/roll/enhet/
+  utbredning/cellstorlek, byggnaderna som ritas, `markslag.tif`/`recipient.tif` som vatten- och
+  recipientmasken läses ur (R12) och kartans parametrar; VSC på fasad: punktfilerna; UTCI, GYF,
+  luftskiss: projektets sparade analys. Avtrycket **signeras** (`meta.kartdata.signatur`, HMAC-SHA256)
+  med en nyckel härledd ur serverns hemlighet: `HMAC(FLODEN_NYCKELHEMLIGHET, "floden-kartdata-v1")`.
+  Signaturen binder rapport-id, kart-id, körning, lager, typ, analys, scenario, bildens sha256 och
+  avtrycket, så den kan inte flyttas till en annan karta eller rapport. Hemligheten loggas inte och
+  hamnar inte i rapporten (test). Kommaseparerad hemlighet som i `konto.nycklar`: den första signerar,
+  alla prövas.
+  Kontrollen "Spåra tal och figurer": med giltig signatur och oförändrad bildfil jämförs bara datan
+  (ingen omritning); ändrad data stoppar med besked om vad som ändrats. **Utan giltig signatur** (äldre
+  kartor, borttaget eller ändrat avtryck, ingen eller annan hemlighet) är kontrollen exakt som på main:
+  kartan ritas om och ska ge samma bild. Granskningen visade att första versionen var svagare än main
+  (bild + båda hasharna omskrivna, eller avtrycket borttaget, passerade); den lättnaden
+  (`_aldre_karta_datafel`) är borttagen.
+- **R2/K10 (diskstädaren):** `samla_skyddade_korningar` läser rapporter (`<rapportmapp>/*/rapport.json`)
+  och rapportjobb (`<rapportmapp>/jobb/*.json`) i `rapport_rot` (`[webb] rapportmapp`,
+  `FLODEN_LOKAL_DISK_RAPPORT_ROT`, `--rapport-rot`) och alltid i `projekt_rot/rapporter` (på servern
+  `data/lokal/rapporter`). Alla fält som slutar på `korning_id` och listor `korningar`/`korning_ids`
+  räknas, och varje fil söks dessutom som text efter befintliga körnings-id. Konservativt: oläsbar
+  rapportfil eller rapportmapp (eller symlänk) skyddar alla körningar och varnar; trasig JSON skyddar
+  körningar vars id står i texten; referens till en körning som saknas ger "trasig referens". Hittas
+  ingen rapportmapp alls varnar städaren; i den automatiska städningen raderas då inga körningar.
+  Rättighetsfel var som helst i läsningen av rapportmappen eller projektroten (även `lage-idag.json`,
+  `scenarier`) kastas aldrig vidare: alla körningar skyddas och en varning ges (CI fångade att en
+  oläsbar rapportmapp under `data/lokal` gav PermissionError i `_samla_projekt_json_filer`; testet
+  hoppades över som root lokalt och simulerar nu rättighetsfelet med monkeypatch).
+  Städarens resultat (`som_dict`, som MCP och webben lämnar ut) har inga absoluta sökvägar: varningen
+  om saknad rapportmapp säger bara var den letat i ord, och CLI:t skriver ut sökvägarna separat
+  (CI fångade det i `tests/e2e/test_v10_server_stabilitet.py`; nytt test för alla varningsfall).
+  Skyddet byggs före planeringen och prövas igen omedelbart före varje radering av en körning.
+  `DiskStadaResultat.planerade` (exakt vad som raderas eller vid torrkörning skulle raderas) och
+  `skyddade_av_rapport`; `floden lagring stada --alla --torrkor` skriver ut båda. Den automatiska
+  städningen loggar antalet rapportskyddade körningar och varje varningstext. `docs/DRIFT.md`: en
+  mening om skyddet och torrkörningen.
+- Kontrollerat i koden och med prov (punkt 4 i granskningen): städarens K22-spår (`karna/jobb`,
+  `karna/scenarier` under `data/cache`) är samma mappar som serverns cache (`[webb] cachemapp` =
+  `data/cache/karna`); körningarna kopierar jobbens utdata till sin egen mapp, och masker och byggnader
+  materialiseras ur recepten igen när K22-posten är borta (`FragaTjanst._scenariorutor`).
+  `tests/rapport/test_e3_4_serverlayout.py` bygger serverns layout, städar skarpt med 30 dygn gamla filer
+  och liten budget (K22-poster och den oskyddade körningen tas bort, rapportens körning blir kvar) och
+  kontrollerar och exporterar rapporten i en ny tjänst, med och utan hemlighet: godkänd.
+- Tester: `tests/rapport/test_e3_4_kartdata.py` (13), `tests/rapport/test_e3_4_serverlayout.py` (2),
+  `tests/gemensamt/test_e3_4_rapportskydd.py` (24, inga hoppas över).
+Mätt (lokalt, delad maskin):
+- Före rättningen: R1-testet föll på main med "ritas inte likadant ur körningen i dag" när bara
+  ritningen ändrats; tio diskstädartester föll på main (en 30 dygn gammal körning som en rapport pekade
+  på raderades); de tre nya testerna för logg och saknad rapportmapp föll före sin rättning.
+- Mutationsprov på kartkontrollen: signaturprövningen struken ger 6 fallerande test (båda
+  granskarattackerna, ändrad/flyttad signatur, annan rapport, fel hemlighet, utan hemlighet);
+  datajämförelsen struken ger 2 (ändrat raster, ändrade byggnader).
+- De nya testfilerna (kartdata, serverlayout, rapportskydd) 5 varv: 28 godkända, 1 hoppad, varje varv
+  (76–87 s). `test_skissrapport.py` + `test_lokal_diskstadare.py` + `test_arbetare_och_autostadare.py`: 50/50.
+- ruff och mypy rena.
+Känd följd: rapporter som skapats före den här ändringen, eller utan `FLODEN_NYCKELHEMLIGHET`, är
+bildpunktskänsliga som förut. Ändras ritningen efter en uppdatering stoppas de ("ritas inte likadant");
+rapporten får då göras om. Byts hemligheten utan att den gamla ligger kvar efter komma
+(`docs/DRIFT.md`, "Byta hemlighet") faller alla signerade kartor tillbaka på omritningen, vilket är
+säkert men gör dem bildpunktskänsliga igen.
+Öppet:
+- `docs/DATAKONTRAKT.md` är orört. K33-tabellens `kartor[].meta` behöver fältet
+  `kartdata {version, sha256, delar {…}, png_sha256, signatur (valfri, HMAC-SHA256 hex)}` (additivt).
+  Samordnaren bör föra in det.
+- Att hemligheten verkligen är satt på servern är inte kontrollerat härifrån: `docker-compose.prod.yml`
+  skickar `FLODEN_NYCKELHEMLIGHET` från `.env` till tjänsten `floden` (inte till `floden-arbetare`,
+  som inte skapar rapporter); `deploy/prod.env.example` har den tom. Inget i `deploy/` är ändrat.
+- Tiden för att läsa maskernas källfiler i stora projekt är inte mätt på servern (granskaren: 0,05–0,09
+  s per karta vid 1 874 × 1 874 celler).
+- Inget verktyg för att rita om en rapports kartor och ingen markering av inaktuell kontroll efter en
+  deploy (nya funktioner). K10:s del om CLI-processer hör till K1.
+Nästa – ägaren på servern, efter sammanslagning och när den nya avbildningen körs:
+1. `cd /srv/floden`
+2. Kontrollera att hemligheten finns i containern (skriver inte ut den):
+   `docker compose -f docker-compose.prod.yml exec floden sh -c 'test -n "$FLODEN_NYCKELHEMLIGHET" && echo satt || echo saknas'`.
+   Saknas den: följ `docs/DRIFT.md`, avsnittet "Nyckelhemligheten", innan nya rapporter skapas.
+3. Torrkörning, ingenting raderas:
+   `docker compose -f docker-compose.prod.yml exec -T floden floden lagring stada --alla --torrkor --json > stada-torrkorning.json`
+   och i läsbar form `docker compose -f docker-compose.prod.yml exec floden floden lagring stada --alla --torrkor`.
+4. Läs listan: `planerade` är exakt vad som skulle tas bort, `skyddade_av_rapport` de körningar som
+   rapporterna skyddar, `varningar` oläsbara filer, trasiga referenser och "Ingen rapportmapp hittades":
+   `python3 -c "import json; d=json.load(open('stada-torrkorning.json')); print(len(d['planerade']), len(d['skyddade_av_rapport'])); print(*d['varningar'], sep='\n')"`.
+5. Först när listan ser rätt ut: ta bort raden `FLODEN_AUTO_STADA_DISK=0` ur `.env` (eller sätt den till
+   `1`) och kör `docker compose -f docker-compose.prod.yml up -d`. Följ sedan loggen efter första
+   svepet: `docker compose -f docker-compose.prod.yml logs floden | grep "diskstädning"`.
+- Granskarens två sista noteringar (2026-12-06): kartavtryckets hemlighet (och varje del i en kommaseparerad) måste vara minst `konto.nycklar.MIN_LANGD` tecken, annars signeras inget och kontrollen ritar om som utan hemlighet; städarens varning om oläsbar projektmapp nämner inte längre mappnamnet (testet kontrollerar det).
+
 ## 2026-12-04 – Etapp 2, paket 2.1–2.2 – En kö och en minnesbudget (W5, L8, T6, K8, K3)
 Gjort (två commits, en PR, gren `e2-1-ko`):
 - **2.1 (W5, L8, T6, K8):** `FragaTjanst.platser` (`TungaPlatser`, FIFO) delas av körkön, de synkrona
