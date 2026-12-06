@@ -18,8 +18,8 @@ from tools.roktest import (
     GODKANT,
     OVANTAT_GODKANT,
     STEG,
-    T1_TEXT,
     UNDERKANT,
+    Forvantat,
     Kontext,
     StegFel,
     Svar,
@@ -69,10 +69,19 @@ def test_klassa_vanligt_steg() -> None:
     assert klassa("halsa", False, "HTTP 500")[0] == UNDERKANT
 
 
-def test_klassa_kant_fel_med_kand_felbild_ar_forvantat() -> None:
-    besked = f"dagsljus: körningen rita-x-dagsljus-1 slutade med fel: JamforFel: {T1_TEXT}"
+_KANT = Forvantat("TX", "påhittat känt fel för testerna", r"JamforFel: påhittad felbild\.")
+"""Ett påhittat känt fel: listan är tom sedan 3.1, men mekanismen ska finnas kvar."""
+
+
+@pytest.fixture
+def kant_fel(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(roktest, "FORVANTADE_FEL", {"forslag-sol-klockslag": _KANT})
+
+
+def test_klassa_kant_fel_med_kand_felbild_ar_forvantat(kant_fel: None) -> None:
+    besked = "dagsljus: körningen rita-x-dagsljus-1 slutade med fel: JamforFel: påhittad felbild."
     utfall, anm = klassa("forslag-sol-klockslag", False, besked)
-    assert utfall == FORVANTAT and anm is not None and "T1" in anm
+    assert utfall == FORVANTAT and anm is not None and "TX" in anm
 
 
 @pytest.mark.parametrize(
@@ -84,8 +93,20 @@ def test_klassa_kant_fel_med_kand_felbild_ar_forvantat() -> None:
         "POST /api/kartverktyg/demokvarteret/scenarier/x/kor: HTTP 500: ZeroDivisionError",
     ],
 )
-def test_klassa_t1_annat_fel_tidsgrans_och_inget_svar_ar_underkant(besked: str) -> None:
+def test_klassa_kant_fel_annat_fel_tidsgrans_och_inget_svar_ar_underkant(
+    kant_fel: None, besked: str
+) -> None:
     assert klassa("forslag-sol-klockslag", False, besked)[0] == UNDERKANT
+
+
+def test_sol_vid_klockslag_ar_vanligt_steg_efter_3_1() -> None:
+    """T1 är rättad (3.1): jämförelsefelet är ett vanligt fel, och steget ska gå igenom."""
+    besked = (
+        "dagsljus: körningen x slutade med fel: JamforFel: Jämförelse stöder bara GeoTIFF, "
+        "'skuggmask' är skuggmask.npy."
+    )
+    assert klassa("forslag-sol-klockslag", False, besked)[0] == UNDERKANT
+    assert klassa("forslag-sol-klockslag", True, "klar") == (GODKANT, None)
 
 
 @pytest.mark.parametrize("steg", ["ekologi-samtidigt", "ekologi-i-kon"])
@@ -103,21 +124,21 @@ def test_klassa_t6_annat_fel_tidsgrans_och_inget_svar_ar_underkant(steg: str, be
     assert klassa(steg, False, besked)[0] == UNDERKANT
 
 
-def test_klassa_kant_fel_med_annan_felbild_ar_underkant() -> None:
+def test_klassa_kant_fel_med_annan_felbild_ar_underkant(kant_fel: None) -> None:
     utfall, anm = klassa("forslag-sol-klockslag", False, "HTTP 404: Okänd endpoint")
     assert utfall == UNDERKANT and anm is not None and "annat" in anm
 
 
-def test_klassa_kant_fel_som_gar_igenom_ger_varning() -> None:
+def test_klassa_kant_fel_som_gar_igenom_ger_varning(kant_fel: None) -> None:
     utfall, anm = klassa("forslag-sol-klockslag", True, "klar")
     assert utfall == OVANTAT_GODKANT and anm is not None and "VARNING" in anm
 
 
-def test_forvantade_fel_pekar_pa_steg_som_finns() -> None:
+def test_forvantade_fel_ar_tomma_efter_3_1() -> None:
+    # T6 och T6b är rättade i åtgärdsplan 2.1, T1 i 3.1: röktestet ska sluta med 0 förväntade fel.
+    assert FORVANTADE_FEL == {}
     ids = {s.id for s in STEG}
-    assert set(FORVANTADE_FEL) <= ids
-    # T6 och T6b är rättade i åtgärdsplan 2.1 och är vanliga steg igen.
-    assert {f.fynd for f in FORVANTADE_FEL.values()} == {"T1"}
+    assert "forslag-sol-klockslag" in ids
 
 
 def test_lasande_steg_kommer_forst_och_skriver_inte() -> None:
