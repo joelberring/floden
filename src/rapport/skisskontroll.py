@@ -6,7 +6,7 @@ godkänd och felmeddelanden. **Ett enda fel stoppar exporten** (`rapport.skissex
 
 | Punkt | Vad som kontrolleras med dagens data |
 | --- | --- |
-| `sparbarhet` | Varje belägg hämtas på nytt ur Floden: samma värde (före avrundning), samma sha256 för resultatfil och K0-manifest. Inga siffror utanför platshållare. Kartorna ritas om och ska ge samma PNG (sha256). |
+| `sparbarhet` | Varje belägg hämtas på nytt ur Floden: samma värde (före avrundning), samma sha256 för resultatfil och K0-manifest. Inga siffror utanför platshållare. Kartorna: bildfilen är oförändrad. Har kartan ett avtryck med giltig signatur (serverns hemlighet, `rapport.kartdata`) ska datan den ritades ur vara densamma i körningen; ritningen jämförs inte. Annars ritas kartan om och ska ge samma PNG (sha256), som före paket 3.4. |
 | `scenario` | Jämförelser och påståenden bygger på scenarier med samma analysparametrar (regn, avtappning, takvatten); ingen bedömning mot regel i nivå 1. |
 | `mottagare` | Ett påstående gäller en nämnare (hela området på mark, en namngiven mottagare, en körning); områdesbelägg pekar på rapportens mottagare. |
 | `matt` | Storhet, tidsdefinition, statistik och enhet finns; platshållarens enhet och avrundning följer belägget; ett maxdjup kallas inte vattennivå, ett största värde inte medelvärde. Luft: ett påstående om att normen klaras eller överskrids kräver att intervallet ligger helt under respektive över högsta antalet dygn; korsar det gränsen stoppas påståendet. |
@@ -625,6 +625,58 @@ def _aldre_karta_matchar_utom_sidfotsversion(
     return False
 
 
+def _kartdata_signerad(r: Rapport, k: Karta) -> bool:
+    """Sant bara om kartans avtryck har en giltig signatur från serverns hemlighet (`rapport.kartdata`)
+    som binder rapport, karta, körning, lager och bildens sha256."""
+    from rapport.kartdata import KARTDATA_VERSION, signatur_stammer
+
+    lagrad = k.meta.get("kartdata")
+    if not isinstance(lagrad, Mapping) or lagrad.get("version") != KARTDATA_VERSION:
+        return False
+    if lagrad.get("png_sha256") != k.png_sha256:
+        return False
+    return signatur_stammer(
+        lagrad.get("signatur"),
+        {
+            "rapport_id": r.rapport_id,
+            "kart_id": k.kart_id,
+            "korning_id": k.korning_id,
+            "lager_id": k.lager_id,
+            "typ": k.typ,
+            "analys": k.analys,
+            "scenario": k.scenario,
+            "png_sha256": k.png_sha256,
+            "avtryck": lagrad,
+        },
+    )
+
+
+def _kartdatafel(k: Karta, tj: RapportTjanst) -> list[str]:
+    """Jämför kartans signerade dataavtryck (`meta['kartdata']`) med datan i körningen i dag."""
+    from rapport.kartdata import andrade_delar, kartdata
+
+    lagrad = k.meta["kartdata"]
+    try:
+        nu = kartdata(
+            tj,
+            korning_id=k.korning_id,
+            analys=k.analys,
+            typ=k.typ,
+            scenario=k.scenario,
+            lager_id=k.lager_id,
+            meta=k.meta,
+        )
+    except Exception as exc:  # noqa: BLE001 - KartdataFel m.fl.: stoppar, ritar inte om
+        return [f"Kartan {k.kart_id}: kartans data går inte att läsa ur körningen: {exc}."]
+    if nu["sha256"] == lagrad.get("sha256"):
+        return []
+    andrat = ", ".join(andrade_delar(lagrad, nu)) or "avtrycket"
+    return [
+        f"Kartan {k.kart_id} bygger inte längre på samma data i körningen {k.korning_id} "
+        f"({andrat} har ändrats sedan kartan ritades)."
+    ]
+
+
 def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
     from rapport.skissrapport import KART_PX
 
@@ -656,6 +708,11 @@ def _sparbarhet(r: Rapport, tj: RapportTjanst) -> tuple[list[str], int]:
         fil_ok = sha256_fil(fil) == k.png_sha256
         if not fil_ok:
             fel.append(f"Kartan {k.kart_id}: filen har ändrats (sha256 stämmer inte).")
+        if fil_ok and _kartdata_signerad(r, k):
+            # R1: signerat avtryck: kartan jämförs med datan den ritades ur, inte bildpunkterna.
+            fel += _kartdatafel(k, tj)
+            continue
+        # Annars (äldre karta, ingen hemlighet, ändrat eller borttaget avtryck): som före 3.4.
         lagrad_kod = k.meta.get("kodversion")
         pin_kod = (
             lagrad_kod.strip()
