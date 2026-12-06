@@ -244,6 +244,14 @@ def kor(args: argparse.Namespace) -> int:
                 print(f"  skyddad (rapport pekar på körningen): {kid}")
             for varning in disk_res.varningar:
                 print(f"Varning: {varning}", file=sys.stderr)
+            if any("Ingen rapportmapp" in v for v in disk_res.varningar):
+                sokta = [p for p in (disk_konfig.rapport_rot,) if p is not None]
+                if disk_konfig.projekt_rot is not None:
+                    sokta.append(disk_konfig.projekt_rot / "rapporter")
+                print(
+                    "Rapportmappen söktes i: " + ", ".join(str(p) for p in sokta),
+                    file=sys.stderr,
+                )
             return 0
 
         try:

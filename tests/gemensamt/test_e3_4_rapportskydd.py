@@ -414,3 +414,45 @@ def test_automatisk_stadning_loggar_varningstexterna(
     text = caplog.text
     assert "av rapport: 2" in text
     assert "Oläsbar fil (rapport r-000000000009); alla körningar skyddas." in text
+
+
+@pytest.mark.parametrize(
+    "fall", ["ingen_rapportmapp", "olasbar_mapp", "symlank", "trasig_json", "olasbar_projektmapp", "rapport_rot_utanfor"]
+)
+def test_resultatet_har_inga_absoluta_sokvagar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fall: str
+) -> None:
+    """Resultatet lämnas ut över HTTP/MCP (`utv_disk_stada`, webbens städväg): inga serversökvägar."""
+    cache_rot, rapporter, konfig = _miljo(tmp_path)
+    _skapa_korning(cache_rot, "a", ts=GAMMAL)
+    _skapa_korning(cache_rot, "b", ts=GAMMAL)
+    _rapport(rapporter, "r-000000000020", _k33(korningar=["b", "saknas"]))
+    if fall == "ingen_rapportmapp":
+        import shutil
+
+        shutil.rmtree(rapporter)
+    elif fall == "olasbar_mapp":
+        _blockera(monkeypatch, rapporter)
+    elif fall == "symlank":
+        lank = tmp_path / "lank"
+        lank.symlink_to(rapporter)
+        konfig = LokalDiskKonfig(cache_rot=cache_rot, projekt_rot=None, rapport_rot=lank)
+    elif fall == "trasig_json":
+        (rapporter / "r-000000000021").mkdir()
+        (rapporter / "r-000000000021" / "rapport.json").write_text('{"b', encoding="utf-8")
+    elif fall == "olasbar_projektmapp":
+        p1 = rapporter.parent / "projekt" / "p1"
+        p1.mkdir(parents=True)
+        _blockera(monkeypatch, p1)
+    else:
+        annan = tmp_path / "annan" / "rapporter"
+        annan.mkdir(parents=True)
+        konfig = LokalDiskKonfig(cache_rot=cache_rot, projekt_rot=None, rapport_rot=annan)
+        _blockera(monkeypatch, annan)
+    for torrkor in (True, False):
+        res = stada_lokal_disk(konfig, torrkor=torrkor, nu_ts=NU)
+        text = json.dumps(res.som_dict(), ensure_ascii=False)
+        assert res.varningar, fall
+        assert str(tmp_path) not in text, text
+        assert "/tmp" not in text and str(Path.home()) not in text, text
+    monkeypatch.undo()

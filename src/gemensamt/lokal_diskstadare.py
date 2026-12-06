@@ -740,7 +740,13 @@ def _samla_rapportskydd(konfig: LokalDiskKonfig, befintliga: Mapping[str, str]) 
                     + (" …" if len(saknas) > 5 else "")
                 )
     if not hittad and not skydda_alla and befintliga:
-        sokta = ", ".join(str(p) for p in _rapportrotter(konfig)) or "(ingen angiven)"
+        # Inga absoluta sökvägar i resultatet (det lämnas ut över HTTP/MCP); CLI:t visar dem.
+        sokta_delar: list[str] = []
+        if konfig.rapport_rot is not None:
+            sokta_delar.append("rapportmappen (rapport_rot)")
+        if konfig.projekt_rot is not None:
+            sokta_delar.append("rapporter/ under projektroten")
+        sokta = ", ".join(sokta_delar) or "(ingen angiven)"
         if konfig.kraver_rapportmapp:
             varn.append(
                 f"Ingen rapportmapp hittades (sökt i: {sokta}); den automatiska städningen "
