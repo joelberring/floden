@@ -54,7 +54,8 @@ Maskin: 2 kärnor (Intel Xeon 2,1 GHz), 8 024 MB RAM, ingen swap, Python 3.13.18
 | skyfall (statisk fyllning) | 87,8 s, 559,9 MB, godkänd | 21,1 s (CPU 14,9 s) | 855,5 MB | ok |
 | sol (soltimmar, 180 riktningar, 2 datum) | 1 053,6 s, 2 596,2 MB, **nekad** (tid och RAM) | 300,1 s (CPU 248,8 s) | 984,7 MB vid avbrottet | **tidsgränsen 300 s** |
 | VSC (fasad) | 499,5 s, 238,4 MB, **nekad** (tid) | 11,5 s (CPU 11,3 s) | 378,2 MB | ok |
-| ekologi (konnektivitet, `barrskog-nacka`) | 31,8 s, 44,2 MB, 150 fläckar, **nekad** (fläckgränsen 120) | 2,0 s | 445,7 MB | **fel**: `LosarFel`, 150 habitatfläckar över `max_flackar=120` |
+| ekologi (konnektivitet, `barrskog-nacka`), före 3.2 | 31,8 s, 44,2 MB, 150 fläckar, **nekad** (fläckgränsen 120) | 2,0 s | 445,7 MB | **fel**: `LosarFel`, 150 habitatfläckar över `max_flackar=120` |
+| ekologi, efter åtgärdsplan 3.2 (2026-12-05, commit `37650d0`, se nedan) | 31,8 s, 280,2 MB, 150 fläckar, godkänd | 44,7 s (CPU 16,2 s; belastning 5,5–6,8) | 449,2 MB | ok: 150 fläckar vid 10 m (samma cellstorlek), varning om att gränsen följer området |
 
 Extra körningar (inte förval, för kalibreringen i paket 4.1):
 
@@ -135,3 +136,47 @@ fall, delad maskin. De delar ändå plats med körningarna och de övriga analys
 2026-12-05, "GYF kan få vänta"): i normalfallet väntar de högst ett jobb (320 s) och räknar sedan
 några sekunder, inom webbklientens 7 min.
 
+
+## Ekologins kostnad mot fläckar och cellstorlek (åtgärdsplan 3.2, `matning_ekologi.py`)
+
+```
+PYTHONPATH=src python bench/verklig_storlek/matning_ekologi.py svep --celler 4 5 10 20 30 40
+PYTHONPATH=src python bench/verklig_storlek/matning_ekologi.py dpc --flackar 150 300 450
+```
+
+`svep`: mätfallets ekologifråga med uttrycklig `cellstorlek_m` och utan fläckgräns, samma väg som
+`matning.py` (serverns barnprocess, tom cache). `dpc`: bara dPC-steget med påhittat kostnadsavstånd.
+Mätt 2026-12-05 på commit `9e34abb` (lösaren oförändrad för uttryckliga parametrar), samma slags
+maskin som ovan men **hårt belastad (4,9–8,7)**: väggklockan är 2–3,5 gånger CPU-tiden, så CPU-tiden
+är måttet. `barrskog-nacka` gör tre konnektivitetsberäkningar per jobb (två scenarier och en
+habitatvariant).
+
+| Cellstorlek | Celler | Fläckar | Väggklocka | CPU | Toppminne (`ru_maxrss`) |
+|---|---|---|---|---|---|
+| 4 m | 220 900 | 146 | 270,0 s | 76,9 s | 456,6 MB |
+| 5 m | 141 376 | 150 | 122,9 s | 48,8 s | 449,4 MB |
+| 10 m | 35 344 | 150 | 50,5 s | 16,6 s | 451,7 MB |
+| 20 m | 8 836 | 113 | 29,6 s | 6,7 s | 448,5 MB |
+| 30 m | 3 969 | 102 | 19,3 s | 4,6 s | 453,4 MB |
+| 40 m | 2 209 | 41 | 7,1 s | 2,0 s | 451,3 MB |
+
+| dPC-steget, fläckar | 150 | 300 | 450 |
+|---|---|---|---|
+| Tid (en beräkning) | 6,1 s | 65,3 s | 351,9 s |
+| Toppminne | 67 MB | 73 MB | 84 MB |
+
+- **Minnet styrs inte av fläckarna eller cellerna** här (448–457 MB, i stort sett processens baslinje;
+  kretsdelen räknar i adaptiv upplösning). Tiden är det som begränsar.
+- **Tiden** växer linjärt med fläckar × celler (en Dijkstra per fläck över rastret) och med ungefär
+  m^3,5–m^4 i dPC-steget (fläckarna utan varandra). Över cirka 300 fläckar dominerar dPC.
+- Kostnadsmodellen i `karna/ekologi_losare.py` (`skattad_ekologikostnad`) är anpassad till CPU-tiderna
+  ovan med marginal (m^4 över 150 fläckar). Tidsgränsen gäller hela körningen, där före och efter
+  räknas efter varandra, så modellen räknar med två jobb. Lösaren väljer cellstorlek så att
+  skattningen för körningen är högst halva serverns tidsgräns (150 av 300 s). Gränsen blir cirka 240
+  fläckar vid 35 000 celler och 118 vid 250 000 celler, i stället för 120 oavsett område. Mätfallet
+  ryms vid 10 m. Budgeten står fast i koden och följer inte med om `FLODEN_JOBB_MAX_TID_S` ändras.
+
+Begränsningar: en mätning per punkt, delad och hårt belastad maskin, inte servern. Fläckantalet och
+cellstorleken varierar tillsammans i svepet (grövre celler ger färre fläckar); dPC-mätningen skiljer ut
+fläckarnas del med ett påhittat kostnadsavstånd, som ger högre tider än mätfallets (6,1 mot cirka 2,9 s
+vid 150 fläckar).

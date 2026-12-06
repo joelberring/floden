@@ -235,54 +235,60 @@
       "amne": "ekologi",
       "fraga": "fragor/ekologi.toml",
       "skattning": {
-        "godkand": false,
-        "hinder": [
-          "konnektivitet/bas: 150 habitatfläckar överstiger gränsen (120)."
-        ],
-        "atgarder": [
-          "Öka cellstorlek_m till minst 20 m (adaptiv cellstorlek), höj max_flackar eller minska fokusområdet."
-        ],
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
         "varningar": [],
-        "uppskattad_ram_mb": 44.22,
+        "uppskattad_ram_mb": 280.22,
         "uppskattad_tid_s": 31.81,
         "jobb": [
           {
             "jobb": "konnektivitet/bas",
             "losare": "ekologi.konnektivitet",
             "uppskattat_celler": 35344,
-            "uppskattad_ram_mb": 44.22,
+            "uppskattad_ram_mb": 280.22,
             "uppskattad_tid_s": 31.81,
             "ekologi_flackar": 150
           }
         ],
-        "tid_for_skattning_s": 0.92
+        "tid_for_skattning_s": 1.56
       },
       "matt": {
-        "utfall": "fel",
-        "fel": "LosarFel: ekologi.konnektivitet: 150 habitatfläckar, över max_flackar=120. Antalet fläckpar växer kvadratiskt; höj max_flackar eller öka cellstorlek_m.",
-        "kortid_s": 2.0,
-        "topp_rss_mb_vakt": null,
-        "topp_rss_mb_sampling": 437.9,
-        "maxrss_mb_karna": 445.7,
-        "cpu_s_barn": 2.0,
-        "jobb_klara": 0,
-        "jobb_totalt": 0,
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 44.7,
+        "topp_rss_mb_vakt": 445.6,
+        "topp_rss_mb_sampling": 445.2,
+        "maxrss_mb_karna": 449.2,
+        "cpu_s_barn": 16.2,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
         "belastning_fore": [
-          2.37,
-          2.63,
-          1.91
+          5.49,
+          6.39,
+          6.23
         ],
         "belastning_efter": [
-          2.37,
-          2.63,
-          1.91
+          6.81,
+          6.61,
+          6.31
+        ],
+        "jobb": [
+          {
+            "analys": "konnektivitet",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 41.7,
+            "antal_varningar": 3
+          }
         ]
       },
       "granser": {
         "jobb_max_ram_mb": 2200.0,
         "jobb_max_tid_s": 300.0
       },
-      "matdatum": "2026-12-04T12:02:25+00:00"
+      "matdatum": "2026-12-05T20:42:01+00:00",
+      "anmarkning": "Omkörd 2026-12-05 efter åtgärdsplan 3.2 på commit 37650d0, samma slags maskin (2 kärnor, Python 3.13), hårt belastad (5,5–6,8); övriga poster och maskinuppgifterna gäller mätningen 2026-12-04."
     },
     {
       "amne": "ekologi_max500",
