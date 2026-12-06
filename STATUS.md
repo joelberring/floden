@@ -39,6 +39,10 @@ och SVF till exakt 75,0 s (gamla formeln). Nu: sol 30–75 s och SVF = sol × 18
 - Varningar vid godkänd körning syns bara i plan-svaret (`forhandsgranskning.varningar`), inte i 202-svaret.
 - Förslag (lösarens kod, inte gjort): läs bara solens riktningar ur förberäknad horisont (minnet).
 - Systemet väljer inte själv grövre celler för dagsljus (G7): det ändrar resultatet och kräver beslut.
+Rättat efter CI (#274): summan över jobb räknade barnprocessens fasta starttid (1–2 s) en gång per jobb
+och nekade två små jobb vid tidsgränsen 1 s, så att testerna av tidsgränsvakten
+(`test_timeout_dodar_hangande_barnprocess_och_frigor_koplats`, `test_e2e_timeout_kill_…`) aldrig nådde
+barnprocessen. Den fasta delen räknas nu en gång per körning; testerna är oförändrade.
 Nästa: servermätningen; granskning enligt A12.
 
 ## 2026-12-04 – Etapp 2, paket 2.1–2.2 – En kö och en minnesbudget (W5, L8, T6, K8, K3)

@@ -1179,6 +1179,8 @@ class _DagsljusSkattning:
     """(start_timme, slut_timme, tid_s, ram_mb) för de tidsfönster som prövats i rådet (4.2)."""
     osaker_tid: list[str] = field(default_factory=list)
     """Osäkerhet bara i tiden (minnet är kubens kända storlek)."""
+    tid_bas_s: float = 0.0
+    """Den fasta delen av `tid_s` (barnprocessens start och import), en gång per körning."""
 
 
 def _dagsljus_skattning(
@@ -1273,6 +1275,7 @@ def _dagsljus_skattning(
     if losare in ("dagsljus.vsc_fasad", "dagsljus.soltimmar_fasad"):
         kal = _kal("dagsljus.vsc_fasad")
         tid = _tid_s(kal, mosaik * pass_faktor)
+        tid_bas = kal.tid_bas_s
         ram = _ram_mb(kal, mosaik * pass_faktor)
         cellsteg = 0
         if losare == "dagsljus.soltimmar_fasad":
@@ -1291,6 +1294,7 @@ def _dagsljus_skattning(
         if forberaknad:
             kal_f = _kal("dagsljus.forberaknad_horisont")
             tid = _tid_s(kal_f, az * mal * pass_faktor)
+            tid_bas = kal_f.tid_bas_s
             # Förberäknad horisont läses in för alla riktningar, inte bara solens (4 byte), och
             # lösaren kontrollerar kuben med `isfinite` (1 byte per värde, tillfälligt). Minnet
             # är kubens kända storlek; bara tiden är osäker utanför det uppmätta området.
@@ -1305,6 +1309,7 @@ def _dagsljus_skattning(
                 )
         else:
             tid = _tid_s(kal_pass, cellsteg)
+            tid_bas = kal_pass.tid_bas_s
             k1_bytes = kal_pass.ram_mb_per_mcell_k1 * k1_celler * 2**20 / 1e6
             if losare in _HORISONTLOSARE_MED_KUB:
                 ram = _ram_mb(kal_pass, mosaik, kub_bytes + k1_bytes)
@@ -1363,6 +1368,7 @@ def _dagsljus_skattning(
         tva_pass=bool(tva_pass),
         sol_alternativ=alternativ,
         osaker_tid=osaker_tid,
+        tid_bas_s=TIDSFAKTOR_SERVER * tid_bas,
     )
 
 
@@ -1526,6 +1532,7 @@ def forhandsgranska(
     ruta_memo: dict[Path, _RutaMeta] = {}
     bygg_memo: dict[Path, _K1Byggnader] = {}
     alla_osakra: set[str] = set()
+    jobb_bas_s: list[float] = []
     jobb_ut: list[JobbForhandsgranskning] = []
     alla_hinder: list[str] = []
     alla_atgarder: list[str] = []
@@ -1568,6 +1575,7 @@ def forhandsgranska(
         rek_cell: float | None = None
         osaker: list[str] = []
         osaker_tid: list[str] = []
+        tid_bas = 0.0
         celltak: tuple[int, int, str] | None = None
         sol_alternativ: list[tuple[float, float, float, float]] = []
         box = (ux0, uy0, ux1, uy1)
@@ -1598,6 +1606,7 @@ def forhandsgranska(
             if k1_celler > kal.matt_max_celler:
                 osaker.append(f"{k1_celler} K1-celler, fler än uppmätt ({kal.matt_max_celler})")
             tid_skattad = _tid_s(kal, n_par, k1_celler)
+            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
             ram_skattad = _ram_mb(kal, k1_celler)
         elif losare.startswith("dagsljus.") and synliga_rutor:
             d = _dagsljus_skattning(j, synliga_rutor, box, dx_base, bygg_memo)
@@ -1605,6 +1614,7 @@ def forhandsgranska(
             tid_skattad, ram_skattad = d.tid_s, d.ram_mb
             osaker.extend(d.osaker)
             osaker_tid.extend(d.osaker_tid)
+            tid_bas = d.tid_bas_s
             sol_alternativ = d.sol_alternativ
             try:
                 from dagsljus.floden_losare import max_dagsljus_celler
@@ -1628,6 +1638,7 @@ def forhandsgranska(
             dx_eff = max(0.25, dx_base * subgrid)
             kal = _kal("vatten.2d")
             tid_skattad = _tid_s(kal, celler * max(0.25, varakt_min / 60.0) / dx_eff)
+            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
             ram_skattad = _ram_mb(kal, celler)
             osaker.append("2D-lösaren är inte uppmätt")
         elif losare in ("vatten.dynamik", "vatten.statisk_fyllning") and synliga_rutor:
@@ -1640,6 +1651,7 @@ def forhandsgranska(
             celler = max(1, round((bx1 - bx0) / dx_base)) * max(1, round((by1 - by0) / dx_base))
             kal = _kal(losare)
             tid_skattad = _tid_s(kal, celler)
+            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
             ram_skattad = _ram_mb(kal, celler)
             if celler > kal.matt_max_celler:
                 osaker.append(f"{celler} celler, fler än uppmätt ({kal.matt_max_celler})")
@@ -1653,17 +1665,20 @@ def forhandsgranska(
             celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
             kal = _kal("vatten.statisk_fyllning")
             tid_skattad = _tid_s(kal, celler)
+            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
             ram_skattad = _ram_mb(kal, celler)
             osaker.append(f"{losare} är inte uppmätt")
         elif losare.startswith("luft.") and synliga_rutor:
             celler, tid_skattad, ram_skattad = _luft_skattning(
                 j, synliga_rutor, box, dx_base, bygg_memo
             )
+            tid_bas = TIDSFAKTOR_SERVER * _kal("luft").tid_bas_s
             osaker.append("luftens vindlösare är bara uppmätt på grova rutnät")
         elif synliga_rutor:
             celler = max(1, round((ux1 - ux0) / dx_base)) * max(1, round((uy1 - uy0) / dx_base))
             kal = _kal("buller" if losare.startswith("buller.") else "ovrigt")
             tid_skattad = _tid_s(kal, celler)
+            tid_bas = TIDSFAKTOR_SERVER * kal.tid_bas_s
             ram_skattad = _ram_mb(kal, celler)
             osaker.append(f"{losare} är inte uppmätt")
         else:
@@ -1679,6 +1694,7 @@ def forhandsgranska(
             tid_s = round(tid_skattad, 3)
             if osaker or osaker_tid:
                 alla_osakra.add(j.etikett)
+            jobb_bas_s.append(min(tid_bas, tid_s))
 
             if kontrollera_indata_nan:
                 karna_ids = (
@@ -1852,7 +1868,12 @@ def forhandsgranska(
             )
         )
 
-    total_tid = round(sum(j.uppskattad_tid_s for j in jobb_ut), 3)
+    # Den fasta delen (barnprocessens start och import, 1–2 s) betalas en gång per körning, inte
+    # per jobb: alla jobb i en körning går i samma barnprocess.
+    total_tid = round(
+        sum(j.uppskattad_tid_s for j in jobb_ut) - sum(jobb_bas_s) + max(jobb_bas_s, default=0.0),
+        3,
+    )
     max_ram = round(max((j.uppskattad_ram_mb for j in jobb_ut), default=0.0), 2)
     if tid_grans is not None and total_tid > tid_grans and len(jobb_ut) > 1:
         f_tot = OSAKERHET_OKALIBRERAD if alla_osakra else OSAKERHET_TID

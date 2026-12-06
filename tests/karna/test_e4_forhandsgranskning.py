@@ -257,3 +257,29 @@ def test_rad_beror_pa_orsaken(tmp_path: Path, ruta_500: Path) -> None:
     res = forhandsgranska(svf, ram_grans_mb=2200.0, tid_grans_s=1.0)
     assert not res.godkand
     assert all("avgränsning" not in a and "cellstorlek_m = 2" in a for a in res.atgarder)
+
+
+def test_fasta_starttiden_raknas_en_gang_per_korning(tmp_path: Path) -> None:
+    """Alla jobb i en körning går i samma barnprocess: barnprocessens start och import (1–2 s)
+    betalas en gång. Med två små jobb och tidsgränsen 1 s (som i testerna av tidsgränsvakten)
+    nekades körningen i förväg på summan 2 s fast den inte säkert överskrider gränsen."""
+    bas = _skapa_k1_v2_ruta(tmp_path / "k1", n=24, dx=0.5)
+    fraga = fraga_fran_dict(
+        {
+            "kontrakt": "K20/v1",
+            "fraga_id": "e4-tva-sma",
+            "scenarier": {"bas": {"bas": str(bas)}},
+            "analyser": [
+                {"id": f"s{i}", "losare": "vatten.statisk_fyllning",
+                 "parametrar": {"regn_mm": 40.0 + i, "takvatten": False}}
+                for i in range(2)
+            ],
+        },
+        tmp_path,
+    )  # fmt: skip
+    res = forhandsgranska(planera(fraga, ResultatCache(tmp_path / "cache")), tid_grans_s=1.0)
+    assert len(res.jobb) == 2
+    assert res.godkand, res.hinder
+    bas_s = korplan_mod.KALIBRERING["vatten.statisk_fyllning"].tid_bas_s
+    assert res.total_uppskattad_tid_s < sum(j.uppskattad_tid_s for j in res.jobb)
+    assert res.total_uppskattad_tid_s >= bas_s
