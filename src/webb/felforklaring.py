@@ -38,7 +38,13 @@ DODAD_TEXT = (
     "vid en omstart), utan att minnet tog slut. Det beror inte på frågan: starta körningen igen."
 )
 
+JAMFOR_TEXT = (
+    "Beräkningen före och efter blev klar, men jämförelsen mellan dem gick inte att göra. Det är "
+    "ett fel i Floden, inte i förslaget: hör av dig med körningens id."
+)
+
 _DODAD_MARKORER = ("SubprocDodadFel",)
+_JAMFOR_MARKORER = ("JamforFel",)
 _INSTANGT_MARKORER = ("InstangtOmradeFel", "saknar utloppssadel")
 _SANKGRAF_CELLTAK_MARKORER = ("FLODEN_MAX_SANKGRAF_CELLER",)
 _MINNE_MARKORER = (
@@ -66,4 +72,6 @@ def forklara_fel(teknisk_text: str | None) -> str | None:
         return MINNE_TEXT
     if any(m in teknisk_text for m in _TIMEOUT_MARKORER):
         return TIMEOUT_TEXT
+    if any(m in teknisk_text for m in _JAMFOR_MARKORER):
+        return JAMFOR_TEXT
     return None

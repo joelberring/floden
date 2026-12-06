@@ -98,22 +98,15 @@ class Forvantat:
     felbild: str
 
 
-T1_TEXT = "Jämförelse stöder bara GeoTIFF, 'skuggmask' är skuggmask.npy."
-"""Det verkliga beskedet för T1 (`src/karna/jamfor.py`), uppmätt i röktestet 2026-12-03 och 2026-12-04."""
 T6_KROCK_TEXT = "T6-krock: anrop {nr} gav HTTP 500 med FileNotFoundError för spec-filen (.subproc_spec_"
 """Skriptets eget besked när krocken i T6 har setts (bara när serverns svar innehåller både
 `FileNotFoundError` och `.subproc_spec_`); felbilden matchar bara den här meningen."""
 T6B_TEXT = "T6b: /api/halsa visade pagaende=0 under hela ekologianropet"
 """Skriptets eget besked när ett synkront ekologianrop inte syns i kön."""
 
-FORVANTADE_FEL: Mapping[str, Forvantat] = {
-    "forslag-sol-klockslag": Forvantat(
-        "T1",
-        "Sol vid klockslag på ritat förslag: jämförelsen vägrar skuggmask.npy (L1, etapp 3.1)",
-        r"JamforFel: Jämförelse stöder bara GeoTIFF, 'skuggmask' är skuggmask\.npy\.",
-    ),
-}
-"""Steg-id -> känt fel. Krymp listan när ett fel är rättat (skriptet varnar när ett går igenom)."""
+FORVANTADE_FEL: Mapping[str, Forvantat] = {}
+"""Steg-id -> känt fel. Krymp listan när ett fel är rättat (skriptet varnar när ett går igenom).
+Tom sedan åtgärdsplan 3.1 (T1, skuggmaskens jämförelse, rättad)."""
 
 
 GODKANT = "GODKÄNT"
