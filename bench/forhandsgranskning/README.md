@@ -217,9 +217,91 @@ PYTHONPATH=src python bench/forhandsgranskning/analys.py --matning bench/forhand
 
 Sätt sedan i `src/karna/korplan.py`:
 1. `TIDSFAKTOR_SERVER` = största kvoten (serverns väggtid / CPU-tiden här) för sol, SVF, sol 2 m och
-   skyfall i 1 000 och 1 874 m, avrundad uppåt till en decimal (väggtid, eftersom tidsgränsen gäller den).
+   skyfall i 1 000 och 1 874 m, avrundad uppåt till en decimal (väggtid, eftersom tidsgränsen gäller den). (Utfallet avvek från den här
+   regeln: se "Resultat 2026-12-08" nedan.)
 2. `SAKERHETSMARGINAL_TID` från 1,25 till 1,1 (spridningen mellan körningar på samma maskin).
 3. Kontrollera `kvot_tid` och `kvot_ram` i `traffbild-server.json`: inget fall under 1. Ligger ett minne
    under 1, höj lösarens `marginal_ram` eller `ram_mb_per_mcell` i `KALIBRERING`.
 4. Lägg serverns fall i tabellerna i `tests/karna/test_e4_forhandsgranskning.py` (källa "servern") och kör dem.
 Luften förblir omätt tills den är mätt i projektstorlek.
+
+### Resultat 2026-12-08 (åtgärdsplanen etapp 4, "serverns faktor")
+
+Mätt på servern 2026-12-08, avbildning 4c4778e, `--cpus 1 --memory 3g` (`matning-server.json`,
+`matning_luft-server.json`; träffbild: `traffbild-server.json`, `--tid vagg`).
+
+**Avvikelse från regeln ovan (punkt 1).** `TIDSFAKTOR_SERVER` är **1,0**, inte "största kvoten" (ca 1,9).
+Kvoten väggtid på servern / CPU-tid på mätmaskinen är för dagsljus (sol, SVF, sol 2 m, sol 10–14)
+0,89–1,16 (0,89–1,02 vid 1 000 och 1 874 m), för skyfall statisk 1,84 (1 000 m) och 1,61 (1 874 m) och
+för ekologi 1,14 (1 874 m). Fall under 10 s har högre kvot eftersom barnprocessens fasta start är
+2,4–2,8 s på servern (väggtiden minus jobbens egna `kortid_s`; modellens `tid_bas_s` är 1–2 s). En global
+1,9 hade nästan dubblat dagsljusets skattning och nekat jobb som ryms. Skyfalls högre kvot tas i
+stället av lösarens egen `marginal_tid`.
+
+Ändringar i `src/karna/korplan.py`:
+- `TIDSFAKTOR_SERVER` = 1,0 (nu mätt; kvoterna står i docstringen).
+- `SAKERHETSMARGINAL_TID` 1,25 → 1,1 (spridningen mellan körningar på samma maskin).
+- `KALIBRERING["vatten.statisk_fyllning"].marginal_tid` 1,1 → 1,2. Med 1,1 (och säkerhetsmarginal 1,1)
+  skattas skyfall 1 000 m till 6,78 s mot 6,8 s uppmätt och 1 874 m till 20,8 s mot 19,5 s: 1,1 ligger
+  alltså knappt under vid 1 000 m, och 1,2 (7,39 och 22,6 s) är minsta värde med en decimal som ligger
+  på eller över båda. `vatten.dynamik` är orörd (inte mätt på servern).
+- `KALIBRERING["ekologi.konnektivitet"].marginal_ram` 1,0 → 1,02: ekologi 1 874 m (150 fläckar) skattades
+  488,3 MB mot 496,6 MB uppmätt; nu 498,0 MB (kvot 1,003). Övriga lösare har kvot_ram 1,01–1,41.
+
+Skattat tid (s) och minne (MB) mot uppmätt på servern, före (marginal 1,25, skyfall 1,1, ekologi-RAM 1,0)
+och efter. I parentes skattat / uppmätt. Kolumnen sista är utfallet mot serverns gränser (300 s,
+1 928 MB per jobb) med de nya konstanterna.
+
+| Sida m | Fall | Vägg s | Tid före | Tid efter | RAM MB | RAM före | RAM efter | Mot gränserna |
+|---|---|---|---|---|---|---|---|---|
+| 500 | skyfall | 3.6 | 3.0 (0.82) | 2.8 (0.79) | 285 | 305 (1.07) | 305 (1.07) | ryms |
+| 500 | vsc | 2.9 | 4.7 (1.60) | 4.1 (1.41) | 263 | 318 (1.21) | 318 (1.21) | ryms |
+| 500 | ekologi | 2.8 | 2.4 (0.87) | 2.1 (0.76) | 265 | 276 (1.04) | 282 (1.06) | ryms |
+| 500 | sol | 18.6 | 27.4 (1.47) | 24.1 (1.30) | 353 | 384 (1.09) | 384 (1.09) | ryms |
+| 500 | sol_2m | 5.5 | 5.9 (1.08) | 5.2 (0.95) | 274 | 306 (1.12) | 306 (1.12) | ryms |
+| 500 | svf | 34.0 | 51.4 (1.51) | 45.3 (1.33) | 432 | 473 (1.09) | 473 (1.09) | ryms |
+| 500 | sol_varm | 3.6 | 3.7 (1.02) | 3.2 (0.90) | 470 | 493 (1.05) | 493 (1.05) | ryms |
+| 1000 | skyfall | 6.8 | 7.7 (1.13) | 7.4 (1.09) | 415 | 440 (1.06) | 440 (1.06) | ryms |
+| 1000 | vsc | 4.3 | 9.6 (2.23) | 8.4 (1.96) | 336 | 374 (1.11) | 374 (1.11) | ryms |
+| 1000 | ekologi | 5.0 | 4.1 (0.82) | 3.6 (0.72) | 317 | 325 (1.02) | 332 (1.04) | ryms |
+| 1000 | sol | 85.8 | 177.1 (2.06) | 155.8 (1.82) | 671 | 716 (1.07) | 716 (1.07) | ryms |
+| 1000 | sol_2m | 14.8 | 24.6 (1.66) | 21.7 (1.46) | 355 | 404 (1.14) | 404 (1.14) | ryms |
+| 1000 | svf | 169.3 | 348.0 (2.06) | 306.2 (1.81) | 990 | 1073 (1.08) | 1073 (1.08) | nekas |
+| 1000 | sol_varm | 7.6 | 6.5 (0.85) | 5.7 (0.75) | 1139 | 1193 (1.05) | 1193 (1.05) | ryms |
+| 1874 | skyfall | 19.5 | 23.6 (1.21) | 22.6 (1.16) | 884 | 892 (1.01) | 892 (1.01) | ryms |
+| 1874 | vsc | 10.2 | 26.2 (2.57) | 23.0 (2.26) | 397 | 562 (1.41) | 562 (1.41) | ryms |
+| 1874 | ekologi | 17.8 | 31.5 (1.77) | 27.7 (1.56) | 497 | 488 (0.98) | 498 (1.00) | ryms |
+| 1874 | sol | 348.7 | 782.9 (2.25) | 689.0 (1.98) | 1732 | 1830 (1.06) | 1830 (1.06) | nekas |
+| 1874 | sol_2m | 55.4 | 100.4 (1.81) | 88.3 (1.59) | 618 | 731 (1.18) | 731 (1.18) | ryms |
+| 1874 | sol_10_14 | 140.0 | 314.8 (2.25) | 277.0 (1.98) | 1005 | 1070 (1.06) | 1070 (1.06) | varnas |
+
+Kraven efter ändringen: för alla serverfall med väggtid ≥ 10 s (MIN_BEDOMBAR_TIDSGRANS_S) är skattad tid
+≥ uppmätt väggtid (lägsta kvot 1,16, skyfall 1 874 m), och skattat minne ≥ uppmätt för alla 20 fall
+(lägsta 1,00, ekologi 1 874 m). Fall under 10 s har kvot 0,72–0,95 för skyfall 500 m, ekologi, sol_varm och
+sol 2 m 500 m. Skälet är barnprocessens fasta start: den räknas en gång per körning
+(`forhandsgranska`: summan av jobbens tider minus alla `tid_bas_s` plus den största) och bedöms inte under
+tidsgränsen 10 s (`MIN_BEDOMBAR_TIDSGRANS_S`; `test_fasta_starttiden_raknas_en_gang_per_korning`). På
+servern är starten 2,4–2,8 s mot modellens 1–2 s, så korta jobb underskattas med ca 1 s. Det nekar inget
+och ryms av `VARNINGSBAND`; ändras inte här.
+
+Mot serverns verkliga gränser:
+- **SVF 1 000 m nekas fortfarande** (skattat 306 s mot gränsen 300 s) fast jobbet tog 169 s på servern.
+  Kvarstående överskattning: dagsljusmodellens form överskattar stora områden på servern ca 2 ×
+  (kvot 1,81–1,98 för sol, SVF och sol 10–14 vid 1 000 och 1 874 m). En ny anpassning av
+  dagsljusmodellen är ett eget paket och görs inte här.
+- Sol 1 874 m nekas (skattat 689 s, uppmätt 349 s): rätt, jobbet tog längre än 300 s.
+- Sol 10–14 1 874 m godkänns med varning (skattat 277 s, uppmätt 140 s). Alla övriga fall ryms.
+- Minnet: inget fall närmar sig 1 928 MB (högst skattat 1 830 MB, sol 1 874 m, som nekas på tiden).
+
+Luft är fortfarande omätt (ingen kalibrering ändrad). Serverns tre LBM-körningar (en riktning, 500 m,
+numpy, `matning_luft-server.json`) och modellens värde för samma rutnät:
+
+| dx m | Väggtid server s | CPU mätmaskinen s | Modellen s | RSS server MB | Modellen MB |
+|---|---|---|---|---|---|
+| 16 | 33,5 | 8,6 | 11,7 | 150 | 262 |
+| 12 | 48,7 | 16,4 | 23,0 | 150 | 264 |
+| 8 | 132,4 | 65,8 | 94,0 | 158 | 271 |
+
+Luften går alltså 2,0–3,9 gånger långsammare på servern än på mätmaskinen och modellen underskattar den
+(0,35–0,71 av serverns väggtid); minnet överskattas. Luften bedöms som omätt (varning, nekas först över
+3 × gränsen), så underskattningen nekar inget i förväg men en för stor luftkörning kan dö på tidsgränsen.

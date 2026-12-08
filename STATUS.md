@@ -2,6 +2,12 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-08 – Åtgärdsplanen 4: serverns faktor (agent, grenen e4-server-kalibrering)
+Gjort: Serverns provkörningar (2026-12-08, image 4c4778e, en kärna, 3 GB) lagda i `bench/forhandsgranskning/` (`matning-server.json`, `matning_luft-server.json`, `traffbild-server.json`). `src/karna/korplan.py`: `TIDSFAKTOR_SERVER` = 1,0 (nu mätt; avviker från README:s regel "största kvoten ca 1,9", motiverat i docstring och README), `SAKERHETSMARGINAL_TID` 1,25 → 1,1, `vatten.statisk_fyllning.marginal_tid` 1,1 → 1,2, `ekologi.konnektivitet.marginal_ram` 1,0 → 1,02. `vatten.dynamik` och luft orörda. Serverns 20 fall i tabellerna i `tests/karna/test_e4_forhandsgranskning.py` (källa "servern"; full skattning mot väggtid för fall ≥ 10 s, minne för alla).
+Mätt: väggtid server / CPU mätmaskin: dagsljus 0,89–1,16, skyfall 1,84 (1 000 m) och 1,61 (1 874 m), ekologi 1,14 (1 874 m). Efter ändringen är skattad tid ≥ uppmätt väggtid för alla serverfall ≥ 10 s (lägst 1,16) och skattat minne ≥ uppmätt för alla (lägst 1,00, ekologi 1 874 m var 0,98). Fall under 10 s har kvot 0,72–0,95 (serverns fasta start 2,4–2,8 s mot modellens 1–2 s; räknas en gång per körning, bedöms inte under 10 s). Gamla fall ligger under 3,5 ×. ruff, mypy och `test_e4_forhandsgranskning.py` gröna; övriga korplan-tester gröna utom två e2e-tester i `test_e2e_dagsljus_fasad.py` som även faller på `main`.
+Öppet: SVF 1 000 m (169 s på servern) nekas fortfarande (skattat 306 s): dagsljusmodellen överskattar stora områden på servern ca 2 ×, ny anpassning är ett eget paket. Luften är omätt: serverns LBM-tider 33,5/48,7/132,4 s (dx 16/12/8) mot modellens 11,7/23,0/94,0 s, alltså underskattning 1,4–2,9 ×; minnet överskattas. Dynamikens (vatten.dynamik) serverfaktor är inte mätt.
+Nästa: eget paket för dagsljusmodellens form på servern; mät luften och dynamiken på servern.
+
 ## 2026-12-05 – Etapp 4 (4.1–4.2) – Förhandsgranskningen kalibrerad, varnar vid osäkerhet, råd som går att följa (K5, T2, L6, G7)
 Gjort (gren `e4-forhandsgranskning`, PR #274):
 - **4.1:** konstanterna samlade på ett ställe (`KALIBRERING`, `TIDSFAKTOR_SERVER`, `OSAKERHET_*` i
