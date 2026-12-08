@@ -111,12 +111,19 @@ class Kalibrering:
 TIDSFAKTOR_SERVER = 1.0
 """Serverns väggtid per kärna relativt mätmaskinens CPU-tid. Mätt på servern 2026-12-08 (image
 4c4778e, en kärna, 3 GB; `bench/forhandsgranskning/matning-server.json`). Kvoten väggtid på
-servern / CPU-tid på mätmaskinen per lösare: sol 1,16 (500 m), 0,95 (1 000 m); sol 2 m 1,49 (500 m), 0,95 (1 000 m), 1,02 (1 874 m); SVF 1,04 (500 m), 0,93 (1 000 m); sol 10–14 0,89 (1 874 m); VSC (vsc_fasad) 2,42 / 1,59 / 1,15 (500 / 1 000 / 1 874 m); förberäknad horisont (sol_varm) 2,00 (500 m) och 1,77 (1 000 m); skyfall statisk 2,40 / 1,84 / 1,61; ekologi 2,33 / 1,92 / 1,14; sol 1 874 m saknar mätmaskinvärde (ingen kvot). Fall under 10 s har högre kvot av barnprocessens
-fasta start (2,4–2,8 s på servern).
+servern / CPU-tid på mätmaskinen per lösare: sol 1,16 (500 m), 0,95 (1 000 m); sol 2 m 1,49 (500
+m), 0,95 (1 000 m), 1,02 (1 874 m); SVF 1,04 (500 m), 0,93 (1 000 m); sol 10–14 0,89 (1 874 m);
+VSC (vsc_fasad) 2,42 / 1,59 / 1,15 (500 / 1 000 / 1 874 m); förberäknad horisont (sol_varm) 2,00
+(500 m) och 1,77 (1 000 m); skyfall statisk 2,40 / 1,84 / 1,61; ekologi 2,33 / 1,92 / 1,14; sol 1
+874 m saknar mätmaskinvärde (ingen kvot). Fall under 10 s har högre kvot av barnprocessens fasta
+start (2,4–2,8 s på servern).
 
-AVVIKELSE FRÅN README:s regel ("största kvoten, ca 1,9"): faktorn är 1,0, inte 1,9. Motivering för 1,0: full skattning (med marginaler) ligger på eller över serverns väggtid för alla fall på 10 s eller mer; kvoterna över 1 gäller antingen små fall (fast start, 2,4–2,8 s) eller lösare vars egen `marginal_tid` redan täcker dem. En global
-1,9 skulle nästan dubbla de långa dagsljusjobbens skattning (som redan ligger över) och neka jobb som
-ryms. Skyfalls högre kvot tas av `marginal_tid` i `KALIBRERING["vatten.statisk_fyllning"]`."""
+AVVIKELSE FRÅN README:s regel ("största kvoten, ca 1,9"): faktorn är 1,0, inte 1,9. Motivering för
+1,0: full skattning (med marginaler) ligger på eller över serverns väggtid för alla fall på 10 s
+eller mer; kvoterna över 1 gäller antingen små fall (fast start, 2,4–2,8 s) eller lösare vars egen
+`marginal_tid` redan täcker dem. En global 1,9 skulle nästan dubbla de långa dagsljusjobbens
+skattning (som redan ligger över) och neka jobb som ryms. Skyfalls högre kvot tas av
+`marginal_tid` i `KALIBRERING["vatten.statisk_fyllning"]`."""
 
 SAKERHETSMARGINAL_TID = 1.1
 """Säkerhetsmarginal på all tid: spridningen mellan körningar på samma maskin (sänkt från 1,25 när
@@ -2046,7 +2053,7 @@ def forhandsgranska(
                             f" Skattningen är osäker: {'; '.join(omatt)}."
                             if omatt
                             else (
-                                " Skattningen har marginal (servern är uppmätt för dagsljus, skyfall och ekologi)."
+                                " Skattningen har marginal (servern uppmätt: dagsljus, skyfall, ekologi)."
                                 if vad == "tid"
                                 else " Skattningen har marginal."
                             )
