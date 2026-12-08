@@ -319,6 +319,16 @@ _SOL_FALL = [
     (1874, 2, "sol", 54.2, 629.8, "mätmaskinen"),
     (500, 1, "alla", 32.6, 408.0, "mätmaskinen, SVF"),
     (1000, 1, "alla", 181.4, 963.3, "mätmaskinen, SVF"),
+    # Servern 2026-12-08 (väggtid s, RSS MB; matning-server.json). Fall under 10 s: bara RAM.
+    (500, 1, "sol", 18.6, 353.2, "servern"),
+    (500, 2, "sol", 5.5, 274.0, "servern"),
+    (500, 1, "alla", 34.0, 431.9, "servern, SVF"),
+    (1000, 1, "sol", 85.8, 670.7, "servern"),
+    (1000, 2, "sol", 14.8, 354.6, "servern"),
+    (1000, 1, "alla", 169.3, 989.9, "servern, SVF"),
+    (1874, 1, "sol", 348.7, 1732.3, "servern"),
+    (1874, 1, (10, 14), 140.0, 1005.2, "servern"),
+    (1874, 2, "sol", 55.4, 617.8, "servern"),
 ]
 
 
@@ -350,6 +360,17 @@ def _ra(kal: Any, tid: float, ram: float) -> tuple[float, float]:
 _EGNA = ("mätmaskinen", "verklig_storlek", "bench/verklig_storlek", "tillrinning")
 
 
+def _inte_under(kalla: str, tid: float, uppmatt_s: float) -> bool:
+    """Skattningen (med marginaler) är på eller över det uppmätta. Servern jämförs mot den fulla
+    skattningen (TIDSFAKTOR_SERVER beskriver servern) och bara för väggtid ≥ 10 s: kortare fall
+    domineras av barnprocessens fasta start (2,4–2,8 s på servern mot `tid_bas_s` 1–2 s), som
+    räknas en gång per körning (test_fasta_starttiden_raknas_en_gang_per_korning) och inte bedöms
+    under tidsgränsen 10 s (`MIN_BEDOMBAR_TIDSGRANS_S`)."""
+    if kalla.startswith("servern"):
+        return uppmatt_s < korplan_mod.MIN_BEDOMBAR_TIDSGRANS_S or tid >= uppmatt_s
+    return uppmatt_s <= tid
+
+
 @pytest.mark.parametrize(("sida", "cell", "rikt", "cpu_s", "ram_mb", "kalla"), _SOL_FALL)
 def test_horisontpass_inte_under_nagot_uppmatt_fall(
     sida: int, cell: int, rikt: Any, cpu_s: float, ram_mb: float | None, kalla: str
@@ -357,7 +378,7 @@ def test_horisontpass_inte_under_nagot_uppmatt_fall(
     kal = korplan_mod.KALIBRERING["dagsljus.horisontpass"]
     n_rikt, mal, cellsteg = _sol_geometri(sida, cell, rikt)
     tid = korplan_mod._tid_s(kal, cellsteg)  # noqa: SLF001
-    assert cpu_s <= tid <= 3.5 * cpu_s, (kalla, tid)
+    assert _inte_under(kalla, tid, cpu_s) and tid <= 3.5 * cpu_s, (kalla, tid)
     k1 = mal * cell * cell
     ram = korplan_mod._ram_mb(  # noqa: SLF001
         kal, mal, 4.0 * n_rikt * mal + kal.ram_mb_per_mcell_k1 * k1 * 2**20 / 1e6
@@ -395,6 +416,16 @@ def test_horisontpass_inte_under_nagot_uppmatt_fall(
         ("ekologi.konnektivitet", 11_175, 3_511_876, 19.5, 452.1, "verklig_storlek, 150"),
         ("dagsljus.forberaknad_horisont", 180 * 250_000, 250_000, 1.8, None, "mätmaskinen, varm"),
         ("dagsljus.forberaknad_horisont", 180_000_000, 1_000_000, 4.3, None, "mätmaskinen, varm"),
+        # Servern 2026-12-08 (väggtid s, RSS MB; matning-server.json)
+        ("vatten.statisk_fyllning", 250_000, 250_000, 3.6, 284.6, "servern"),
+        ("vatten.statisk_fyllning", 1_000_000, 1_000_000, 6.8, 414.9, "servern"),
+        ("vatten.statisk_fyllning", 3_511_876, 3_511_876, 19.5, 884.0, "servern"),
+        ("dagsljus.vsc_fasad", 250_000, 250_000, 2.9, 263.1, "servern"),
+        ("dagsljus.vsc_fasad", 1_000_000, 1_000_000, 4.3, 336.4, "servern"),
+        ("dagsljus.vsc_fasad", 3_511_876, 3_511_876, 10.2, 396.9, "servern"),
+        ("ekologi.konnektivitet", 10, 250_000, 2.8, 265.1, "servern, 5 fläckar"),
+        ("ekologi.konnektivitet", 300, 1_000_000, 5.0, 317.4, "servern, 25 fläckar"),
+        ("ekologi.konnektivitet", 11_175, 3_511_876, 17.8, 496.6, "servern, 150"),
     ],
 )
 def test_kalibrerade_losare_inte_under_nagot_uppmatt_fall(
@@ -405,7 +436,7 @@ def test_kalibrerade_losare_inte_under_nagot_uppmatt_fall(
     # VSC beror på antalet fasadpunkter, inte bara cellerna: samma storlek tog 1,2 och 3,5 s i två
     # världar, så den övre gränsen är vidare (VSC är billig; överskattningen nekar inget).
     tak = 4.0 if namn == "dagsljus.vsc_fasad" else 3.5
-    assert cpu_s <= tid <= tak * cpu_s, (kalla, tid)
+    assert _inte_under(kalla, tid, cpu_s) and tid <= tak * cpu_s, (kalla, tid)
     ram = korplan_mod._ram_mb(kal, celler)  # noqa: SLF001
     ra_tid, ra_ram = _ra(kal, tid, ram)
     if kalla.startswith(_EGNA):
