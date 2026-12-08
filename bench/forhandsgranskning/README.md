@@ -231,12 +231,15 @@ Mätt på servern 2026-12-08, avbildning 4c4778e, `--cpus 1 --memory 3g` (`matni
 `matning_luft-server.json`; träffbild: `traffbild-server.json`, `--tid vagg`).
 
 **Avvikelse från regeln ovan (punkt 1).** `TIDSFAKTOR_SERVER` är **1,0**, inte "största kvoten" (ca 1,9).
-Kvoten väggtid på servern / CPU-tid på mätmaskinen är för dagsljus (sol, SVF, sol 2 m, sol 10–14)
-0,89–1,16 (0,89–1,02 vid 1 000 och 1 874 m), för skyfall statisk 1,84 (1 000 m) och 1,61 (1 874 m) och
-för ekologi 1,14 (1 874 m). Fall under 10 s har högre kvot eftersom barnprocessens fasta start är
-2,4–2,8 s på servern (väggtiden minus jobbens egna `kortid_s`; modellens `tid_bas_s` är 1–2 s). En global
-1,9 hade nästan dubblat dagsljusets skattning och nekat jobb som ryms. Skyfalls högre kvot tas i
-stället av lösarens egen `marginal_tid`.
+Kvoten väggtid på servern / CPU-tid på mätmaskinen per lösare: sol 1,16 (500 m), 0,95 (1 000 m); sol 2 m 1,49 (500 m), 0,95 (1 000 m), 1,02 (1 874 m); SVF 1,04 (500 m), 0,93 (1 000 m); sol 10–14 0,89 (1 874 m); VSC (vsc_fasad) 2,42 / 1,59 / 1,15 (500 / 1 000 / 1 874 m); förberäknad horisont (sol_varm) 2,00 (500 m) och 1,77 (1 000 m); skyfall statisk 2,40 / 1,84 / 1,61; ekologi 2,33 / 1,92 / 1,14; sol 1 874 m saknar mätmaskinvärde (ingen kvot). Fall under 10 s har högre kvot
+eftersom barnprocessens fasta start är 2,4–2,8 s på servern (väggtiden minus jobbens egna `kortid_s`;
+modellens `tid_bas_s` är 1–2 s). Motivering för 1,0: full skattning (med marginaler) ligger på eller över serverns väggtid för alla fall på 10 s eller mer; kvoterna över 1 gäller antingen små fall (fast start, 2,4–2,8 s) eller lösare vars egen `marginal_tid` redan täcker dem. En global 1,9 hade nästan dubblat de långa dagsljusjobbens
+skattning och nekat jobb som ryms. Skyfalls högre kvot tas i stället av lösarens egen `marginal_tid`.
+
+Mätkörningen använde gränserna 2 200 MB och 3 000 s (så att varje fall mättes klart); driften har
+cirka 1 928 MB per jobb och 300 s per körning. Varningstexterna i `traffbild-server.json` jämför därför
+mot 2 200 MB (sol 1 874 m, 1 830 MB, varnas bara där), medan tabellen nedan om utfall mot gränserna
+använder driftens.
 
 Ändringar i `src/karna/korplan.py`:
 - `TIDSFAKTOR_SERVER` = 1,0 (nu mätt; kvoterna står i docstringen).

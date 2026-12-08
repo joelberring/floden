@@ -461,3 +461,18 @@ def test_solfasaden_ar_omatt(tmp_path: Path, ruta_500: Path) -> None:
     plan = _plan(tmp_path, ruta_500, "dagsljus.soltimmar_fasad", {"cellstorlek_m": 1})
     j = forhandsgranska(plan).jobb[0]
     assert any("soltimmar_fasad" in o for o in j.skattning_osaker)
+
+
+def test_skyfall_1000_m_pa_servern_inte_under_uppmatt() -> None:
+    """Skyfall 1 000 m tog 6,8 s väggtid på servern (matning-server.json). Fallet är under 10 s och
+    undantas av `_inte_under`, men det är just det som kräver `marginal_tid` 1,2 för
+    vatten.statisk_fyllning: med 1,1 skattas 6,78 s, alltså under det uppmätta."""
+    kal = korplan_mod.KALIBRERING["vatten.statisk_fyllning"]
+    assert korplan_mod._tid_s(kal, 1_000_000) >= 6.8  # noqa: SLF001
+
+
+def test_sakerhetsmarginalen_ar_minst_1_1() -> None:
+    """Ett golv, inte ett mätkrav: servermätningen kräver den inte (lägsta kvot skattat/uppmätt för
+    fall ≥ 10 s är 1,16). Den står kvar som spridning mellan körningar på samma maskin (delade
+    vCPU, annan belastning); sänks den under 1,1 ska det vara ett medvetet beslut med ny mätning."""
+    assert korplan_mod.SAKERHETSMARGINAL_TID >= 1.1
