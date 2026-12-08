@@ -160,6 +160,7 @@ def test_steg_som_hanger_doms_av_vakten_ensam_och_kon_gar_vidare(v: Varld, monke
 
     monkeypatch.setattr(wf, "pastaenden_for", hanger)
     rj = v.app.rapportjobb
+    vanlig_grans = dict(rj.steg_max_s)
     rj.steg_max_s = {**rj.steg_max_s, "paastaenden": 1.0}
     s, d = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", SKYFALL)
     assert s == 202, d
@@ -175,6 +176,9 @@ def test_steg_som_hanger_doms_av_vakten_ensam_och_kon_gar_vidare(v: Varld, monke
     with pytest.raises(RapportFel, match="ofullständig"):
         rj.rt.exportera(rid, "pdf", av="test")
     # Samma rapport kan beställas igen: det dömda jobbet räknas inte som pågående, och en ny arbetare tar det.
+    # Det andra jobbet får den vanliga stegfristen: gränsen på 1 s gällde bara det hängande steget, och ett
+    # friskt steg kan ta längre än så på en belastad maskin (föll i CI på 543b116).
+    rj.steg_max_s = vanlig_grans
     s2, d2 = v.json(v.anna, "POST", f"/api/projekt/{DEMO}/rapporter", SKYFALL)
     assert s2 == 202, d2
     slut2 = v.vanta(v.anna, d2)
