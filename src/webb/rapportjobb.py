@@ -5,8 +5,17 @@ Samma kod som MCP-verktygen `bestallning_skapa` och `rapport_skapa` (`RapportTja
 referensflödet (`rapport.webbflode`, utan AI), kontroll och export till PDF och Word. Rapporten tar tid (kartor,
 kontroll, två exporter), så den körs som ett **jobb** med status, som körningarna (`webb.fragor`): ett anrop startar
 (HTTP 202), `GET .../rapporter/jobb/<jobb_id>` följs tills `status` är `klar` eller `fel`. Jobbet sparas som
-`<rapportmapp>/jobb/<jobb_id>.json`; ett jobb som var igång när servern stoppades blir `fel`. Ett jobb i taget
-(kartritningen är tung); fler köas.
+`<rapportmapp>/jobb/<jobb_id>.json`. Ett jobb i taget (kartritningen är tung); fler köas.
+
+Ett jobb som inte blir klart slutar alltid som `fel` med besked (åtgärdsplan 3.6): processen som äger ett köat eller
+pågående jobb håller ett ägarlås (`flock` på `<jobb_id>.las` bredvid jobbfilen, samma mönster som körningarnas
+`.agare.las` i `webb.fragor`), och jobb som ingen levande process äger blir `fel` när tjänsten startar och när någon
+frågar efter dem. Varje steg har en tidsgräns (`STEG_MAX_S`). Blir jobbet `fel` efter att rapporten skapats märks
+rapporten som ofullständig (en underkänd kontrollpunkt `rapportjobb` och händelsen `jobb_avbrutet`), och
+`ofullstandig_orsak` gör att den inte går att exportera. Samma rapport (projekt och ämne) kan inte beställas medan ett
+jobb pågår, högst `FLODEN_RAPPORT_MAX_PER_TIMME` gånger per timme och, med AI-skriven text, högst
+`FLODEN_RAPPORT_AI_MAX_PER_DYGN` gånger per dygn; AI-tokenen räknas också per projekt och dygn ur jobbfilerna, så att
+taket gäller efter en omstart.
 
 Behörighet prövas av `FlodenApiApp.hantera_http` (utredare i projektet, `effektiv_projektroll`). Körningen som
 rapporten bygger på måste höra till projektet. Inga personuppgifter: jobbfilen och loggen har id:n, ämne och
@@ -15,17 +24,20 @@ status, aldrig syftestext.
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import errno
 import io
 import json
 import logging
 import math
 import os
+import queue
 import re
 import threading
+import time
 import urllib.parse
 from collections.abc import Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields as dataclass_fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,6 +51,11 @@ if TYPE_CHECKING:
     from webb.api import FlodenApiApp
 
 # `rapport.*` och `floden_mcp.*` importerar `webb.api`: de importeras först när de behövs (cirkelimport).
+
+try:  # fcntl finns inte på Windows; då gäller bara jobben i den egna processens minne
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
 
 _logg = logging.getLogger(__name__)
 
@@ -54,6 +71,105 @@ STEG_RESONEMANG: Final = ("resonemang", "Låter språkmodellen skriva löptexten
 LOKAL_NYCKEL_MILJO: Final = "FLODEN_ANTHROPIC_NYCKEL"
 """Bara utan inloggning (egen dator): nyckeln läses ur miljön i stället för ur kontot."""
 _JOBB_RE = re.compile(r"^j-[0-9a-f]{12}$")
+
+STEG_MAX_S: Final[dict[str, float]] = {
+    "ko": 3600.0,
+    "skapar": 1800.0,
+    "paastaenden": 900.0,
+    "resonemang": 1800.0,
+    "kontrollerar": 1200.0,
+    "exporterar": 1800.0,
+}
+"""Tidsgräns per steg i sekunder (3.6); `ko` är längsta tiden i kö. För `resonemang` gäller gränsen anropen till språkmodellen; kontrollen av
+texten efteråt får `RESONEMANG_MARGINAL_S` till innan jobbet räknas som fastnat."""
+RESONEMANG_MARGINAL_S: Final = 600.0
+MILJO_MAX_PER_TIMME: Final = "FLODEN_RAPPORT_MAX_PER_TIMME"
+STANDARD_MAX_PER_TIMME: Final = 6
+"""Högst så många rapportjobb per projekt och ämne under den senaste timmen (alla, även de som blev `fel`)."""
+MILJO_AI_MAX_PER_DYGN: Final = "FLODEN_RAPPORT_AI_MAX_PER_DYGN"
+STANDARD_AI_MAX_PER_DYGN: Final = 3
+"""Högst så många rapportjobb med AI-skriven text per projekt och ämne under det senaste dygnet."""
+FEL_UTAN_AGARE: Final = (
+    "Rapportjobbet avbröts när servern stoppades eller startades om: ingen serverprocess kör det längre. "
+    "Rapporten blev inte klar och kan inte exporteras. Skapa rapporten igen."
+)
+HANDELSE_AVBRUTET: Final = "jobb_avbrutet"
+"""Händelsen i rapportens `handelser` (K33) när rapportjobbet slutade som `fel` efter att rapporten skapats."""
+_LAST_AV_ANNAN: Final = frozenset({errno.EWOULDBLOCK, errno.EAGAIN})
+
+
+class _JobbAvbrutet(Exception):
+    """Jobbet är redan `fel` (tidsgränsen): tråden slutar utan att skriva över beskedet."""
+
+
+class _Tidsgrans(Exception):
+    def __init__(self, steg: str, grans_s: float) -> None:
+        super().__init__(steg)
+        self.steg = steg
+        self.grans_s = grans_s
+
+
+def _env_heltal(namn: str, forval: int) -> int:
+    try:
+        tal = int(os.environ.get(namn, "") or forval)
+    except ValueError:
+        return forval
+    return tal if tal >= 1 else forval
+
+
+def _las_jobbfil(fil: Path) -> dict[str, Any] | None:
+    try:
+        d = json.loads(fil.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def _agare_lever(las_fil: Path) -> bool:
+    """Sant om en levande process (också den här) håller jobbets ägarlås. Saknas låsfilen (jobbet skrevs av en
+    äldre version), går låset att ta, eller stöds inte låsning, äger ingen jobbet."""
+    if fcntl is None:
+        return False
+    try:
+        fd = os.open(las_fil, os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            return exc.errno in _LAST_AV_ANNAN
+        return False
+    finally:
+        os.close(fd)
+
+
+def _alder_s(p: Mapping[str, Any], nu: datetime) -> float:
+    try:
+        t = datetime.fromisoformat(str(p.get("skapad")))
+    except ValueError:
+        return math.inf
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=UTC)
+    return max(0.0, (nu - t).total_seconds())
+
+
+def ofullstandig_orsak(rapportmapp: str | Path, rapport: Any) -> str | None:
+    """Varför rapporten är ofullständig, eller None. Bara rapporter som den här koden har märkt räknas: händelsen
+    `jobb_avbrutet` eller kontrollpunkten `rapportjobb` (ett rapportjobb som dömdes som `fel` efter att rapporten
+    skapats). Rapporter från jobb som äldre kod skrev exporteras efter den vanliga kontrollen, som förut.
+    Används av `RapportTjanst.exportera`. `rapportmapp` används inte längre men behålls i anropet."""
+    del rapportmapp
+    for h in getattr(rapport, "handelser", ()) or ():
+        if isinstance(h, Mapping) and h.get("handelse") == HANDELSE_AVBRUTET:
+            return str(h.get("detalj") or "rapportjobbet blev inte klart")
+    kontroll = getattr(rapport, "kontroll", None)
+    if isinstance(kontroll, Mapping):
+        for q in kontroll.get("punkter", []) or []:
+            if isinstance(q, Mapping) and q.get("id") == "rapportjobb" and not q.get("godkand"):
+                fel = q.get("fel") or []
+                return str(fel[0]) if fel else "rapportjobbet blev inte klart"
+    return None
 
 
 def _steg_for(p: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
@@ -434,7 +550,13 @@ class RapportJobbTjanst:
         self._lock = threading.RLock()
         self._aktiva: set[str] = set()
         self._stangd = False
-        self._exekutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floden-rapport")
+        # En arbetare i taget. Döms ett jobb medan dess tråd hänger kvar ersätts arbetaren av en ny tråd; den
+        # gamla får inte skriva i jobbet eller rapporten (`_satt`, `_spara_vaktat`) och slutar efter steget.
+        self._ko: queue.Queue[str | None] = queue.Queue()
+        self._arbetare: threading.Thread | None = None
+        self._antal_arbetare = 0
+        self._kor_i: dict[str, threading.Thread] = {}
+        self._trad = threading.local()
         self._rt: RapportTjanst | None = None
         # Vem som bad om AI-skrivet resonemang, per jobb. Bara i minnet: kontot skrivs inte i
         # jobbfilen, och nyckeln läses först när steget körs.
@@ -442,6 +564,264 @@ class RapportJobbTjanst:
         self._ai_dygn: dict[tuple[str, str], int] = {}  # (dygn UTC, konto) -> token använda
         self.ai_skicka: Any = None
         """Utbytbar sändare för anropet till språkmodellen (tester); None = riktigt nätanrop."""
+        self.steg_max_s: dict[str, float] = dict(STEG_MAX_S)
+        """Tidsgräns per steg (s); utbytbar i tester."""
+        self._agarlas: dict[str, int] = {}
+        self._frist: dict[str, tuple[str, float, float]] = {}  # jobb -> (steg, monotonisk frist, gräns s)
+        self._vakter: dict[str, threading.Timer] = {}
+        self._svep_vid_start()
+
+    # ------------------------------------------------------------------ ägande och tidsgränser (3.6)
+
+    def _lasfil(self, jobb_id: str) -> Path:
+        return self.mapp / f"{jobb_id}.las"
+
+    def _ta_agarlas(self, jobb_id: str) -> None:
+        """Den här processen äger jobbet tills slutstatus är skriven (samma mönster som körningarna, 1.1)."""
+        if fcntl is None:
+            return
+        self.mapp.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self._lasfil(jobb_id), os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            os.close(fd)
+            _logg.warning("rapportjobb ägarlås gick inte att ta jobb=%s (%s)", jobb_id, type(exc).__name__)
+            return
+        self._agarlas[jobb_id] = fd
+
+    def _slapp_agarlas(self, jobb_id: str) -> None:
+        with self._lock:
+            fd = self._agarlas.pop(jobb_id, None)
+        if fd is not None:
+            os.close(fd)
+
+    def _har_agare(self, jobb_id: str) -> bool:
+        if jobb_id in self._aktiva:
+            return True
+        return _agare_lever(self._lasfil(jobb_id))
+
+    def _alla_jobb(self) -> list[dict[str, Any]]:
+        if not self.mapp.is_dir():
+            return []
+        ut: list[dict[str, Any]] = []
+        for fil in sorted(self.mapp.glob("j-*.json")):
+            if _JOBB_RE.match(fil.stem):
+                p = _las_jobbfil(fil)
+                if p is not None:
+                    ut.append(p)
+        return ut
+
+    def _svep_vid_start(self) -> None:
+        """Jobb som stod som köade eller pågående när servern dog blir `fel` direkt vid uppstart."""
+        for p in self._alla_jobb():
+            if p.get("status") in ("ko", "kor"):
+                try:
+                    self._avsluta_utan_agare(str(p.get("jobb_id")))
+                except Exception:  # noqa: BLE001 - ett trasigt jobb får inte hindra uppstarten
+                    _logg.exception("rapportjobb svep vid uppstart jobb=%s", p.get("jobb_id"))
+
+    def _avsluta_utan_agare(self, jobb_id: str) -> None:
+        """Ett köat eller pågående jobb som ingen levande process äger blir `fel`. Rapporten märks bara om jobbet
+        skrevs av den här versionen (låsfilen finns): äldre rapporter lämnas orörda, men går ändå inte att
+        exportera (`ofullstandig_orsak`)."""
+        with self._lock:
+            p = self._las(jobb_id)
+            if p is None or p.get("status") not in ("ko", "kor") or self._har_agare(jobb_id):
+                return
+            p.update(status="fel", fel=FEL_UTAN_AGARE, slut=_nu())
+            self._skriv(p)
+            rid = p.get("rapport_id")
+            ny_version = self._lasfil(jobb_id).exists()
+        _logg.info("rapportjobb utan ägare blev fel jobb=%s", jobb_id)
+        if rid and ny_version:
+            self._markera_ofullstandig(str(rid), FEL_UTAN_AGARE)
+
+    def _steg_grans_s(self, steg: str) -> float:
+        grans = float(self.steg_max_s.get(steg, STEG_MAX_S.get(steg, 1800.0)))
+        return grans + (RESONEMANG_MARGINAL_S if steg == "resonemang" else 0.0)
+
+    @staticmethod
+    def _tidsgrans_text(steg: str, grans_s: float) -> str:
+        if steg == "ko":
+            return (
+                f"Jobbet väntade i kö längre än tidsgränsen ({grans_s:g} s) och startades aldrig. "
+                "Skapa rapporten igen."
+            )
+        namn = dict((*STEG, STEG_RESONEMANG)).get(steg, steg)
+        return (
+            f"Steget ”{namn}” blev inte klart inom tidsgränsen ({grans_s:g} s). Jobbet avbröts; "
+            "rapporten är ofullständig och kan inte exporteras. Skapa rapporten igen."
+        )
+
+    def _satt_frist(self, jobb_id: str, steg: str) -> None:
+        grans = self._steg_grans_s(steg)
+        vakt = threading.Timer(grans, self._vakta, (jobb_id, steg))
+        vakt.daemon = True
+        with self._lock:
+            gammal = self._vakter.pop(jobb_id, None)
+            self._frist[jobb_id] = (steg, time.monotonic() + grans, grans)
+            self._vakter[jobb_id] = vakt
+        if gammal is not None:
+            gammal.cancel()
+        vakt.start()
+
+    def _avsluta_frist(self, jobb_id: str) -> None:
+        with self._lock:
+            self._frist.pop(jobb_id, None)
+            vakt = self._vakter.pop(jobb_id, None)
+        if vakt is not None:
+            vakt.cancel()
+
+    def _overskriden(self, jobb_id: str, steg: str | None = None) -> tuple[str, float] | None:
+        with self._lock:
+            f = self._frist.get(jobb_id)
+        if f is None or (steg is not None and f[0] != steg) or time.monotonic() < f[1]:
+            return None
+        return f[0], f[2]
+
+    def _vakta(self, jobb_id: str, steg: str | None = None) -> None:
+        """Vakten (timer) och statusfrågan: ett steg som har passerat sin tidsgräns gör jobbet `fel` direkt,
+        också om tråden fortfarande hänger i steget. Tråden slutar vid nästa steg (`_JobbAvbrutet`)."""
+        over = self._overskriden(jobb_id, steg)
+        if over is not None:
+            _logg.warning("rapportjobb tidsgräns jobb=%s steg=%s grans_s=%g", jobb_id, over[0], over[1])
+            self._avsluta_med_fel(jobb_id, self._tidsgrans_text(*over))
+
+    def _i_tid(self, jobb_id: str) -> None:
+        """Anropas av jobbets tråd mellan stegen."""
+        over = self._overskriden(jobb_id)
+        if over is not None:
+            raise _Tidsgrans(*over)
+
+    def _byt_steg(self, jobb_id: str, steg: str, **andringar: Any) -> None:
+        self._i_tid(jobb_id)
+        self._satt(jobb_id, steg=steg, **andringar)
+        self._satt_frist(jobb_id, steg)
+
+    def _avsluta_med_fel(self, jobb_id: str, text: str) -> None:
+        """Jobbet blir `fel` med beskedet (om det inte redan har en slutstatus), och rapporten, om den hann
+        skapas, märks som ofullständig. Allt under låset som jobbtrådens skrivningar också tar: efter domen
+        skriver tråden varken i jobbet eller i rapporten. Döms jobbet av någon annan än tråden som kör det
+        (vakten, en statusfråga) ersätts arbetaren, så att kön inte står still bakom en hängande tråd."""
+        with self._lock:
+            p = self._las(jobb_id)
+            if p is None or p.get("status") not in ("ko", "kor"):
+                return
+            p.update(status="fel", fel=text, slut=_nu())
+            self._skriv(p)
+            rid = p.get("rapport_id")
+            if rid:
+                self._markera_ofullstandig(str(rid), text)
+            trad = self._kor_i.get(jobb_id)
+            if (
+                trad is not None
+                and trad is self._arbetare
+                and trad is not threading.current_thread()
+                and not self._stangd
+            ):
+                _logg.warning("rapportjobb arbetaren ersätts, tråden hänger i jobb=%s", jobb_id)
+                self._ny_arbetare()
+
+    def _markera_ofullstandig(self, rapport_id: str, text: str) -> None:
+        """Märker rapporten: en underkänd kontrollpunkt `rapportjobb` först i kontrollen (syns i listan och i
+        förhandsvisningen) och händelsen `jobb_avbrutet`. Befintliga fält i K33; inget tas bort."""
+        from rapport.skissrapport import RapportArkiv, RapportFel
+
+        try:
+            arkiv = self._rt.arkiv if self._rt is not None else RapportArkiv(self.app.rapportmapp)
+            r = arkiv.las(rapport_id)
+            if any(h.get("handelse") == HANDELSE_AVBRUTET for h in r.handelser):
+                return
+            punkt = {
+                "id": "rapportjobb",
+                "rubrik": "Rapportjobbet blev inte klart",
+                "godkand": False,
+                "granskat": 1,
+                "fel": [text],
+            }
+            gammal = r.kontroll if isinstance(r.kontroll, dict) else {}
+            kontroll = {
+                **gammal,
+                "godkand": False,
+                "tid": _nu(),
+                "punkter": [punkt, *[q for q in gammal.get("punkter", []) if q.get("id") != "rapportjobb"]],
+            }
+            handelse = {"tid": _nu(), "handelse": HANDELSE_AVBRUTET, "av": "webb", "modell": None, "detalj": text}
+            fri_fore = getattr(self._trad, "fri", False)
+            self._trad.fri = True  # märkningen går förbi vakten i `_spara_vaktat`
+            try:
+                arkiv.spara(r.med(kontroll=kontroll, handelser=(*r.handelser, handelse)))
+            finally:
+                self._trad.fri = fri_fore
+        except (RapportFel, OSError, ValueError, TypeError, AttributeError):
+            _logg.exception("rapportjobb kunde inte märka rapport=%s som ofullständig", rapport_id)
+
+    # ------------------------------------------------------------------ gränser (3.6, R6)
+
+    def _rapport_tak(self, p: Mapping[str, Any]) -> int:
+        """Taket per rapport för AI-steget, som i `rapport.aiklient.kor_ai_resonemang`."""
+        from rapport.aiklient import MILJO_MAX_TOKEN, installning
+        from rapport.resonemang import STANDARD_MAX_TOKEN
+
+        tak = int(installning()["max_token"])
+        if p.get("amne") == "samlad" and tak == STANDARD_MAX_TOKEN and not os.environ.get(MILJO_MAX_TOKEN, "").strip():
+            tak = STANDARD_MAX_TOKEN * 3
+        return tak
+
+    def _ai_anvant_i_dag(self, projekt: str, utom: str) -> int:
+        """Token som AI-steget har använt i projektet i dag (UTC), ur jobbfilerna; överlever en omstart. Ett AI-steg
+        som inte blev klart (servern dog, tidsgränsen, oväntat fel) räknas som rapportens hela tak: ingen vet hur
+        mycket det kostade."""
+        idag = datetime.now(UTC).strftime("%Y-%m-%d")
+        summa = 0
+        for p in self._alla_jobb():
+            if p.get("projekt") != projekt or p.get("jobb_id") == utom or not str(p.get("skapad", "")).startswith(idag):
+                continue
+            ai = p.get("ai")
+            if not isinstance(ai, dict) or not ai.get("begard"):
+                continue
+            tok = ai.get("tokens")
+            if isinstance(tok, dict):
+                with contextlib.suppress(TypeError, ValueError):
+                    summa += max(0, int(tok.get("in", 0))) + max(0, int(tok.get("ut", 0)))
+            elif (ai.get("status") == "vantar" and p.get("steg") == "resonemang") or "oväntat fel" in str(ai.get("orsak") or ""):
+                summa += self._rapport_tak(p)
+        return summa
+
+    def _grans_besked(self, projekt: str, amne: str, vill_ai: bool) -> str | None:
+        """Varför samma rapport inte kan beställas nu, eller None (409 med beskedet)."""
+        nu = datetime.now(UTC)
+        jobb = [p for p in self._alla_jobb() if p.get("projekt") == projekt and p.get("amne") == amne]
+        for p in jobb:
+            if p.get("status") in ("ko", "kor") and self._har_agare(str(p.get("jobb_id"))):
+                return (
+                    f"Ett rapportjobb om {amne} pågår redan i projektet ({p.get('jobb_id')}). Vänta tills det är "
+                    "klart innan du beställer samma rapport igen."
+                )
+        max_timme = _env_heltal(MILJO_MAX_PER_TIMME, STANDARD_MAX_PER_TIMME)
+        timme = [a for p in jobb if (a := _alder_s(p, nu)) < 3600.0]
+        if len(timme) >= max_timme:
+            minuter = max(1, math.ceil((3600.0 - max(timme)) / 60.0))
+            return (
+                f"Gränsen är nådd: högst {max_timme} rapporter om {amne} per timme i samma projekt. "
+                f"Försök igen om {minuter} minuter."
+            )
+        if vill_ai:
+            max_ai = _env_heltal(MILJO_AI_MAX_PER_DYGN, STANDARD_AI_MAX_PER_DYGN)
+            dygn = [
+                a
+                for p in jobb
+                if isinstance(p.get("ai"), dict) and p["ai"].get("begard") and (a := _alder_s(p, nu)) < 86400.0
+            ]
+            if len(dygn) >= max_ai:
+                timmar = max(1, math.ceil((86400.0 - max(dygn)) / 3600.0))
+                return (
+                    f"Gränsen för AI-skriven löptext är nådd: högst {max_ai} rapporter om {amne} med AI-text per "
+                    "dygn i samma projekt. Varje försök går på din nyckel hos Anthropic. Skapa rapporten utan "
+                    f"AI-text, eller försök igen om {timmar} timmar."
+                )
+        return None
 
     # ------------------------------------------------------------------ AI-skrivet resonemang
 
@@ -491,22 +871,36 @@ class RapportJobbTjanst:
     def _skriv_resonemang(self, jid: str, rapport_id: str) -> dict[str, Any]:
         """Steget i jobbet. Misslyckas det följer rapporten de fasta formuleringarna; rapporten
         skapas ändå. Svaret (till jobbposten) har aldrig någon nyckel eller text ur modellen."""
-        from rapport.aiklient import installning, kor_ai_resonemang
+        from rapport.aiklient import _skicka_urllib, installning, kor_ai_resonemang
+        from rapport.resonemang import ModellFel
 
         inst = installning()
+        p = self._las(jid) or {}
         with self._lock:
             kand = jid in self._ai_konto
             konto_id = self._ai_konto.pop(jid, None)
             dygn = (datetime.now(UTC).strftime("%Y-%m-%d"), konto_id or "")
             self._ai_dygn = {k: n for k, n in self._ai_dygn.items() if k[0] == dygn[0]}
             kvar = int(inst["max_token_dag"]) - self._ai_dygn.get(dygn, 0)
+        # Taket per konto ligger i minnet; taket per projekt räknas ur jobbfilerna och gäller efter en omstart.
+        kvar = min(kvar, int(inst["max_token_dag"]) - self._ai_anvant_i_dag(str(p.get("projekt")), jid))
+        grans_s = float(self.steg_max_s.get("resonemang", STEG_MAX_S["resonemang"]))
+        frist = time.monotonic() + grans_s
+        bas = self.ai_skicka or _skicka_urllib
+
+        def skicka(url: str, huvuden: Mapping[str, str], kropp: bytes, tidsgrans_s: float) -> tuple[int, bytes]:
+            kvar_s = frist - time.monotonic()
+            if kvar_s <= 0:
+                raise ModellFel(f"tidsgränsen för AI-steget ({grans_s:g} s) nåddes")
+            return bas(url, huvuden, kropp, min(float(tidsgrans_s), kvar_s))
+
         ut = kor_ai_resonemang(
             self.rt,
             rapport_id,
             konto=self.app.konto,
             konto_id=konto_id,
             av="webb",
-            skicka=self.ai_skicka,
+            skicka=skicka,
             max_token_kvar=kvar,
             har_konto_begaran=kand,
         )
@@ -516,8 +910,8 @@ class RapportJobbTjanst:
                 self._ai_dygn[dygn] = self._ai_dygn.get(dygn, 0) + anvant
             # modell och token loggas per rapport; aldrig nyckel, konto eller text
             _logg.info(
-                "rapportjobb resonemang jobb=%s status=%s skribent=%s granskare=%s token_in=%s token_ut=%s",
-                jid, ut["status"], ut.get("skribent"), ut.get("granskare"),
+                "rapportjobb resonemang jobb=%s rapport=%s status=%s skribent=%s granskare=%s token_in=%s token_ut=%s",
+                jid, rapport_id, ut["status"], ut.get("skribent"), ut.get("granskare"),
                 ut["tokens"]["in"], ut["tokens"]["ut"],
             )  # fmt: skip
         elif ut.get("orsak") and "oväntat fel" in str(ut["orsak"]):
@@ -525,12 +919,76 @@ class RapportJobbTjanst:
         return ut
 
     def stang(self, *, vanta: bool = True) -> None:
-        """Stänger bakgrundsexekutorn rent vid serveravstängning (idempotent)."""
+        """Stänger arbetaren rent vid serveravstängning (idempotent). Köade jobb startas inte; de står kvar som
+        `ko` och blir `fel` vid nästa uppstart."""
         with self._lock:
             if self._stangd:
                 return
             self._stangd = True
-        self._exekutor.shutdown(wait=vanta, cancel_futures=True)
+            trad = self._arbetare
+            self._arbetare = None
+        with contextlib.suppress(queue.Empty):
+            while True:
+                self._ko.get_nowait()
+        self._ko.put(None)
+        if vanta and trad is not None and trad is not threading.current_thread():
+            trad.join()
+
+    # ------------------------------------------------------------------ arbetaren (3.6)
+
+    def _ny_arbetare(self) -> None:
+        """Startar en ny arbetartråd (anropas under låset). En tidigare arbetare slutar efter sitt jobb."""
+        self._antal_arbetare += 1
+        trad = threading.Thread(
+            target=self._arbeta, name=f"floden-rapport-{self._antal_arbetare}", daemon=True
+        )
+        self._arbetare = trad
+        trad.start()
+
+    def _arbeta(self) -> None:
+        jag = threading.current_thread()
+        while True:
+            with self._lock:
+                if self._arbetare is not jag:
+                    return
+            jobb_id = self._ko.get()
+            if jobb_id is None:
+                return
+            with self._lock:
+                if self._arbetare is not jag:  # ersatt medan den väntade: lämna jobbet åt den nya
+                    self._ko.put(jobb_id)
+                    return
+                self._kor_i[jobb_id] = jag
+            try:
+                self._kor(jobb_id)
+            finally:
+                with self._lock:
+                    self._kor_i.pop(jobb_id, None)
+
+    def _spara_vaktat(self, spara: Any, rapport: Any) -> Path:
+        """`RapportArkiv.spara` för jobbtrådarna: under låset, och bara så länge jobbet inte är dömt. Sparas
+        rapporten första gången knyts den till jobbet (`rapport_id`) direkt; skapas den efter domen sparas
+        den, knyts och märks som ofullständig, och tråden avbryts."""
+        jid = getattr(self._trad, "jobb", None)
+        if jid is None or getattr(self._trad, "fri", False):
+            return spara(rapport)  # type: ignore[no-any-return]
+        rid = str(rapport.rapport_id)
+        with self._lock:
+            p = self._las(jid)
+            if p is None:
+                return spara(rapport)  # type: ignore[no-any-return]
+            if p.get("status") == "fel":
+                if not p.get("rapport_id"):
+                    spara(rapport)
+                    p["rapport_id"] = rid
+                    self._skriv(p)
+                    self._markera_ofullstandig(rid, str(p.get("fel") or ""))
+                raise _JobbAvbrutet(jid)
+            fil: Path = spara(rapport)
+            if not p.get("rapport_id"):
+                p["rapport_id"] = rid
+                self._skriv(p)
+            return fil
 
     @property
     def rt(self) -> RapportTjanst:
@@ -554,11 +1012,18 @@ class RapportJobbTjanst:
                     except KonfigFel:
                         konfig = None
                 tjanst.oppenhet = Oppenhet.for_tjanst(tjanst, konfig=konfig)
-                self._rt = RapportTjanst(
+                rt = RapportTjanst(
                     tjanst,
                     rapportmapp=self.app.rapportmapp,
                     projekt_oppen=tjanst.projekt_oppen,
                 )
+                spara = rt.arkiv.spara
+
+                def vaktad(rapport: Any) -> Path:
+                    return self._spara_vaktat(spara, rapport)
+
+                rt.arkiv.spara = vaktad  # type: ignore[method-assign]
+                self._rt = rt
             return self._rt
 
     # ------------------------------------------------------------------ vad som går att skapa
@@ -806,6 +1271,9 @@ class RapportJobbTjanst:
             mojl = self.ai_mojlighet(konto_id)
             if not mojl["tillganglig"]:
                 raise FlodenWebbFel(str(mojl["forklaring"]), status_kod=409)
+        besked = self._grans_besked(projekt, amne, vill_ai)
+        if besked is not None:
+            raise FlodenWebbFel(besked, status_kod=409)
         from rapport.bestallning import AMNE_TILL_RAPPORTAMNE, BestallningFel
         from rapport.samlad import AMNESORDNING, korning_amnen
         from rapport.skissrapport import RapportFel
@@ -1135,11 +1603,19 @@ class RapportJobbTjanst:
         with self._lock:
             if self._stangd:
                 raise FlodenWebbFel("Rapporttjänsten håller på att stängas.", status_kod=503)
+            besked = self._grans_besked(projekt, amne, vill_ai)  # igen: två anrop samtidigt
+            if besked is not None:
+                raise FlodenWebbFel(besked, status_kod=409)
             if vill_ai:
                 self._ai_konto[jobb_id] = konto_id
+            # Ägarlåset tas innan jobbfilen skrivs: ingen annan process ser jobbet utan att låset hålls.
+            self._ta_agarlas(jobb_id)
             self._skriv(post)
             self._aktiva.add(jobb_id)
-            self._exekutor.submit(self._kor, jobb_id)
+            self._satt_frist(jobb_id, "ko")
+            if self._arbetare is None:
+                self._ny_arbetare()
+            self._ko.put(jobb_id)
         _logg.info("rapportjobb startat jobb=%s projekt=%s amne=%s", jobb_id, projekt, amne)
         return self._svar(post)
 
@@ -1216,24 +1692,31 @@ class RapportJobbTjanst:
         return ut
 
     def status(self, projekt: str, jobb_id: str) -> dict[str, Any]:
-        with self._lock:
-            p = self._las(jobb_id)
-            if p is None or p.get("projekt") != projekt:
-                raise FlodenWebbFel(f"Okänt rapportjobb '{jobb_id}'.", status_kod=404)
-            if p["status"] in ("ko", "kor") and jobb_id not in self._aktiva:
-                p.update(status="fel", fel="Jobbet avbröts när servern stoppades.", slut=_nu())
-                self._skriv(p)
-            kopia = dict(p)
-        return self._svar(kopia)
+        p = self._las(jobb_id)
+        if p is None or p.get("projekt") != projekt:
+            raise FlodenWebbFel(f"Okänt rapportjobb '{jobb_id}'.", status_kod=404)
+        if p["status"] in ("ko", "kor"):
+            self._vakta(jobb_id)
+            self._avsluta_utan_agare(jobb_id)
+            p = self._las(jobb_id) or p
+        return self._svar(dict(p))
 
     # ------------------------------------------------------------------ köra
 
     def _satt(self, jobb_id: str, **andringar: Any) -> dict[str, Any]:
         with self._lock:
             p = self._las(jobb_id) or {}
-            p.update(andringar)
-            self._skriv(p)
-            return p
+            if p.get("status") != "fel" or andringar.get("status") == "fel":
+                p.update(andringar)
+                self._skriv(p)
+                return p
+            # Jobbet är dömt: beskedet står kvar. En rapport som skapades under tiden knyts till jobbet och
+            # märks som ofullständig.
+            if andringar.get("rapport_id") and not p.get("rapport_id"):
+                p["rapport_id"] = andringar["rapport_id"]
+                self._skriv(p)
+                self._markera_ofullstandig(str(andringar["rapport_id"]), str(p.get("fel") or ""))
+        raise _JobbAvbrutet(jobb_id)
 
     def _kor(self, jobb_id: str) -> None:
         from rapport.bestallning import BestallningFel
@@ -1241,21 +1724,31 @@ class RapportJobbTjanst:
         from rapport.skissexport import ExportStoppad
         from rapport.skissrapport import RapportFel
 
+        self._trad.jobb = jobb_id
         try:
             with self._lock:
                 p = self._las(jobb_id)
-            if p is None:
-                return
+            if p is None or p.get("status") != "ko":
+                return  # dömt i kön (tidsgränsen): startas inte
             self._kor_inre(p)
+        except _JobbAvbrutet:
+            _logg.info("rapportjobb tråden slutade efter tidsgränsen jobb=%s", jobb_id)
+        except _Tidsgrans as exc:
+            self._avsluta_med_fel(jobb_id, self._tidsgrans_text(exc.steg, exc.grans_s))
+            _logg.warning("rapportjobb tidsgräns jobb=%s steg=%s", jobb_id, exc.steg)
         except (RapportFel, PastaendeFel, BestallningFel, FlodenWebbFel, ValueError) as exc:
-            self._satt(jobb_id, status="fel", fel=str(exc), slut=_nu())
+            self._avsluta_med_fel(jobb_id, str(exc))
             _logg.info("rapportjobb fel jobb=%s typ=%s", jobb_id, type(exc).__name__)
         except ExportStoppad as exc:
-            self._satt(jobb_id, status="fel", fel=f"Exporten stoppades av kontrollen: {exc}", slut=_nu())
+            self._avsluta_med_fel(jobb_id, f"Exporten stoppades av kontrollen: {exc}")
         except Exception as exc:  # noqa: BLE001 - felet sparas på jobbet; loggen har bara typen
-            self._satt(jobb_id, status="fel", fel=f"Oväntat fel ({type(exc).__name__}).", slut=_nu())
+            self._avsluta_med_fel(jobb_id, f"Oväntat fel ({type(exc).__name__}).")
             _logg.exception("rapportjobb oväntat fel jobb=%s", jobb_id)
         finally:
+            self._trad.jobb = None
+            self._avsluta_frist(jobb_id)
+            # Låset släpps efter att slutstatus är skriven: en annan process som tar det ser den.
+            self._slapp_agarlas(jobb_id)
             with self._lock:
                 self._aktiva.discard(jobb_id)
 
@@ -1264,11 +1757,12 @@ class RapportJobbTjanst:
 
         jid, projekt = str(p["jobb_id"]), str(p["projekt"])
         rt = self.rt
-        self._satt(jid, status="kor", start=_nu(), steg="skapar")
+        self._byt_steg(jid, "skapar", status="kor", start=_nu())
         luft_ref = p.get("luft_fraga_ref")
         if isinstance(luft_ref, str) and luft_ref:
             luft_kid = str(p.get("luft_korning_id") or p["korning_id"])
-            self.app.fragor.kor_synkront(luft_ref, luft_kid, projekt_id=projekt)
+            # Ett bakgrundsjobb väntar på sin tur i stället för att ge upp som ett anrop (2.1).
+            self.app.fragor.kor_synkront(luft_ref, luft_kid, projekt_id=projekt, bakgrund=True)
         inst_arg: dict[str, Any] | None = None
         troskel_m = p.get("skyfall_troskel_m")
         if troskel_m is not None:
@@ -1298,22 +1792,23 @@ class RapportJobbTjanst:
             installningar=inst_arg,
             bestallning=str(p["bestallning_id"]),
         )
-        self._satt(jid, rapport_id=r.rapport_id, steg="paastaenden")
+        self._byt_steg(jid, "paastaenden", rapport_id=r.rapport_id)
         for kw in pastaenden_for(rt, r):
             rt.lagg_till_pastaende(r.rapport_id, forfattare="referensflode", av="webb", **kw)
         ai = p.get("ai")
         if isinstance(ai, dict) and ai.get("begard"):
-            self._satt(jid, steg="resonemang")
+            self._byt_steg(jid, "resonemang")
             self._satt(jid, ai=self._skriv_resonemang(jid, r.rapport_id))
-        self._satt(jid, steg="kontrollerar")
+        self._byt_steg(jid, "kontrollerar")
         k = rt.kontrollera(r.rapport_id, av="webb")
         antal_fel = sum(len(x.get("fel", [])) for x in k["punkter"])
         kontroll: dict[str, Any] = {"godkand": bool(k["godkand"]), "antal_fel": antal_fel, "exporterad": False}
         if not k["godkand"]:
             kontroll["fel"] = [str(f)[:300] for x in k["punkter"] for f in x.get("fel", [])][:10]
         if k["godkand"]:
-            self._satt(jid, steg="exporterar", kontroll=kontroll)
+            self._byt_steg(jid, "exporterar", kontroll=kontroll)
             rt.exportera(r.rapport_id, "pdf", av="webb")
             rt.exportera(r.rapport_id, "word", av="webb")
             kontroll["exporterad"] = True
+        self._i_tid(jid)
         self._satt(jid, status="klar", steg=None, kontroll=kontroll, slut=_nu())

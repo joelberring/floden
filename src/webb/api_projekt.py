@@ -316,6 +316,9 @@ def _hantera_fragor(
         if not granskning.godkand:
             return _forhandsgranskning_422_svar(granskning)
         svar = app.fragor.starta_korning(delar[0], projekt_id)
+        if granskning.varningar:
+            # Additivt (etapp 4): förhandsgranskningens varningar följer med i startsvaret.
+            svar = {**svar, "forhandsgranskning_varningar": list(granskning.varningar)}
         return _json_svar(202, svar)
     return _json_svar(404, {"fel": f"Okänd endpoint: {verb} {sokvag}", "status": 404})
 

@@ -1054,6 +1054,9 @@ def _ladda_projekt_geometri(
     max_celler_env: str | None = None,
 ) -> _ProjektGeometri:
     """Laddar projektets K1-geometri via `kartverktyg.kalla(omrade_id)` (både demo och geografi)."""
+    from webb.fragor import fore_tung_berakning
+
+    fore_tung_berakning()  # indata är validerade; platsen tas före inläsningen (2.1)
     kalla: Projektkalla | None = None
     rutor: tuple[Path, ...] = ()
     form: BaseGeometry | None = None

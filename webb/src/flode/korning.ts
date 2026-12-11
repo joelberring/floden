@@ -10,7 +10,7 @@ import type {
   SkyfallMetod,
   SolParam,
 } from "../karta/kartapi.ts";
-import { ApiFel } from "../apifel.ts";
+import { ApiFel, felMedRad, OinloggadFel } from "../apifel.ts";
 import { formatera } from "../tal.ts";
 import type { ProjektVy } from "../types.ts";
 import { regnSignaturFranKorningar, tillForlustParam, tillRegnParam } from "./regnval.ts";
@@ -83,6 +83,17 @@ const vakter = new Map<string, Vakt>();
 /** Vilka körningar väntan gällde när den slutade utan svar, så att Fortsätt vänta kan ta upp samma igen. */
 const avbrutnaFilter = new Map<string, AktivKorningFilter>();
 
+/**
+ * "Räkna alla" (W7): ämnen som inte gick att starta (nekade i förväg eller fel vid start), per
+ * projekt. Redovisas när de startade ämnena är klara; töms vid nästa start.
+ */
+interface EjStartat {
+  mall: string;
+  text: string;
+  nekad: boolean;
+}
+const ejStartadePerProjekt = new Map<string, EjStartat[]>();
+
 function sparaForFortsatt(projekt: string): void {
   const f = aktivaFilter.get(projekt);
   if (f) avbrutnaFilter.set(projekt, f);
@@ -120,6 +131,29 @@ function mallarFranAnalyser(analyser: readonly string[]): Set<string> {
     if (m) ut.add(m);
   }
   return ut;
+}
+
+/**
+ * Förhandsgranskningens varningar ur startsvaren (etapp 4, additivt fält
+ * `forhandsgranskning_varningar` per fråga), t.ex. att körningen kan komma att avbrytas av
+ * tidsgränsen. Visas som besked medan körningen pågår; serverns ord, ingen egen tolkning.
+ */
+export function forhandsVarningar(svar: unknown): string[] {
+  const ut: string[] = [];
+  if (!svar || typeof svar !== "object" || !Array.isArray((svar as { fragor?: unknown }).fragor)) return ut;
+  for (const post of (svar as { fragor: unknown[] }).fragor) {
+    const v = (post as { korning?: { forhandsgranskning_varningar?: unknown } | null } | null)?.korning
+      ?.forhandsgranskning_varningar;
+    if (!Array.isArray(v)) continue;
+    for (const t of v) if (typeof t === "string" && t.trim() && !ut.includes(t.trim())) ut.push(t.trim());
+  }
+  return ut;
+}
+
+/** Sätter förhandsgranskningens varningar som besked på den pågående körningen. */
+function medForhandsVarningar(t: FlodeTillstand, svar: unknown): void {
+  const v = forhandsVarningar(svar);
+  if (v.length > 0 && t.korning) t.korning = { ...t.korning, besked: `Förhandsgranskningen: ${v.join(" ")}` };
 }
 
 function extraktStartatFilter(svar: unknown, analyser: readonly string[]): AktivKorningFilter {
@@ -206,7 +240,47 @@ function felTextForPost(post: KorningPost): string {
   return String(f ?? "okänt fel");
 }
 
-function formateraDelFel(felade: readonly KorningPost[], klara: readonly KorningPost[]): string {
+function ejStartatText(e: EjStartat): string {
+  // Serverns text börjar redan med "Körningen nekades i förväg" vid 422.
+  return e.nekad ? `${mallEtikett(e.mall)}: ${e.text}` : `${mallEtikett(e.mall)} kunde inte startas: ${e.text}`;
+}
+
+/** Beskedet när väntan slutar utan resultat, med de ämnen som inte startade (W7). */
+function medEjStartade(text: string, projekt: string): string {
+  const ej = ejStartadePerProjekt.get(projekt) ?? [];
+  return ej.length > 0 ? `${text} Startades inte: ${ej.map(ejStartatText).join(" · ")}` : text;
+}
+
+/** Texten när "Räkna före och efter" trycks utan några ändringar i förslaget (W13). */
+export const INGA_ANDRINGAR_TEXT = "Förslaget har inga ändringar. Rita en ändring, eller räkna nuläget.";
+
+/**
+ * Före en körning av förslaget (W13): ett tomt förslag räknas inte, eftersom servern då skulle räkna
+ * det senast sparade. Sätter beskedet och ger sant när körningen inte ska startas (också när en
+ * beräkning redan pågår).
+ */
+export function stoppaTomtForslag(t: FlodeTillstand): boolean {
+  if (arPagaende(t)) return true;
+  if (!t.dok.tom()) return false;
+  klaraAvsnittPerProjekt.set(t.projekt, []);
+  t.korning = { slug: t.scenario?.slug ?? "", text: "", klar: true, fel: INGA_ANDRINGAR_TEXT, startadMs: Date.now() };
+  signalera();
+  return true;
+}
+
+function formateraDelFel(
+  felade: readonly KorningPost[],
+  klara: readonly KorningPost[],
+  ejStartade: readonly EjStartat[] = [],
+): string {
+  if (ejStartade.length > 0) {
+    const delar = [
+      ...felade.map((f) => `${mallEtikett(f.mall)} misslyckades: ${felTextForPost(f)}`),
+      ...ejStartade.map(ejStartatText),
+    ].join(" · ");
+    const klaraNamn = [...new Set(klara.map((c) => mallEtikett(c.mall)))].join(", ");
+    return klara.length > 0 ? `${delar} (${klaraNamn} blev klar och visas på kartan.)` : delar;
+  }
   if (klara.length > 0) {
     const felDelar = felade.map((f) => `${mallEtikett(f.mall)} misslyckades: ${felTextForPost(f)}`).join(" · ");
     const klaraNamn = [...new Set(klara.map((c) => mallEtikett(c.mall)))].join(", ");
@@ -315,11 +389,64 @@ export function tillampaKlaraKorningar(
   }
 }
 
+/** Analyserna grupperade per ämne (mall), i den ordning de först förekommer. */
+function analyserPerAmne(analyser: readonly string[]): Array<{ mall: string; analyser: string[] }> {
+  const ut = new Map<string, string[]>();
+  for (const id of analyser) {
+    const prefix = id.includes(".") ? id.slice(0, id.indexOf(".")) : id;
+    const m = normaliseraMall(prefix) ?? prefix;
+    const lista = ut.get(m) ?? [];
+    lista.push(id);
+    ut.set(m, lista);
+  }
+  return [...ut].map(([mall, a]) => ({ mall, analyser: a }));
+}
+
+interface StartUtfall {
+  /** Serverns svar, sammanslagna (`fragor` ur varje lyckad start). */
+  svar: unknown;
+  /** Analyserna i de ämnen som startade. */
+  startade: string[];
+  ejStartade: EjStartat[];
+}
+
+/**
+ * Startar analyserna. Med `perAmne` (Räkna alla, W7) startas varje ämne för sig, så att ett ämne som
+ * nekas eller faller vid start inte stoppar de andra. Utan `perAmne`, eller med ett enda ämne, är det
+ * ett anrop som förut, och ett fel kastas vidare. Startar inget ämne kastas inget: `startade` är tom.
+ */
+async function startaAnalyser(
+  analyser: string[],
+  perAmne: boolean,
+  anrop: (analyser: string[]) => Promise<unknown>,
+): Promise<StartUtfall> {
+  const grupper = analyserPerAmne(analyser);
+  if (!perAmne || grupper.length <= 1) {
+    return { svar: await anrop(analyser), startade: [...analyser], ejStartade: [] };
+  }
+  const fragor: unknown[] = [];
+  const startade: string[] = [];
+  const ejStartade: EjStartat[] = [];
+  for (const g of grupper) {
+    try {
+      const svar = await anrop(g.analyser);
+      const f = svar && typeof svar === "object" ? (svar as { fragor?: unknown }).fragor : undefined;
+      if (Array.isArray(f)) fragor.push(...f);
+      startade.push(...g.analyser);
+    } catch (e) {
+      if (e instanceof OinloggadFel) throw e;
+      ejStartade.push({ mall: g.mall, text: felMedRad(e), nekad: e instanceof ApiFel && e.status === 422 });
+    }
+  }
+  return { svar: { fragor }, startade, ejStartade };
+}
+
 /** Startar körningen av förslaget (sparat som scenario) för de valda analyserna. */
 export async function startaKorning(
   t: FlodeTillstand,
   analyser: string[],
   api?: KorningApi,
+  opts: { perAmne?: boolean } = {},
 ): Promise<void> {
   const sc = t.scenario;
   if (!sc || analyser.length === 0) return;
@@ -336,6 +463,7 @@ export async function startaKorning(
   aktivaFilter.delete(t.projekt);
   avbrutnaFilter.delete(t.projekt);
   klaraAvsnittPerProjekt.set(t.projekt, []);
+  ejStartadePerProjekt.delete(t.projekt);
   t.korning = { slug: sc.slug, text: "Beräknar … (0 s)", klar: false, fel: null, startadMs };
   signalera();
   startaVanteKlocka(t, startadMs, "Beräknar …");
@@ -345,28 +473,35 @@ export async function startaKorning(
   const fp = harVatten
     ? tillForlustParam(aktuellForlust(t), t.avtappning, t.skyfallMetod)
     : { avtappning_mm_h: null, forlust_profil: null, infiltration: null };
-  let svar: unknown;
+  let utfall: StartUtfall;
   try {
-    svar = await kApi.korScenario(
+    utfall = await startaAnalyser(analyser, Boolean(opts.perAmne), (del) => kApi.korScenario(
       t.projekt,
       sc.slug,
-      analyser,
+      del,
       fp.avtappning_mm_h,
       harVatten ? tillRegnParam(t.regn, t.skyfallMetod) : null,
       harSol ? tillSolParam(t.sol) : null,
       harVatten ? t.skyfallMetod : null,
       fp.forlust_profil,
       fp.infiltration,
-    );
+    ));
   } catch (e) {
     stoppaStartTimer(t.projekt);
-    t.korning = { slug: sc.slug, text: "", klar: true, fel: e instanceof Error ? e.message : String(e), startadMs };
+    t.korning = { slug: sc.slug, text: "", klar: true, fel: felMedRad(e), startadMs };
     signalera();
     return;
   } finally {
     stoppaStartTimer(t.projekt);
   }
-  aktivaFilter.set(t.projekt, extraktStartatFilter(svar, analyser));
+  if (utfall.startade.length === 0) {
+    t.korning = { slug: sc.slug, text: "", klar: true, fel: formateraDelFel([], [], utfall.ejStartade), startadMs };
+    signalera();
+    return;
+  }
+  if (utfall.ejStartade.length > 0) ejStartadePerProjekt.set(t.projekt, utfall.ejStartade);
+  aktivaFilter.set(t.projekt, extraktStartatFilter(utfall.svar, utfall.startade));
+  medForhandsVarningar(t, utfall.svar);
   await borjaFolja(t, kApi);
 }
 
@@ -375,6 +510,7 @@ export async function startaLageIdag(
   t: FlodeTillstand,
   analyser: string[],
   api?: KorningApi,
+  opts: { perAmne?: boolean } = {},
 ): Promise<void> {
   if (analyser.length === 0) return;
   const kApi = api ?? (await standardApi());
@@ -383,6 +519,7 @@ export async function startaLageIdag(
   aktivaFilter.delete(t.projekt);
   avbrutnaFilter.delete(t.projekt);
   klaraAvsnittPerProjekt.set(t.projekt, []);
+  ejStartadePerProjekt.delete(t.projekt);
   t.korning = { slug: "", text: `Beräknar nuläge … (${formatera(0, 0)} s)`, klar: false, fel: null, startadMs, lage: true };
   signalera();
   startaVanteKlocka(t, startadMs, "Beräknar nuläge …");
@@ -392,27 +529,34 @@ export async function startaLageIdag(
   const fp = harVatten
     ? tillForlustParam(aktuellForlust(t), t.avtappning, t.skyfallMetod)
     : { avtappning_mm_h: null, forlust_profil: null, infiltration: null };
-  let svar: unknown;
+  let utfall: StartUtfall;
   try {
-    svar = await kApi.korLageIdag(
+    utfall = await startaAnalyser(analyser, Boolean(opts.perAmne), (del) => kApi.korLageIdag(
       t.projekt,
-      analyser,
+      del,
       fp.avtappning_mm_h,
       harVatten ? tillRegnParam(t.regn, t.skyfallMetod) : null,
       harSol ? tillSolParam(t.sol) : null,
       harVatten ? t.skyfallMetod : null,
       fp.forlust_profil,
       fp.infiltration,
-    );
+    ));
   } catch (e) {
     stoppaStartTimer(t.projekt);
-    t.korning = { slug: "", text: "", klar: true, fel: e instanceof Error ? e.message : String(e), startadMs, lage: true };
+    t.korning = { slug: "", text: "", klar: true, fel: felMedRad(e), startadMs, lage: true };
     signalera();
     return;
   } finally {
     stoppaStartTimer(t.projekt);
   }
-  aktivaFilter.set(t.projekt, extraktStartatFilter(svar, analyser));
+  if (utfall.startade.length === 0) {
+    t.korning = { slug: "", text: "", klar: true, fel: formateraDelFel([], [], utfall.ejStartade), startadMs, lage: true };
+    signalera();
+    return;
+  }
+  if (utfall.ejStartade.length > 0) ejStartadePerProjekt.set(t.projekt, utfall.ejStartade);
+  aktivaFilter.set(t.projekt, extraktStartatFilter(utfall.svar, utfall.startade));
+  medForhandsVarningar(t, utfall.svar);
   await borjaFolja(t, kApi);
 }
 
@@ -443,7 +587,7 @@ export function avbrytVantan(t: FlodeTillstand): void {
   vakter.delete(t.projekt);
   if (!k || k.klar) return;
   klaraAvsnittPerProjekt.set(t.projekt, []);
-  t.korning = { ...k, klar: true, text: "", fel: AVBRUTEN_TEXT, kanFortsatta: true };
+  t.korning = { ...k, klar: true, text: "", fel: medEjStartade(AVBRUTEN_TEXT, t.projekt), kanFortsatta: true };
   signalera();
 }
 
@@ -611,7 +755,7 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
       aktivaFilter.delete(t.projekt);
       vakter.delete(t.projekt);
       klaraAvsnittPerProjekt.set(t.projekt, []);
-      t.korning = { ...k, klar: true, text: "", fel: stillaText(gransMs), kanFortsatta: true };
+      t.korning = { ...k, klar: true, text: "", fel: medEjStartade(stillaText(gransMs), t.projekt), kanFortsatta: true };
     } else if (pagaende.length > 0 || vantarPaFler) {
       const fr = relevanta
         .map((x) => x.status.framsteg as { klara: number; totalt: number } | undefined)
@@ -637,16 +781,17 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
       } else {
         klaraAvsnittPerProjekt.set(t.projekt, []);
       }
-      if (felade.length > 0 && klara.length > 0) {
+      const ej = ejStartadePerProjekt.get(t.projekt) ?? [];
+      if ((felade.length > 0 || ej.length > 0) && klara.length > 0) {
         t.korning = {
           ...k,
           klar: true,
           text: `Delvis klart på ${formatera(s, 0)} s.`,
-          fel: formateraDelFel(felade, klara),
+          fel: formateraDelFel(felade, klara, ej),
           besked,
         };
-      } else if (felade.length > 0) {
-        t.korning = { ...k, klar: true, text: "", fel: formateraDelFel(felade, []), besked };
+      } else if (felade.length > 0 || ej.length > 0) {
+        t.korning = { ...k, klar: true, text: "", fel: formateraDelFel(felade, [], ej), besked };
       } else {
         t.korning = { ...k, klar: true, fel: null, text: `Klart på ${formatera(s, 0)} s.`, besked };
       }
@@ -665,7 +810,7 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
         aktivaFilter.delete(t.projekt);
         vakter.delete(t.projekt);
         klaraAvsnittPerProjekt.set(t.projekt, []);
-        t.korning = { ...k, klar: true, text: "", fel: beslut.text, ...(arTillfalligtFel(e) ? { kanFortsatta: true } : {}) };
+        t.korning = { ...k, klar: true, text: "", fel: medEjStartade(beslut.text, t.projekt), ...(arTillfalligtFel(e) ? { kanFortsatta: true } : {}) };
       }
       signaleraEfter = true;
     }

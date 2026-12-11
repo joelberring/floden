@@ -400,7 +400,7 @@ systemctl list-timers 'floden-*'
 
 **Så fungerar uppgradering och automatisk återställning (rollback):**
 
-1. **Väntar in körningar före omstart (K2, åtgärdsplan 1.5):** vid ny avbildning läser skriptet kön ur `/api/halsa` (`ko.pagaende`, `ko.koade`) inifrån containern och startar inte om förrän båda är `0`. Det väntar högst `FLODEN_VANTA_KORNINGAR_MAX_S` sekunder (förval `900`, `0` = vänta inte) och läser kön var `FLODEN_VANTA_KORNINGAR_INTERVALL_S` sekund (förval `10`). Under väntan loggas `Väntar på körningar före omstart: N pågående, M köade …` en gång i minuten. Är kön inte tom när tiden är slut loggas `VARNING: Ger upp väntan …` och uppdateringen görs ändå, så att en ständigt upptagen server inte skjuter upp uppdateringar för alltid; de körningar som då avbryts blir `fel` ("avbröts när servern stoppades"). Svarar inte `/api/halsa` loggas `Kunde inte läsa kön …` och uppdateringen fortsätter. Kön visar inte synkrona analysanrop (ekologi m.fl., T6) eller rapportjobb; de kan fortfarande avbrytas. Servicen har `TimeoutStartSec=1500` så att systemd inte stoppar skriptet under väntan. En körande avbildning äldre än den här ändringen som saknar fältet `ko` i hälsosvaret ger 0 pågående och 0 köade, och då väntar timern inte.
+1. **Väntar in körningar före omstart (K2, åtgärdsplan 1.5):** vid ny avbildning läser skriptet kön ur `/api/halsa` (`ko.pagaende`, `ko.koade`) inifrån containern och startar inte om förrän båda är `0`. Det väntar högst `FLODEN_VANTA_KORNINGAR_MAX_S` sekunder (förval `900`, `0` = vänta inte) och läser kön var `FLODEN_VANTA_KORNINGAR_INTERVALL_S` sekund (förval `10`). Under väntan loggas `Väntar på körningar före omstart: N pågående, M köade …` en gång i minuten. Är kön inte tom när tiden är slut loggas `VARNING: Ger upp väntan …` och uppdateringen görs ändå, så att en ständigt upptagen server inte skjuter upp uppdateringar för alltid; de körningar som då avbryts blir `fel` ("avbröts när servern stoppades"). Svarar inte `/api/halsa` loggas `Kunde inte läsa kön …` och uppdateringen fortsätter. Kön visar synkrona analysanrop (ekologi, GYF, UTCI, buller, `intervall`, `svf-intervall`) sedan åtgärdsplan 2.1, men inte rapportjobb; de kan fortfarande avbrytas. Servicen har `TimeoutStartSec=1500` så att systemd inte stoppar skriptet under väntan. En körande avbildning äldre än den här ändringen som saknar fältet `ko` i hälsosvaret ger 0 pågående och 0 köade, och då väntar timern inte.
 2. **Lås och ingen onödig omstart:** skriptet tar ett icke-blockerande lås med `flock -n` (`FLODEN_LASFIL`, förval `/tmp/floden-auto-uppdatera.lock`) så överlappande körningar avslutar rent med slutkod `0`. Körande containers avbildnings-ID och digest jämförs mot `ghcr.io/joelberring/floden:${FLODEN_TAG:-main}` efter `docker compose pull -q floden`; är avbildningen oförändrad sker ingen omstart.
 3. **Obligatorisk backup före uppgradering:** vid ny avbildning körs först en online-säker SQLite-backup (`docker compose -f docker-compose.prod.yml exec -T floden floden konto backup --ut data/lokal/backup/konto --behall-antal 48 --behall-dagar 14`, samt `--s3 --s3-prefix backup/konto` när `FLODEN_S3_TYP=s3` är satt i `.env`). Om backupen misslyckas, eller inte blir klar inom `FLODEN_BACKUP_TIMEOUT_S` sekunder (förval `300`), avbryts driftsättningen helt — `floden` startas aldrig om utan färsk backup.
 4. **Återställningsankare och isolerad omstart:** föregående körande avbildnings-ID taggas lokalt som `floden-rollback:senaste`, varefter enbart tjänsten `floden` startas om (`docker compose -f docker-compose.prod.yml up -d --no-deps floden`; Caddy förblir orörd).
@@ -622,9 +622,9 @@ Samma Docker-avbildning (`ghcr.io/joelberring/floden`) kör både ensam basserve
 | Extra tjänster | **0 extra tjänster** (ingen GPU, ingen S3, ingen extern kö) | **0 extra tjänster** (samma Compose-stack) | Hetzner Object Storage (S3) och/eller lokal `data/forberaknat/` + `floden drift arbetare` |
 | `FLODEN_MEM_LIMIT` | `3g` | `6g` | `3g`–`6g` på webb; friare på arbetarnod |
 | `FLODEN_EXEKUTOR` | `process` | `process` | `process` (barnprocesser på webb) eller opt-in `jobbko` (producent till SQLite pull-kö `S5k`) |
-| `FLODEN_JOBB_MAX_RAM_MB` | `2200` | `4200` | Basserver `2200`–`4200`; arbetarnod efter maskin |
+| `FLODEN_JOBB_MAX_RAM_MB` | tom: härleds (ca `1 900` vid `888` MB huvudprocess) | tom: härleds | Basserver tom (härleds); arbetarnod efter maskin |
 | `FLODEN_JOBB_MAX_TID_S` | `300` | `300` | Basserver `300`; långa jobb på arbetarnod med lease-heartbeat |
-| `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` | `2` | `4` | `2`–`4` på webb + valfritt antal arbetarnoder |
+| `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` | `2` (budgeten räcker till `1` tungt jobb) | `4` (budgeten räcker till `2`) | `2`–`4` på webb + valfritt antal arbetarnoder |
 | `FLODEN_LOKAL_DISK_MAX_GB` | `12` | `28` | Lokal cache `12`–`28` GB + S3 för förberäknat |
 | `FLODEN_AUTO_STADA_DISK` | `1` (var 24:e timme i containern) | `1` (var 24:e timme i containern) | `1` på webb + S3-livscykelregler |
 | `FLODEN_MAX_SANKGRAF_CELLER` | `4500000` | `9500000` | Lokalt tak på webb; större rutor på arbetarnod |
@@ -632,9 +632,43 @@ Samma Docker-avbildning (`ghcr.io/joelberring/floden`) kör både ensam basserve
 | `FLODEN_MAX_EKOLOGI_CELLER` | `1000000` | `2000000` | Lokalt tak på webb; tunga körningar på arbetarnod |
 | `FLODEN_MAX_PNG_PIXLAR` | `2048` | `2048` | `2048` |
 
+### Minnesbudget (åtgärdsplan 2.2)
+
+Containerns minne delas av huvudprocessen och de tunga jobben (barnprocesserna och analyserna som
+räknas i anropet). Servern räknar därför med en budget:
+
+`budget = containerns gräns (cgroup) − huvudprocessens RSS − 256 MB marginal`
+
+- **Antal tunga jobb åt gången** är `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`, men aldrig fler än budgeten
+  räcker till (budgeten delat med gränsen per jobb, eller med 2 200 MB när gränsen härleds), och
+  minst ett. Det bestäms när servern startar. Kön, alla synkrona analysanrop (ekologi, GYF, UTCI,
+  buller, `intervall`, `svf-intervall`, även via MCP) och rapportens luftsteg delar på platserna:
+  en kö (åtgärdsplan 2.1; Joels beslut 2026-12-05, "GYF kan få vänta"). Väntar någon på platsen lånar en körning ut den mellan
+  två jobb: barnprocessen (en per körning) vilar med sitt minne kvar, och vilominnet dras av budgeten medan
+  platsen är utlånad (lånas bara ut om det ryms). Väntan räknas inte som körtid. En lång körning kan därför
+  pågå längre än `FLODEN_JOBB_MAX_TID_S` i väggtid; uppdateringstimern väntar ändå högst 900 s.
+- **Väntan:** ett anrop väntar högst jobbets tidsgräns + 20 s (320 s) på en plats, annars 503 med
+  `Retry-After: 10`. Högst två anrop väntar samtidigt; fler får 503 med
+  `Retry-After: 30` direkt, så att väntande anrop aldrig tar trådarna som `/api/halsa` behöver.
+- **Gränsen per jobb** är `FLODEN_JOBB_MAX_RAM_MB` om den är satt. Är den tom (förval i
+  `docker-compose.prod.yml`) räknas den om före varje jobb som budgeten just då delat med antalet
+  platser. På CX23 (`3g`, huvudprocessen `888` MB) blir det ett jobb åt gången med ca `1 928` MB.
+- **Varning:** går uttryckliga värden inte ihop (t.ex. `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2` och
+  `FLODEN_JOBB_MAX_RAM_MB=2200` i `3g`, eller `2200` MB för ett jobb när huvudprocessen har vuxit)
+  loggas `Minnesbudget: …` när servern startar och visas i `/api/halsa` under
+  `minnesbudget.varningar`. Värdena används ändå (gränsen per jobb), men antalet platser sänks.
+- Utan känd containergräns (t.ex. lokalt utan `mem_limit`) gäller värdena som förut:
+  `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` platser och `2200` MB per jobb.
+- Förhandsgranskningen räknar med att en barnprocess har ca `260` MB redan vid start (uppmätt 205 MB lokalt med Python 3.13, 282 MB i CI med 3.12)
+  (`_BAS_RAM_MB` i `src/karna/korplan.py`, tidigare `24` MB).
+
+**Joel på servern:** står `FLODEN_JOBB_MAX_RAM_MB=2200` i `/srv/floden/.env` (Profil A tidigare),
+ta bort raden och starta om (`docker compose -f docker-compose.prod.yml up -d`). Kontrollera sedan
+`minnesbudget` i `/api/halsa`: `platser` ska vara `1` och `varningar` tom.
+
 ### R1 Operativa prestanda- och webbpaketmål (Profil A, CX23)
 
-Utöver de hårda gränserna i tabellen ovan (`3g` container, `2 200 MB` per barnjobb, `2` samtidiga jobb) gäller följande operativa R1-mål för normalt kvarter (`≤ 500×500 m` / `≤ 2×2` rutor) på CX23 (`2 vCPU`, `4 GB RAM`, `35,97 GB` ledig disk, se fullständig baslinje i `docs/VALIDERING.md`):
+Utöver de hårda gränserna i tabellen ovan (`3g` container, ett tungt jobb åt gången med gränsen ur minnesbudgeten, se "Minnesbudget" nedan) gäller följande operativa R1-mål för normalt kvarter (`≤ 500×500 m` / `≤ 2×2` rutor) på CX23 (`2 vCPU`, `4 GB RAM`, `35,97 GB` ledig disk, se fullständig baslinje i `docs/VALIDERING.md`):
 
 - **Container- och jobbminne:** webbservern i vila `< 400 MiB` RSS; topp under last `< 2 560 MiB`; skyfall `< 1 200 MiB`; dagsljus (`K=180` förberäknad) `< 900 MiB`; högupplöst buller (`rust/buller_karna`, `≥ 2 000` punkter) `< 800 MiB`.
 - **Körtider och latens:** `/api/halsa` och UI `GET` `p95 < 100 ms`; `statisk_fyllning` (1 ruta) `< 2 s`; `tvad` (`subgrid ≥ 2`, Rust) `< 20 s`; UTCI (`K=180`) `< 5 s`; buller (`≥ 2 000` fasadpunkter, `reflexordning=1`) `< 10 s`.
@@ -650,7 +684,8 @@ Rekommenderade inställningar i `/srv/floden/.env` för stabil drift utan GPU oc
 FLODEN_MEM_LIMIT=3g
 FLODEN_SERVER=asgi
 FLODEN_EXEKUTOR=process
-FLODEN_JOBB_MAX_RAM_MB=2200
+# FLODEN_JOBB_MAX_RAM_MB sätts inte: gränsen per jobb härleds ur minnesbudgeten (åtgärdsplan 2.2).
+# Det tidigare värdet FLODEN_JOBB_MAX_RAM_MB=2200 rymdes inte bredvid huvudprocessen i 3g.
 FLODEN_JOBB_MAX_TID_S=300
 FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2
 FLODEN_MIN_LEDIG_DISK_MB=500
@@ -682,7 +717,7 @@ För 5–10 samtidiga användare, större projektmosaiker (upp till 3 × 3 rutor
 # Profil B: Hetzner CX33 (8 GB RAM, 4 vCPU, 80 GB SSD)
 FLODEN_MEM_LIMIT=6g
 FLODEN_EXEKUTOR=process
-FLODEN_JOBB_MAX_RAM_MB=4200
+# FLODEN_JOBB_MAX_RAM_MB sätts inte: härleds ur minnesbudgeten (6g ger två jobb om ca 2 500 MB).
 FLODEN_JOBB_MAX_TID_S=300
 FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=4
 FLODEN_MIN_LEDIG_DISK_MB=1000
@@ -735,7 +770,7 @@ Viktiga garantier i `floden drift arbetare`:
 
 ### In-container diskstädning och manuell körning (`floden drift stada-disk`)
 
-När `FLODEN_AUTO_STADA_DISK=1` (förval i `docker-compose.prod.yml`) startar `floden webb` en lätt bakgrundstråd (`AutoDiskStadare`) som anropar `gemensamt.lokal_diskstadare.stada_lokal_disk` var `FLODEN_AUTO_STADA_INTERVALL_TIMMAR` timme (förval `24`). Aktiva körningar, demovärlden och projektens refererade körningar skyddas alltid atomiskt, och tillfälliga I/O-fel under städning påverkar aldrig webbservern. Ställ `FLODEN_AUTO_STADA_VID_START=1` för att även köra ett första svep kort efter uppstart.
+När `FLODEN_AUTO_STADA_DISK=1` (förval i `docker-compose.prod.yml`) startar `floden webb` en lätt bakgrundstråd (`AutoDiskStadare`) som anropar `gemensamt.lokal_diskstadare.stada_lokal_disk` var `FLODEN_AUTO_STADA_INTERVALL_TIMMAR` timme (förval `24`). Aktiva körningar, demovärlden, projektens refererade körningar och varje körning som en rapport eller ett rapportjobb pekar på (`data/lokal/rapporter/`, eller `[webb] rapportmapp`; oläsbar rapportfil eller rapportmapp skyddar alla körningar) skyddas alltid atomiskt, och tillfälliga I/O-fel under städning påverkar aldrig webbservern. Ställ `FLODEN_AUTO_STADA_VID_START=1` för att även köra ett första svep kort efter uppstart. `floden lagring stada --alla --torrkor` listar exakt vilka poster som skulle raderas och vilka körningar rapporterna skyddar (`--json`: fälten `planerade` och `skyddade_av_rapport`).
 
 Manuell körning och provkörning i containern:
 
@@ -767,7 +802,8 @@ docker compose -f docker-compose.prod.yml exec floden \
 | `disk_ledig_gb` | Ledigt diskutrymme i GB på filsystemet för `data/cache`. | Tydligt över `8,0` GB (`FLODEN_DISK_VARNING_GB`, under `8,0` GB sätts `disk_varning: true` och `utv_drift_halsa` larmar i `varningar`; under `0,5` GB stoppar diskvakten nya körningar med HTTP `507`). |
 | `disk_varning` | Boolesk låg-disk-flagga (`disk_ledig_gb < FLODEN_DISK_VARNING_GB`, PII-fri, inga sökvägar). | `false` vid normal drift (`true` indikerar att cache eller gamla Docker-lager behöver rensas). |
 | `exekutor` | Aktivt körläge för tunga K20-utredningar (`process`, `trad` eller opt-in `jobbko`). | `process` i produktion (isolerade barnprocesser skyddar webbservern från OOM; `jobbko` skickar K20-jobb till `floden-arbetare`). |
-| `ko` | Ögonblicksbild `{koade, pagaende, max_ko}` för webbens körkö. | `koade < max_ko` (`max_ko` standard `16`). |
+| `ko` | Ögonblicksbild `{koade, pagaende, max_ko}` för webbens körkö. Sedan åtgärdsplan 2.1 ingår synkrona analysanrop: `pagaende` när de räknar, `koade` medan de väntar på en plats. | `koade < max_ko` (`max_ko` standard `16`). |
+| `minnesbudget` | Åtgärdsplan 2.2: `grans_mb`, `huvudprocess_mb`, `marginal_mb`, `budget_mb` (gränsen minus huvudprocessen och marginalen), `platser` (tunga jobb åt gången), `platser_begarda` (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`), `jobb_max_ram_mb`, `jobb_max_ram_kalla` (`harledd`, `miljo` eller `satt`) och `varningar`. `null` innan frågetjänsten finns. | `platser: 1`, `jobb_max_ram_kalla: "harledd"` och tom `varningar` på CX23. |
 
 ### Diskfördelning och låg-disk-varning (`< 8,0 GB`, A16)
 
@@ -786,7 +822,7 @@ I `utv_drift_halsa` redovisas nu en PII- och K38-fri **`disk_fordelning_mb`** (`
        ```
     3. Kontrollera att `FLODEN_AUTO_STADA_DISK=1` och att `FLODEN_LOKAL_DISK_MAX_GB` (t.ex. `12` på 40 GB CX23) är rimlig jämfört med `data/lokal/` och Docker-avbildningar (`docker image prune -f`).
 - **HTTP `503 Service Unavailable` (kö full / överlast, med `Retry-After`-huvud):**
-  - *Orsak:* antingen är samtliga samtidiga beräkningsplatser upptagna i ASGI-semaforen (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`, förval `2` på CX23) eller så har körkön nått `FLODEN_MAX_KO` (förval `16`), eller så håller servern på att stängas ner.
+  - *Orsak:* antingen är samtliga samtidiga beräkningsplatser upptagna i ASGI-semaforen (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`, förval `2` på CX23) eller så har körkön nått `FLODEN_MAX_KO` (förval `16`), eller så håller servern på att stängas ner. Sedan åtgärdsplan 2.1 delar kön och alla synkrona analysanrop (ekologi, GYF, UTCI, buller, `intervall`, `svf-intervall`) på samma platser för tunga beräkningar (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`). Ett synkront anrop väntar i tur och ordning högst `FLODEN_JOBB_MAX_TID_S` + 20 s på en plats och får annars 503 med `Retry-After: 10`; väntar redan två anrop får det 503 med `Retry-After: 30` direkt. Två likadana anrop (samma körnings-id) räknas inte samtidigt: det andra väntar och får det förstas resultat.
   - *Åtgärd:*
     1. Läs `ko` i `/api/halsa` (`pagaende`, `koade`, `max_ko`) och vänta enligt `Retry-After` (klienten kan försöka igen).
     2. Kontrollera `docker compose -f docker-compose.prod.yml logs --tail=100 floden` efter hängande jobb eller upprepade tidsgränsavbrott (`FLODEN_JOBB_MAX_TID_S=300`).

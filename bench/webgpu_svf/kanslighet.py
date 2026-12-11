@@ -9,7 +9,8 @@ vars `sin`/`cos` är mindre exakta (WGSL tillåter absolut fel 2^-11 i [-pi, pi]
 
     PYTHONPATH=src python bench/webgpu_svf/kanslighet.py      # ca 1 min
 
-Inga tal härifrån används som resultat; skriptet mäter bara känsligheten.
+Inga tal härifrån används som resultat; skriptet mäter bara känsligheten. Sedan etapp 1 (2026-12-04)
+räknas riktningarna på processorn och skickas till skuggaren; skriptet visar läget före det.
 """
 
 from __future__ import annotations

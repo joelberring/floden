@@ -722,7 +722,7 @@ def test_docker_compose_och_drift_matris_innehall() -> None:
         "Profil B",
         "Profil C",
         "FLODEN_EXEKUTOR=process",
-        "FLODEN_JOBB_MAX_RAM_MB=2200",
+        "FLODEN_JOBB_MAX_RAM_MB sätts inte",
         "FLODEN_JOBB_MAX_TID_S=300",
         "FLODEN_MAX_SAMTIDIGA_BERAKNINGAR=2",
         "FLODEN_LOKAL_DISK_MAX_GB=12",

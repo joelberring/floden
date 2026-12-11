@@ -67,6 +67,16 @@ Skuggarna och `WebGpuDagsljusMotor` har bara provats mot Python-ekvivalenter (`t
   `benchmark.provfall.vatten_schema`. Det är **inte** hela lösaren `tvad.lokal_troghet` (som har flödesutjämning,
   dynamiskt tidssteg och ränder), så vattenprovet mäter GPU-genomförandets avvikelse från skuggarens eget schema,
   inte skuggarens avvikelse från den validerade lösaren. Den jämförelsen återstår.
+- **Riktningar och pass (2026-12-04):** `dagsljus_horisont.wgsl` anropar ingen trigonometrisk funktion. Riktningsvektorerna
+  (SVF och varje solposition) och tan(solhöjden) räknas i f64 i `webb/src/gpu/dagsljusLayout.ts` och skickas som
+  buffertar (bindning 2 och 5); SVF-termen är 1 / (1 + tan² h). Förr avgjorde grafikkortets `sin`/`cos` hörnträffarna i
+  diagonalerna (SVF-felet 0,0126, `docs/SNABBSKISS-PLAN.md` punkt 2). Fältet räknas i block av rader, ett inskickat
+  kommando per block (`planeraPass`), med tidig avbrytning när inget hinder kan höja horisonten, kontroll mot enhetens
+  buffertgräns, tidsgräns mellan blocken och svenska fel för förlorad enhet och slut på grafikminne.
+- **Verklig storlek:** knappen *Kör verklig storlek* räknar ett påhittat område på 1 874 × 1 874 m (byggt i klienten,
+  `webb/src/prov/verkligStorlek.ts`) med Stockholms sökavstånd (686 celler) och visar tid, antal pass, buffertar och
+  enhetens gränser. Servern har inget facit i den storleken; avvikelsen mäts i 256 celler mot samma algoritm i f64 på
+  processorn (`dagsljusReferens`).
 - **Fel i skuggarna:** pipeline-bygget och varje körning ligger i ett valideringsomfång (`medFelkontroll`), så att
   felaktig WGSL eller bindgrupp ger ett svenskt felmeddelande på sidan i stället för tomma resultat.
 - **Serverns tider:** `floden benchmark --del dagsljus` och `--del skyfall` tidtar samma beräkningar på servern

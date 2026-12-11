@@ -51,3 +51,5 @@ data/lokal/
 
 # Mätfallet i verklig storlek (bench/verklig_storlek/generera.py): genererad data, bara skript och resultat i git
 bench/verklig_storlek/data/
+# Mätfallet för tillrinning uppströms (bench/tillrinning/generera.py, paket P1): genererad data
+bench/tillrinning/data/

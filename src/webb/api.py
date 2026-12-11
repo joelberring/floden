@@ -675,6 +675,8 @@ class FlodenApiApp:
             "ko": ko_status,
             "minne_rss_mb": process_rss_mb(),
             "minne_grans_mb": cgroup_minne_grans_mb(),
+            # Åtgärdsplan 2.2: budget för tunga jobb, platser, gräns per jobb och varningar.
+            "minnesbudget": fragor.minnesbudget() if fragor is not None else None,
             "disk_ledig_gb": ledig_gb,
             "disk_varning": disk_varning,
             "exekutor": exekutor_lage,

@@ -154,6 +154,7 @@ def las_auto_stadare_konfig(
             projekt_rot=projekt_rot,
             demo_rot=demo_rot,
             aktuell_lager_version=aktuell_lager_version,
+            kraver_rapportmapp=True,
         )
     except LokalDiskStadareFel as exc:
         raise AutoStadareFel(str(exc)) from exc
@@ -169,6 +170,8 @@ def las_auto_stadare_konfig(
             max_alder_dagar=disk_konfig.max_alder_dagar,
             grace_minuter=disk_konfig.grace_minuter,
             aktuell_lager_version=disk_konfig.aktuell_lager_version,
+            rapport_rot=_gor_absolut_mot_rot(disk_konfig.rapport_rot, rot),
+            kraver_rapportmapp=disk_konfig.kraver_rapportmapp,
         )
 
     return AutoStadareKonfig(
@@ -329,13 +332,19 @@ class AutoDiskStadare:
             self._senaste_fel = None
         _logg.info(
             "Automatisk diskstädning klar: raderade=%d frigjorde=%.2f MB "
-            "skyddade=%d kvar=%.2f MB varningar=%d",
+            "skyddade=%d (av rapport: %d) kvar=%.2f MB varningar=%d",
             res.antal_raderade,
             res.frigjorda_mb,
             res.antal_skyddade,
+            len(res.skyddade_av_rapport),
             res.efter_mb,
             len(res.varningar),
         )
+        # Varningstexterna (PII-fria) syns i loggen, så att ägaren ser varför disken växer, t.ex.
+        # när en oläsbar rapportfil skyddar alla körningar (R2/K10).
+        for varning in res.varningar:
+            ren = _EPOST_RE.sub("[redakterad-epost]", " ".join(str(varning).split()))
+            _logg.warning("Automatisk diskstädning: %s", ren[:300])
         if self._pa_resultat is not None:
             try:
                 self._pa_resultat(res)

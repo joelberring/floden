@@ -33,7 +33,7 @@ test("utan WebGPU visas ett tydligt meddelande och knapparna är avstängda", as
   assert.match(html, /Ingen WebGPU/);
   assert.match(html, /WebGPU saknas i den här webbläsaren/);
   assert.match(html, /role="alert"/);
-  for (const knapp of ["kor-dagsljus", "kor-vatten", "kor-alla"]) {
+  for (const knapp of ["kor-dagsljus", "kor-vatten", "kor-alla", "kor-verklig"]) {
     assert.match(html, new RegExp(`data-prov="${knapp}" disabled`));
   }
   // Nedladdningen är alltid möjlig: den ger ett dokument med fallen markerade som hoppade över.
@@ -136,4 +136,40 @@ test("provTillgang: lokalt öppen, med inloggning bara superadmin", () => {
   assert.equal(provTillgang(401, null), "ej-inloggad");
   assert.equal(provTillgang(500, null), "okand");
   assert.equal(provTillgang(200, null), "okand");
+});
+
+test("ryms begränsas av WebGPU:s förval, som gäller när enheten begärs utan requiredLimits", () => {
+  const stor: WebGpuStatus = { ...MED_GPU, begransningar: { maxBufferSize: 2 ** 32, maxStorageBufferBindingSize: 2 ** 32 } };
+  assert.equal(ryms(stor, 1874 * 1874 * 4), true);
+  assert.equal(ryms(stor, 2 ** 27), true);
+  assert.equal(ryms(stor, 2 ** 27 + 4), false);
+});
+
+test("verklig storlek: knappen finns, förklaringen nämner stickprovet och tabellen visar pass och gränser", () => {
+  const utan = provSidaHtml({ ...GRUND, webgpu: MED_GPU });
+  assert.match(utan, /data-prov="kor-verklig"(?! disabled)/);
+  assert.match(utan, /1 874 × 1 874 m/);
+  assert.match(utan, /inget facit/);
+  assert.match(utan, /verklig storlek \(avsnitt 4\) har inget serverfacit/);
+  assert.match(utan, /256 utvalda celler/);
+  const med = provSidaHtml({
+    ...GRUND,
+    webgpu: MED_GPU,
+    verklig: {
+      nx: 1874,
+      ny: 1874,
+      rmaxCeller: 686,
+      nRiktningar: 64,
+      antalPass: 235,
+      buffrarMb: 67.03,
+      stickprov: 256,
+      granser: { maxStorageBufferBindingSize: 134217728 },
+      referensMs: 412,
+    },
+  });
+  assert.match(med, /data-prov="verklig"/);
+  assert.match(med, /1874 × 1874 celler, sökavstånd 686 celler, 64 riktningar/);
+  assert.match(med, /<th scope="row">Pass<\/th><td>235<\/td>/);
+  assert.match(med, /67,0 MB/);
+  assert.match(med, /maxStorageBufferBindingSize<\/th><td>134217728/);
 });

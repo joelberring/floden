@@ -90,10 +90,19 @@ export async function upptackaWebGpu(nav: NavigatorLike | undefined): Promise<We
   };
 }
 
-/** Ryms en buffert av `bytes` byte i adapterns gränser? Falskt när gränsen saknas eller är för liten. */
+/** WebGPU:s förvalda gränser. Motorerna begär enheten utan `requiredLimits`, så de gäller även när
+ * adaptern klarar mer (Joels Mac redovisar 4 GB men enheten får 128 MiB per bindning). */
+export const FORVALD_MAX_BINDNING_BYTE = 134_217_728;
+export const FORVALD_MAX_BUFFERT_BYTE = 268_435_456;
+
+/** Ryms en buffert av `bytes` byte i det enheten får (adapterns gränser, högst WebGPU:s förval)?
+ * Falskt när gränsen saknas eller är för liten. */
 export function ryms(status: WebGpuStatus, bytes: number): boolean {
   const g = status.begransningar;
   if (!g) return false;
-  const lim = Math.min(g.maxStorageBufferBindingSize ?? 0, g.maxBufferSize ?? 0);
+  const lim = Math.min(
+    Math.min(g.maxStorageBufferBindingSize ?? 0, FORVALD_MAX_BINDNING_BYTE),
+    Math.min(g.maxBufferSize ?? 0, FORVALD_MAX_BUFFERT_BYTE),
+  );
   return bytes <= lim;
 }

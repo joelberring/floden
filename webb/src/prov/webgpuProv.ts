@@ -8,6 +8,7 @@
  */
 import { lasJson } from "../api";
 import { WebGpuDagsljusMotor } from "../gpu/webgpuMotor";
+import { dagsljusReferens, type DagsljusGpuIndata } from "../gpu/dagsljusLayout";
 import { WebGpuVattenMotor } from "../gpu/vattenMotor";
 import type { VattenGpuIndata } from "../gpu/vattenMotor";
 import "./prov.css";
@@ -21,6 +22,14 @@ import {
 } from "./benchmarkFormat";
 import { avkodaFalt, godkand, jamforFalt, median } from "./jamfor";
 import { provSidaHtml, type ProvFallInfo, type ProvResultatRad, type ProvTillstand } from "./provSida";
+import {
+  VERKLIG_ID,
+  VERKLIG_RIKTNINGAR,
+  VERKLIG_RMAX_CELLER,
+  VERKLIG_SIDA,
+  stickprovsceller,
+  syntetisktOmrade,
+} from "./verkligStorlek";
 import { provTillgang } from "./provtillgang";
 import { upptackaWebGpu, ryms, type WebGpuStatus } from "./webgpuStatus";
 
@@ -84,6 +93,7 @@ let tillstand: ProvTillstand = {
   fel: null,
   upprepningar: 5,
   toleranser: {},
+  verklig: null,
 };
 let vy: HTMLElement | null = null;
 let lyssnare: ((e: Event) => void) | null = null;
@@ -145,7 +155,11 @@ export async function visaProvWebgpu(behallare: HTMLElement): Promise<void> {
     for (const f of katalog.fall) {
       const s = await lasJson<ProvFallSvar>(`/api/prov/webgpu/fall/${f.id}`);
       kodversion = s.kodversion;
-      for (const [k, v] of Object.entries(s.facit.tolerans)) toleranser[`${f.id}:${k}`] = v;
+      for (const [k, v] of Object.entries(s.facit.tolerans)) {
+        toleranser[`${f.id}:${k}`] = v;
+        // Provet i verklig storlek använder dagsljusfallets toleranser (samma fält och enheter).
+        if (f.id === DAGSLJUS_ID) toleranser[`${VERKLIG_ID}:${k}`] = v;
+      }
       fallCache.set(f.id, s);
     }
     uppdatera({ webgpu: webgpuStatus, fall: katalog.fall, toleranser });
@@ -176,18 +190,30 @@ async function hanteraKlick(vad: string): Promise<void> {
   const { upprepningar, toleranser } = lasInmatning();
   uppdatera({ upprepningar, toleranser, fel: null, problem: [], resultat: [] });
   fallDelar.clear();
-  const lista = vad === "kor-dagsljus" ? [DAGSLJUS_ID] : vad === "kor-vatten" ? [VATTEN_ID] : [DAGSLJUS_ID, VATTEN_ID];
+  const lista =
+    vad === "kor-dagsljus"
+      ? [DAGSLJUS_ID]
+      : vad === "kor-vatten"
+        ? [VATTEN_ID]
+        : vad === "kor-verklig"
+          ? [VERKLIG_ID]
+          : [DAGSLJUS_ID, VATTEN_ID];
   const rader: ProvResultatRad[] = [];
   const problem: { fallId: string; text: string }[] = [];
   for (const id of lista) {
     uppdatera({ pagar: `Kör ${id} (en uppvärmning och ${upprepningar} tidtagna körningar) …` });
     try {
-      const nya = id === DAGSLJUS_ID ? await korDagsljus(upprepningar, toleranser) : await korVatten(upprepningar, toleranser);
+      const nya =
+        id === DAGSLJUS_ID
+          ? await korDagsljus(upprepningar, toleranser)
+          : id === VERKLIG_ID
+            ? await korVerklig(upprepningar, toleranser)
+            : await korVatten(upprepningar, toleranser);
       rader.push(...nya);
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
       problem.push({ fallId: id, text });
-      registreraFall(id === DAGSLJUS_ID ? "dagsljus" : "skyfall", {
+      registreraFall(id === VATTEN_ID ? "skyfall" : "dagsljus", {
         id,
         namn: id,
         status: "fel",
@@ -248,7 +274,7 @@ async function korDagsljus(n: number, toleranser: Record<string, number>): Promi
       senaste = await motor.korSvfOchSoltimmar(indata);
       tider.push(senaste.kortid_ms / 1000);
     }
-    const gpuMb = (5 * bytes + solbanor.length * 8 + 32) / (1024 * 1024);
+    const gpuMb = senaste.gpu_buffrar_mb;
     const ut: ProvResultatRad[] = [];
     const delar: Array<[string, Float32Array]> = [["svf", senaste.svf], ["soltimmar_h", senaste.soltimmar_h]];
     for (const [falt, gpu] of delar) {
@@ -270,11 +296,123 @@ async function korDagsljus(n: number, toleranser: Record<string, number>): Promi
           server_kortid_s: s.facit.kortid_s,
           facit_beraknad_med: s.facit.beraknad_med,
           berakningsplats: senaste.berakningsplats,
+          antal_pass: senaste.antal_pass,
           indata: { nx, ny, n_riktningar: indata.n_riktningar, rmax_celler: indata.rmax_celler },
         },
       }));
       ut.push(radFran(`${DAGSLJUS_ID}`, falt, enhet, tider, forsta.kortid_ms, j, s.facit.kortid_s));
     }
+    return ut;
+  } finally {
+    motor.avsluta();
+  }
+}
+
+/** Väntar tills webbläsaren ritat en bildruta (efter rAF kommer målningen, sedan setTimeout). */
+function nastaBildruta(): Promise<void> {
+  return new Promise((klar) => {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(klar, 0));
+    else setTimeout(klar, 0);
+  });
+}
+
+/**
+ * Provet i verklig storlek: påhittat område byggt här, solbanan från dagsljusfallet. Inget
+ * serverfacit; stickprov mot samma algoritm i f64 på processorn. Högst två tidtagna körningar
+ * efter den första, eftersom en körning kan ta tiotals sekunder.
+ */
+async function korVerklig(n: number, toleranser: Record<string, number>): Promise<ProvResultatRad[]> {
+  const s = hamtaFall(DAGSLJUS_ID);
+  const i = s.indata as DagsljusIndataSvar;
+  const hojd = avkodaFalt(i.sol_hojd_rad) as Float32Array;
+  const azimut = avkodaFalt(i.sol_azimut_rad) as Float32Array;
+  const sida = VERKLIG_SIDA;
+  uppdatera({ pagar: `Bygger området ${sida} × ${sida} m i webbläsaren …` });
+  await nastaBildruta(); // bygget nedan är synkront: låt texten ritas först
+  const indata: DagsljusGpuIndata = {
+    nx: sida,
+    ny: sida,
+    cell_m: 1,
+    rmax_celler: VERKLIG_RMAX_CELLER,
+    n_riktningar: VERKLIG_RIKTNINGAR,
+    steg_h: i.steg_h,
+    z_m: syntetisktOmrade(sida),
+    solbanor: Array.from(hojd, (h, k) => ({ hojd_rad: h, azimut_rad: azimut[k] as number })),
+  };
+  const tSkapa = performance.now();
+  const motor = await WebGpuDagsljusMotor.skapa();
+  if (!motor) throw new Error("WebGPU gick inte att initiera.");
+  const skapaS = (performance.now() - tSkapa) / 1000;
+  try {
+    const bytes = sida * sida * 4;
+    if (bytes > motor.maxBuffertByte()) {
+      throw new Error(
+        `Fältet (${Math.round(bytes / 1048576)} MB per buffert) ryms inte i grafikkortets gräns ` +
+          `(${Math.round(motor.maxBuffertByte() / 1048576)} MB).`,
+      );
+    }
+    uppdatera({ pagar: "Kör verklig storlek: första körningen (kan ta en stund) …" });
+    const forsta = await motor.korSvfOchSoltimmar(indata);
+    const tider: number[] = [forsta.kortid_ms / 1000];
+    let senaste = forsta;
+    const antal = Math.min(n, 2);
+    for (let k = 0; k < antal; k += 1) {
+      uppdatera({ pagar: `Kör verklig storlek: tidtagen körning ${k + 1} av ${antal} …` });
+      senaste = await motor.korSvfOchSoltimmar(indata);
+      tider.push(senaste.kortid_ms / 1000);
+    }
+    if (antal > 0) tider.shift();
+    uppdatera({ pagar: "Räknar stickprovet på processorn …" });
+    await nastaBildruta();
+    const celler = stickprovsceller(sida, sida);
+    const tRef = performance.now();
+    const ref = dagsljusReferens(indata, celler);
+    const referensMs = performance.now() - tRef;
+    const ut: ProvResultatRad[] = [];
+    const delar: Array<[string, Float32Array, Float64Array, string]> = [
+      ["svf", senaste.svf, ref.svf, "andel"],
+      ["soltimmar_h", senaste.soltimmar_h, ref.soltimmar_h, "h"],
+    ];
+    for (const [falt, gpu, facit, enhet] of delar) {
+      const urval = Float32Array.from(celler, (c) => gpu[c] as number);
+      const toleransen = tol(toleranser, VERKLIG_ID, falt, s.facit.tolerans[falt] ?? 0);
+      const j = jamforFalt(facit, urval, toleransen);
+      registreraFall("dagsljus", fallFranJamforelse({
+        id: `${VERKLIG_ID}:${falt}`,
+        namn: `Dagsljus: påhittat område ${sida} x ${sida} m (${falt})`,
+        tiderSekunder: tider,
+        enhet,
+        jamforelse: j,
+        beskrivning: `GPU (f32) mot samma algoritm i f64 på processorn, stickprov ${celler.length} celler, fält ${falt}`,
+        minne: { gpu_buffrar_mb: Math.round(senaste.gpu_buffrar_mb * 100) / 100 },
+        extra: {
+          forsta_koerning_s: forsta.kortid_ms / 1000,
+          skapa_motor_s: skapaS,
+          antal_pass: senaste.antal_pass,
+          stickprov_celler: celler.length,
+          referens_s: referensMs / 1000,
+          facit_beraknad_med: "skuggarens algoritm i f64 på processorn (dagsljusReferens), inte serverns lösare",
+          enhetens_granser: motor.granser(),
+          berakningsplats: senaste.berakningsplats,
+          indata: { nx: sida, ny: sida, n_riktningar: VERKLIG_RIKTNINGAR, rmax_celler: VERKLIG_RMAX_CELLER },
+        },
+      }));
+      const rad = radFran(VERKLIG_ID, `${falt} (stickprov mot f64 på processorn)`, enhet, tider, forsta.kortid_ms, j, 0);
+      ut.push({ ...rad, serverMs: null });
+    }
+    uppdatera({
+      verklig: {
+        nx: sida,
+        ny: sida,
+        rmaxCeller: VERKLIG_RMAX_CELLER,
+        nRiktningar: VERKLIG_RIKTNINGAR,
+        antalPass: senaste.antal_pass,
+        buffrarMb: senaste.gpu_buffrar_mb,
+        stickprov: celler.length,
+        granser: motor.granser(),
+        referensMs,
+      },
+    });
     return ut;
   } finally {
     motor.avsluta();

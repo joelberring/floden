@@ -161,6 +161,8 @@ def test_radering_rensar_kartverktyg_k9_stangda_rapportjobb_och_cache(v: Varld) 
     b1.write_text(json.dumps({"projekt": pid, "bestallning_id": "b-111111111111"}), encoding="utf-8")
     b2.write_text(json.dumps({"projekt": annat, "bestallning_id": "b-222222222222"}), encoding="utf-8")
 
+    # Tjänsten startas före jobbfilerna: vid uppstart blir ett pågående jobb utan ägare `fel` (3.6).
+    rj = v.app.rapportjobb
     jobb_mapp = v.rot / "rapporter" / "jobb"
     jobb_mapp.mkdir(parents=True, exist_ok=True)
     j1 = jobb_mapp / "j-111111111111.json"
@@ -169,7 +171,6 @@ def test_radering_rensar_kartverktyg_k9_stangda_rapportjobb_och_cache(v: Varld) 
     j2.write_text(json.dumps({"jobb_id": "j-222222222222", "projekt": annat, "status": "klar"}), encoding="utf-8")
 
     # Pågående rapportjobb i minnet stoppar raderingen (409).
-    rj = v.app.rapportjobb
     rj._aktiva.add("j-111111111111")  # noqa: SLF001
     status, d = v.http("anna", "POST", f"/api/projekt/{pid}/radera", {"bekrafta_namn": "Fullrensning"})
     assert status == 409 and "rapportjobb" in d["fel"]
