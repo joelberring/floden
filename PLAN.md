@@ -12,7 +12,7 @@ Status: `redo` · `pågår` · `klar` · `blockerad` · `väntar` (väntar på n
 | Etapp 2 (tunga vägar genom kön, webben: ett ekologianrop åt gången och nya försök vid 503 m.m.) | `#263`, `#268` | **klar** |
 | Etapp 3 (resultat som ska stämma: skuggmask, ekologins gräns, MCP, rapportkontroll, webben, rapportjobb) | `#271–#273`, `#275–#278` | **klar** |
 | Etapp 4 (förhandsgranskning kalibrerad och varnar) | `#274`, `#280` | **klar**; servern mätt 2026-12-08 (`#280`) + 2026-12-11 (2-terms dagsljus, luft & `vatten.dynamik`, `feat/e4-dagsljus-2term-och-dynamik`) |
-| Spår B (snabbskiss i webbläsaren) | `#265`, `#266` | etapp 1 klar; inte inkopplad i arbetsflödet (K51 väntar på Joel) |
+| Spår B (snabbskiss i webbläsaren) | `#265`, `#266` | **pågår** (Fas 4: K51-API, Joels 2026-12-11-beslut, WebGPU `fonster`-begränsning & Steg 2-snabbskiss implementerade på `feat/spar-b-snabbskiss`, väntar på PR/merge) |
 | Spår C (arbetare vid behov, tak 10 euro/månad) | `#262` | del 1 klar (#262); Fas 2A (`/api/arbetare/*`, `avstam_mot_hetzner` & systemd-avstämning) & Fas 2B (webb-/kartverktygskö) klara på `feat/s5k-https-arbetare`; Hetzner VM-provisionering (Fas 3) återstår |
 | Spår P (tillrinning uppströms) | `#267`, `#269`, `#270` | **pågår** (Fas 3B: K52, Bugg E, 4 luckor, Göteborgsprov godkänt, Etapp 5 och >12M arbetare implementerade på grenen `feat/spar-p-etapp5`, väntar på PR-sammanfogning) |
 

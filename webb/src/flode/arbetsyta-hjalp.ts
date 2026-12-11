@@ -822,10 +822,11 @@ export function renderaAvlasningElement(
     hojdText: string | null;
     punktEtikett?: string | null;
     tomText?: string | null;
+    snabbskissAvl?: { etikett: string; text: string } | null;
   },
 ): void {
   const delar: string[] = [];
-  const { senasteAvl, vy, lage, amne, visaTak, treDText, hojdText, punktEtikett, tomText } = indata;
+  const { senasteAvl, vy, lage, amne, visaTak, treDText, hojdText, punktEtikett, tomText, snabbskissAvl } = indata;
   if (punktEtikett) {
     delar.push(`<span class="ar-avl-punkt">${esc(punktEtikett)}</span>`);
   }
@@ -873,6 +874,10 @@ export function renderaAvlasningElement(
       delar.push(`<span><span class="flode-dampad">${esc(namn)}</span> <strong>${esc(text)}</strong>${klass1Not}</span>`);
       antalVarden += 1;
     }
+  }
+  if (snabbskissAvl) {
+    delar.push(`<span><span class="flode-dampad">${esc(snabbskissAvl.etikett)}</span> <strong>${esc(snabbskissAvl.text)}</strong></span>`);
+    antalVarden += 1;
   }
   if (treDText) delar.push(`<span class="ar-avl-3d"><strong>${esc(treDText)}</strong></span>`);
   if (hojdText) delar.push(`<span class="flode-dampad" id="ar-hojd">${esc(hojdText)}</span>`);

@@ -1362,6 +1362,56 @@ Ett **ritlager** är en samling objekt av samma geometrityp och **roll i beräkn
 
 *(K51 är reserverad för Spår B – `floden-snabbskiss-dagsljus/v1`.)*
 
+## K51 – Snabbskiss dagsljus `floden-snabbskiss-dagsljus/v1` (v1)
+
+Levererar färdigberäknat höjdmosaikunderlag (DSM/terreng) och solbanepositioner för klientens interaktiva WebGPU-snabbskiss av marksoltimmar/dagsljus (Spår B), bit-identiskt i `<f4` med serverns `dagsljus.floden_losare`.
+
+**Endpoint:** `GET /api/kartverktyg/<projekt>/snabbskiss/dagsljus?scenario=<id>&analys=<id>`
+- `scenario`: valfri frågeparameter, t.ex. `"nulage"` / `"fore"` (standard) eller id på sparat scenario / bas. Okänt scenario ger `404`.
+- `analys`: valfri frågeparameter (standard `"sol"` / `"soltimmar_mark"`). Okänd analys eller icke-dagsljusanalys ger `404`.
+
+**Behörighet:** Kräver inloggad användare (`401`) och projektroll minst `"lasare"` (`kraver_projektbehorighet(..., minst="lasare")`, annars `403`; okänt projekt ger `404`). Gäller både öppna och slutna projekt (se beslut 2026-12-11). K38 för MCP/extern AI påverkas inte.
+
+**Storleksspärr (CX23):** Mosaiker som överstiger `FLODEN_MAX_DAGSLJUS_CELLER` avvisas med HTTP `422`.
+
+**Svar (`200 OK`, JSON):**
+```json
+{
+  "format": "floden-snabbskiss-dagsljus/v1",
+  "projekt": "demokvarteret",
+  "scenario": "nulage",
+  "analys": "sol",
+  "markning": "Snabbskiss, räknad i din webbläsare (WebGPU, f32). Rapporter använder serverns beräkning (f64).",
+  "berakningsplats": "klient_webgpu_f32",
+  "verifierad_f64": false,
+  "dataklass": "oppet",
+  "kodversion": "2026.12.11+...",
+  "cell_m": 1.0,
+  "nx": 400,
+  "ny": 400,
+  "vast_m": 151150.0,
+  "nord_m": 6580550.0,
+  "fonster": [50, 350, 50, 350],
+  "rmax_celler": 50.0,
+  "n_riktningar": 32,
+  "steg_h": 0.5,
+  "datum": ["2026-06-21"],
+  "z_m": { "dtyp": "float32", "form": [400, 400], "base64": "..." },
+  "terrang_m": { "dtyp": "float32", "form": [300, 300], "base64": "..." },
+  "sol_hojd_rad": { "dtyp": "float32", "form": [48], "base64": "..." },
+  "sol_azimut_rad": { "dtyp": "float32", "form": [48], "base64": "..." }
+}
+```
+- `koordinater` och utbredning: SWEREF 99 18 00 (`EPSG:3011`), höjder i RH 2000. `vast_m` och `nord_m` är nordvästligaste hörnet för `z_m[0, 0]` (rad 0 = norr).
+- `fonster`: `[rad_start, rad_slut, kol_start, kol_slut]` – halvöppet indexfönster i `z_m` som motsvarar projektets fokusområde.
+- `z_m`, `terrang_m` (valfri: markhöjd utan byggnader beskuren till `fonster` `[rad_slut - rad_start, kol_slut - kol_start]`, utelämnas/null om den saknas eller överskrider storleksgräns), `sol_hojd_rad`, `sol_azimut_rad`: K37-kodade little-endian `float32`-matriser (`{"dtyp": "float32", "form": [...], "base64": "..."}`).
+- `dataklass`: `"oppet" | "internt" | "skyddat"`.
+- `berakningsplats`: alltid `"klient_webgpu_f32"`, `verifierad_f64`: alltid `false`.
+
+**Kontraktsregler:**
+1. K51 ändrar inte K0, K37, K38, K50 eller K52 och lägger inga data till AI/MCP-svar.
+2. `z_m`, `nx`, `ny`, `fonster`, `rmax_celler`, `sol_hojd_rad` och `sol_azimut_rad` ska matcha serverns `dagsljus.floden_losare` bit-identiskt i `<f4`.
+
 ## K52 – Förberäkning uppströms `floden-uppstroms-forberakning/v1` (v1)
 
 Tillagt 2026-12-11 (Spår P, ersätter `floden-uppstroms-forberakning/prototyp-3`; K46-manifestet kan peka ut mappen via additiva `forberakningar.uppstroms`). Kod: `sankgraf.uppstroms`.

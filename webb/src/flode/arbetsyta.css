@@ -2686,3 +2686,50 @@
 .ar-skikt-vaxla:hover {
   background: #d5dcd7;
 }
+
+/* ================= Snabbskiss (WebGPU f32, Steg 2) ================= */
+.ar-snabbskiss-block {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--f-linje, #d6ddd8);
+  border-radius: 6px;
+  background: var(--f-yta-dampad, #f4f6f4);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ar-snabbskiss-huvud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ar-snabbskiss-flikar {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ar-snabbskiss-banner,
+.ar-snabbskiss-markning {
+  padding: 6px 8px;
+  border-left: 3px solid #958f78;
+  background: #f9f6ea;
+  color: #3a341c;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.ar-snabbskiss-reserv {
+  color: var(--f-dampad, #5b635e);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.ar-snabbskiss-info {
+  color: var(--f-dampad, #5b635e);
+  font-size: 12px;
+}
+.ar-snabbskiss-tecken {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

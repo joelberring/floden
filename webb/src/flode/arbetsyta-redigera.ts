@@ -51,6 +51,7 @@ import { beraknaMarkvolym, forslagInfoHtml, markvolymText, sparStatus, type HusU
 import type { MatVerktyg } from "./matverktyg.ts";
 import { cadMattHtml, type CadInmatningsLage } from "./panelhtml.ts";
 import type { SektionVerktyg } from "./sektion.ts";
+import { rensaEfterSnabbskiss } from "./snabbskiss.ts";
 import {
   forslagKropp,
   FORVALD_TAKFORM,
@@ -116,6 +117,7 @@ export interface RedigeraKontext {
   visaHjalp: () => void;
   ritaRegnOchKor: () => void;
   planera3d: () => void;
+  onEfterSnabbskissRensad?: () => void;
   deps: RedigeraDeps;
 }
 
@@ -674,6 +676,7 @@ export function skapaRedigeraKontroller(ctx: RedigeraKontext): RedigeraKontrolle
     el<HTMLInputElement>("ar-namn").value = d.namn;
     sparat = JSON.stringify(forslagKropp(t.dok, t.takform)) + d.namn;
     sparaTillstand(t);
+    if (rensaEfterSnabbskiss(projekt)) ctx.onEfterSnabbskissRensad?.();
     ritaSparade();
     ctx.ritaRegnOchKor();
     ctx.hamtaBullerKontroller()?.uppdateraKontext();
@@ -797,6 +800,7 @@ export function skapaRedigeraKontroller(ctx: RedigeraKontext): RedigeraKontrolle
         sparat = "";
         kontroll = null;
         sparaTillstand(t);
+        if (rensaEfterSnabbskiss(projekt)) ctx.onEfterSnabbskissRensad?.();
         planeraKontroll();
         ritaSparade();
       } else if (k.dataset.oppna) {

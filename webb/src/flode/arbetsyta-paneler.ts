@@ -835,6 +835,9 @@ export function hanteraArbetsytaKlick(
     sattValtNyckel: (v: string) => void;
     vyerFor: (k: Kalla) => ProjektVy[];
     korLuftSkissNu: () => Promise<void>;
+    korSnabbskissNu?: (lage?: "nulage" | "efter") => Promise<void>;
+    valjSnabbskissAnalys?: (analys: "soltimmar_mark" | "svf_mark") => void;
+    valjSnabbskissLage?: (lage: "nulage" | "efter") => void;
     laddaNerFil: (innehall: string, filnamn: string, mime: string) => void;
     ritaSkiktPanel: () => void;
     ritaVaxel: () => void;
@@ -859,6 +862,18 @@ export function hanteraArbetsytaKlick(
   const { projekt, rot, uiLage, kartLager, mat, sektion, vektorPa } = ctx;
   if (m.id === "ar-luft-skiss-kor") {
     void ctx.korLuftSkissNu();
+    return true;
+  }
+  if (m.id === "ar-snabbskiss-kor") {
+    void ctx.korSnabbskissNu?.();
+    return true;
+  }
+  if (m.dataset.snabbskissAnalys === "soltimmar_mark" || m.dataset.snabbskissAnalys === "svf_mark") {
+    ctx.valjSnabbskissAnalys?.(m.dataset.snabbskissAnalys);
+    return true;
+  }
+  if (m.dataset.snabbskissLage === "nulage" || m.dataset.snabbskissLage === "efter") {
+    ctx.valjSnabbskissLage?.(m.dataset.snabbskissLage);
     return true;
   }
   if (m.dataset.ekologiChecklistaExport) {

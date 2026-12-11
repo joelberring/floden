@@ -357,6 +357,8 @@ def _hantera_kartverktyg(
     projekt, rest = delar[0], delar[1:]
     if verb == "GET" and not rest:
         return _json_svar(200, kv.projektinfo(projekt))
+    if verb == "GET" and rest == ["snabbskiss", "dagsljus"]:
+        return _json_svar(200, app.snabbskiss_dagsljus(projekt, query))
     if verb == "GET" and rest == ["ortofoto.png"]:
         png, extra = kv.ortofoto_png(projekt)
         status, huvud, ut = _binart_svar(200, png, "image/png")

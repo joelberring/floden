@@ -88,6 +88,9 @@ import { teckenHtml } from "./resultat.ts";
 import { sektionVattenLager, SektionVerktyg } from "./sektion.ts";
 import { solValHtml, valideraSolVal } from "./solval.ts";
 import {
+  korSnabbskiss, rensaSnabbskiss, snabbskissSteg2Html, snabbskissTillstandFor, vaxlaSnabbskissAnalys,
+} from "./snabbskiss.ts";
+import {
   aktuellForlust, aterladdaSparadeVyer, bedomInstallningsStatus, lasArbetsytaUiLage,
   skapaDokFor, sparaTillstand, TAKFORMER, tillstandFor,
 } from "./tillstand.ts";
@@ -111,7 +114,7 @@ export {
 
 /** Delegerad klickselektor i arbetsytan (Steg 2). */
 export const ARBETSYTA_KLICK_SELEKTOR =
-  "[data-lage],[data-amne],[data-kalla],[data-vy],[data-lager-val],[data-eko-lager],[data-vektor-knapp],[data-regn-forval],[data-regn-eget],[data-skyfall-metod],[data-regn-berakningstyp],[data-regn-regntyp],[data-forlust-profil],[data-troskel-cm],[data-troskel-lage],[data-sol-lage],[data-sol-datum],[data-sol-brukstid],[data-grundkarta],[data-grundkarta-vaxla],[data-dock-flik],[data-sektion-handling],[data-tid-handling],[data-hv],[data-friyta-roll],[data-v],[data-mark-delta],[data-cad-lage],[data-ekologi-checklista-export],#ar-luft-skiss-kor,#rs-osakerhet,#ar-kor-nulage,#ar-tom-kor-nulage,#ar-kor-forslag,#ar-kor-alla,#ar-kor-avbryt,#ar-kor-fortsatt,#ar-eko-avbryt,#ar-luft-skiss-avbryt,#ar-resultat-igen,#ar-rita-forslag,#ar-skikt-vaxla,#ar-tecken-vaxla,#ar-sanka-stang,#ar-panel-vaxla,#ar-mat-knapp,#ar-sektion-knapp,#ar-las-centrum,#ar-redigera-3d-knapp,#ar-redigera-3d-stang,#ar-riv-knapp,#ar-in,#ar-ut,#ar-anpassa,#ar-spara";
+  "[data-lage],[data-amne],[data-kalla],[data-vy],[data-lager-val],[data-eko-lager],[data-vektor-knapp],[data-regn-forval],[data-regn-eget],[data-skyfall-metod],[data-regn-berakningstyp],[data-regn-regntyp],[data-forlust-profil],[data-troskel-cm],[data-troskel-lage],[data-sol-lage],[data-sol-datum],[data-sol-brukstid],[data-grundkarta],[data-grundkarta-vaxla],[data-dock-flik],[data-sektion-handling],[data-tid-handling],[data-hv],[data-friyta-roll],[data-v],[data-mark-delta],[data-cad-lage],[data-ekologi-checklista-export],[data-snabbskiss-analys],[data-snabbskiss-lage],#ar-snabbskiss-kor,#ar-luft-skiss-kor,#rs-osakerhet,#ar-kor-nulage,#ar-tom-kor-nulage,#ar-kor-forslag,#ar-kor-alla,#ar-kor-avbryt,#ar-kor-fortsatt,#ar-eko-avbryt,#ar-luft-skiss-avbryt,#ar-resultat-igen,#ar-rita-forslag,#ar-skikt-vaxla,#ar-tecken-vaxla,#ar-sanka-stang,#ar-panel-vaxla,#ar-mat-knapp,#ar-sektion-knapp,#ar-las-centrum,#ar-redigera-3d-knapp,#ar-redigera-3d-stang,#ar-riv-knapp,#ar-in,#ar-ut,#ar-anpassa,#ar-spara";
 
 export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: ArbetsLage = "nulage"): Avslutbar {
   const t = tillstandFor(projekt);
@@ -208,6 +211,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   const uiLage = lasArbetsytaUiLage();
   if (skiktHopfalld) uiLage.teckenMinimerad = true;
   let ritaGrundkarta = (): void => {};
+  let synkaSnabbskissRef = (): void => {};
 
   rot.innerHTML = `
     <div class="flode-sida flode-fast ar-sida${uiLage.panelDold ? " panel-dold" : ""}">
@@ -601,6 +605,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     projekt, rot, t, ac, mat, sektion, el, lyssna, arAvslutad: () => avslutad, hamtaLage: () => lage,
     hamtaInfo: () => info, hamtaKartaA: () => a, hamtaBullerKontroller: () => bullerKontroller,
     cadBimKontroller, visaHjalp: () => visaHjalpRef(), ritaRegnOchKor, planera3d,
+    onEfterSnabbskissRensad: () => synkaSnabbskissRef(),
     deps: {
       arGrovPekare, TOM_RITVY, FORVALD_HOJD_M, byggnaderMedForslag,
       skapaRitverktyg: (dok, byggnader, cbs, refs) => new Ritverktyg(dok, byggnader, cbs, refs),
@@ -891,8 +896,16 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
 
     const pagar = arPagaende(t);
     const solUtdaterat = amne === "dagsljus" && !pagar && !solFel && bedomInstallningsStatus(t, amne, projektSvar?.vyer).solUtdaterat;
+    const harSnabbskissForslag =
+      t.dok.tillAndringar().length > 0 ||
+      t.dok.figurer.size > 0 ||
+      t.dok.tillFriaAndringar().length > 0 ||
+      Boolean(t.scenario?.slug);
+    const snabbskissHtml = amne === "dagsljus"
+      ? snabbskissSteg2Html({ tillstand: snabbskissTillstandFor(projekt), harForslag: harSnabbskissForslag })
+      : "";
     const solBlock = amne === "dagsljus"
-      ? solValHtml(t.sol, solFel) + (solUtdaterat ? `<p class="flode-liten flode-dampad ar-sol-utdaterad" role="status">Vald solinställning skiljer sig från visat resultat (eller saknar beräkning).</p>` : "")
+      ? solValHtml(t.sol, solFel) + snabbskissHtml + (solUtdaterat ? `<p class="flode-liten flode-dampad ar-sol-utdaterad" role="status">Vald solinställning skiljer sig från visat resultat (eller saknar beräkning).</p>` : "")
       : "";
     const harKansighetLager = Boolean(ekologi?.lager?.kansighet_fore || ekologi?.lager?.kansighet_efter || ekologi?.lager?.kansighet_skillnad);
     const ekoLagerHtml = harKansighetLager ? ekoLagerVaxelHtml(amne, ekologi, ekoLagerVal, rollerNu()) : "";
@@ -1123,6 +1136,55 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
     await startaKorning(t, analyser, undefined, { perAmne: omfang === "alla" });
   };
 
+  const synkaSnabbskiss = (): void => {
+    if (avslutad) return;
+    ritaAnalysPanel();
+    karta.synkaKarta();
+    karta.ritaTecken();
+    karta.ritaAvlasning();
+  };
+  synkaSnabbskissRef = synkaSnabbskiss;
+
+  const korSnabbskissNu = async (altLage?: "nulage" | "efter"): Promise<void> => {
+    const ovriga = t.dok
+      .tillFriaAndringar()
+      .filter((a) => a.typ !== "byggnad_hojd" && a.typ !== "byggnad_bort");
+    const andringar = [...t.dok.tillAndringar(), ...ovriga];
+    const harTerrangFigurer = t.dok.figurer.size > 0 || ovriga.length > 0;
+    const malLage: "nulage" | "efter" =
+      altLage ??
+      (lage === "redigera" ||
+      lage === "efter" ||
+      ((andringar.length > 0 || harTerrangFigurer) && lage !== "nulage")
+        ? "efter"
+        : "nulage");
+    if (malLage === "efter" && harTerrangFigurer) {
+      await redigera.sparaNu();
+    }
+    await korSnabbskiss(projekt, {
+      lage: malLage,
+      scenarioSlug: t.scenario?.slug ?? null,
+      andringar,
+      befintligaByggnader: info?.byggnader ?? [],
+      harTerrangFigurer,
+      onUppdatering: synkaSnabbskiss,
+    });
+  };
+
+  const valjSnabbskissAnalys = (ny: "soltimmar_mark" | "svf_mark"): void => {
+    vaxlaSnabbskissAnalys(projekt, ny);
+    synkaSnabbskiss();
+  };
+
+  const valjSnabbskissLage = (ny: "nulage" | "efter"): void => {
+    snabbskissTillstandFor(projekt).lage = ny;
+    if (snabbskissTillstandFor(projekt).resultat) {
+      void korSnabbskissNu(ny);
+    } else {
+      ritaAnalysPanel();
+    }
+  };
+
   let senastHanteradKorning: typeof t.korning = null;
   const avlyssnaKorning = vidKorning(() => {
     if (avslutad) return;
@@ -1152,6 +1214,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   avbryt.push(avlyssnaKorning);
   // Stängs arbetsytan slutar ekologiväntan (paket 2.3): anropet avbryts och återanropet släpps.
   avbryt.push(avbrytEkologiAnalys);
+  avbryt.push(() => rensaSnabbskiss(projekt));
 
   // ---------- Mät- och sektionsverktyg ----------
   synkaMatOchBullerLinje = (): void => {
@@ -1274,6 +1337,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         hamtaKartaA: () => a, hamtaKartaB: () => b, hamtaBasLager: () => bas?.lagerListan() ?? [],
         sattBasLagerListan: (l) => { basLagerListan = l; }, sattEkoLagerVal: (v) => { ekoLagerVal = v; },
         sattValtNyckel: (v) => { valtNyckel = v; }, vyerFor, korLuftSkissNu: karta.korLuftSkissNu,
+        korSnabbskissNu, valjSnabbskissAnalys, valjSnabbskissLage,
         laddaNerFil: karta.laddaNerFil, ritaSkiktPanel, ritaVaxel, ritaTecken: karta.ritaTecken,
         ritaGrundkarta: () => ritaGrundkarta(), rensaSanka: karta.rensaSanka, stallLage,
         lasAvKartcentrum: karta.lasAvKartcentrum, sattRedigera3d, hanteraDockKlick: karta.hanteraDockKlick,
