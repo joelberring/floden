@@ -55,6 +55,9 @@ from webb import (
     api_analys as _api_analys,
 )
 from webb import (
+    api_arbetare as _api_arbetare,
+)
+from webb import (
     api_http as _api_http,
 )
 from webb import (
@@ -258,6 +261,7 @@ class FlodenApiApp:
         self.projektmapp = _abs(projektmapp or STANDARD_PROJEKTMAPP)
         self._forberaknad_lager: ForberaknadKommunLager | None = forberaknad_lager
         self._forberaknad_lager_inlast = forberaknad_lager is not None
+        self._arbetare_lagring: Any = None
         self._projektskapa: ProjektSkapaTjanst | None = None
         self._projektinst: ProjektInstallningarTjanst | None = None
         self._rapportjobb: RapportJobbTjanst | None = None
@@ -857,6 +861,7 @@ class FlodenApiApp:
 
     hantera_forfragan = _api_http.hantera_forfragan
     hantera_http = _api_http.hantera_http
+    _hantera_arbetare_http = _api_arbetare.hantera_arbetare_http
     _statisk = _api_http._statisk
 
 

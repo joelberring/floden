@@ -18,6 +18,7 @@ from http.server import (
 from typing import TYPE_CHECKING, Any
 
 from konto import Forfragan
+from webb import api_arbetare as _api_arbetare
 from webb.api_gemensamt import (
     _FILTYPER,
     BERAKNINGS_SOKVAGAR,
@@ -56,6 +57,12 @@ def hantera_forfragan(
     query = urllib.parse.parse_qs(parsed.query)
 
     try:
+        if ren_sokvag == "/api/arbetare" or ren_sokvag.startswith("/api/arbetare/"):
+            status, headers_l, ut_kropp = _api_arbetare.hantera_arbetare_http(
+                app, verb, ren_sokvag, {}, lambda: kropp
+            )
+            return status, dict(headers_l), ut_kropp
+
         if verb == "GET" and ren_sokvag == "/api/halsa":
             return _json_svar(200, app.halsa())
 
@@ -286,6 +293,8 @@ def hantera_http(
     """
     verb = metod.upper()
     req = Forfragan.fran_ra(verb, ra_sokvag, rubriker)
+    if req.sokvag == "/api/arbetare" or req.sokvag.startswith("/api/arbetare/"):
+        return app._hantera_arbetare_http(verb, req.sokvag, req.headers, las_kropp)
     if app.konto.ager_sokvag(req.sokvag):
         try:
             kropp_in = las_kropp() if verb in ("POST", "PUT", "PATCH", "DELETE") else b""

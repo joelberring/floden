@@ -1,0 +1,11 @@
+[Unit]
+Description=Floden: daglig avstämning av arbetarservrar och serverkostnad mot Hetzner (S5k)
+After=docker.service
+Requires=docker.service
+
+# Förslag, avstängt som förval. Slå på först när arbetare vid behov används i drift.
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/floden
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm -T floden-arbetarserver floden drift arbetarserver avstam --json
+TimeoutStartSec=120
