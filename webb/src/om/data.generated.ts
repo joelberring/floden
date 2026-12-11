@@ -10,8 +10,8 @@ export const OM: OmData = {
   "jamforelseIngress": "Sidan skiljer strikt på tre saker: det som är uppmätt i Floden, det som andra verktygs tillverkare själva har publicerat, och det som inte är mätt. Det finns ingen mätning av samma fall i Floden och i något annat verktyg.",
   "kodbas": "https://github.com/joelberring/floden/blob/main/docs/OM-FLODEN.md",
   "metodAntal": {
-    "alla": 16,
-    "skiss": 16,
+    "alla": 18,
+    "skiss": 18,
     "rapport": 0
   },
   "steg": [
@@ -293,6 +293,18 @@ export const OM: OmData = {
         {
           "id": "buller.celf",
           "namn": "CELF: submodulärt val av åtgärder",
+          "status": "skiss",
+          "flodeText": "I användarflödet"
+        },
+        {
+          "id": "buller.skiss",
+          "namn": "3-bands 2.5D-bullerskiss med monotona intervall",
+          "status": "skiss",
+          "flodeText": "I användarflödet"
+        },
+        {
+          "id": "buller.hybrid",
+          "namn": "Flernivå-buller (2+1-hybrid med växel)",
           "status": "skiss",
           "flodeText": "I användarflödet"
         }

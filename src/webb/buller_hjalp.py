@@ -67,6 +67,7 @@ from karna.rutscenario import ScenarioFel as RutScenarioFel
 from karna.scenario import Andring, Planscenario, ScenarioFel, skriv_scenario
 from karna.utredning import ScenarioSpec
 from lapp.cad_bim import CRS_EPSG_3011
+from lapp.kontrakt import LappFel
 from testsvit.k1_io import las_geotiff
 from webb.buller_skiss_hjalp import (
     berika_skiss_sammanfattning,
@@ -388,6 +389,7 @@ def _materialisera_efter_scenario(
         RutScenarioFel,
         ScenarioFel,
         GeometriFel,
+        LappFel,
         KeyError,
         TypeError,
         ValueError,

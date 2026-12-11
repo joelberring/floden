@@ -1051,7 +1051,7 @@ class BullerSkiss(Analyslosare):
     version: ClassVar[str] = "1"
     beskrivning: ClassVar[str] = (
         "Snabb 3-bands 2.5D-skisslösare för vägtrafikbuller (LAeq,24h i dB(A)) med monotont "
-        "osäkerhetsintervall [L_min, L_max], bitmaskflaggor och källfördelning. "
+        "osäkerhetsintervall (L_min–L_max), bitmaskflaggor och källfördelning. "
         "NORD2000_KONFORM = False."
     )
     indataroller: ClassVar[tuple[str, ...]] = ()
