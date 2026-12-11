@@ -1,0 +1,344 @@
+[del]
+id = "begransningar"
+rubrik = "Begränsningar just nu"
+uppdaterad = "2026-12-11"
+ingress = "Vad Floden inte kan, inte är prövat mot eller inte får användas till i dag, och vad du behöver tänka på för att inte dra fel slutsatser. Metodstatusen ovanför räknas ur metodregistret; resten är avstämt mot repot det datum som står här."
+
+[[avsnitt]]
+id = "begr-viktigast"
+rubrik = "Det viktigaste först: allt är skiss"
+text = [
+  "Floden är i dag ett verktyg för skisser. En metod är skiss tills projektets ägare, efter granskning, klassar den som rapportmetod i metodregistret. En skissmetod duger för att utforska och jämföra alternativ, inte för att pröva ett förslag mot krav.",
+  "Använd därför resultaten i tidiga skeden: för att se var ett förslag kan påverka skyfall, sol och dagsljus eller grönstruktur, och var det behövs en fördjupad utredning. Låt inte ett resultat ur Floden ensamt bära ett ställningstagande i en planhandling, och redovisa det inte som en bedömning mot riktvärden eller krav.",
+  "Att en beräkning ger exakt samma svar varje gång betyder att den är reproducerbar, inte att den är rätt. Samma sak gäller en liten volymbalans i skyfallet: den visar att vattnet räknas ihop, inte att djupet på en viss plats stämmer. Hur väl metoderna stämmer prövas mot facit och externa referenser; läget står i `docs/VALIDERING.md` och `STATUS.md`.",
+]
+punkter = [
+  "Behåll märkningen skiss när du visar en karta eller ett tal. Kartorna i rapporter och via MCP är märkta som skiss.",
+  "Skriv vilket projekt, vilket förslag eller läget idag, och vilket datum resultatet kommer från.",
+  "Skriv att metoden inte är fackgranskad och att resultatet är ett skissunderlag.",
+  "Demokvarteret är påhittat. Tal därifrån säger ingenting om en verklig plats.",
+]
+fragor = [
+  { f = "Kan jag använda resultatet i en samrådshandling?", s = "Inte som underlag för ett ställningstagande. Du kan använda det internt för att jämföra alternativ och avgöra vad som behöver utredas vidare. Ska något redovisas i en handling behövs en utredning med granskad metod; Flodens skissunderlag bedömer inte mot krav och har ingen granskning eller signering." },
+  { f = "Får jag visa en bild från Floden utanför projektgruppen?", s = "Bara med tydlig märkning som skiss och med uppgift om projekt, beräkning och datum. Ange källan för underlaget, till exempel ©Lantmäteriet, och kontrollera villkoren för de data som ingår." },
+  { f = "Om resultatet går att upprepa, är det då rätt?", s = "Nej. Reproducerbarhet visar att samma indata ger samma utdata. Om metoden och indata beskriver verkligheten rätt avgörs av validering och granskning, som ännu inte är klar för någon metod." },
+]
+kallor = [
+  "data/mcp/metodstatus.toml",
+  "docs/RAPPORTER.md",
+  "docs/MCP.md",
+  "AGENTS.md",
+  "docs/VALIDERING.md",
+  "docs/BESLUT.md",
+  "docs/DATA.md",
+]
+
+[[avsnitt]]
+id = "begr-granskning"
+rubrik = "Validering och granskning"
+text = [
+  "Metoderna är prövade mot syntetiska fall med känt svar, standardiserade testfall och analytiska lösningar. Det visar att beräkningarna gör det de ska i kontrollerade fall, men inte att de stämmer i en verklig stadsmiljö med verkliga data.",
+  "Jämförelser mot externa referenser i verkliga områden pågår. De gällande målen och gränserna för tidiga skeden fastställdes 2026-12-04 i `docs/BESLUT.md` (ersätter de tidigare `A13`-gränserna). Göteborgsprovet för uppströms tillrinning uppfyller 2026-12-04-gränserna mot 2D-facit, och jämförelsen av dagsljus mot öppen Radiance (`tools/validera_radiance.py`) är körd på ett öppet Göteborgskvarter; jämförelsen mot SMHI:s 10 m-skyfallskartering kräver lokalt referensraster. Länsstyrelsens äldre lågpunktskartering är en statisk analys utan byggnader och räknas inte som facit.",
+  "Ingen oberoende extern fackgranskning av människa är gjord. Reglerna kräver en oberoende granskare och stickprov av en människa innan någon metod kan flyttas från skiss till rapport i `data/mcp/metodstatus.toml`.",
+  "Floden använder inga sammanfattande betyg i procent. Uppmätta värden mot gränserna står i `docs/VALIDERING.md`, `STATUS.md` och granskningspaketet.",
+]
+kallor = [
+  "docs/VALIDERING.md",
+  "docs/BESLUT.md",
+  "docs/validering/granskningspaket-skyfall-dagsljus/README.md",
+  "docs/VANTAR-PA-JOEL.md",
+  "tools/validera_radiance.py",
+  "AGENTS.md",
+]
+
+[[avsnitt]]
+id = "begr-skyfall"
+rubrik = "Skyfall"
+amne = ["skyfall"]
+text = [
+  "Skyfallet räknas på markytan. Ledningsnätet finns inte som modell: det finns ingen kopplad beräkning av ledningar och brunnar. Avtappning till ledningsnätet anges i stället som en schablon i mm/h, och förvalet är 0 mm/h, det vill säga att ledningsnätet antas vara fullt. Väljer du avtappning, infiltration eller ett förlustförval står värdet och källan under antagandena, och vid detaljplanering ska även en konservativ beräkning redovisas.",
+]
+punkter = [
+  "Infiltration och initialförlust beror på markslaget. I de Göteborgsgeografier som jämförelserna bygger på saknas grönytor i markslaget, så infiltrationen blir noll även i gröna områden. Mappningen kan nu föra in marktäckedata (NMD), men det gäller först geografiversioner som mappas om.",
+  "Celler som är klassade som vattenyta får inget vattendjup. Låglänt mark som felaktigt klassats som vatten visar därför ingen översvämning; ett sådant fel är känt på Lindholmen i Göteborg.",
+  "Höjdmodellen kan innehålla byggschakt, brunnar och hål. Floden flaggar mark under −1 m (RH 2000) och vattendjup över 2 m utanför vattenytor som möjliga fel i underlaget, men ändrar inte höjderna. Kontrollera djupa punkter mot verkligheten innan du tolkar dem.",
+  "Takvatten fördelas jämnt längs takfoten, eftersom stuprörens lägen är okända. Saknas takformen räknas taket som sadeltak med vattnet till långsidorna. Gröna tak och fördröjning på taket ingår inte.",
+  "Vatten från områden uppströms geografin kommer in när geografin har en giltig K52-förberäkning (`uppstroms_forberakning`, inklusive öppna recipienter och yttre brytlinjer); utanför kartlagd geografi eller utan K52-förberäkning antas fritt utlopp vid kanten och det flaggas.",
+  "Det snabba grafspåret förutsätter att en sänka svämmar över direkt och har plan vattenyta. Felindikatorn visar var en 2D-beräkning behövs.",
+  "Kartor och rapport visar vattendjup över mark, inte vattenytans nivå i RH 2000.",
+  "Förluster på grövre rutnät räknades för lågt före rättelsen 2026-11-29. Räkna om äldre beräkningar med förluster innan du jämför dem med nya.",
+  "Gränserna i skarvkontrollen för ny mark är förslag och inte fastställda.",
+]
+kallor = [
+  "docs/VATTEN.md",
+  "docs/UPPSTROMS-METOD.md",
+  "src/sankgraf/uppstroms.py",
+  "src/vatten/rimlighet.py",
+  "src/rapport/referensflode.py",
+  "docs/validering/granskningspaket-skyfall-dagsljus/README.md",
+  "src/geografi/mappa.py",
+  "data/om/floden.toml",
+  "docs/RAPPORTER.md",
+  "docs/VANTAR-PA-JOEL.md",
+]
+
+[[avsnitt]]
+id = "begr-dagsljus"
+rubrik = "Dagsljus och sol"
+amne = ["dagsljus"]
+text = [
+  "Dagsljus och sol räknas som direkt himmelsljus och direkt sol över en höjdmodell där byggnaderna är lodräta prismor med platta tak. Reflekterat ljus från mark och fasader ingår inte, och dagsljusfaktor i rum finns inte. VSC räknas bara under mulen himmel enligt CIE.",
+  "Jämförelsen mot Radiance (`tools/validera_radiance.py`) är körd på ett öppet Göteborgskvarter med skarpa `A13`-siffror som referens, men metoden är fortsatt `skiss` utan extern mänsklig fackgranskning.",
+]
+punkter = [
+  "Taksprång, burspråk, balkonger och indragna fasader finns inte i modellen. Fasadpunkter under utkragningar får för höga värden.",
+  "Sluttande tak räknas som platta på takhöjden. Skuggan från sadeltak överskattas.",
+  "Där byggnadshöjden tas ur Lantmäteriets laser, som saknar byggnadsklass, uppskattas den ur oklassade punkter inne i husets polygon. Träd över ett tak kan ge för höga hus.",
+  "Byggnader utan känd höjd får standardhöjden 10 m. De flaggas, och så gör de resultat som de påverkar.",
+  "Vegetation ingår inte som förval. Med vegetation påslagen räknas trädkronor som ogenomskinliga.",
+  "Saknas grannrutor runt projektet blir horisonten för låg nära kanten, och ljuset överskattas där. Floden varnar för det.",
+  "Utblick och årsstatistik finns inte. Demons förberäknade dagsljusberäkning gäller ett datum.",
+  "Snabbskissen i Steg 2 (WebGPU, `f32`) använder enkel precision och förenklad strålgång utan bilinjär terrängbehandling, vattenmask eller VSC på fasader; skillnader mellan grafikkort accepteras som skiss, lagret bär en fast banderoll och rapporter använder alltid serverns `f64`-beräkning.",
+]
+kallor = [
+  "docs/DAGSLJUS.md",
+  "docs/SNABBSKISS-PLAN.md",
+  "docs/BESLUT.md",
+  "docs/DATA.md",
+  "docs/validering/granskningspaket-skyfall-dagsljus/README.md",
+  "docs/RAPPORTER.md",
+  "src/webb/snabbskiss.py",
+  "src/webb/api_snabbskiss.py",
+  "webb/src/flode/snabbskiss.ts",
+]
+
+[[avsnitt]]
+id = "begr-ekologi"
+rubrik = "Ekologi och grönytefaktor"
+amne = ["ekologi"]
+text = [
+  "Ekologin visar hur ett habitatnätverk reagerar på ett förslag, inte vad en art gör. Parametrarna har källor i kommunala modellval, men den biologiska säkerheten är låg, och resultatet är inte jämfört med fältdata eller med kommunernas egna beräkningar.",
+]
+punkter = [
+  "Livsmiljö ur NMD är potentiell livsmiljö av okänd kvalitet. NMD har 10 m upplösning, så hus och smala hinder kan försvinna eller bli för breda.",
+  "Inläsningen av NMD och våtmarksinventeringen (VMI) är provad mot syntetiska data; körning mot riktiga filer är inte redovisad.",
+  "Skrivbordskontrollen visar bara publika artfynd. Skyddsklassade arter filtreras bort och ska alltid kontrolleras med behörig ekolog eller länsstyrelsen.",
+  "Grönytefaktorns vikter i kommunprofilerna är skiss och inte avstämda mot kommunernas aktuella mallar eller granskade av projektets ägare.",
+  "Jorddjup, balanskrav mellan ekosystemtjänster och krontäckning ur punktmoln ingår inte i grönytefaktorn. Träd anges som tillägg för hand.",
+  "Ekologi utvecklas inte vidare just nu: skyfall och dagsljus prioriteras.",
+]
+kallor = [
+  "docs/EKOLOGI.md",
+  "docs/GYF.md",
+  "data/gyf/profiler.toml",
+  "docs/VANTAR-PA-JOEL.md",
+  "PLAN.md",
+]
+
+[[avsnitt]]
+id = "begr-luft"
+rubrik = "Luft och mikroklimat"
+amne = ["luft", "mikroklimat"]
+text = [
+  "Luftdelen räknar vind och spridning i 3D. En beräkning tar lång tid på CPU (körtiderna står i `STATUS.md`), och servern har ingen GPU. Luft är enbart uppmätt på grova rutnät (500 m, `dx = 16/12/8 m`) och är fortsatt okalibrerad (`kalibrerad = False`) i full projektstorlek; därför nekas en 1 km²-körning i förhandsgranskningen med tydliga råd.",
+]
+punkter = [
+  "Vindmodellen är inte jämförd mot vindtunneldata eller mätstationer. De testfall som finns är analytiska.",
+  "Kontrollen mot miljökvalitetsnormen för PM10 räknar inte fram halterna själv. Den behöver en timserie från ett annat verktyg och en bakgrundshalt som du anger, och intervallet är en känslighet för två faktorer, inte ett konfidensintervall.",
+  "Spridningsberäkningen ger årsmedel, inte timvärden. Termisk skiktning ingår inte.",
+  "En ändring i förslaget räknar om hela scenariot; luft har ingen lokal omräkning.",
+  "Värmestress (UTCI och medelstrålningstemperatur) är inte jämförd med SOLWEIG eller UMEP. Modellen utgår från klar himmel om inget annat anges och saknar ytornas värmetröghet.",
+  "Platser med mycket svag vind ligger utanför UTCI-formelns giltighet och markeras som osäkra.",
+  "Luft och mikroklimat omfattas av breddfrysningen från 2026-12-04: inga nya funktioner läggs till utöver buggrättningar.",
+]
+kallor = [
+  "docs/LUFT.md",
+  "data/mcp/metodstatus.toml",
+  "src/karna/korplan.py",
+  "bench/forhandsgranskning/README.md",
+  "docs/MIKROKLIMAT.md",
+  "docs/BESLUT.md",
+  "webb/src/kartsida3d.ts",
+  "PLAN.md",
+]
+
+[[avsnitt]]
+id = "begr-buller"
+rubrik = "Buller"
+amne = ["buller"]
+text = [
+  "Bullerberäkningen (`buller.nord2000`) bygger på Nord2000 men är inte konform med metoden (`nord2000_konform = False`). Alla officiella testfall är inte godkända och årsmedelvärden saknas; läget står i `STATUS.md` och `docs/buller/logg/`.",
+  "I webbens rapportflik är `Buller (spärrat)` fortsatt spärrat. Skissrapporter för buller med tvingande brasklapp är öppnade i kärn- och API-lagret (`RAPPORT_SPARRAD = False` enligt beslut 2026-12-04), men de är inte granskade och ersätter aldrig en formell bullerutredning.",
+  "Fliken Buller i Karta & analys visar resultat märkta som skiss, ej för beslut. Använd dem inte för att bedöma riktvärden för trafikbuller.",
+]
+punkter = [
+  "Ljudvägar som kärnan inte täcker räknas med en enklare modell och flaggas i varningarna.",
+  "Testfallens facit ligger i en lokal mapp och finns inte i det publika repot.",
+]
+kallor = [
+  "docs/buller/KONTRAKT.md",
+  "src/buller/losare_k21.py",
+  "src/rapport/r2_domaner.py",
+  "docs/RAPPORTER.md",
+  "docs/BESLUT.md",
+  "webb/src/flode/bullerflik.ts",
+  "webb/src/flode/rapportskapa.ts",
+  "data/om/floden.toml",
+  "PLAN.md",
+]
+
+[[avsnitt]]
+id = "begr-data"
+rubrik = "Data och geografier"
+steg = ["projekt"]
+text = [
+  "De geografier som är konfigurerade med öppna data ligger i Göteborg: provområden kring Haga, Lindholmen och Guldheden och ett större område över centrala Göteborg. Därtill finns det påhittade demokvarteret. Vilka geografier du kan välja ser du under Nytt projekt.",
+  "Stockholm är parkerat. Det finns bara ett provområde, byggt på stadens 3D-baskarta, som inte är öppna data; det är stängt för AI och MCP. Mer Stockholmsdata läggs inte på servern innan frågan om bisyssla och informationssäkerhet är utredd. Hägersten-Älvsjö med Skärholmen och hela Stockholm är inte mappade.",
+]
+punkter = [
+  "Lantmäteriets öppna laser har 1–2 punkter per m² och ingen byggnadsklass. Den räcker för 1 m celler men ser inte kantstenar. Stadens tätare laser är inte öppen och ingår inte.",
+  "För att hämta Lantmäteriets data behöver du ett eget konto och beställda produkter på Geotorget. En beställning kan ta dagar innan den är aktiv.",
+  "Celler utan höjd gissas inte. De markeras som osäker data och visas som ett rött raster (kryssrutan Visa osäker data); statistiken räknas utan dem och rapporten anger täckningsgraden.",
+  "En beräkning nekas i förväg om minst hälften av en kärnruta saknar höjd.",
+  "Ett projekt hör till en bestämd version av geografin. Nya tilläggsdata kan aktiveras i Projektinställningar utan omräkning; tidigare skyfalls- och dagsljusresultat och ritade förslag ändras inte av det.",
+  "Göteborg publicerar i ett annat koordinatsystem än det Floden räknar i. Det ger ett litet känt skalfel i längd och yta, som står i geografins manifest.",
+]
+kallor = [
+  "data/kommuner/goteborg.toml",
+  "data/kommuner/stockholm.toml",
+  "docs/VANTAR-PA-JOEL.md",
+  "docs/BESLUT.md",
+  "docs/DATA.md",
+  "docs/DRIFT.md",
+  "src/karna/korplan.py",
+  "src/geografi/kvalitetsgrind.py",
+  "src/rapport/belaggskalla.py",
+  "webb/src/flode/arbetsyta-hjalp.ts",
+  "webb/src/flode/projektinstallningar-logik.ts",
+  "PLAN.md",
+]
+
+[[avsnitt]]
+id = "begr-server"
+rubrik = "Beräkningar och server"
+steg = ["karta"]
+text = [
+  "Floden körs på en enda liten server utan GPU. Tunga beräkningar körs i egna processer med gränser för minne och tid, och servern tar bara emot ett fåtal beräkningar åt gången. Gränserna är inställningar som den som driver servern kan ändra. Förvalen är:",
+]
+punkter = [
+  "Högst 2 beräkningar samtidigt i `docker-compose.prod.yml` (så länge containerns minnesbudget räcker; kodens förval utan miljöinställning är 4) och därefter en kö på 16.",
+  "Tidsgräns 300 sekunder (`FLODEN_JOBB_MAX_TID_S`) och automatiskt härledd minnesgräns per barnprocess när `FLODEN_JOBB_MAX_RAM_MB` lämnas tom (annars angivet tak, kodens fristående standard 2 200 MB). Ett jobb som går över gränsen avbryts; jobb som hunnit bli klara sparas.",
+  "Celltak 4 500 000 celler för skyfall och dagsljus (`FLODEN_MAX_SANKGRAF_CELLER`, `FLODEN_MAX_DAGSLJUS_CELLER`) och 1 000 000 för ekologi.",
+  "Körplanen är kalibrerad mot serverns mätningar (`KALIBRERING`) och nekar en beräkning som överskrider gränsen (eller varnar i bandet 0,8–1,0 × gränsen för kalibrerade lösare och ger råd). Minska då avgränsningen, snäva in soltiden eller öka cellstorleken.",
+  "Under 0,5 GB ledigt diskutrymme stoppas nya beräkningar. Diskutrymmet på servern är begränsat och bevakas.",
+  "Beräkningsarbetare över HTTPS (Spår C): avstängd som förval (`FLODEN_ARBETARE_AKTIV=0`), då nekas jobb som inte ryms på basservern med HTTP 422. När `FLODEN_ARBETARE_AKTIV=1` köas tunga öppna jobb (och K52-förberäkningar över 12 000 000 celler) till arbetaren via presignerade S3-URL:er inom månadstaket `FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD` (förval 10 euro/månad); stängda projekt skickas aldrig till arbetaren.",
+  "Säkerhetskopieringen av kontodatabasen är byggd men behöver verifieras löpande i drift (`floden konto verifiera-backup --s3`). Spara de exporterade rapporter du behöver.",
+]
+kallor = [
+  "docs/DRIFT.md",
+  "docs/BESLUT.md",
+  "src/karna/korplan.py",
+  "PLAN.md",
+  "docs/VANTAR-PA-JOEL.md",
+  "docker-compose.prod.yml",
+  "src/webb/asgi.py",
+  "src/webb/fragor.py",
+  "src/webb/api_arbetare.py",
+  "src/drift/arbetarserver.py",
+  "src/karna/inbyggda.py",
+  "src/dagsljus/floden_losare.py",
+  "src/ekologi/krets.py",
+]
+
+[[avsnitt]]
+id = "begr-rapporter"
+rubrik = "Rapporter"
+steg = ["rapport"]
+text = [
+  "Floden skapar skissunderlag för skyfall, dagsljus och sol, ekologi och luft, som PDF och Word med en teknisk bilaga. Ett skissunderlag sållar och visar var något behöver fördjupas; det bedömer inte mot krav. En formell rapport med bedömning mot krav, granskning och signering finns inte.",
+  "Kontrollen inför export stoppar tal som saknar belägg och vissa formuleringar, men den avgör inte om en slutsats är rimlig. Det gör du.",
+]
+punkter = [
+  "Buller är spärrat i webbens rapportflik (`Buller (spärrat)`). Skissrapporter för buller via kärn-/API-lagret (`RAPPORT_SPARRAD = False`, `nord2000_konform = False`) bär alltid en tvingande brasklapp.",
+  "En samlad rapport (`samlad`) kan väljas över körbara ämnen (Skyfall, Dagsljus och sol, Ekologi och Luft), men varje del redovisas fortfarande som skissunderlag.",
+  "Webbläsarens WebGPU-snabbskiss (Steg 2, `f32`) når aldrig Steg 3: rapporter använder alltid serverns `f64`-beräkning.",
+  "Kravtexterna i kapitlet Krav och utgångspunkter och frågekatalogens koppling till beräkningarna är inte granskade av projektets ägare.",
+  "Låter du en språkmodell skriva löptexten skriver modellen inga tal, och en annan modell granskar texten, men ingen människa har läst den före export. Läs hela texten och jämför med påståendena i den tekniska bilagan innan rapporten används.",
+  "Dagsljusfaktor i rum, utblick och årsstatistik redovisas som underlag som saknas.",
+  "Rapporter skapade före den grafiska profilen 2026-11-28 underkänns i kontrollen och behöver skapas på nytt.",
+]
+fragor = [
+  { f = "Kan jag skicka en rapport till en extern part?", s = "Den är ett skissunderlag utan granskning och signering. Skickar du den, säg att den är en skiss och att metoderna inte är fackgranskade." },
+]
+kallor = [
+  "docs/RAPPORTER.md",
+  "docs/SNABBSKISS-PLAN.md",
+  "src/rapport/r2_domaner.py",
+  "src/rapport/samlad.py",
+  "src/rapport/resonemang.py",
+  "webb/src/flode/rapportskapa.ts",
+  "webb/src/flode/snabbskiss.ts",
+  "src/webb/snabbskiss.py",
+  "docs/VANTAR-PA-JOEL.md",
+  "STATUS.md",
+]
+
+[[avsnitt]]
+id = "begr-ai-mcp"
+rubrik = "AI och MCP"
+steg = ["mcp"]
+text = [
+  "En AI-assistent kan styra Floden genom MCP. Floden räknar och äger varje tal; assistenten väljer beräkningar och skriver text. Det hindrar inte att assistenten drar en slutsats som går längre än underlaget, tappar ett förbehåll eller blandar ihop förslag. Kontrollera talen mot beläggen och läs texten själv.",
+]
+punkter = [
+  "Kopplingen från Claude-appen med inloggning (OAuth) fungerar inte än: flödet stannar efter godkännandet och arbetet är parkerat. Anslut i stället med en personlig MCP-token från sidan Nycklar.",
+  "En token som skapas på sidan Nycklar får omfånget utredare och kan alltså köra och skriva i dina projekt. Ett snävare omfång (läsare) går inte att välja på sidan Nycklar; det sätts från serverns kommandorad. Återkalla en token som inte används.",
+  "Bara data i dataklassen öppet lämnas ut (K38). Projekt som bygger på data som inte är öppna nekas helt via MCP, även efter beslutet 2026-12-11 om att inloggade användare med projektroll får hämta K51-höjddata till webbläsarens snabbskiss.",
+  "Löptext skriven av en språkmodell går inte att beställa via MCP, och bara Anthropic stöds för den.",
+]
+kallor = [
+  "docs/MCP.md",
+  "docs/KONTO.md",
+  "docs/BESLUT.md",
+  "src/konto/mcptoken.py",
+  "src/konto/kontoapi.py",
+  "PLAN.md",
+  "docs/RAPPORTER.md",
+  "STATUS.md",
+]
+
+[[avsnitt]]
+id = "begr-webb"
+rubrik = "Webb och enheter"
+steg = ["karta"]
+text = [
+  "Webben är provad automatiskt i Chromium, i bred och smal skärm, men inte på en riktig telefon eller surfplatta. Ritverktygen har stöd för pekskärm, men det är provat med emulerad beröring.",
+]
+punkter = [
+  "På smala skärmar ligger ritverktygens rad över kartans knapprad i redigeringsläget.",
+  "Tröskelläget och förlustförvalen i skyfall är provade med automatiska tester men ännu inte genomgångna av projektets ägare i webbläsaren på servern.",
+]
+kallor = [
+  "PLAN.md",
+  "STATUS.md",
+]
+
+[[avsnitt]]
+id = "begr-pa-gang"
+rubrik = "Vad som är på gång"
+text = [
+  "Planen står i `PLAN.md` under Lägesbild. I korthet, utan datum:",
+]
+punkter = [
+  "Extern oberoende granskning (`A12`) av skyfall och dagsljus mot 2026-12-04-gränserna och lokalt SMHI 10 m-referensraster.",
+  "Rättning av markslag och vattenmask i Göteborgs geografier före nästa version.",
+  "Därefter beslut om någon metod kan klassas som rapportmetod, och en formell rapport.",
+  "Live-aktivering av beräkningsarbetaren hos Hetzner (`FLODEN_ARBETARE_AKTIV=1`) när serverdriften och tokenrotation är på plats.",
+  "Senare: ledningsnät och radarnederbörd, GPU för luft, Hägersten-Älvsjö med Skärholmen när Stockholmsfrågan är utredd, och inloggning från Claude-appen.",
+  "Breddfrysning (2026-12-04): ekologi, luft och buller får bara buggrättningar under arbetet med skyfall, dagsljus, snabbskiss (Spår B) och beräkningsarbetare (Spår C).",
+]
+kallor = [
+  "PLAN.md",
+  "docs/VANTAR-PA-JOEL.md",
+  "docs/BESLUT.md",
+]

@@ -163,25 +163,22 @@ Dokumenterade skyfall med felanmälningar, räddningstjänstens insatser och fö
 Gränserna sätts av en människa när den första omgången resultat finns. Agenter får inte ändra gränserna för att
 få ett test att gå igenom.
 
-## Förhandsbestämda godkännandegränser för Etapp 4 (`A13`, godkända av Joel 2026-11-29)
+## Gällande godkännandegränser för Etapp 4 (2026-12-04, ersätter `A13` från 2026-11-29)
 
-> **Ersatt 2026-12-04:** Joel har beslutat nya mål och gränser (se `docs/BESLUT.md`, "Mål och gränser: förfina, inte bredda"). Tabellerna nedan står kvar oförändrade tills testerna och verktygen har anpassats genom ett nytt beslut; de är inte längre de gällande godkännandegränserna.
+Dessa godkännandegränser fastställdes av Joel 2026-12-04 (`docs/BESLUT.md`, *"Mål och gränser: förfina, inte bredda"*) och ersätter de tidigare förhandsbestämda `A13`-gränserna från 2026-11-29 i verktyg (`tools/jamfor_smhi_skyfall.py`, `tools/validera_radiance.py`) och tester (`tests/validering/`). Frysta historiska K37-underlag från 2026-11-29 / 2026-12-03 i `docs/validering/granskningspaket-skyfall-dagsljus/` ligger kvar oförändrade som tidsstämplad ögonblicksbild tills nya körningar tas fram. Agenter får inte mjuka upp, flytta eller omtolka gränserna i efterhand. Ingen metod i `data/mcp/metodstatus.toml` flyttas från `skiss` till `rapport` av en agent — det kräver extern fackgranskning ("person X") och Joels uttryckliga beslut.
 
-Dessa godkännandegränser fastställdes av Joel **före** jämförelsekörningarna i Etapp 4 (`A1` Göteborg skyfall lika-mot-lika
-och `A5` dagsljus mot öppen Radiance `rtrace`). Agenter får inte mjuka upp, flytta eller omtolka gränserna i efterhand.
-Ingen metod i `data/mcp/metodstatus.toml` flyttas från `skiss` till `rapport` av en agent — det kräver extern fackgranskning
-("person X") och Joels uttryckliga beslut.
+### Skyfall lika-mot-lika (`vatten.2d` & `vatten.statisk_fyllning`, Göteborg, `A1` / Spår P)
 
-### Skyfall lika-mot-lika (`vatten.2d`, Göteborg, `A1`)
-
-| Delkrav | Referenskälla / villkor | Förhandsbestämd gräns (`A13`) |
+| Delkrav | Referenskälla / villkor | Gällande gräns (`2026-12-04`, ersätter `A13`) |
 | --- | --- | --- |
 | Massbalans | Alla 2D-körningar (`volymbalans`) | `volymfel_rel < 0,1 %` (`< 0,001`) |
 | Fysikalisk hastighet & rimlighet | `vatten.rimlighet.kontrollera_skyfall_rimlighet` | `0` hastighetsspikar (`max_hastighet_m_s ≤ 15,0 m/s`), `0` `NaN`/`Inf`/negativa djup |
-| Kontrollpunkter – medianavvikelse | Kretslopp & vatten MIKE 21-utredningar (Haga, Lindholmen, Guldheden; matchat regn, `kf`, avtappning) | Medianavvikelse `≤ 0,05 m` |
-| Kontrollpunkter – träffandel | Samma MIKE 21-kontrollpunkter | `≥ 80 %` inom utredningens angivna intervall `± 0,05 m` |
-| Rasteröverlapp (IoU) | SMHI 2026 10 m LISFLOOD-FP (matchad `smhi_lik`-profil: `18 mm` avdrag på hårdgjord yta + Green–Ampt-infiltration) | `IoU ≥ 0,55` vid `≥ 0,20 m` (med särredovisad upplösnings-/årgångsanalys) |
-| Rastertäckning (recall) | Samma SMHI 2026 10 m LISFLOOD-FP | `recall ≥ 0,80` vid `≥ 0,20 m` |
+| Kontrollpunkter – träffandel | Kommunala kontrollpunkter / 2D-facit | `≥ 80 %` av punkterna inom `± 0,10 m` mot facit |
+| Djupklasser | Klasser: `< 0,1 m`; `0,1–0,3 m`; `0,3–0,5 m`; `> 0,5 m` | `≥ 80 %` i samma djupklass som facit och `0` punkter mer än en klass för låg |
+| Riktning före/efter förslag | Alla mottagare där facit ändras `> 0,05 m` | Rätt tecken på ändringen före/efter förslag |
+| Slagsida (medianfel) | Signerat fel (`floden − facit`) över kontrollpunkter | Medianfelet `≥ 0,0` (inte negativt; hellre för mycket vatten än för lite) |
+| Rasteröverlapp (IoU, informativt) | SMHI 2026 10 m LISFLOOD-FP (`smhi_lik`) | `IoU ≥ 0,55` vid `≥ 0,20 m` (med särredovisad upplösnings-/årgångsanalys) |
+| Rastertäckning (recall, informativt) | Samma SMHI 2026 10 m LISFLOOD-FP | `recall ≥ 0,80` vid `≥ 0,20 m` |
 
 - **Tredelad särredovisning (obligatorisk):** Resultat mot (a) Kretslopp & vattens MIKE 21-utredningar, (b) SMHI 2026 10 m
   LISFLOOD-FP och (c) äldre LstO-lågpunktskartering ska alltid hållas isär. Äldre LstO-lågpunkter (2 m NNH utan
@@ -191,13 +188,12 @@ Ingen metod i `data/mcp/metodstatus.toml` flyttas från `skiss` till `rapport` a
 
 ### Dagsljus mot öppen Radiance (`rtrace`, `A5`)
 
-| Delkrav | Referenskälla / omfattning | Förhandsbestämd gräns (`A13`) |
+| Delkrav | Referenskälla / omfattning | Gällande gräns (`2026-12-04`, ersätter `A13`) |
 | --- | --- | --- |
-| VSC – medelabsolutfel | CIE mulen himmel (`gensky -c` / `skyfunc`), `≥ 200` fasadpunkter på verkligt kvarter | `MAE ≤ 1,5 procentenheter` |
-| VSC – 95:e percentil | Samma fasadpunkter | `p95 ≤ 3,5 procentenheter` |
-| VSC – systematisk avvikelse | Samma fasadpunkter | `\|bias\| ≤ 1,0 procentenhet` |
+| VSC – omfattning | K11-fasadpunkter på verkligt kvarter | `≥ 200` fasadpunkter |
+| VSC – medelabsolutfel | CIE mulen himmel (`gensky -c` / `skyfunc`), samma fasadpunkter | `MAE ≤ 1,0 procentenheter` |
+| VSC – största fel | Samma fasadpunkter | `största fel ≤ 3,0 procentenheter` |
 | Direktsol – medelabsolutfel | `soltimmar` på mark, 20 mars & 21 juni (samma solpositioner och tidssteg) | `MAE ≤ 0,25 h` |
-| Direktsol – 95:e percentil | Samma markpunkter, 20 mars & 21 juni | `p95 ≤ 0,50 h` |
 
 - Om `oconv`/`rtrace` inte finns lokalt (varken i `PATH` eller via körbar Docker-image) ska körningen ändå verifiera
   `.rad`-export, sensorgenerering och K37-utvärderingskedja deterministiskt, men märkas öppet med
