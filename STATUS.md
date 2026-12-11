@@ -16,6 +16,18 @@ Mätt (`OMP_NUM_THREADS=1`):
 Öppet: Skarp koppling i K21/webb-API (`Spår B`) och eventuell framtida Nord2000-konformitet ligger utanför Spår A.
 Nästa: Spår B kopplar `skiss`/`vaxel`/`snabblage` mot webb/K21/MCP; samordnaren granskar och mergar `feat/buller-skiss-vaxel`.
 
+## 2026-12-11 – Spår B (Fas 4) – Snabbskiss i webbläsaren (K51 + WebGPU < 10 s)
+Gjort: K51 (`floden-snabbskiss-dagsljus/v1`) i `docs/DATAKONTRAKT.md`, Joels 2026-12-11-beslut i `docs/BESLUT.md` + `docs/SNABBSKISS-PLAN.md` (K38 orörd), `src/webb/snabbskiss.py` + `src/webb/api_snabbskiss.py` (CX23 `Semaphore(1)` + 2-post LRU + `FLODEN_MAX_DAGSLJUS_CELLER` 422 + `401/403/404/200` på öppet & stängt projekt med projektroll), `webb/src/gpu/shaders/dagsljus_horisont.wgsl` (`fonster`-begränsning + `NaN`-skydd) + `dagsljusLayout.ts`, `webb/src/flode/snabbskiss.ts` + Steg 2 UI (`arbetsyta*.ts`, *Snabbskiss*-knapp, icke-stängbar banner, reservväg utan WebGPU, hård isolering mot Steg 3 Rapport).
+Mätt:
+- Backend (`tests/webb/test_snabbskiss_api.py`, `test_e6_modulgranser.py`, `test_kartverktyg.py`): `63 passed`, bitidentisk `z_m` (`<f4`) över alla 9 fokusrutor i `demokvarteret`, `401/403/404/200/422` & K38 verifierade, `ruff` + `mypy --platform linux` (`460` filer) gröna.
+- Webb (`npm --prefix webb test`, `npm --prefix webb run build`): `665/665` gröna, bundle `1 642,32 kB` (`480,35 kB` gzip), `webb/dist = 3,0 MB`.
+- Mätning (Node CPU-referens `dagsljusReferens` + `tillampaForslagPaMosaik` vs server-GeoTIFF):
+  - `demokvarteret` (`222×222`, `50×50` `fonster`, `15,08×` färre workgroups): `soltimmar MAE = 0,073 h`, `max = 0,833 h`, `>0,25 h = 10,36 %`, CPU `fonster = 86,3 ms`, ritat förslag `1,08 ms`.
+  - `exempel/goteborg_haga_nya_allen` (`220×220`, 1 500 punkter): `soltimmar MAE = 0,202 h`, `SVF MAE = 0,0073`, `>0,25 h = 9,33 %`, ritat förslag `0,48 ms` (est. full `fonster` CPU `~4,71 s`, GPU `< 1 s`).
+  - `exempel/goteborg_guldheden_dr_allard` (`200×200`, 1 500 punkter): `soltimmar MAE = 0,330 h`, `SVF MAE = 0,0114`, `>0,25 h = 19,07 %` (brant bergsluttning `t_entry` vs bilinjär `terrang_z_m`), est. full `fonster` CPU `~3,38 s` (GPU `< 1 s`).
+Öppet: Interaktiv hårdvaru-GPU-kontroll i webbläsare mot deployad CX23/Vite; koppla samman efter PR `#284` & Fas 5.
+Nästa: PR/CI/merge av `feat/spar-b-snabbskiss`, därefter Fas 5 (PR `#232`, A13-gränser & serverhärdning).
+
 ## 2026-12-11 – Spår P (Fas 3B) – K52, Bugg E, 4 luckor, Etapp 5 och >12M uppströms arbetare
 Gjort: Dokumenterat kontrakt K52 (`floden-uppstroms-forberakning/v1`, inklusive SHA-256-invalidering av K1-rutor, takvatten, `takvatten_andel_ledning`, öppna recipienter och yttre brytlinjer) i `docs/DATAKONTRAKT.md`, `docs/UPPSTROMS-METOD.md` och `docs/BESLUT.md`. Lagt in `meta.json` SHA-256 i K21-cache-nyckeln (`src/karna/korplan.py`). Löst Bugg E i `src/karna/inbyggda.py::_extrahera_uppstroms_for_k21` (samt tagit bort `xfail` i `tests/karna/test_uppstroms_p1c.py`). Stängt samtliga 4 kärnluckor i `src/sankgraf/uppstroms.py` och `src/karna/inbyggda.py`: öppna recipienter (`recipient.tif`), yttre `brytlinjer.gpkg`, klusterexakt deduplicerat takvatten i `Skarvning.med_takvatten` (inkl. Fall A/B/C), intern K1-integritetskontroll i `skarva`/`skarva_med_utokning`, samt >12M-cellers arbetarväg (`forbered_geografi_eller_koa` med flerrutsdeduplicering/kärnklippt recipient/`oppning_mask`, `installera_uppstroms_resultat`, `_kor_batch_jobb` i `src/drift/arbetare_cli.py`, `_standard_https_exekverare` i `src/drift/arbetare.py`, och strikt fail-closed-spärr i `src/webb/api_arbetare.py`). Aktiverat Etapp 5 i `src/kommuner/projekt.py::_fokus_for_skyfall` och rensat uppströmsnycklar i `src/webb/kartverktyg.py::_TVAD_EJ_STODDA_NYCKLAR` vid byte till `skyfall_metod='2d'`.
 Mätt:
