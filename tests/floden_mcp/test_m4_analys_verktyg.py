@@ -198,7 +198,9 @@ def _bygg_komplett_geo_projekt(
 
 
 def test_analys_verktyg_i_skrivverktyg_och_utan_rollkrav() -> None:
-    forvantade = frozenset({"analys_gyf", "analys_utci", "analys_luft_skiss"})
+    forvantade = frozenset(
+        {"analys_gyf", "analys_utci", "analys_luft_skiss", "analys_buller"}
+    )
     assert set(ANALYS_SKRIVVERKTYG) == forvantade
     assert ANALYS_SKRIVVERKTYG <= SKRIVVERKTYG
     assert not (ANALYS_SKRIVVERKTYG & UTAN_ROLLKRAV)
@@ -409,7 +411,7 @@ def test_mcp_gyf_och_utci_vantar_pa_platsen_och_svarar_upptagen(
     try:
         with TestClient(stack.skydd, base_url="http://floden.test") as client:
             sess = _initiera(client, {"Authorization": f"Bearer {anna_tok}"})
-            for verktyg in ("analys_gyf", "analys_utci"):
+            for verktyg in ("analys_gyf", "analys_utci", "analys_buller"):
                 fel, txt, _ = anropa_verktyg(client, sess, verktyg, {"projekt": pid})
                 assert fel, verktyg
                 assert "Servern är upptagen" in txt, txt
@@ -418,3 +420,53 @@ def test_mcp_gyf_och_utci_vantar_pa_platsen_och_svarar_upptagen(
     finally:
         slapp.set()
         trad.join(10)
+
+
+def test_mcp_analys_buller_skiss_och_hybrid_med_trafiklager_och_l7_sparr(
+    demo: Demo, miljo: Miljo, tmp_path: Path
+) -> None:
+    """`analys_buller` stöder `skiss` och `hybrid`, laddar `lager.trafik` och spärrar utan trafik."""
+    geo, pid = _bygg_komplett_geo_projekt(tmp_path / "g_buller", miljo, oppen=True)
+    stack = Stack(demo, miljo, tmp_path / "m_buller", behorighet=True)
+    stack.mcp.app.geomapp = geo.geo_rot
+    stack.mcp.app.projektmapp = geo.proj_rot
+    stack.mcp.app.kartverktyg.geomapp = geo.geo_rot
+    stack.mcp.app.kartverktyg.projektrot = geo.proj_rot
+
+    anna_tok = _token(miljo, ANNA)
+    with TestClient(stack.skydd, base_url="http://floden.test") as client:
+        sess_anna = _initiera(client, {"Authorization": f"Bearer {anna_tok}"})
+
+        # 1. Demokvarteret saknar lager.trafik -> L7 nekar utan explicit vagsegment
+        fel_demo, txt_demo, _ = anropa_verktyg(
+            client, sess_anna, "analys_buller", {"projekt": "demokvarteret"}
+        )
+        assert fel_demo
+        assert "trafiklager" in txt_demo.lower() or "vagsegment" in txt_demo.lower()
+
+        # 2. Projekt med lager.trafik kör skiss automatiskt med kompletta länkar
+        fel_skiss, txt_skiss, skiss = anropa_verktyg(
+            client, sess_anna, "analys_buller", {"projekt": pid, "metod": "skiss"}
+        )
+        assert not fel_skiss, txt_skiss
+        assert skiss["dataklass"] == "oppet"
+        assert skiss["metod"] == "skiss"
+        assert skiss["nord2000_konform"] is False
+        assert skiss["metodstatus"] == "skiss"
+        assert skiss["rapport_sparrad"] is False
+        assert skiss["sammanfattning"]["fasad_lafmax_max_dba"] is None
+        assert skiss["trafikurval"]["antal_lankar_i_utsnitt"] == 2
+        assert skiss["trafikurval"]["bortfiltrerade_saknar_hastighet"] == 1
+        assert skiss["sammanfattning"]["laeq_max_dba"] is not None
+
+        # 3. Hybrid kör skiss + Nord2000 på flaggade fasadpunkter
+        fel_hyb, txt_hyb, hyb = anropa_verktyg(
+            client,
+            sess_anna,
+            "analys_buller",
+            {"projekt": pid, "metod": "hybrid", "max_kritiska_punkter": 25},
+        )
+        assert not fel_hyb, txt_hyb
+        assert hyb["metod"] == "hybrid"
+        assert hyb["nord2000_konform"] is False
+        assert hyb["sammanfattning"]["metod"] == "hybrid"

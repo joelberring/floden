@@ -1156,7 +1156,7 @@ def test_f9_t1_locked_files_sha256_and_nord2000_konform_unchanged(repo_root: Pat
     metod_raw = (repo_root / "data" / "mcp" / "metodstatus.toml").read_text(encoding="utf-8")
     metod = tomllib.loads(metod_raw)
     metoder = {k: v for k, v in metod.items() if k != "defaults" and isinstance(v, dict)}
-    assert len(metoder) == 16
+    assert len(metoder) == 18
     assert all(m.get("status") == "skiss" for m in metoder.values())
 
 

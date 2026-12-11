@@ -922,6 +922,7 @@ def test_t4_s5_masthuggskajen_tat_stad_buller_over_2000_punkter_lafmax_tyst_sida
             "/api/analys/buller",
             {
                 "omrade_id": reg_id,
+                "metod": "nord2000",
                 "vagsegment": [
                     {
                         "id": "oscar_ii_led",

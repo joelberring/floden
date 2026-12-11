@@ -1174,6 +1174,7 @@ def test_buller_skiss_tat_kvartersstad_under_20s_och_600mb(
     # Standard Steg 2-anrop UTAN uttrycklig reflexordning, fasad_steg_m eller max_vaningar.
     payload = {
         "omrade_id": pid,
+        "metod": "nord2000",
         "mottagarhojd_m": 2.0,
         "vagsegment": [
             {
@@ -1235,6 +1236,7 @@ def test_buller_skiss_tat_kvartersstad_python_reserv_strypning(
     app, pid, rub, avgr = _bygg_tat_kvartersstad_app(tmp_path, konto_miljo)
     payload = {
         "omrade_id": pid,
+        "metod": "nord2000",
         "mottagarhojd_m": 2.0,
         "vagsegment": [
             {
@@ -1523,3 +1525,149 @@ def test_tier5_buller_malformed_andringar_ger_400(tmp_path: Path, konto_miljo: M
         raw = json.dumps({"omrade_id": pid, "vagsegment": vag, "andringar": bad_andr}).encode("utf-8")
         st, _, body = app.hantera_http("POST", "/api/analys/buller", rub, lambda raw=raw: raw)
         assert st == 400, (bad_andr, st, body.decode("utf-8", errors="replace"))
+
+
+def test_buller_sparb_skiss_och_hybrid_trafiklager_och_ko(
+    tmp_path: Path, konto_miljo: Miljo
+) -> None:
+    """Spår B2: `metod='skiss'` (förval) och `'hybrid'`, L7 från `lager.trafik` & kö-plats."""
+    import threading
+
+    from data_inlasning.trafikverket import TrafikLank
+    from geografi.trafik_lager import bygg_trafik_lager
+
+    geo = _SyntetiskGeoV8(tmp_path / "g_sparb", konto_miljo)
+    pid = geo.projekt_id
+
+    # 1. Utan lager.trafik och utan vagsegment -> L7 ger HTTP 400
+    st_400, svar_400 = geo.http("anna", "POST", "/api/analys/buller", {"omrade_id": pid})
+    assert st_400 == 400
+    assert "trafiklager" in svar_400["fel"].lower() or "lager.trafik" in svar_400["fel"].lower()
+
+    # 2. Koppla trafiklager med 1 komplett länk + 1 ofullständig länk (utan ÅDT) till manifestet
+    trafik_dir = tmp_path / "trafik_src"
+    trafik_dir.mkdir()
+    lankar = (
+        TrafikLank(
+            lank_id="komplett_1",
+            gatunamn="Bullervägen",
+            vagnummer=None,
+            vaghallare="kommunal",
+            hastighet_km_h=50.0,
+            korfalt=2,
+            adt_fordon_dygn=7500.0,
+            andel_tung_pct=8.0,
+            adt_kalla="Kommunal mätning",
+            matar=None,
+            koordinater_3011=((E0 + 5.0, N0 + 5.0), (E0 + 5.0, N0 + 55.0)),
+            osaker=False,
+        ),
+        TrafikLank(
+            lank_id="saknar_adt_2",
+            gatunamn="Sidogatan",
+            vagnummer=None,
+            vaghallare="kommunal",
+            hastighet_km_h=30.0,
+            korfalt=1,
+            adt_fordon_dygn=None,
+            andel_tung_pct=None,
+            adt_kalla=None,
+            matar=None,
+            koordinater_3011=((E0 + 50.0, N0 + 5.0), (E0 + 50.0, N0 + 55.0)),
+            osaker=True,
+        ),
+    )
+    t_lager, t_kallor, _ = bygg_trafik_lager(
+        geo.geo_rot,
+        trafik_dir,
+        (geo.x0, geo.y0, geo.x1, geo.y1),
+        lankar=lankar,
+        kalla_beskrivning="Kommunal mätning",
+        licens="CC0-1.0",
+        villkor_kontrollerade=True,
+    )
+    mf_fil = geo.geo_rot / "syntgeo-v8" / "v1" / "manifest.json"
+    mf_bef = json.loads(mf_fil.read_text(encoding="utf-8"))
+    _, ny_mf_sha = skriv_manifest(
+        geo.geo_rot,
+        {
+            "kontrakt": KONTRAKT_GEOGRAFI,
+            "id": "syntgeo-v8",
+            "version": "v2",
+            "kommun": "stockholm",
+            "karna_3011": mf_bef["karna_3011"],
+            "gransen_3011": mf_bef["gransen_3011"],
+            "lager": {**mf_bef["lager"], "trafik": t_lager},
+            "kallor": {**mf_bef["kallor"], "trafik": t_kallor},
+            "oppen_for_mcp": True,
+        },
+    )
+    proj_fil = geo.pmapp / "projekt.json"
+    proj_data = json.loads(proj_fil.read_text(encoding="utf-8"))
+    proj_data["geografi"] = "syntgeo-v8@v2"
+    proj_data["geografi_manifest_sha256"] = ny_mf_sha
+    proj_fil.write_text(json.dumps(proj_data, indent=2), encoding="utf-8")
+
+    # 3. Default metod = "skiss" läser automatiskt kompletta länken från lager.trafik
+    st_skiss, svar_skiss = geo.http("anna", "POST", "/api/analys/buller", {"omrade_id": pid})
+    assert st_skiss == 200, svar_skiss
+    assert svar_skiss["metod"] == "skiss"
+    assert svar_skiss["nord2000_konform"] is False
+    assert svar_skiss["metodstatus"] == "skiss"
+    assert svar_skiss["rapport_sparrad"] is False
+    sam = svar_skiss["sammanfattning"]
+    assert sam["metod"] == "skiss"
+    assert sam["fasad_lafmax_max_dba"] is None
+    assert sam["tyst_sida"] is not None
+    assert isinstance(sam["ljudniva_min_dba"], float)
+    assert isinstance(sam["ljudniva_max_dba"], float)
+    assert sam["ljudniva_min_dba"] <= sam["ljudniva_max_dba"]
+    assert "vaxel_avklippt" in sam and "antal_overblivna" in sam
+    fp0 = svar_skiss["fasad_buller"]["features"][0]["properties"]
+    assert "ljudniva_min_dba" in fp0 and "ljudniva_max_dba" in fp0
+    assert "flaggor" in fp0 and isinstance(fp0["topp_kallor"], list)
+
+    # 4. metod = "hybrid" kör skiss + punktvis Nord2000
+    st_hyb, svar_hyb = geo.http(
+        "anna",
+        "POST",
+        "/api/analys/buller",
+        {"omrade_id": pid, "metod": "hybrid", "max_kritiska_punkter": 15},
+    )
+    assert st_hyb == 200, svar_hyb
+    assert svar_hyb["metod"] == "hybrid"
+    assert svar_hyb["nord2000_konform"] is False
+    assert svar_hyb["sammanfattning"]["fasad_lafmax_max_dba"] is None
+
+    # 5. Ogiltigt anrop (400) väntar inte i kön; giltigt nuläge tar kö-plats (503 vid full kö)
+    geo.app.fragor.tung_plats_vanta_s = 0.1
+    geo.app.fragor.platser.satt_antal(1)
+    tagen = threading.Event()
+    slapp = threading.Event()
+
+    def _hall() -> None:
+        with geo.app.fragor.tung_plats("test"):
+            tagen.set()
+            slapp.wait(10)
+
+    tr = threading.Thread(target=_hall, daemon=True)
+    tr.start()
+    assert tagen.wait(5)
+    try:
+        st_bad, _ = geo.http(
+            "anna",
+            "POST",
+            "/api/analys/buller",
+            {"omrade_id": pid, "metod": "ogiltig"},
+        )
+        assert st_bad == 400
+        st_503, _ = geo.http(
+            "anna",
+            "POST",
+            "/api/analys/buller",
+            {"omrade_id": pid, "metod": "skiss"},
+        )
+        assert st_503 == 503
+    finally:
+        slapp.set()
+        tr.join(5)

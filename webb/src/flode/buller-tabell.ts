@@ -449,6 +449,20 @@ export function bullerNioStegTeckenHtml(rubrik = "Ljudnivåskala dB(A) · SKISS"
   </div>`;
 }
 
+export type BullerMetod = "skiss" | "hybrid" | "nord2000";
+
+export const BULLER_FLAGGA_NARA_RIKTVARDE = 1 << 0;
+export const BULLER_FLAGGA_SKUGGZONSKANT = 1 << 1;
+export const BULLER_FLAGGA_SLUTEN_GARD = 1 << 2;
+export const BULLER_FLAGGA_LANG_MJUK_MARK = 1 << 3;
+export const BULLER_FLAGGA_OSAKER_MARKSLAG = 1 << 4;
+
+export interface BullerToppKalla {
+  vag_id: string;
+  andel_pct: number;
+  niva_dba?: number | null;
+}
+
 export interface FasadBullerEgenskaper {
   fasadpunkt_id?: string;
   byggnad_id?: string;
@@ -462,6 +476,28 @@ export interface FasadBullerEgenskaper {
   over_55_dba?: boolean;
   over_60_dba?: boolean;
   har_tyst_sida_vaning?: boolean | null;
+  ljudniva_min_dba?: number | null;
+  ljudniva_max_dba?: number | null;
+  flaggor?: number | null;
+  topp_kallor?: readonly BullerToppKalla[] | null;
+  berakningsmetod?: string | null;
+}
+
+export interface FasadBullerPunktPost {
+  fasadpunkt_id: string;
+  byggnad_id: string;
+  vaning: number;
+  e_m: number;
+  n_m: number;
+  hojd_over_mark_m: number | null;
+  laeq_24h_dba: number | null;
+  lafmax_dba: number | null;
+  ljudniva_min_dba: number | null;
+  ljudniva_max_dba: number | null;
+  flaggor: number;
+  flagga_skal: string[];
+  topp_kallor: BullerToppKalla[];
+  berakningsmetod: string | null;
 }
 
 export interface FasadBullerSammanfattningRad {
@@ -474,6 +510,89 @@ export interface FasadBullerSammanfattningRad {
   lafmax_max_dba: number | null;
   har_tyst_sida: boolean;
   klarar_2015_216: boolean;
+  intervall_min_dba?: number | null;
+  intervall_max_dba?: number | null;
+  flaggor?: number;
+  antal_flaggade?: number;
+  topp_kallor?: readonly BullerToppKalla[];
+}
+
+/** Översätter bitmask för riskflaggor (`buller.vaxel`) till läsbara svenska skäl. */
+export function bullerFlaggaSkal(flaggor: number | null | undefined): string[] {
+  if (!arTal(flaggor) || flaggor <= 0) return [];
+  const bitar = Math.trunc(flaggor);
+  const skal: string[] = [];
+  if (bitar & BULLER_FLAGGA_NARA_RIKTVARDE) skal.push("Nära riktvärde (55/60 dB)");
+  if (bitar & BULLER_FLAGGA_SKUGGZONSKANT) skal.push("Skuggzonskant (±1 m)");
+  if (bitar & BULLER_FLAGGA_SLUTEN_GARD) skal.push("Sluten gård / stark skärmning");
+  if (bitar & BULLER_FLAGGA_LANG_MJUK_MARK) skal.push("Långt avstånd över mjuk mark");
+  if (bitar & BULLER_FLAGGA_OSAKER_MARKSLAG) skal.push("Osäkert markslag (kod 0)");
+  return skal;
+}
+
+function tolkaToppKallor(raw: unknown): BullerToppKalla[] {
+  if (!Array.isArray(raw)) return [];
+  const ut: BullerToppKalla[] = [];
+  for (const post of raw) {
+    if (!post || typeof post !== "object") continue;
+    const obj = post as Record<string, unknown>;
+    const vagId = valfriText(obj.vag_id);
+    const andel = valfrittTal(obj.andel_pct);
+    if (!vagId || andel === null) continue;
+    ut.push({
+      vag_id: vagId,
+      andel_pct: andel,
+      niva_dba: valfrittTal(obj.niva_dba),
+    });
+    if (ut.length >= 3) break;
+  }
+  return ut;
+}
+
+/** Tolkar enskilda fasadpunkter ur `fasad_buller.features` med intervall, flaggor och topp-3 källor. */
+export function tolkaFasadBullerPunkter(
+  fasadFeatures:
+    | ReadonlyArray<{
+        geometry?: { type?: unknown; coordinates?: unknown } | null;
+        properties?: Record<string, unknown>;
+      } | null | undefined>
+    | null
+    | undefined,
+): FasadBullerPunktPost[] {
+  if (!Array.isArray(fasadFeatures) || fasadFeatures.length === 0) return [];
+  const ut: FasadBullerPunktPost[] = [];
+  for (let i = 0; i < fasadFeatures.length; i += 1) {
+    const feat = fasadFeatures[i];
+    if (!feat || typeof feat !== "object") continue;
+    const geom = feat.geometry;
+    if (!geom || typeof geom !== "object" || geom.type !== "Point") continue;
+    const coords = geom.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2 || !arTal(coords[0]) || !arTal(coords[1])) continue;
+    const props = feat.properties;
+    if (!props || typeof props !== "object") continue;
+    const byggnadId = valfriText(props.byggnad_id) ?? "";
+    const vaningRaw = valfrittTal(props.vaning);
+    const vaning = vaningRaw !== null && Number.isInteger(vaningRaw) && vaningRaw >= 0 ? vaningRaw : 0;
+    const flaggorRaw = valfrittTal(props.flaggor);
+    const flaggor = flaggorRaw !== null && flaggorRaw >= 0 ? Math.trunc(flaggorRaw) : 0;
+    ut.push({
+      fasadpunkt_id: valfriText(props.fasadpunkt_id) ?? `fp_${i + 1}`,
+      byggnad_id: byggnadId,
+      vaning,
+      e_m: coords[0],
+      n_m: coords[1],
+      hojd_over_mark_m: valfrittTal(props.hojd_over_mark_m),
+      laeq_24h_dba: valfrittTal(props.laeq_24h_dba),
+      lafmax_dba: valfrittTal(props.lafmax_dba),
+      ljudniva_min_dba: valfrittTal(props.ljudniva_min_dba),
+      ljudniva_max_dba: valfrittTal(props.ljudniva_max_dba),
+      flaggor,
+      flagga_skal: bullerFlaggaSkal(flaggor),
+      topp_kallor: tolkaToppKallor(props.topp_kallor),
+      berakningsmetod: valfriText(props.berakningsmetod),
+    });
+  }
+  return ut;
 }
 
 export interface TystSidaByggnadPost {
@@ -521,6 +640,48 @@ export function tolkaFasadBullerTabell(
     | null
     | undefined,
 ): FasadBullerSammanfattningRad[] {
+  const punkter = tolkaFasadBullerPunkter(fasadFeatures);
+  interface ExtraAgg {
+    intervallMin: number | null;
+    intervallMax: number | null;
+    flaggor: number;
+    antalFlaggade: number;
+    domNiva: number;
+    toppKallor: BullerToppKalla[];
+  }
+  const extraPerVaning = new Map<string, ExtraAgg>();
+  for (const pt of punkter) {
+    if (!pt.byggnad_id || pt.vaning < 1) continue;
+    const nyckel = `${pt.byggnad_id}\0${pt.vaning}`;
+    let agg = extraPerVaning.get(nyckel);
+    if (!agg) {
+      agg = {
+        intervallMin: null,
+        intervallMax: null,
+        flaggor: 0,
+        antalFlaggade: 0,
+        domNiva: Number.NEGATIVE_INFINITY,
+        toppKallor: [],
+      };
+      extraPerVaning.set(nyckel, agg);
+    }
+    if (pt.ljudniva_min_dba !== null) {
+      agg.intervallMin =
+        agg.intervallMin === null ? pt.ljudniva_min_dba : Math.min(agg.intervallMin, pt.ljudniva_min_dba);
+    }
+    if (pt.ljudniva_max_dba !== null) {
+      agg.intervallMax =
+        agg.intervallMax === null ? pt.ljudniva_max_dba : Math.max(agg.intervallMax, pt.ljudniva_max_dba);
+    }
+    agg.flaggor |= pt.flaggor;
+    if (pt.flaggor > 0) agg.antalFlaggade += 1;
+    const niva = pt.laeq_24h_dba ?? pt.ljudniva_max_dba ?? Number.NEGATIVE_INFINITY;
+    if (pt.topp_kallor.length > 0 && (agg.toppKallor.length === 0 || niva > agg.domNiva)) {
+      agg.domNiva = niva;
+      agg.toppKallor = pt.topp_kallor;
+    }
+  }
+
   const franBackend = sam?.tyst_sida?.per_byggnad_vaning;
   if (Array.isArray(franBackend) && franBackend.length > 0) {
     return franBackend
@@ -532,17 +693,27 @@ export function tolkaFasadBullerTabell(
           Number.isInteger(r.vaning) &&
           r.vaning >= 1,
       )
-      .map((r) => ({
-        byggnad_id: r.byggnad_id,
-        vaning: r.vaning,
-        antal_punkter: arTal(r.antal_punkter) ? Math.max(0, Math.round(r.antal_punkter)) : 0,
-        laeq_min_dba: valfrittTal(r.laeq_min_dba),
-        laeq_max_dba: valfrittTal(r.laeq_max_dba),
-        lafmax_min_dba: valfrittTal(r.lafmax_min_dba),
-        lafmax_max_dba: valfrittTal(r.lafmax_max_dba),
-        har_tyst_sida: Boolean(r.har_tyst_sida),
-        klarar_2015_216: Boolean(r.klarar_2015_216),
-      }));
+      .map((r) => {
+        const extra = extraPerVaning.get(`${r.byggnad_id}\0${r.vaning}`);
+        return {
+          byggnad_id: r.byggnad_id,
+          vaning: r.vaning,
+          antal_punkter: arTal(r.antal_punkter) ? Math.max(0, Math.round(r.antal_punkter)) : 0,
+          laeq_min_dba: valfrittTal(r.laeq_min_dba),
+          laeq_max_dba: valfrittTal(r.laeq_max_dba),
+          lafmax_min_dba: valfrittTal(r.lafmax_min_dba),
+          lafmax_max_dba: valfrittTal(r.lafmax_max_dba),
+          har_tyst_sida: Boolean(r.har_tyst_sida),
+          klarar_2015_216: Boolean(r.klarar_2015_216),
+          ...(extra && (extra.intervallMin !== null || extra.intervallMax !== null)
+            ? { intervall_min_dba: extra.intervallMin, intervall_max_dba: extra.intervallMax }
+            : {}),
+          ...(extra && extra.flaggor > 0
+            ? { flaggor: extra.flaggor, antal_flaggade: extra.antalFlaggade }
+            : {}),
+          ...(extra && extra.toppKallor.length > 0 ? { topp_kallor: extra.toppKallor } : {}),
+        };
+      });
   }
 
   if (!Array.isArray(fasadFeatures) || fasadFeatures.length === 0) return [];
@@ -611,9 +782,10 @@ export function tolkaFasadBullerTabell(
   }
 
   const ut: FasadBullerSammanfattningRad[] = [];
-  for (const ack of grupper.values()) {
+  for (const [nyckel, ack] of grupper.entries()) {
     const harTyst = ack.harTystPunkt;
     const klarar = (ack.laeqMax !== null && ack.laeqMax <= 60) || harTyst;
+    const extra = extraPerVaning.get(nyckel);
     ut.push({
       byggnad_id: ack.byggnad_id,
       vaning: ack.vaning,
@@ -624,6 +796,13 @@ export function tolkaFasadBullerTabell(
       lafmax_max_dba: ack.lafmaxMax,
       har_tyst_sida: harTyst,
       klarar_2015_216: klarar,
+      ...(extra && (extra.intervallMin !== null || extra.intervallMax !== null)
+        ? { intervall_min_dba: extra.intervallMin, intervall_max_dba: extra.intervallMax }
+        : {}),
+      ...(extra && extra.flaggor > 0
+        ? { flaggor: extra.flaggor, antal_flaggade: extra.antalFlaggade }
+        : {}),
+      ...(extra && extra.toppKallor.length > 0 ? { topp_kallor: extra.toppKallor } : {}),
     });
   }
   return ut;
@@ -689,13 +868,95 @@ export interface FasadBullerTabellOpts {
   valdVaning: number | "alla";
   sortering: BullerTabellSortering;
   antalTotalt?: number;
+  valdRad?: string | null;
+}
+
+function formateraToppKallorKort(toppKallor: readonly BullerToppKalla[] | undefined): string {
+  if (!toppKallor || toppKallor.length === 0) return "–";
+  return toppKallor
+    .slice(0, 3)
+    .map((k) => `${k.vag_id} (${formatera(k.andel_pct, 0)}%)`)
+    .join(", ");
+}
+
+/** Renderar detaljvy för vald fasadpunkt med `[L_min, L_max]`, flaggskäl och topp-3 vägkällor. */
+export function fasadPunktDetaljHtml(punkt: FasadBullerPunktPost): string {
+  const intervallTxt =
+    punkt.ljudniva_min_dba !== null && punkt.ljudniva_max_dba !== null
+      ? `[${formatera(punkt.ljudniva_min_dba, 1)}, ${formatera(punkt.ljudniva_max_dba, 1)}] dB(A)`
+      : punkt.laeq_24h_dba !== null
+        ? `${formatera(punkt.laeq_24h_dba, 1)} dB(A)`
+        : "–";
+  const skalTxt = punkt.flagga_skal.length > 0 ? punkt.flagga_skal.join(" · ") : "Inga riskflaggor";
+  const kallorHtml =
+    punkt.topp_kallor.length > 0
+      ? punkt.topp_kallor
+          .slice(0, 3)
+          .map(
+            (k) =>
+              `<span class="ar-kallmarke" style="font-size:11px;">${esc(k.vag_id)} · ${esc(formatera(k.andel_pct, 0))}%</span>`,
+          )
+          .join(" ")
+      : `<span class="flode-dampad">Inga vägkällor redovisade</span>`;
+  const metodEtikett = punkt.berakningsmetod ? ` · ${punkt.berakningsmetod}` : "";
+
+  return `<div class="ar-bl-fasad-detalj-kort" data-bl-detalj-punkt="${esc(punkt.fasadpunkt_id)}" style="border:1px solid #d7cfc2;border-radius:6px;padding:7px 9px;background:#faf7f1;font-size:12px;display:flex;flex-direction:column;gap:4px;">
+    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <strong>${esc(punkt.byggnad_id || punkt.fasadpunkt_id)} · Plan ${punkt.vaning}${esc(metodEtikett)}</strong>
+      <span>Intervall: <strong>${esc(intervallTxt)}</strong></span>
+    </div>
+    <div><span class="flode-dampad">Flaggor:</span> ${esc(skalTxt)}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;"><span class="flode-dampad">Topp-3 vägar:</span> ${kallorHtml}</div>
+  </div>`;
+}
+
+/** Renderar detaljvy för vald byggnad/våningsrad med `[L_min, L_max]`, flaggskäl och topp-3 källor. */
+export function fasadRadDetaljHtml(rad: FasadBullerSammanfattningRad): string {
+  const intervallTxt =
+    rad.intervall_min_dba !== null &&
+    rad.intervall_min_dba !== undefined &&
+    rad.intervall_max_dba !== null &&
+    rad.intervall_max_dba !== undefined
+      ? `[${formatera(rad.intervall_min_dba, 1)}, ${formatera(rad.intervall_max_dba, 1)}] dB(A)`
+      : rad.laeq_min_dba !== null && rad.laeq_max_dba !== null
+        ? `[${formatera(rad.laeq_min_dba, 1)}, ${formatera(rad.laeq_max_dba, 1)}] dB(A)`
+        : "–";
+  const skal = bullerFlaggaSkal(rad.flaggor);
+  const skalTxt = skal.length > 0 ? skal.join(" · ") : "Inga riskflaggor";
+  const kallor = rad.topp_kallor ?? [];
+  const kallorHtml =
+    kallor.length > 0
+      ? kallor
+          .slice(0, 3)
+          .map(
+            (k) =>
+              `<span class="ar-kallmarke" style="font-size:11px;">${esc(k.vag_id)} · ${esc(formatera(k.andel_pct, 0))}%</span>`,
+          )
+          .join(" ")
+      : `<span class="flode-dampad">Inga vägkällor redovisade</span>`;
+
+  return `<div class="ar-bl-fasad-detalj-kort" data-bl-detalj-rad="${esc(rad.byggnad_id)}:${rad.vaning}" style="border:1px solid #d7cfc2;border-radius:6px;padding:7px 9px;background:#faf7f1;font-size:12px;display:flex;flex-direction:column;gap:4px;">
+    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <strong>${esc(rad.byggnad_id)} · Plan ${rad.vaning}</strong>
+      <span>Intervall: <strong>${esc(intervallTxt)}</strong></span>
+    </div>
+    <div><span class="flode-dampad">Flaggor (${esc(formatera(rad.antal_flaggade ?? 0, 0))} punkter):</span> ${esc(skalTxt)}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;"><span class="flode-dampad">Topp-3 vägar:</span> ${kallorHtml}</div>
+  </div>`;
 }
 
 /** Renderar våningsfilter och sorterbar byggnads-/våningstabell med tyst sida enligt SFS 2015:216. */
 export function fasadBullerTabellHtml(opts: FasadBullerTabellOpts): string {
-  const { rader, allaVaningar, valdVaning, sortering } = opts;
+  const { rader, allaVaningar, valdVaning, sortering, valdRad = null } = opts;
   const total = opts.antalTotalt ?? rader.length;
   if (total === 0) return "";
+
+  const harSkissDetaljer = rader.some(
+    (r) =>
+      (r.intervall_min_dba !== null && r.intervall_min_dba !== undefined) ||
+      (r.flaggor ?? 0) > 0 ||
+      (r.topp_kallor?.length ?? 0) > 0,
+  );
 
   const pil = (kol: BullerTabellSorteringKolumn): string =>
     sortering.kolumn === kol ? (sortering.stigande ? " ↑" : " ↓") : "";
@@ -733,16 +994,40 @@ export function fasadBullerTabellHtml(opts: FasadBullerTabellOpts): string {
       const statusStil = r.klarar_2015_216
         ? "border-color:#2f6b4f;color:#1f4b36;"
         : "border-color:#852720;color:#852720;";
+      const radNyckel = `${r.byggnad_id}:${r.vaning}`;
+      const radStil = valdRad === radNyckel ? ` style="background:#f5efe4;"` : "";
+      const intervallCell =
+        r.intervall_min_dba !== null &&
+        r.intervall_min_dba !== undefined &&
+        r.intervall_max_dba !== null &&
+        r.intervall_max_dba !== undefined
+          ? `[${formatera(r.intervall_min_dba, 1)}, ${formatera(r.intervall_max_dba, 1)}] dB(A)`
+          : "–";
+      const skal = bullerFlaggaSkal(r.flaggor);
+      const flaggCell =
+        skal.length > 0
+          ? `<span title="${esc(skal.join(", "))}">${esc(skal[0] ?? "")}${skal.length > 1 ? ` (+${skal.length - 1})` : ""}</span>`
+          : "–";
+      const kallCell = formateraToppKallorKort(r.topp_kallor);
+      const skissKolumner = harSkissDetaljer
+        ? `<td>${esc(intervallCell)}</td><td>${flaggCell}</td><td>${esc(kallCell)}</td>`
+        : "";
 
-      return `<tr data-bl-fasad-rad="${esc(r.byggnad_id)}:${r.vaning}">
+      return `<tr data-bl-fasad-rad="${esc(radNyckel)}"${radStil}>
         <td><strong>${esc(r.byggnad_id)}</strong></td>
         <td>Plan ${r.vaning}</td>
         <td>${laeqCell}</td>
         <td>${lafmaxCell}</td>
         <td><span class="ar-kallmarke" style="${statusStil}">${esc(statusText)}</span></td>
+        ${skissKolumner}
       </tr>`;
     })
     .join("");
+
+  const antalKol = harSkissDetaljer ? 8 : 5;
+  const skissRubriker = harSkissDetaljer
+    ? `<th>Intervall [L_min, L_max]</th><th>Flaggor</th><th>Topp-3 vägar</th>`
+    : "";
 
   return `
     <div class="ar-bl-fasad-sektion" id="ar-bl-fasad-sektion" style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
@@ -762,10 +1047,11 @@ export function fasadBullerTabellHtml(opts: FasadBullerTabellOpts): string {
                 <th>${thKnapp("laeq_max", "L_Aeq min/max")}</th>
                 <th>${thKnapp("lafmax_max", "L_AFmax max")}</th>
                 <th>Tyst sida / 2015:216</th>
+                ${skissRubriker}
               </tr>
             </thead>
             <tbody>
-              ${raderHtml || `<tr><td colspan="5" class="flode-dampad">Inga fasadpunkter på vald våning.</td></tr>`}
+              ${raderHtml || `<tr><td colspan="${antalKol}" class="flode-dampad">Inga fasadpunkter på vald våning.</td></tr>`}
             </tbody>
           </table>
         </div>

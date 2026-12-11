@@ -1189,7 +1189,7 @@ def test_f10_t2_metodstatus_toml_still_lists_buller_and_luft_as_skiss(repo_root:
     metod_raw = (repo_root / "data" / "mcp" / "metodstatus.toml").read_text(encoding="utf-8")
     metod = tomllib.loads(metod_raw)
     metoder = {k: v for k, v in metod.items() if k != "defaults" and isinstance(v, dict)}
-    assert len(metoder) == 16
+    assert len(metoder) == 18
     for k, v in metoder.items():
         if "buller" in k or "luft" in k:
             assert v.get("status") == "skiss"

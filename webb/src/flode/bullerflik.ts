@@ -15,17 +15,26 @@ import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
 import {
   BULLER_FARG_KLASSER,
+  BULLER_FLAGGA_LANG_MJUK_MARK,
+  BULLER_FLAGGA_NARA_RIKTVARDE,
+  BULLER_FLAGGA_OSAKER_MARKSLAG,
+  BULLER_FLAGGA_SKUGGZONSKANT,
+  BULLER_FLAGGA_SLUTEN_GARD,
   BULLER_HOJD_FORVAL,
   STANDARD_BULLER_TABELL_SORTERING,
   bullerFargForDba,
+  bullerFlaggaSkal,
   bullerNioStegTeckenHtml,
   bullerVaningarFranRader,
   byggBullerVagSegmentFranValda,
   byggTrafikJusteringarPayload,
   effektivAdtForLank,
   fasadBullerTabellHtml,
+  fasadPunktDetaljHtml,
+  fasadRadDetaljHtml,
   filtreraOchSorteraFasadBuller,
   projektTrafikUrl,
+  tolkaFasadBullerPunkter,
   tolkaFasadBullerTabell,
   tolkaProjektTrafikGeoJson,
   trafikKallmarkeEtikett,
@@ -34,11 +43,14 @@ import {
   valideraValdaTrafikLankar,
   valjEllerAvmarkeraTrafikLank,
   type BullerFargKlass,
+  type BullerMetod,
   type BullerTabellSortering,
   type BullerTabellSorteringKolumn,
+  type BullerToppKalla,
   type BullerTystSidaSammanfattning,
   type BullerVagSegment,
   type FasadBullerEgenskaper,
+  type FasadBullerPunktPost,
   type FasadBullerSammanfattningRad,
   type TrafikJusteringPost,
   type TrafikKallmarke,
@@ -51,17 +63,26 @@ import {
 
 export {
   BULLER_FARG_KLASSER,
+  BULLER_FLAGGA_LANG_MJUK_MARK,
+  BULLER_FLAGGA_NARA_RIKTVARDE,
+  BULLER_FLAGGA_OSAKER_MARKSLAG,
+  BULLER_FLAGGA_SKUGGZONSKANT,
+  BULLER_FLAGGA_SLUTEN_GARD,
   BULLER_HOJD_FORVAL,
   STANDARD_BULLER_TABELL_SORTERING,
   bullerFargForDba,
+  bullerFlaggaSkal,
   bullerNioStegTeckenHtml,
   bullerVaningarFranRader,
   byggBullerVagSegmentFranValda,
   byggTrafikJusteringarPayload,
   effektivAdtForLank,
   fasadBullerTabellHtml,
+  fasadPunktDetaljHtml,
+  fasadRadDetaljHtml,
   filtreraOchSorteraFasadBuller,
   projektTrafikUrl,
+  tolkaFasadBullerPunkter,
   tolkaFasadBullerTabell,
   tolkaProjektTrafikGeoJson,
   trafikKallmarkeEtikett,
@@ -70,11 +91,14 @@ export {
   valideraValdaTrafikLankar,
   valjEllerAvmarkeraTrafikLank,
   type BullerFargKlass,
+  type BullerMetod,
   type BullerTabellSortering,
   type BullerTabellSorteringKolumn,
+  type BullerToppKalla,
   type BullerTystSidaSammanfattning,
   type BullerVagSegment,
   type FasadBullerEgenskaper,
+  type FasadBullerPunktPost,
   type FasadBullerSammanfattningRad,
   type TrafikJusteringPost,
   type TrafikKallmarke,
@@ -133,6 +157,7 @@ export interface BullerLagerRef {
 }
 
 export interface BullerSammanfattning {
+  metod?: BullerMetod | string;
   nord2000_konform: boolean;
   metodstatus: string;
   rapport_sparrad: boolean;
@@ -152,6 +177,11 @@ export interface BullerSammanfattning {
   mottagarhojd_m: number;
   raster_cell_m: number;
   antal_bullerskarmar?: number;
+  vaxel_avklippt?: boolean;
+  antal_overblivna?: number;
+  antal_flaggade_fasadpunkter?: number;
+  antal_nord2000_omraknade?: number;
+  fasad_kalla?: string;
   varningar: string[];
 }
 
@@ -177,6 +207,7 @@ export interface BullerAnalysSvar {
   format: string;
   omrade_id: string;
   scenario: string | null;
+  metod?: BullerMetod | string;
   nord2000_konform: boolean;
   metodstatus: string;
   rapport_sparrad: boolean;
@@ -245,6 +276,8 @@ export interface BullerPanelTillstand {
   trafikFel?: string | null;
   valdVaning?: number | "alla";
   tabellSortering?: BullerTabellSortering;
+  valdFasadPunktId?: string | null;
+  valdFasadRad?: string | null;
   /** Rollen läsare (W12): Beräkna och Spara trafikuppgifter är avstängda med förklaring. */
   lasare?: boolean;
 }
@@ -348,9 +381,11 @@ export function byggBullerBegaran(
   omrade_id: string,
   p: BullerParam,
   scenario?: string | null,
+  metod?: BullerMetod,
 ): {
   omrade_id: string;
   scenario?: string;
+  metod?: BullerMetod;
   mottagarhojd_m: number;
   raster_cell_m?: number;
   vagsegment: BullerVagSegment[];
@@ -368,6 +403,7 @@ export function byggBullerBegaran(
   return {
     omrade_id,
     ...(scenario ? { scenario } : {}),
+    ...(metod ? { metod } : {}),
     mottagarhojd_m: p.mottagarhojd_m,
     ...(p.fokus_2m ? { raster_cell_m: 2 } : {}),
     vagsegment: [seg],
@@ -379,18 +415,20 @@ export function byggBullerBegaranMedTrafik(
   omrade_id: string,
   p: BullerParam,
   valda: readonly TrafikValdLank[],
-  opts?: { scenario?: string | null; trafikLage?: TrafikScenarioLage },
+  opts?: { scenario?: string | null; trafikLage?: TrafikScenarioLage; metod?: BullerMetod },
 ): {
   omrade_id: string;
   scenario?: string;
+  metod?: BullerMetod;
   mottagarhojd_m: number;
   raster_cell_m?: number;
   vagsegment: BullerVagSegment[];
 } {
   const scenario = opts?.scenario ?? null;
   const lage = opts?.trafikLage ?? "nulage";
+  const metod = opts?.metod;
   if (valda.length === 0) {
-    return byggBullerBegaran(omrade_id, p, scenario);
+    return byggBullerBegaran(omrade_id, p, scenario, metod);
   }
   const vagsegment = byggBullerVagSegmentFranValda(valda, lage);
   const harManuell =
@@ -417,6 +455,7 @@ export function byggBullerBegaranMedTrafik(
   return {
     omrade_id,
     ...(scenario ? { scenario } : {}),
+    ...(metod ? { metod } : {}),
     mottagarhojd_m: p.mottagarhojd_m,
     ...(p.fokus_2m ? { raster_cell_m: 2 } : {}),
     vagsegment,
@@ -561,6 +600,46 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
     }
 
     const rader = tolkaFasadBullerTabell(sam, s.fasad_buller?.features ?? []);
+    const fasadPunkter = tolkaFasadBullerPunkter(s.fasad_buller?.features ?? []);
+    const flaggadePunkter = fasadPunkter.filter((pt) => pt.flaggor > 0);
+    const valdPunkt =
+      (t.valdFasadPunktId
+        ? fasadPunkter.find((pt) => pt.fasadpunkt_id === t.valdFasadPunktId)
+        : undefined) ??
+      (flaggadePunkter.length > 0 && !t.valdFasadRad ? flaggadePunkter[0] : undefined);
+    const valdRadObj = t.valdFasadRad
+      ? rader.find((r) => `${r.byggnad_id}:${r.vaning}` === t.valdFasadRad)
+      : undefined;
+    const detaljHtml = valdPunkt
+      ? `<div id="ar-bl-fasad-detalj">${fasadPunktDetaljHtml(valdPunkt)}</div>`
+      : valdRadObj
+        ? `<div id="ar-bl-fasad-detalj">${fasadRadDetaljHtml(valdRadObj)}</div>`
+        : `<div id="ar-bl-fasad-detalj"></div>`;
+
+    const flaggadeKnapparHtml =
+      flaggadePunkter.length > 0
+        ? `<div class="ar-bl-flaggade-punkter" style="display:flex;flex-direction:column;gap:4px;">
+            <span class="ar-sektion-rubrik">Flaggade fasadpunkter (${esc(formatera(flaggadePunkter.length, 0))})</span>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+              ${flaggadePunkter
+                .slice(0, 12)
+                .map((pt) => {
+                  const aktiv = valdPunkt?.fasadpunkt_id === pt.fasadpunkt_id;
+                  const intervallKort =
+                    pt.ljudniva_min_dba !== null && pt.ljudniva_max_dba !== null
+                      ? ` [${formatera(pt.ljudniva_min_dba, 0)}–${formatera(pt.ljudniva_max_dba, 0)}]`
+                      : "";
+                  return `<button type="button" class="flode-knapp liten${aktiv ? " svart" : ""}" data-bl-fasad-punkt="${esc(pt.fasadpunkt_id)}" aria-pressed="${aktiv}">${esc(pt.byggnad_id || pt.fasadpunkt_id)} P${pt.vaning}${esc(intervallKort)}</button>`;
+                })
+                .join("")}
+            </div>
+          </div>`
+        : "";
+
+    const vaxelInfoHtml = sam.vaxel_avklippt
+      ? `<p class="flode-liten" role="status" style="color:#852720;">Fler riskflaggade punkter finns än maxgränsen — ${esc(formatera(sam.antal_overblivna ?? 0, 0))} punkter beräknas med skissintervall i hybridkörningen.</p>`
+      : "";
+
     const allaVaningar = bullerVaningarFranRader(rader);
     const valdVaning =
       t.valdVaning !== undefined && (t.valdVaning === "alla" || allaVaningar.includes(t.valdVaning))
@@ -576,6 +655,7 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
             valdVaning,
             sortering,
             antalTotalt: rader.length,
+            valdRad: t.valdFasadRad ?? null,
           }) + bullerNioStegTeckenHtml()
         : "";
 
@@ -588,6 +668,7 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
       ? `<div class="ar-inline-legend" aria-label="Teckenförklaring för buller">${bullerLagerTeckenHtml(aktivtLager)}</div>`
       : "";
 
+    const metodEtikett = s.metod ?? sam.metod ?? "skiss";
     kropp = `
       <div class="flode-segment liten ar-vs-lagerval" role="group" aria-label="Visa bullerlager på kartan">
         <button type="button" data-bl-lager="visa" aria-pressed="${t.visaLager}">Visa L<sub>Aeq</sub> dB(A)</button>
@@ -600,8 +681,11 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
         ${fasadHtml}
         ${lafmaxHtml}
         ${tystSidaSamHtml}
-        <div><dt>Status</dt><dd><code>${esc(sam.metodstatus)}</code> · <code>nord2000_konform=${String(sam.nord2000_konform)}</code> · rapport spärrad</dd></div>
+        <div><dt>Status</dt><dd><code>${esc(metodEtikett)}</code> · <code>${esc(sam.metodstatus)}</code> · <code>nord2000_konform=${String(sam.nord2000_konform)}</code> · rapport spärrad</dd></div>
       </dl>
+      ${vaxelInfoHtml}
+      ${flaggadeKnapparHtml}
+      ${detaljHtml}
       ${jfrHtml}
       ${fasadTabellBlock}
       ${varningHtml}`;
@@ -684,8 +768,9 @@ export function bullerPanelHtml(t: BullerPanelTillstand): string {
             </label>
           </div>
         </details>
-        <div class="ar-vs-atgarder">
+        <div class="ar-vs-atgarder" style="display:flex;flex-wrap:wrap;gap:6px;">
           <button type="button" class="flode-knapp svart liten" id="ar-bl-kor"${t.lasare ? lasarSparr(true) : t.laddar ? " disabled" : ""}>${t.laddar ? "Beräknar …" : "Beräkna bullerskiss"}</button>
+          <button type="button" class="flode-knapp liten" id="ar-bl-hybrid"${t.lasare ? lasarSparr(true) : t.laddar ? " disabled" : ""}>Kontrollera flaggade fasader med Nord2000</button>
           ${lasarRad(t.lasare)}
         </div>
         <div id="ar-bl-ut">${kropp}</div>
@@ -736,6 +821,8 @@ export interface BullerKontroller {
   klickaTrafikLank(lankId: string): boolean;
   valdaTrafikLankar(): readonly TrafikValdLank[];
   trafikLage(): TrafikScenarioLage;
+  valjFasadPunkt?(id: string | null): void;
+  valjFasadKoordinat?(e: number, n: number): FasadBullerPunktPost | null;
 }
 
 /** Kopplar Buller-skisspanelen i Steg 2 mot `POST /api/analys/buller` och kartan. */
@@ -828,7 +915,7 @@ export function kopplaBullerPanel(
     }
   };
 
-  const korBuller = async (): Promise<void> => {
+  const korBuller = async (metod: BullerMetod = "skiss"): Promise<void> => {
     state.param = lasParamUrForm();
     const valda = state.valdaTrafikLankar ?? [];
     const lage = state.trafikLage ?? "nulage";
@@ -862,6 +949,7 @@ export function kopplaBullerPanel(
       const begaran = byggBullerBegaranMedTrafik(opts.projekt, state.param, valda, {
         scenario: state.scenario,
         trafikLage: lage,
+        metod,
       });
       const svar = await lasJson<BullerAnalysSvar>(BULLER_ANALYS_URL, {
         method: "POST",
@@ -870,6 +958,8 @@ export function kopplaBullerPanel(
       });
       if (nr !== seq) return;
       state.svar = svar;
+      state.valdFasadPunktId = null;
+      state.valdFasadRad = null;
       const vaningar = bullerVaningarFranRader(
         tolkaFasadBullerTabell(svar.sammanfattning, svar.fasad_buller?.features ?? []),
       );
@@ -978,9 +1068,23 @@ export function kopplaBullerPanel(
     "click",
     (h) => {
       const m = (h.target as Element).closest<HTMLElement>(
-        "#ar-bl-kor,#ar-bl-fyll-vag,#ar-bl-rita-vag,#ar-bl-spara-trafik,[data-bl-lager],[data-bl-trafik-lage],[data-bl-valj-lank],[data-bl-ta-bort-lank],[data-bl-hojd],[data-bl-vaning],[data-bl-sort]",
+        "#ar-bl-kor,#ar-bl-hybrid,#ar-bl-fyll-vag,#ar-bl-rita-vag,#ar-bl-spara-trafik,[data-bl-lager],[data-bl-trafik-lage],[data-bl-valj-lank],[data-bl-ta-bort-lank],[data-bl-hojd],[data-bl-vaning],[data-bl-sort],[data-bl-fasad-punkt],[data-bl-fasad-rad]",
       );
       if (!m) return;
+      if (m.dataset.blFasadPunkt !== undefined) {
+        state.param = lasParamUrForm();
+        state.valdFasadPunktId = m.dataset.blFasadPunkt;
+        state.valdFasadRad = null;
+        rita();
+        return;
+      }
+      if (m.dataset.blFasadRad !== undefined) {
+        state.param = lasParamUrForm();
+        state.valdFasadRad = m.dataset.blFasadRad;
+        state.valdFasadPunktId = null;
+        rita();
+        return;
+      }
       if (m.dataset.blHojd !== undefined) {
         const hojd = Number(m.dataset.blHojd);
         if (Number.isFinite(hojd) && hojd > 0) {
@@ -1071,7 +1175,11 @@ export function kopplaBullerPanel(
         return;
       }
       if (m.id === "ar-bl-kor") {
-        void korBuller();
+        void korBuller("skiss");
+        return;
+      }
+      if (m.id === "ar-bl-hybrid") {
+        void korBuller("hybrid");
         return;
       }
       const val = m.dataset.blLager;
@@ -1171,5 +1279,31 @@ export function kopplaBullerPanel(
     klickaTrafikLank,
     valdaTrafikLankar: () => state.valdaTrafikLankar ?? [],
     trafikLage: () => state.trafikLage ?? "nulage",
+    valjFasadPunkt: (id: string | null) => {
+      state.param = lasParamUrForm();
+      state.valdFasadPunktId = id;
+      state.valdFasadRad = null;
+      rita();
+    },
+    valjFasadKoordinat: (e: number, n: number): FasadBullerPunktPost | null => {
+      const punkter = tolkaFasadBullerPunkter(state.svar?.fasad_buller?.features ?? []);
+      if (punkter.length === 0) return null;
+      let bast: FasadBullerPunktPost | null = null;
+      let bastAvst = Infinity;
+      for (const pt of punkter) {
+        const avst = Math.hypot(pt.e_m - e, pt.n_m - n);
+        if (avst < bastAvst) {
+          bastAvst = avst;
+          bast = pt;
+        }
+      }
+      if (bast) {
+        state.param = lasParamUrForm();
+        state.valdFasadPunktId = bast.fasadpunkt_id;
+        state.valdFasadRad = null;
+        rita();
+      }
+      return bast;
+    },
   };
 }

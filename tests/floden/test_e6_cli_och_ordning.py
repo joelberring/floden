@@ -499,10 +499,10 @@ def test_e6_dokumentordning_och_sanningskalla() -> None:
     ):
         assert krav_text in agents, f"Saknar '{krav_text}' i AGENTS.md"
 
-    # Metodstatus förblir 100 % orörd (16 av 16 skiss, 0 rapport).
+    # Metodstatus förblir skiss-klassad (18 av 18 skiss, 0 rapport; inkl. buller.skiss/hybrid).
     with (REPO / "data/mcp/metodstatus.toml").open("rb") as fh:
         metodstatus = tomllib.load(fh)
     metoder = {k: v for k, v in metodstatus.items() if k != "defaults"}
-    assert len(metoder) == 16
+    assert len(metoder) == 18
     assert all(m.get("status") == "skiss" for m in metoder.values())
     assert all(bool(m.get("underlag")) for m in metoder.values())

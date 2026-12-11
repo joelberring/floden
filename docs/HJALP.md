@@ -4,7 +4,7 @@
 
 Hur du använder Floden, hur det fungerar tekniskt och vad som inte går än. Samma innehåll finns i appen under *Hjälp* (`#/hjalp`) och via MCP-verktyget `hjalp`. Källan är `data/hjalp/`; senast avstämd 2026-12-11.
 
-Metodstatus: 16 av 16 metoder i registret är skisser och 0 är klassade som rapportmetod. Klassningen sätts bara av en människa i `data/mcp/metodstatus.toml`.
+Metodstatus: 18 av 18 metoder i registret är skisser och 0 är klassade som rapportmetod. Klassningen sätts bara av en människa i `data/mcp/metodstatus.toml`.
 
 ## Innehåll
 
@@ -278,7 +278,7 @@ Källor: `webb/src/flode/luftflik.ts`, `webb/src/flode/rapportskapa.ts`, `docs/L
 
 *Gäller: Karta & analys, Buller, Mikroklimat.*
 
-Buller räknas som en skiss för vägtrafik. Tryck ”Rita väg på kartan” och klicka två punkter, eller ”Fyll väg längs projektkant”, ange trafikflöde (ÅDT) för nuläge och eventuellt prognos, och tryck ”Beräkna bullerskiss”. Floden antar aldrig trafikdata. Skissen följer inte Nord2000, och en formell bullerrapport går inte att skapa.
+Buller räknas som en skiss för vägtrafik. Tryck ”Rita väg på kartan” och klicka två punkter, eller ”Fyll väg längs projektkant”, ange trafikflöde (ÅDT) för nuläge och eventuellt prognos, och tryck ”Beräkna bullerskiss”. Floden antar aldrig trafikdata. Vid klick eller i fasadtabellen ser du intervall `[L_min, L_max]`, flaggskäl och topp-3 vägsegment; med ”Kontrollera flaggade fasader med Nord2000” körs `buller.hybrid` på de flaggade fasadpunkterna. Skissen följer inte Nord2000, och en formell bullerrapport går inte att skapa.
 
 Mikroklimat räknar värmestress (UTCI) och medelstrålningstemperatur (T_mrt). Välj ett väderförval för platsen och växla mellan ”UTCI °C” och ”T_mrt °C”. Rita skuggande hus eller vegetation i ”Redigera förslag” för att se skillnaden.
 
@@ -557,13 +557,13 @@ Källor: `docs/LUFT.md`, `docs/MIKROKLIMAT.md`, `data/mcp/metodstatus.toml`, `sr
 
 *Gäller: Buller.*
 
-Bullret räknas med Flodens egen implementation av Nord2000: ljudets väg från källa till mottagare med hänsyn till mark, terräng, skärmar och väderberoende böjning av ljudet, summerat över väderklasser. Vägtrafikens utsläpp följer Nord2000 Road. Lösaren `buller.nord2000` körs på samma rutor och scenarier som övriga ämnen.
+Bullret räknas med Flodens egen implementation av Nord2000: ljudets väg från källa till mottagare med hänsyn till mark, terräng, skärmar och väderberoende böjning av ljudet, summerat över väderklasser. Vägtrafikens utsläpp följer Nord2000 Road. Lösaren `buller.nord2000` körs på samma rutor och scenarier som övriga ämnen. I webbflödet och MCP används dessutom `buller.skiss` (snabb 3-bands 2.5D-skiss med monotont osäkerhetsintervall och källfördelning) och `buller.hybrid` (skissraster + punktvis Nord2000-omräkning på flaggade fasadpunkter ur `buller.vaxel`).
 
 Trafikuppgifterna (årsdygnstrafik, hastighet, andel tung trafik) anges alltid uttryckligen, från geografins trafiklager, Trafikverkets vägdata eller egna värden. Floden hittar aldrig på trafik.
 
 Implementationen är inte konform med Nord2000 (`nord2000_konform = False`). Därför körs buller bara i skissläge med en varning som inte kan döljas. I webbens rapportflik är `Buller (spärrat)` fortsatt spärrat, medan skissrapporter i kärn- och API-lagret (enligt beslut 2026-12-04) alltid kräver tvingande brasklapp och inte ersätter en formell utredning. Testfallen får inte användas för att välja mellan olika läsningar av metodtexten; avvikelserna redovisas i stället. Se delen "Begränsningar just nu".
 
-Källor: `docs/buller/KONTRAKT.md`, `docs/MATEMATIK.md`, `src/buller/losare_k21.py`, `webb/src/flode/bullerflik.ts`, `webb/src/flode/rapportskapa.ts`, `docs/RAPPORTER.md`, `docs/BESLUT.md`
+Källor: `docs/buller/KONTRAKT.md`, `docs/MATEMATIK.md`, `src/buller/losare_k21.py`, `src/buller/losare_skiss.py`, `src/webb/buller_skiss_hjalp.py`, `webb/src/flode/bullerflik.ts`, `webb/src/flode/rapportskapa.ts`, `docs/RAPPORTER.md`, `docs/BESLUT.md`
 
 <a id="teknik-rapportkedjan"></a>
 
@@ -761,7 +761,7 @@ Källor: `docs/LUFT.md`, `data/mcp/metodstatus.toml`, `src/karna/korplan.py`, `b
 
 *Gäller: Buller.*
 
-Bullerberäkningen (`buller.nord2000`) bygger på Nord2000 men är inte konform med metoden (`nord2000_konform = False`). Alla officiella testfall är inte godkända och årsmedelvärden saknas; läget står i `STATUS.md` och `docs/buller/logg/`.
+Bullerberäkningarna (`buller.nord2000`, `buller.skiss`, `buller.hybrid`) bygger på Nord2000-familjen men är inte konforma med metoden (`nord2000_konform = False`). Alla officiella testfall är inte godkända och årsmedelvärden saknas; läget står i `STATUS.md` och `docs/buller/logg/`.
 
 I webbens rapportflik är `Buller (spärrat)` fortsatt spärrat. Skissrapporter för buller med tvingande brasklapp är öppnade i kärn- och API-lagret (`RAPPORT_SPARRAD = False` enligt beslut 2026-12-04), men de är inte granskade och ersätter aldrig en formell bullerutredning.
 

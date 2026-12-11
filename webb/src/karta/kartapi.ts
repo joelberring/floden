@@ -24,6 +24,7 @@ import {
 import {
   BULLER_ANALYS_URL,
   type BullerAnalysSvar,
+  type BullerMetod,
   type BullerVagSegment,
 } from "../flode/bullerflik";
 import {
@@ -34,6 +35,7 @@ import {
 
 export type {
   BullerAnalysSvar,
+  BullerMetod,
   BullerVagSegment,
   CadExportFormat,
   CadImportSvar,
@@ -598,11 +600,12 @@ export const importeraCadFil = (
   },
 ): Promise<CadImportSvar> => post(cadImportUrl(projekt), begaran);
 
-/** Kör buller-skissanalys (`buller.nord2000`, alltid `nord2000_konform: false`, rapport spärrad). */
+/** Kör buller-skissanalys (`skiss` förval, `hybrid`, eller `nord2000`; alltid `nord2000_konform: false`, rapport spärrad). */
 export const beraknaBullerSkiss = (begaran: {
   omrade_id: string;
   scenario?: string | null;
-  vagsegment: BullerVagSegment[];
+  metod?: BullerMetod;
+  vagsegment?: BullerVagSegment[];
   mottagarhojd_m?: number;
   raster_cell_m?: number;
 }): Promise<BullerAnalysSvar> => post(BULLER_ANALYS_URL, begaran);

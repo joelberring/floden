@@ -473,6 +473,13 @@ gatusektioner ur `config.toml` som lappen använder.
 **Rutans innehållshash** = sha256 av kanonisk lista `[relativ sökväg, filens sha256]` för alla
 filer i rutans katalog. En lapp som inte ändrar en ruta lämnar dess hash orörd.
 
+**Additiva K21-utdata för flernivå-buller (`buller.skiss`, `buller.hybrid`, tillagt 2026-12-11):**
+Utöver K21-basutdata (`ekvivalent_ljudniva_dba.tif`, `fasad_buller.geojson`, `buller_sammanfattning.json`)
+lämnar `buller.skiss` och `buller.hybrid` följande strikt additiva, valfria fält (`K21` förblir `v1`, `nord2000_konform = false`, `metodstatus = "skiss"`):
+- **Valfria raster:** `ljudniva_min_dba.tif` (roll `ljudniva_min`, `float32` COG, EPSG:3011, `nodata = NaN`), `ljudniva_max_dba.tif` (roll `ljudniva_max`, `float32` COG, EPSG:3011, `nodata = NaN`) samt `flagga_mask.tif` (roll `flagga_mask`, `uint8` COG, `nodata = 255`, bitmask: bit 0 `NARA_RIKTVARDE`, bit 1 `SKUGGZONSKANT`, bit 2 `SLUTEN_GARD`, bit 3 `LANG_MJUK_MARK`, bit 4 `OSAKER_MARKSLAG`; listad i `karna.jamfor.ICKE_RASTER_UTDATA` så K20 `[[jamforelser]]` hoppar över den).
+- **Additiva fält på varje feature i `fasad_buller.geojson`:** `ljudniva_min_dba` (`float | null`), `ljudniva_max_dba` (`float | null`), `flaggor` (`int`, bitmask), `topp_kallor` (lista av högst 3 objekt `{vag_id, andel_pct, niva_dba}`), `berakningsmetod` (`"skiss" | "nord2000_oktav" | "nord2000_full"`).
+- **Additiva fält i `buller_sammanfattning.json`:** `metod` (`"skiss" | "hybrid"`), `vaxel_avklippt` (`bool`), `antal_overblivna` (`int`), `antal_flaggade_fasadpunkter` (`int`), `antal_nord2000_omraknade` (`int`), `fasad_kalla` (`"k11" | "fallback" | "ingen"`), med alla befintliga standardnycklar bevarade.
+
 ## K22 – Resultatcache (v1)
 
 Katalog (standard `data/cache/karna/`, inte i git):

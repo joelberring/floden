@@ -167,7 +167,7 @@ id = "begr-buller"
 rubrik = "Buller"
 amne = ["buller"]
 text = [
-  "Bullerberäkningen (`buller.nord2000`) bygger på Nord2000 men är inte konform med metoden (`nord2000_konform = False`). Alla officiella testfall är inte godkända och årsmedelvärden saknas; läget står i `STATUS.md` och `docs/buller/logg/`.",
+  "Bullerberäkningarna (`buller.nord2000`, `buller.skiss`, `buller.hybrid`) bygger på Nord2000-familjen men är inte konforma med metoden (`nord2000_konform = False`). Alla officiella testfall är inte godkända och årsmedelvärden saknas; läget står i `STATUS.md` och `docs/buller/logg/`.",
   "I webbens rapportflik är `Buller (spärrat)` fortsatt spärrat. Skissrapporter för buller med tvingande brasklapp är öppnade i kärn- och API-lagret (`RAPPORT_SPARRAD = False` enligt beslut 2026-12-04), men de är inte granskade och ersätter aldrig en formell bullerutredning.",
   "Fliken Buller i Karta & analys visar resultat märkta som skiss, ej för beslut. Använd dem inte för att bedöma riktvärden för trafikbuller.",
 ]

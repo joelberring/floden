@@ -1578,7 +1578,12 @@ def test_t3_f11_f14_amvd_och_anvandaredigerad_har_adt_matar_buller(
             w_anna,
             "POST",
             "/api/analys/buller",
-            {"omrade_id": reg_id, "vagsegment": vag_seg, "raster_cell_m": 4.0},
+            {
+                "omrade_id": reg_id,
+                "metod": "nord2000",
+                "vagsegment": vag_seg,
+                "raster_cell_m": 4.0,
+            },
         )
         assert st_b == 200, b_res
         assert b_res["nord2000_konform"] is False
@@ -1925,7 +1930,7 @@ def test_t3_f11_f12_grupp_n_sparrar_bevaras_med_4a_utdata_och_a18(tmp_path: Path
     assert kontroll["nord2000_konform"] is False
     assert kontroll["rapport_sparrad"] is False
     assert kontroll["alla_metoder_skiss"] is True
-    assert len(kontroll["metodstatusar"]) == 16
+    assert len(kontroll["metodstatusar"]) == 18
 
     e0, n0 = 150000.0, 6580000.0
     hus = ByggnadsPost(

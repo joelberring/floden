@@ -15,6 +15,7 @@ Status: `redo` · `pågår` · `klar` · `blockerad` · `väntar` (väntar på n
 | Spår B (snabbskiss i webbläsaren) | `#265`, `#266` | **pågår** (Fas 4: K51-API, Joels 2026-12-11-beslut, WebGPU `fonster`-begränsning & Steg 2-snabbskiss implementerade på `feat/spar-b-snabbskiss`, väntar på PR/merge) |
 | Spår C (arbetare vid behov, tak 10 euro/månad) | `#262` | del 1 klar (#262); Fas 2A (`/api/arbetare/*`, `avstam_mot_hetzner` & systemd-avstämning) & Fas 2B (webb-/kartverktygskö) klara på `feat/s5k-https-arbetare`; Hetzner VM-provisionering (Fas 3) återstår |
 | Spår P (tillrinning uppströms) | `#267`, `#269`, `#270` | **pågår** (Fas 3B: K52, Bugg E, 4 luckor, Göteborgsprov godkänt, Etapp 5 och >12M arbetare implementerade på grenen `feat/spar-p-etapp5`, väntar på PR-sammanfogning) |
+| Flernivå-buller (2+1-modell: Spår A + Spår B) | `feat/buller-skiss-vaxel`, `feat/buller-sparb-inkoppling` | **pågår** (Spår A `buller.skiss`/`buller.vaxel`/`snabblage` klar; Spår B K21, `18/18 skiss`, webb-API/UI, MCP `analys_buller` & `roktest` implementerade på `feat/buller-sparb-inkoppling`, väntar på PR/merge) |
 
 ## Lägesbild 2026-12-04 (efter R1–R5 på `main@2e6d52ea`)
 

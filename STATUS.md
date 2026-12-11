@@ -2,6 +2,23 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-11 – Buller Spår B – Inkoppling av buller.skiss och buller.hybrid i K21, webb-API, UI, MCP och röktest
+Gjort:
+- K21-lösare & K20-jämförelse: `src/buller/losare_skiss.py` + `src/buller/losare_k21.py` (`BullerSkiss`, `BullerHybrid` i `LOSARE`, `NORD2000_KONFORM = False`, `METODSTATUS = "skiss"`, `RAPPORT_SPARRAD = False` med tvingande `SKISSVARNING`, additiva `ljudniva_min_dba.tif`/`ljudniva_max_dba.tif`/`flagga_mask.tif`, GeoJSON-fält och sammanfattningsnycklar), samt `src/karna/jamfor.py` (`ICKE_RASTER_UTDATA` för `buller.skiss`/`buller.hybrid`).
+- Metodregister, kontrakt & hjälp: strikt additiva `skiss`-poster i `data/mcp/metodstatus.toml` (`18/18 skiss`, `NORD2000_KONFORM = False`, `16` befintliga poster orörda), `data/matematik/metoder.toml` + regenerering via `tools/generera_matematik.py` (`docs/MATEMATIK.md`, `webb/src/matematik/data.generated.ts`), additiva K21-fält dokumenterade i `docs/DATAKONTRAKT.md`, samt uppdaterade `data/hjalp/*.toml` + regenerering via `tools/generera_hjalp.py` (`docs/HJALP.md`, `webb/src/hjalp/data.generated.ts`). Åtgärdat efter Gate 1/2: acyklisk import i `src/buller/losare_skiss.py` (lokala importer från `buller.losare_k21` + regressionstest `test_losare_skiss_import_utan_cirkel`) samt synkad hjälp (`18` metoder).
+- Webb-API, webbklient, MCP & röktest: `src/webb/buller_skiss_hjalp.py` (`316` rader) + `src/webb/buller_hjalp.py` (`1 381` rader) + `src/webb/api_analys.py` (`metod="skiss"|"hybrid"|"nord2000"`, L8-kö & L7 `lager.trafik`-spärr), `webb/src/flode/{bullerflik,buller-tabell,bullerflik.test}.ts` + `webb/src/karta/kartapi.ts` (*Kontrollera flaggade fasader med Nord2000*, `[L_min, L_max]`, flaggskäl, topp-3 vägsegment, `BULLER_SKISS_BANNER`), `src/floden_mcp/analys_verktyg.py` (`analys_buller` i `ANALYS_SKRIVVERKTYG`, K38 + L7), samt `tools/roktest.py` (`buller-skiss`/`buller-hybrid` på `demokvarteret` med syntetiska `vagsegment`).
+
+Mätt:
+- `ruff` + `mypy --platform linux`: gröna (`92` filer i `src/buller`).
+- `tests/buller/test_losare_k21.py` + `tests/gemensamt/test_hjalp.py` + `tests/floden_mcp/test_hjalp_verktyg.py`: `25 passed` (inkl. acyklisk import `buller.losare_skiss` i båda ordningarna); `tests/buller/test_losare_k21.py` + `tests/karna/test_e3_1_skuggmask_jamforelse.py`: `33 passed`.
+- `tests/gemensamt/test_metodregister.py` + uppdaterade `16->18`-tester: `55 passed`.
+- `tests/webb/test_e6_modulgranser.py` + `tests/webb/test_cad_buller_api.py` + `tests/verktyg/test_roktest.py`: `49 passed`.
+- `tests/floden_mcp/`: `171 passed`; `tests/e2e/test_e2e_buller.py`: `33 passed, 1 skipped`.
+- `npm --prefix webb test` (`680/680` gröna) + `typecheck` + `build`: grön.
+
+Öppet: Gate 1/2 + `tools/roktest.py` under driftgränser, PR/CI/merge av `feat/buller-sparb-inkoppling` samt slutdeploy/härdning på CX23 (`FLODEN_MCP_UTVECKLINGSLAGE=0`, `A14`).
+Nästa: Kör Gate 1/2 och `tools/roktest.py`, öppna PR mot `main` och merga efter grön CI (`--squash` utan `--delete-branch`).
+
 ## 2026-12-11 – Buller Spår A – Fristående 3-bands 2.5D-skiss (`buller.skiss`), växel (`buller.vaxel`) och Nord2000-snabbläge (`snabblage`)
 Gjort:
 - `src/buller/skiss.py`: 3-bands 2.5D linjär energikärna (`125 / 500 / 2000 Hz` via `aggregera_emission_3band`), cachad `OverforingsOperator` på deterministisk SHA-256-hash över geometri (inkl. `fasadnormal_deg`) + akustiska parametrar + chunkad/lokalt uppdateringsbar utvärdering (`uppdatera_lokalt`), adaptiv vägsegmentering (`<= min(25 m, 0.5 R)`), sfärisk spridning + ISO 9613-1 (`10 °C / 70 % RH`), K1 `markslag 1..9 -> G in [0, 1]` (kod `0` flaggas som `OSAKER_MARKSLAG` oberoende av `vag_id`-ordning över alla aktiva segment), 2.5D tak-/skärm- och sidohörnsdiffraktion (Kurze–Anderson, cap `22/25 dB`), 1:a ordningens spegelreflex inom `50 m` (`1.0 dB` förlust), monotona intervall `[L_min, L_max]` (`L_min <= L_skiss <= L_max`), topp-3 källfördelning (`summa = 100 %`), raster (med autoupplösningstak `STANDARD_AUTO_MAX_CELLER = 400` när `raster_cell_m=None`) + `SkissFasadResultat`. `NORD2000_KONFORM` är oförändrat `False`. Åtgärdat efter Gate 2: ordningsoberoende `OSAKER_MARKSLAG`-aggregering, `uppdatera_lokalt`-kontroll av spegelreflexben (`s->P` och `P->r`) mot `patch_bbox_3011` + `max(marg, _SLUTEN_GARD_RADIE_M)` för `omsl`, `tillat_enkelsnitt` i `_antal_omslutande_riktningar_batch`, samt `seg.get("id", f"vag_{idx + 1}")` i `berakna_emission_matris` och optimerad vägg/sido-/reflexutvärdering.

@@ -1312,7 +1312,7 @@ def exportera_cad(
 
 @_med_tung_plats("bulleranalysen")
 def kor_buller_skiss_analys(app: FlodenApiApp, kropp_bytes: bytes) -> dict[str, Any]:
-    """`POST /api/analys/buller`: K21-skissanalys (`buller.nord2000`, alltid skiss)."""
+    """`POST /api/analys/buller`: K21-skissanalys (`skiss`/`hybrid`/`nord2000`, alltid skiss)."""
     from webb.cad_buller_api import kor_buller_analys
     from webb.gyf_utci import tolka_json_kropp
 

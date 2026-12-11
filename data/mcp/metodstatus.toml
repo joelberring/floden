@@ -73,6 +73,16 @@ status = "skiss"
 underlag = ["tests/buller/nord2000/", "tests/buller/test_helkedja.py", "tests/buller/test_losare_k21.py", "docs/buller/KONTRAKT.md", "docs/buller/logg/P-S2.md"]
 anmarkning = "Ej konform med Nord2000 (nord2000_konform = False). Skissrapporter är öppna med tvingande brasklapp (Joels beslut 2026-12-04, docs/BESLUT.md). Se kända avvikelser i docs/MATEMATIK.md."
 
+["buller.skiss"]
+status = "skiss"
+underlag = ["tests/buller/test_skiss.py", "tests/buller/test_vaxel.py", "tests/buller/test_losare_k21.py", "tools/validera_buller_skiss.py"]
+anmarkning = "Snabb 3-bands 2.5D-skiss inom Nord2000-källmodellen med monotont intervall [L_min, L_max] och riskflaggor. Ej konform med Nord2000 (nord2000_konform = False)."
+
+["buller.hybrid"]
+status = "skiss"
+underlag = ["tests/buller/test_skiss.py", "tests/buller/test_vaxel.py", "tests/buller/test_losare_k21.py", "tools/validera_buller_skiss.py"]
+anmarkning = "Flernivå-buller (2+1-modell): buller.skiss-raster + punktvis Nord2000-omräkning i oktav- eller fulläge på flaggade K11-fasadpunkter ur buller.vaxel. Ej konform med Nord2000 (nord2000_konform = False)."
+
 ["geometri.lutning"]
 status = "skiss"
 underlag = ["tests/karna/test_karna.py", "src/karna/inbyggda.py (Lutning)"]

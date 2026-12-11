@@ -158,11 +158,11 @@ id = "teknik-buller"
 rubrik = "Buller: Nord2000 och skisslösaren"
 amne = ["buller"]
 text = [
-  "Bullret räknas med Flodens egen implementation av Nord2000: ljudets väg från källa till mottagare med hänsyn till mark, terräng, skärmar och väderberoende böjning av ljudet, summerat över väderklasser. Vägtrafikens utsläpp följer Nord2000 Road. Lösaren `buller.nord2000` körs på samma rutor och scenarier som övriga ämnen.",
+  "Bullret räknas med Flodens egen implementation av Nord2000: ljudets väg från källa till mottagare med hänsyn till mark, terräng, skärmar och väderberoende böjning av ljudet, summerat över väderklasser. Vägtrafikens utsläpp följer Nord2000 Road. Lösaren `buller.nord2000` körs på samma rutor och scenarier som övriga ämnen. I webbflödet och MCP används dessutom `buller.skiss` (snabb 3-bands 2.5D-skiss med monotont osäkerhetsintervall och källfördelning) och `buller.hybrid` (skissraster + punktvis Nord2000-omräkning på flaggade fasadpunkter ur `buller.vaxel`).",
   "Trafikuppgifterna (årsdygnstrafik, hastighet, andel tung trafik) anges alltid uttryckligen, från geografins trafiklager, Trafikverkets vägdata eller egna värden. Floden hittar aldrig på trafik.",
   "Implementationen är inte konform med Nord2000 (`nord2000_konform = False`). Därför körs buller bara i skissläge med en varning som inte kan döljas. I webbens rapportflik är `Buller (spärrat)` fortsatt spärrat, medan skissrapporter i kärn- och API-lagret (enligt beslut 2026-12-04) alltid kräver tvingande brasklapp och inte ersätter en formell utredning. Testfallen får inte användas för att välja mellan olika läsningar av metodtexten; avvikelserna redovisas i stället. Se delen \"Begränsningar just nu\".",
 ]
-kallor = ["docs/buller/KONTRAKT.md", "docs/MATEMATIK.md", "src/buller/losare_k21.py", "webb/src/flode/bullerflik.ts", "webb/src/flode/rapportskapa.ts", "docs/RAPPORTER.md", "docs/BESLUT.md"]
+kallor = ["docs/buller/KONTRAKT.md", "docs/MATEMATIK.md", "src/buller/losare_k21.py", "src/buller/losare_skiss.py", "src/webb/buller_skiss_hjalp.py", "webb/src/flode/bullerflik.ts", "webb/src/flode/rapportskapa.ts", "docs/RAPPORTER.md", "docs/BESLUT.md"]
 
 [[avsnitt]]
 id = "teknik-rapportkedjan"
