@@ -648,6 +648,7 @@ def test_f10_t1_cad_buller_api_dense_urban_lifted_caps(
     try:
         payload = {
             "omrade_id": sele.projekt_id,
+            "metod": "nord2000",
             "mottagarhojd_m": 2.0,
             "vagsegment": [
                 {
@@ -690,6 +691,7 @@ def test_f10_t1_cad_buller_api_fokus_2m_och_dockerfile_rust(
     try:
         payload = {
             "omrade_id": sele.projekt_id,
+            "metod": "nord2000",
             "mottagarhojd_m": 2.0,
             "raster_cell_m": 2.0,
             "vagsegment": [
@@ -916,6 +918,7 @@ try:
         "/api/analys/buller",
         {{
             "omrade_id": sele.projekt_id,
+            "metod": "nord2000",
             "fasad_steg_m": 2.0,
             "max_fasadpunkter": 7000,
             "vagsegment": [{{
@@ -1344,6 +1347,7 @@ def test_f11_t1_api_floor_height_selector_and_skiss_metadata(
             "/api/analys/buller",
             {
                 "omrade_id": sele.projekt_id,
+                "metod": "nord2000",
                 "mottagarhojd_m": 8.0,
                 "raster_cell_m": 10.0,
                 "vagsegment": [
@@ -1382,7 +1386,7 @@ def test_f11_t1_api_floor_height_selector_and_skiss_metadata(
 @pytest.mark.feature("F11")
 @pytest.mark.target_milestone("baseline")
 def test_f11_t1_locked_flags_and_metodstatus_untouched() -> None:
-    """Invarianter (`NORD2000_KONFORM=False`, `RAPPORT_SPARRAD=False`, `16/16 skiss`) är intakta."""
+    """Invarianter (`NORD2000_KONFORM=False`, `RAPPORT_SPARRAD=False`, `18/18 skiss`) är intakta."""
     assert NORD2000_KONFORM is False
     assert RAPPORT_SPARRAD is False
     assert METODSTATUS == "skiss"
@@ -1391,7 +1395,7 @@ def test_f11_t1_locked_flags_and_metodstatus_untouched() -> None:
     assert status["nord2000_konform"] is False
     assert status["rapport_sparrad"] is False
     assert status["alla_metoder_skiss"] is True
-    assert len(status["metodstatusar"]) == 16
+    assert len(status["metodstatusar"]) == 18
 
 
 @pytest.mark.tier1
@@ -1408,6 +1412,7 @@ def test_f11_t1_a18_and_webb_noise_ui_tests_pass() -> None:
             "node",
             "--test",
             "src/flode/buller-tabell.test.ts",
+            "src/flode/bullerflik.test.ts",
             "src/vy3d/buller.test.ts",
         ],
         cwd=str(REPO_ROT / "webb"),
@@ -2307,5 +2312,67 @@ def test_f12_t2_rapport_och_sammanfattning_nekar_upplasning(
             },
         )
         assert st == 400
+    finally:
+        sele.stang()
+
+
+@pytest.mark.tier1
+@pytest.mark.feature("F11")
+@pytest.mark.target_milestone("M4")
+def test_sparb_e2e_skiss_hybrid_och_saknat_trafiklager(
+    tmp_path: Path, e2e_miljo: Miljo
+) -> None:
+    """E2E för Spår B2: `metod='skiss'` (förval), `metod='hybrid'` och L7 HTTP 400."""
+    hus = _bygg_post("b_sparb", E0 + 26.0, N0 + 18.0, E0 + 42.0, N0 + 42.0, hojd_m=9.0)
+    sele = _BullerApiSele(tmp_path / "sparb", e2e_miljo, sida_m=70.0, pixel_m=5.0, byggnader=(hus,))
+    try:
+        st_l7, fel_l7 = sele.http(
+            "anna", "POST", "/api/analys/buller", {"omrade_id": sele.projekt_id}
+        )
+        assert st_l7 == 400
+        assert "trafiklager" in fel_l7["fel"].lower() or "lager.trafik" in fel_l7["fel"].lower()
+
+        vag = [
+            {
+                "id": "gata_sparb",
+                "koordinater": [[E0 + 8.0, N0 + 6.0], [E0 + 8.0, N0 + 64.0]],
+                "adt_fordon_dygn": 9000.0,
+                "hastighet_km_h": 50.0,
+                "andel_tung_pct": 8.0,
+            }
+        ]
+        st_skiss, svar_skiss = sele.http(
+            "anna",
+            "POST",
+            "/api/analys/buller",
+            {"omrade_id": sele.projekt_id, "vagsegment": vag},
+        )
+        assert st_skiss == 200, svar_skiss
+        assert svar_skiss["metod"] == "skiss"
+        assert svar_skiss["nord2000_konform"] is False
+        assert svar_skiss["metodstatus"] == "skiss"
+        assert svar_skiss["rapport_sparrad"] is False
+        assert svar_skiss["sammanfattning"]["fasad_lafmax_max_dba"] is None
+        assert svar_skiss["sammanfattning"]["tyst_sida"] is not None
+        assert isinstance(svar_skiss["sammanfattning"]["ljudniva_min_dba"], float)
+        assert isinstance(svar_skiss["sammanfattning"]["ljudniva_max_dba"], float)
+
+        st_hyb, svar_hyb = sele.http(
+            "anna",
+            "POST",
+            "/api/analys/buller",
+            {
+                "omrade_id": sele.projekt_id,
+                "metod": "hybrid",
+                "vagsegment": vag,
+                "max_kritiska_punkter": 20,
+            },
+        )
+        assert st_hyb == 200, svar_hyb
+        assert svar_hyb["metod"] == "hybrid"
+        assert svar_hyb["nord2000_konform"] is False
+        assert svar_hyb["sammanfattning"]["fasad_lafmax_max_dba"] is None
+        feats = svar_hyb["fasad_buller"]["features"]
+        assert feats and "topp_kallor" in feats[0]["properties"]
     finally:
         sele.stang()

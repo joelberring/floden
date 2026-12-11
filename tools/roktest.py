@@ -76,6 +76,17 @@ Står här som tal så att skriptet kan köras mot en server utan repots `src/` 
 `tests/verktyg/test_roktest.py` håller det lika med demovärlden)."""
 NYTT_HUS_HOJD_M = 18.0
 
+BULLER_VAGSEGMENT: list[dict[str, Any]] = [
+    {
+        "id": "roktest_gata_1",
+        "koordinater": [[151_350.0, 6_580_210.0], [151_350.0, 6_580_490.0]],
+        "adt_fordon_dygn": 6000.0,
+        "hastighet_km_h": 50.0,
+        "andel_tung_pct": 8.0,
+    }
+]
+"""Syntetisk huvudgata i demokvarterets mittstråk (EPSG:3011) för buller-röktest."""
+
 TILLAGG_LOKALT: Mapping[str, str] = {"FLODEN_TILLAT_UTAN_INLOGGNING": "1"}
 """Det enda som skiljer från driften: ingen inloggning (som röktestet 2026-12-03, steg 3b)."""
 
@@ -678,6 +689,54 @@ def steg_ekologi_i_kon(ctx: Kontext) -> str:
     return besked
 
 
+def _ny_buller_kropp(metod: str) -> dict[str, Any]:
+    kropp: dict[str, Any] = {
+        "omrade_id": PROJEKT,
+        "metod": metod,
+        "vagsegment": BULLER_VAGSEGMENT,
+        "mottagarhojd_m": 2.0,
+    }
+    if metod == "hybrid":
+        kropp["max_kritiska_punkter"] = 25
+    return kropp
+
+
+def _buller_steg(metod: str) -> Callable[[Kontext], str]:
+    def kor(ctx: Kontext) -> str:
+        t0 = time.monotonic()
+        s = ctx.klient.anrop(
+            "POST", "/api/analys/buller", _ny_buller_kropp(metod), tidsgrans_s=300
+        )
+        tid = time.monotonic() - t0
+        if s.status != 200:
+            raise StegFel(
+                f"buller ({metod}): HTTP {s.status}: {_kort(s.data, 300)}"
+            )
+        try:
+            data = json.loads(s.data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise StegFel(f"buller ({metod}): ogiltig JSON i svar: {exc}") from exc
+        if data.get("metod") != metod:
+            raise StegFel(f"buller ({metod}): fick metod={data.get('metod')!r}")
+        if data.get("nord2000_konform") is not False or data.get("metodstatus") != "skiss":
+            raise StegFel(
+                f"buller ({metod}): bruten invariant nord2000_konform={data.get('nord2000_konform')!r}, "
+                f"metodstatus={data.get('metodstatus')!r}"
+            )
+        sam = data.get("sammanfattning")
+        if not isinstance(sam, Mapping) or sam.get("laeq_max_dba") is None:
+            raise StegFel(f"buller ({metod}): saknar laeq_max_dba i sammanfattning")
+        fasad = (data.get("fasad_buller") or {}).get("features") or ()
+        if len(fasad) == 0:
+            raise StegFel(f"buller ({metod}): fick 0 fasadpunkter")
+        return (
+            f"HTTP 200 på {tid:.1f} s, max {float(sam['laeq_max_dba']):.1f} dB(A), "
+            f"{len(fasad)} fasadpkt, n2k={int(sam.get('antal_nord2000_omraknade') or 0)}"
+        )
+
+    return kor
+
+
 # --------------------------------------------------------------------------- stegtabellen
 
 
@@ -757,6 +816,18 @@ STEG: tuple[Steg, ...] = (
         "ekologi-samtidigt",
         "(d) Två samtidiga POST /api/analys/ekologi",
         steg_ekologi_samtidigt,
+        True,
+    ),
+    Steg(
+        "buller-skiss",
+        "(e) POST /api/analys/buller (skiss)",
+        _buller_steg("skiss"),
+        True,
+    ),
+    Steg(
+        "buller-hybrid",
+        "(e) POST /api/analys/buller (hybrid)",
+        _buller_steg("hybrid"),
         True,
     ),
 )

@@ -2095,4 +2095,6 @@ class BullerNord2000(Analyslosare):
         )
 
 
-LOSARE: list[Analyslosare] = [BullerNord2000()]
+from buller.losare_skiss import BullerHybrid, BullerSkiss  # noqa: E402
+
+LOSARE: list[Analyslosare] = [BullerNord2000(), BullerSkiss(), BullerHybrid()]

@@ -35,6 +35,12 @@ def test_varje_metodstatuspost_ar_tackt_av_en_metod() -> None:
 
 def test_status_kommer_ur_metodstatus_och_ingen_ar_rapport() -> None:
     reg, ms = _reg()
+    metoder_ms = {k: v for k, v in ms.items() if k != "defaults" and isinstance(v, dict)}
+    assert len(metoder_ms) == 18
+    assert sum(1 for v in metoder_ms.values() if v.get("status") == "skiss") == 18
+    assert sum(1 for v in metoder_ms.values() if v.get("status") == "rapport") == 0
+    assert ms["buller.skiss"]["status"] == "skiss"
+    assert ms["buller.hybrid"]["status"] == "skiss"
     for m in reg["metod"]:
         assert "status" not in m, "klassningen sätts bara i data/mcp/metodstatus.toml"
         assert mr.status_for(m, ms) in {"skiss", "rapport"}

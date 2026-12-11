@@ -424,7 +424,7 @@ def test_f8_metodstatus_toml_fortfarande_alla_skiss() -> None:
     data = tomllib.loads(metod_fil.read_text(encoding="utf-8"))
     assert data["defaults"]["status"] == "skiss"
     metoder = {k: v for k, v in data.items() if k != "defaults" and isinstance(v, dict)}
-    assert len(metoder) == 16
+    assert len(metoder) == 18
     assert all(post.get("status") == "skiss" for post in metoder.values())
 
 

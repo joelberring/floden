@@ -516,7 +516,7 @@ def test_f1_t1_a18_radgrans_och_sparrar_intakta() -> None:
     assert status["nord2000_konform"] is False
     assert status["rapport_sparrad"] is False
     assert status["alla_metoder_skiss"] is True
-    assert len(status["metodstatusar"]) == 16
+    assert len(status["metodstatusar"]) == 18
 
 
 @pytest.mark.tier2

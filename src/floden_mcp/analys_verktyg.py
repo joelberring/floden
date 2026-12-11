@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""MCP-verktyg för projektbundna skissanalyser: `analys_gyf`, `analys_utci` och `analys_luft_skiss`.
+"""MCP-verktyg för projektbundna skissanalyser: `analys_gyf`, `analys_utci`, `analys_luft_skiss` och `analys_buller`.
 
 Samtliga verktyg anropar exakt samma deterministiska analys- och lagringsfunktioner som webb-API:t
 (`webb.gyf_utci`, `webb.cad_buller_api`, `webb.analys_lagring`), kräver rollen `utredare` (via
@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
@@ -42,7 +42,7 @@ Projekt = Annotated[
 ]
 
 ANALYS_SKRIVVERKTYG: frozenset[str] = frozenset(
-    {"analys_gyf", "analys_utci", "analys_luft_skiss"}
+    {"analys_gyf", "analys_utci", "analys_luft_skiss", "analys_buller"}
 )
 
 
@@ -411,6 +411,117 @@ def registrera_analysverktyg(
             raise _webbfel_till_flodenfel(exc) from exc
 
         ut: dict[str, Any] = {**svar, "sparad": bool(spara and pm is not None)}
+        if trafik_urval is not None:
+            ut["trafikurval"] = trafik_urval
+        return ut
+
+    @verktyg(
+        "analys_buller",
+        "Kör deterministisk vägtrafikbulleranalys (LAeq,24h i dB(A), metodstatus skiss, "
+        "nord2000_konform=False) med metod='skiss' (3-bands snabbskiss med [L_min, L_max] och "
+        "riskflaggor) eller metod='hybrid' (skiss + punktvis Nord2000 på flaggade fasader). "
+        "Utan 'vagsegment' hämtas kompletta väglänkar ur projektets klippta trafiklager "
+        "(lager.trafik) utan att hitta på trafikvärden.",
+    )
+    def analys_buller(
+        projekt: Projekt = PROJEKT_ID,
+        metod: Annotated[
+            Literal["skiss", "hybrid"],
+            Field(
+                description="Beräkningsmetod: 'skiss' (snabb 3-bands 2.5D-skiss med osäkerhetsintervall, "
+                "förval) eller 'hybrid' (skiss + Nord2000 på flaggade fasadpunkter)."
+            ),
+        ] = "skiss",
+        scenario: Annotated[
+            str | None,
+            Field(description="Valfritt sparat scenario (slug) för före/efter-jämförelse."),
+        ] = None,
+        vagsegment: Annotated[
+            list[dict[str, Any]] | None,
+            Field(
+                description="Valfria vägsegment i EPSG:3011 [{id, koordinater, adt_fordon_dygn, "
+                "hastighet_km_h, andel_tung_pct}]; utelämnat hämtar kompletta länkar ur "
+                "projektets trafiklager (lager.trafik)."
+            ),
+        ] = None,
+        andringar: Annotated[
+            list[dict[str, Any]] | None,
+            Field(
+                description="Valfria K9-ändringar (t.ex. byggnad eller bullerskärm) för "
+                "före/efter-jämförelse utan sparat scenario."
+            ),
+        ] = None,
+        mottagarhojd_m: Annotated[
+            float | None,
+            Field(description="Mottagarhöjd över mark i meter (standard 2,0 m)."),
+        ] = None,
+        raster_cell_m: Annotated[
+            float | None,
+            Field(description="Markrastrets cellstorlek i meter."),
+        ] = None,
+        riktvarden_db: Annotated[
+            list[float] | None,
+            Field(description="Valfria riktvärden i dB(A) för växelns riskflaggor (standard [55, 60])."),
+        ] = None,
+        max_kritiska_punkter: Annotated[
+            int | None,
+            Field(description="Max antal flaggade fasadpunkter för Nord2000 i hybridläge."),
+        ] = None,
+        modell: Modell = None,
+        roll: Roll = None,
+    ) -> dict[str, Any]:
+        from webb.cad_buller_api import kor_buller_analys
+
+        pm = _kontrollera_projekt(tjanst, oppenhet, projekt)
+        trafik_urval: dict[str, int] | None = None
+        segment_indata = vagsegment
+        if segment_indata is None:
+            if pm is None:
+                raise FlodenFel(
+                    "Demokvarteret saknar trafiklager (lager.trafik); ange 'vagsegment' "
+                    "uttryckligen i EPSG:3011 med ÅDT, hastighet och tung andel.",
+                    "fel_indata",
+                )
+            try:
+                raw_seg, trafik_urval = _bygg_vagsegment_fran_projekt_trafik(
+                    pm, tjanst.app.geomapp
+                )
+            except FlodenWebbFel as exc:
+                raise _webbfel_till_flodenfel(exc) from exc
+            segment_indata = [
+                {k: v for k, v in seg.items() if k != "gatunamn"} for seg in raw_seg
+            ]
+
+        payload: dict[str, Any] = {
+            "omrade_id": projekt.strip(),
+            "metod": metod,
+            "vagsegment": segment_indata,
+        }
+        if scenario is not None:
+            payload["scenario"] = scenario
+        if andringar is not None:
+            payload["andringar"] = andringar
+        if mottagarhojd_m is not None:
+            payload["mottagarhojd_m"] = mottagarhojd_m
+        if raster_cell_m is not None:
+            payload["raster_cell_m"] = raster_cell_m
+        if riktvarden_db is not None:
+            payload["riktvarden_db"] = riktvarden_db
+        if max_kritiska_punkter is not None:
+            payload["max_kritiska_punkter"] = max_kritiska_punkter
+
+        try:
+            with tjanst.app.fragor.plats_efter_validering("bulleranalysen"):
+                svar = kor_buller_analys(
+                    tjanst.app.kartverktyg,
+                    tjanst.app.projekt,
+                    payload,
+                    lager_cache=getattr(tjanst.app, "_buller_lager", None),
+                )
+        except FlodenWebbFel as exc:
+            raise _webbfel_till_flodenfel(exc) from exc
+
+        ut: dict[str, Any] = {**svar, "dataklass": "oppet"}
         if trafik_urval is not None:
             ut["trafikurval"] = trafik_urval
         return ut

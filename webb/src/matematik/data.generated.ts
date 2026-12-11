@@ -657,6 +657,104 @@ export const MATEMATIK: MatematikData = {
             }
           ],
           "anmarkning": "Buller-, rutt- och ekologivarianterna nås via webb-API och \"Fristående räknare\" i webbklienten (`extranalyser.ts`); luftvarianten är ännu en fristående modul. Skuggzonsdetektorn är en geometrisk tumregel, inte en del av Nord2000-kärnan. 1,25 ms för 400 noder och 760 kanter vid k = 5 är en enstaka mätning ur STATUS 2026-11-22; testet kräver bara under 50 ms."
+        },
+        {
+          "id": "buller.skiss",
+          "namn": "3-bands 2.5D-bullerskiss med monotona intervall",
+          "sammanfattning": "Linjär energiöverföringsoperator T i 3 för-A-vägda makroband (125, 500, 2 000 Hz) ur Nord2000-källmodellen med 2.5D tak-/sidodiffraktion, 1:a ordningens spegelreflexer, monotont osäkerhetsintervall [L_min, L_max], källfördelning per vägsegment och automatisk riskbitmask.",
+          "formler": [
+            "p²(r) = Σ_{s,h,b} W_{s,h,b}·T_{s,h→r,b}; L_min(r) ≤ L_skiss(r) ≤ L_max(r)"
+          ],
+          "flode": "flode",
+          "flodeText": "I användarflödet",
+          "status": "skiss",
+          "kod": [
+            {
+              "text": "src/buller/skiss.py",
+              "href": "https://github.com/joelberring/floden/blob/main/src/buller/skiss.py"
+            },
+            {
+              "text": "src/buller/vaxel.py",
+              "href": "https://github.com/joelberring/floden/blob/main/src/buller/vaxel.py"
+            },
+            {
+              "text": "src/buller/losare_skiss.py",
+              "href": "https://github.com/joelberring/floden/blob/main/src/buller/losare_skiss.py"
+            },
+            {
+              "text": "src/buller/losare_k21.py",
+              "href": "https://github.com/joelberring/floden/blob/main/src/buller/losare_k21.py"
+            }
+          ],
+          "kontrakt": [
+            "K21 (lösaren buller.skiss)"
+          ],
+          "facit": [
+            {
+              "text": "tests/buller/test_skiss.py",
+              "href": "https://github.com/joelberring/floden/blob/main/tests/buller/test_skiss.py"
+            },
+            {
+              "text": "tests/buller/test_vaxel.py",
+              "href": "https://github.com/joelberring/floden/blob/main/tests/buller/test_vaxel.py"
+            },
+            {
+              "text": "tests/buller/test_losare_k21.py",
+              "href": "https://github.com/joelberring/floden/blob/main/tests/buller/test_losare_k21.py"
+            },
+            {
+              "text": "tools/validera_buller_skiss.py",
+              "href": "https://github.com/joelberring/floden/blob/main/tools/validera_buller_skiss.py"
+            }
+          ],
+          "anmarkning": "Ej konform med Nord2000 (nord2000_konform = False). Överföringsoperatorn T cachas på geometri-hash (SHA-256) för snabb trafikändring och lokal omräkning."
+        },
+        {
+          "id": "buller.hybrid",
+          "namn": "Flernivå-buller (2+1-hybrid med växel)",
+          "sammanfattning": "Kör snabb 3-bands 2.5D-skiss för raster och fasader och väljer deterministiskt ut kritiska K11-fasadpunkter via riskväxeln (NARA_RIKTVARDE, SKUGGZONSKANT, SLUTEN_GARD, LANG_MJUK_MARK) för punktvis omräkning med Nord2000-kärnan i oktav- eller fulläge.",
+          "formler": [
+            "L_hybrid(r) = L_Nord2000_oktav(r) för r ∈ V_växel (flaggade punkter), annars L_skiss(r)"
+          ],
+          "flode": "flode",
+          "flodeText": "I användarflödet",
+          "status": "skiss",
+          "kod": [
+            {
+              "text": "src/buller/vaxel.py",
+              "href": "https://github.com/joelberring/floden/blob/main/src/buller/vaxel.py"
+            },
+            {
+              "text": "src/buller/nord2000/snabblage.py",
+              "href": "https://github.com/joelberring/floden/blob/main/src/buller/nord2000/snabblage.py"
+            },
+            {
+              "text": "src/buller/losare_skiss.py",
+              "href": "https://github.com/joelberring/floden/blob/main/src/buller/losare_skiss.py"
+            },
+            {
+              "text": "src/buller/losare_k21.py",
+              "href": "https://github.com/joelberring/floden/blob/main/src/buller/losare_k21.py"
+            }
+          ],
+          "kontrakt": [
+            "K21 (lösaren buller.hybrid)"
+          ],
+          "facit": [
+            {
+              "text": "tests/buller/test_vaxel.py",
+              "href": "https://github.com/joelberring/floden/blob/main/tests/buller/test_vaxel.py"
+            },
+            {
+              "text": "tests/buller/test_losare_k21.py",
+              "href": "https://github.com/joelberring/floden/blob/main/tests/buller/test_losare_k21.py"
+            },
+            {
+              "text": "tools/validera_buller_skiss.py",
+              "href": "https://github.com/joelberring/floden/blob/main/tools/validera_buller_skiss.py"
+            }
+          ],
+          "anmarkning": "Ej konform med Nord2000 (nord2000_konform = False). Budgettak max 500 kritiska punkter med explicit avklippt-flagga och antal_overblivna."
         }
       ]
     },

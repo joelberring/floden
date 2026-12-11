@@ -227,3 +227,51 @@ def test_t6b_pagaende_noll_och_annat_fel_ar_underkant() -> None:
     assert kon(FalskKlient([_OK], pagaende=1)) == GODKANT
     assert kon(FalskKlient([_ZERO], pagaende=0)) == UNDERKANT
     assert kon(FalskKlient(["timed out"])) == UNDERKANT
+
+
+def test_buller_skiss_och_hybrid_steg_i_roktest() -> None:
+    ids = {s.id for s in STEG}
+    assert {"buller-skiss", "buller-hybrid"} <= ids
+    for s in STEG:
+        if s.id in ("buller-skiss", "buller-hybrid"):
+            assert s.skriver is True
+
+    class BullerFalskKlient:
+        def __init__(self, svar: Svar) -> None:
+            self._svar = svar
+            self.kroppar: list[dict[str, Any]] = []
+
+        def anrop(self, verb: str, sokvag: str, kropp: Any = None, **_: Any) -> Svar:
+            assert verb == "POST"
+            assert sokvag == "/api/analys/buller"
+            self.kroppar.append(dict(kropp or {}))
+            return self._svar
+
+    for metod in ("skiss", "hybrid"):
+        ok_svar = Svar(
+            200,
+            {},
+            json.dumps(
+                {
+                    "metod": metod,
+                    "nord2000_konform": False,
+                    "metodstatus": "skiss",
+                    "rapport_sparrad": False,
+                    "sammanfattning": {
+                        "laeq_max_dba": 61.5,
+                        "antal_nord2000_omraknade": 12 if metod == "hybrid" else 0,
+                    },
+                    "fasad_buller": {"features": [{"type": "Feature"}]},
+                }
+            ).encode(),
+        )
+        k = BullerFalskKlient(ok_svar)
+        assert _kor(roktest._buller_steg(metod), f"buller-{metod}", k) == GODKANT  # type: ignore[arg-type]
+        assert k.kroppar[0]["metod"] == metod
+        assert k.kroppar[0]["vagsegment"] == roktest.BULLER_VAGSEGMENT
+
+    fel_svar = Svar(400, {}, b'{"fel": "Saknar trafik"}')
+    assert (
+        _kor(roktest._buller_steg("skiss"), "buller-skiss", BullerFalskKlient(fel_svar))  # type: ignore[arg-type]
+        == UNDERKANT
+    )

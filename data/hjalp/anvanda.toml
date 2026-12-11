@@ -270,7 +270,7 @@ rubrik = "Tips: buller och mikroklimat"
 steg = ["karta"]
 amne = ["buller", "mikroklimat"]
 text = [
-  "Buller räknas som en skiss för vägtrafik. Tryck ”Rita väg på kartan” och klicka två punkter, eller ”Fyll väg längs projektkant”, ange trafikflöde (ÅDT) för nuläge och eventuellt prognos, och tryck ”Beräkna bullerskiss”. Floden antar aldrig trafikdata. Skissen följer inte Nord2000, och en formell bullerrapport går inte att skapa.",
+  "Buller räknas som en skiss för vägtrafik. Tryck ”Rita väg på kartan” och klicka två punkter, eller ”Fyll väg längs projektkant”, ange trafikflöde (ÅDT) för nuläge och eventuellt prognos, och tryck ”Beräkna bullerskiss”. Floden antar aldrig trafikdata. Vid klick eller i fasadtabellen ser du intervall `[L_min, L_max]`, flaggskäl och topp-3 vägsegment; med ”Kontrollera flaggade fasader med Nord2000” körs `buller.hybrid` på de flaggade fasadpunkterna. Skissen följer inte Nord2000, och en formell bullerrapport går inte att skapa.",
   "Mikroklimat räknar värmestress (UTCI) och medelstrålningstemperatur (T_mrt). Välj ett väderförval för platsen och växla mellan ”UTCI °C” och ”T_mrt °C”. Rita skuggande hus eller vegetation i ”Redigera förslag” för att se skillnaden.",
 ]
 kallor = ["webb/src/flode/bullerflik.ts", "webb/src/flode/gyf-utci.ts", "webb/src/flode/arbetsyta-hjalp.ts"]

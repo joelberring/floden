@@ -44,6 +44,8 @@ om en sökväg inte finns eller om en metod pekar på en saknad metodstatus. For
 | Luft | Monotona MKN-intervall | `src/luft/kanslighet.py`<br>`src/webb/api.py`<br>`webb/src/flode/extranalyser.ts` | K43 | skiss | I användarflödet |
 | Buller | Nord2000 referenskärna | `src/buller/nord2000/`<br>`src/buller/operator/`<br>`src/buller/lagen/`<br>`src/buller/scen/`<br>`src/buller/banor/` | KB1, KB2, KB3, KB4 (docs/buller/KONTRAKT.md) | skiss | Kommandorad, MCP och testsvit |
 | Buller | CELF: submodulärt val av åtgärder | `src/buller/optimering.py`<br>`src/rutt/kritiska.py`<br>`src/luft/kanslighet.py`<br>`src/ekologi/intervall.py`<br>`src/webb/api.py`<br>`webb/src/flode/extranalyser.ts` | K42, K8 | skiss | I användarflödet |
+| Buller | 3-bands 2.5D-bullerskiss med monotona intervall | `src/buller/skiss.py`<br>`src/buller/vaxel.py`<br>`src/buller/losare_skiss.py`<br>`src/buller/losare_k21.py` | K21 (lösaren buller.skiss) | skiss | I användarflödet |
+| Buller | Flernivå-buller (2+1-hybrid med växel) | `src/buller/vaxel.py`<br>`src/buller/nord2000/snabblage.py`<br>`src/buller/losare_skiss.py`<br>`src/buller/losare_k21.py` | K21 (lösaren buller.hybrid) | skiss | I användarflödet |
 | Ekologi | Kretsteoretisk konnektivitet | `src/ekologi/krets.py`<br>`src/ekologi/motstand.py`<br>`src/ekologi/habitat.py`<br>`src/karna/ekologi_losare.py` | K44, K45 | skiss | I användarflödet |
 | Ekologi | PC, ECA och dPC | `src/ekologi/konnektivitet.py`<br>`src/ekologi/typer.py`<br>`src/webb/ekologi_analys.py` | K44, K45 | skiss | I användarflödet |
 | Ekologi | Monotona osäkerhetsintervall | `src/ekologi/intervall.py`<br>`src/karna/ekologi_losare.py` | K45 | skiss | I användarflödet |
@@ -227,6 +229,30 @@ $$ g_{\text{krit}} = -\,c_0\,\frac{\bigl(\sqrt{2h_s} + \sqrt{2h_r}\bigr)^2}{d^2}
 - **Facittest:** tests/buller/test_optimering.py (matchar brute force, k = 3); tests/rutt/test_kritiska.py (brute force; 400 noder och 760 kanter under 0,05 s); tests/ekologi/test_facit_g.py (G6: CELF väljer ekodukt först); tests/luft/test_kanslighet.py
 - **Status:** skiss (metodstatus); i användarflödet
 - **Observera:** Buller-, rutt- och ekologivarianterna nås via webb-API och "Fristående räknare" i webbklienten (`extranalyser.ts`); luftvarianten är ännu en fristående modul. Skuggzonsdetektorn är en geometrisk tumregel, inte en del av Nord2000-kärnan. 1,25 ms för 400 noder och 760 kanter vid k = 5 är en enstaka mätning ur STATUS 2026-11-22; testet kräver bara under 50 ms.
+
+### 3-bands 2.5D-bullerskiss med monotona intervall (`buller.skiss`)
+
+Linjär energiöverföringsoperator T i 3 för-A-vägda makroband (125, 500, 2 000 Hz) ur Nord2000-källmodellen med 2.5D tak-/sidodiffraktion, 1:a ordningens spegelreflexer, monotont osäkerhetsintervall [L_min, L_max], källfördelning per vägsegment och automatisk riskbitmask.
+
+$$ p^2(r) = \sum_{s,h,b} W_{s,h,b}\, T_{s,h \to r, b}, \qquad L_{\min}(r) \le L_{\text{skiss}}(r) \le L_{\max}(r) $$
+
+- **Kod:** `src/buller/skiss.py`, `src/buller/vaxel.py`, `src/buller/losare_skiss.py`, `src/buller/losare_k21.py`
+- **Kontrakt:** K21 (lösaren buller.skiss)
+- **Facittest:** tests/buller/test_skiss.py; tests/buller/test_vaxel.py; tests/buller/test_losare_k21.py; tools/validera_buller_skiss.py
+- **Status:** skiss (metodstatus); i användarflödet
+- **Observera:** Ej konform med Nord2000 (nord2000_konform = False). Överföringsoperatorn T cachas på geometri-hash (SHA-256) för snabb trafikändring och lokal omräkning.
+
+### Flernivå-buller (2+1-hybrid med växel) (`buller.hybrid`)
+
+Kör snabb 3-bands 2.5D-skiss för raster och fasader och väljer deterministiskt ut kritiska K11-fasadpunkter via riskväxeln (NARA_RIKTVARDE, SKUGGZONSKANT, SLUTEN_GARD, LANG_MJUK_MARK) för punktvis omräkning med Nord2000-kärnan i oktav- eller fulläge.
+
+$$ L_{\text{hybrid}}(r) = \begin{cases} L_{\text{Nord2000, oktav}}(r), & r \in \mathcal{V}_{\text{växel}} \\ L_{\text{skiss}}(r), & \text{annars} \end{cases} $$
+
+- **Kod:** `src/buller/vaxel.py`, `src/buller/nord2000/snabblage.py`, `src/buller/losare_skiss.py`, `src/buller/losare_k21.py`
+- **Kontrakt:** K21 (lösaren buller.hybrid)
+- **Facittest:** tests/buller/test_vaxel.py; tests/buller/test_losare_k21.py; tools/validera_buller_skiss.py
+- **Status:** skiss (metodstatus); i användarflödet
+- **Observera:** Ej konform med Nord2000 (nord2000_konform = False). Budgettak max 500 kritiska punkter med explicit avklippt-flagga och antal_overblivna.
 
 ## 7. Ekologi
 

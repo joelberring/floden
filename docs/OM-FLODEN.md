@@ -4,7 +4,7 @@
 
 Uppdaterad 2026-11-25. Floden är en öppen modell som räknar skyfall, dagsljus och sol, ekologi och luft på gatunivå, före och efter ett förslag. Buller finns som metodkärna under utveckling. Floden räknar och språkmodellen äger aldrig ett tal: varje tal har belägg i en beräkning. Den här sidan säger vad Floden kan nu, vad planen är och hur Floden förhåller sig till andra verktyg, med källa för varje uppgift.
 
-**Metodstatus:** Alla metoder är skisser: ingen metod är klassad som rapportmetod av en människa. Skiss: 16 av 16 metoder i registret. Klassningen sätts bara i `data/mcp/metodstatus.toml`.
+**Metodstatus:** Alla metoder är skisser: ingen metod är klassad som rapportmetod av en människa. Skiss: 18 av 18 metoder i registret. Klassningen sätts bara i `data/mcp/metodstatus.toml`.
 
 ## 1. Vad Floden kan nu
 
@@ -147,6 +147,8 @@ Uppdaterad 2026-11-25. Floden är en öppen modell som räknar skyfall, dagsljus
 | --- | --- | --- |
 | Nord2000 referenskärna | skiss | Kommandorad, MCP och testsvit |
 | CELF: submodulärt val av åtgärder | skiss | I användarflödet |
+| 3-bands 2.5D-bullerskiss med monotona intervall | skiss | I användarflödet |
+| Flernivå-buller (2+1-hybrid med växel) | skiss | I användarflödet |
 
 **Testat**
 

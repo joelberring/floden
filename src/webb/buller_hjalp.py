@@ -43,7 +43,6 @@ from buller.losare_k21 import (
     SKISSMARKNING_K21,
     SKISSVARNING,
     BullerK21Fel,
-    BullerNord2000,
 )
 from buller.losare_k21 import METODSTATUS as BULLER_METODSTATUS
 from buller.rust_brygga import BullerRustFel, rust_lage, rust_tillganglig
@@ -59,7 +58,7 @@ from geografi.trafik_lager import (
     spara_projekt_trafik_justeringar,
     validera_trafik_justering,
 )
-from karna.analyslosare import LosarFel, LosarKontext
+from karna.analyslosare import Analyslosare, LosarFel, LosarKontext
 from karna.geometri import GeometriFel
 from karna.geometri.lasa import alla_byggnader
 from karna.resultatcache import ResultatCache
@@ -68,7 +67,15 @@ from karna.rutscenario import ScenarioFel as RutScenarioFel
 from karna.scenario import Andring, Planscenario, ScenarioFel, skriv_scenario
 from karna.utredning import ScenarioSpec
 from lapp.cad_bim import CRS_EPSG_3011
+from lapp.kontrakt import LappFel
 from testsvit.k1_io import las_geotiff
+from webb.buller_skiss_hjalp import (
+    berika_skiss_sammanfattning,
+    komplettera_buller_svarsfalt,
+    ladda_vagsegment_fran_projekt_trafik,
+    skapa_buller_losare_och_param,
+    validera_buller_webb_metod,
+)
 from webb.fel import FlodenWebbFel
 from webb.gyf_utci import (
     FLODEN_MAX_WEBB_PNG_CACHE_MB_ENV,
@@ -382,6 +389,7 @@ def _materialisera_efter_scenario(
         RutScenarioFel,
         ScenarioFel,
         GeometriFel,
+        LappFel,
         KeyError,
         TypeError,
         ValueError,
@@ -487,7 +495,7 @@ def _rendera_buller_lager(
 
 
 def _kor_en_buller_scen(
-    losare: BullerNord2000,
+    losare: Analyslosare,
     scen: RutScenario,
     parametrar: Mapping[str, Any],
     utmapp: Path,
@@ -751,60 +759,34 @@ def kor_buller_analys(
             "Fältet 'andringar' måste vara en lista av K9-ändringar.", status_kod=400
         )
 
-    webb_nycklar = {"omrade_id", "projekt_id", "scenario", "ritlager", "andringar"}
+    webb_nycklar = {"omrade_id", "projekt_id", "scenario", "ritlager", "andringar", "metod"}
+    metod = validera_buller_webb_metod(payload.get("metod"))
     losar_param_in = {k: v for k, v in payload.items() if k not in webb_nycklar}
     webb_skiss_varningar: list[str] = []
 
+    if "vagsegment" not in losar_param_in or losar_param_in.get("vagsegment") is None:
+        trafik_seg, trafik_varn = ladda_vagsegment_fran_projekt_trafik(
+            kartverktyg, omrade_id, hamta_trafik_fn=hamta_projekt_trafik
+        )
+        losar_param_in["vagsegment"] = trafik_seg
+        webb_skiss_varningar.extend(trafik_varn)
+
     begard_karna = str(losar_param_in.get("karna", "nord2000"))
-    rust_aktiv = _rust_snabbkarna_aktiv(begard_karna)
-
-    if "reflexordning" not in losar_param_in:
-        if rust_aktiv:
-            losar_param_in["reflexordning"] = 1
-        else:
-            losar_param_in["reflexordning"] = 0
-            webb_skiss_varningar.append(
-                "Snabbskiss i Steg 2 använder direkta banor och skärmning (reflexordning=0) för "
-                "låg svarstid och begränsad minnesanvändning; ange reflexordning=1 uttryckligen "
-                "för första ordningens fasadreflexer."
-            )
-
-    losare = BullerNord2000()
-    try:
-        validerade_param = losare.validera_parametrar(losar_param_in)
-    except (BullerK21Fel, LosarFel, ValueError) as exc:
-        raise FlodenWebbFel(str(exc), status_kod=400) from exc
-
+    rust_aktiv = metod == "nord2000" and _rust_snabbkarna_aktiv(begard_karna)
     max_k1_celler = max_buller_celler()
     max_raster = max_buller_rasterceller()
     max_fasad = max_buller_fasadpunkter()
-    if (
-        "max_rasterceller" in losar_param_in
-        and int(validerade_param["max_rasterceller"]) > max_raster
-    ):
-        raise FlodenWebbFel(
-            f"Begärt 'max_rasterceller' ({validerade_param['max_rasterceller']}) överstiger "
-            f"serverns gräns på {max_raster} mottagarceller "
-            f"({FLODEN_MAX_BULLER_RASTERCELLER_ENV}). "
-            "Minska max_rasterceller eller öka raster_cell_m.",
-            status_kod=400,
-        )
-    if (rust_aktiv and "max_rasterceller" not in losar_param_in) or (
-        int(validerade_param["max_rasterceller"]) > max_raster
-    ):
-        validerade_param["max_rasterceller"] = max_raster
 
-    if (
-        "max_fasadpunkter" in losar_param_in
-        and validerade_param["max_fasadpunkter"] is not None
-        and int(validerade_param["max_fasadpunkter"]) > max_fasad
-    ):
-        raise FlodenWebbFel(
-            f"Begärt 'max_fasadpunkter' ({validerade_param['max_fasadpunkter']}) överstiger "
-            f"serverns gräns på {max_fasad} fasadpunkter ({FLODEN_MAX_BULLER_FASADPUNKTER_ENV}). "
-            "Minska max_fasadpunkter eller öka fasad_steg_m.",
-            status_kod=400,
-        )
+    losare, validerade_param, losar_varn = skapa_buller_losare_och_param(
+        metod,
+        losar_param_in,
+        rust_aktiv=rust_aktiv,
+        max_raster=max_raster,
+        max_fasad=max_fasad,
+        max_raster_env=FLODEN_MAX_BULLER_RASTERCELLER_ENV,
+        max_fasad_env=FLODEN_MAX_BULLER_FASADPUNKTER_ENV,
+    )
+    webb_skiss_varningar.extend(losar_varn)
 
     rutor = _projekt_k1_v2_rutor(kartverktyg, projekt_tjanst, omrade_id)
 
@@ -885,7 +867,7 @@ def kor_buller_analys(
                 validerade_param["segment_langd_m"] = _begransa_segment_langd(
                     vag_l, 10.0, 25.0, 40.0
                 )
-    else:
+    elif metod == "nord2000":
         if n_bygg_utsnitt > _WEBB_TAT_BYGGNADER_TROSKEL:
             if "fasad_steg_m" not in losar_param_in:
                 validerade_param["fasad_steg_m"] = _WEBB_SKISS_FASAD_STEG_M
@@ -955,6 +937,10 @@ def kor_buller_analys(
             inline_andringar=inline_andringar,
         )
 
+    from webb.fragor import fore_tung_berakning
+
+    fore_tung_berakning()  # Indata och L7 validerade; ta tung plats före lösaren (även i nuläge).
+
     with tempfile.TemporaryDirectory(prefix="floden-buller-") as tmp_str:
         tmp_rot = Path(tmp_str)
         fore_scen = _bygg_rutscenario_fran_rutor(rutor, "fore")
@@ -978,6 +964,7 @@ def kor_buller_analys(
 
     signatur = {
         "omrade_id": omrade_id,
+        "metod": metod,
         "fore": fore_scen.nyckel[:16],
         "sc": sc_nyckel,
         "param": validerade_param,
@@ -1021,10 +1008,10 @@ def kor_buller_analys(
             lo=0.0, hi=max(abs(d_lo), abs(d_hi), 1.0), lager_cache=lager_cache,
         )
 
+    sam_fore = berika_skiss_sammanfattning(sam_fore, fasad_fore, metod=metod)
+    if sam_efter is not None:
+        sam_efter = berika_skiss_sammanfattning(sam_efter, fasad_efter, metod=metod)
     aktiv_sam = dict(sam_efter if sam_efter is not None else sam_fore)
-    aktiv_sam["nord2000_konform"] = False
-    aktiv_sam["metodstatus"] = BULLER_METODSTATUS
-    aktiv_sam["rapport_sparrad"] = RAPPORT_SPARRAD
     aktiv_fasad = fasad_efter if fasad_efter is not None else fasad_fore
     aktiv_lager = lager["ekvivalent_ljudniva_dba_efter"] or lager["ekvivalent_ljudniva_dba_fore"]
     varningar = list(dict.fromkeys([
@@ -1032,13 +1019,14 @@ def kor_buller_analys(
         *(sam_fore.get("varningar") or ()), *((sam_efter or {}).get("varningar") or ()),
     ]))
 
-    return {
+    svar: dict[str, Any] = {
         "format": FORMAT_BULLER_WEBB,
         "k21_format": FORMAT_BULLER_K21,
         "koordinatsystem": KOORDINATSYSTEM_EPSG,
         "hojdsystem": HOJDSYSTEM,
         "omrade_id": omrade_id,
         "scenario": scenario,
+        "metod": metod,
         "nord2000_konform": False,
         "metodstatus": BULLER_METODSTATUS,
         "rapport_sparrad": RAPPORT_SPARRAD,
@@ -1055,6 +1043,7 @@ def kor_buller_analys(
         "png": aktiv_lager["png"] if aktiv_lager is not None else None,
         "varningar": varningar,
     }
+    return komplettera_buller_svarsfalt(svar, aktiv_sam, metod=metod)
 
 
 # ----------------------------------------------------------------- 4. Projektets väglänkar & trafik

@@ -54,7 +54,9 @@ class JamforFel(Exception):
 
 
 ICKE_RASTER_UTDATA: dict[str, tuple[str, ...]] = {
+    "buller.hybrid": ("fasad_buller", "buller_sammanfattning", "flagga_mask"),
     "buller.nord2000": ("fasad_buller", "buller_sammanfattning"),
+    "buller.skiss": ("fasad_buller", "buller_sammanfattning", "flagga_mask"),
     "dagsljus.horisont": ("horisont", "horisont_meta"),
     "dagsljus.skuggmask_vid_klockslag": ("skuggmask_meta",),
     "dagsljus.soltimmar_fasad": ("soltimmar_fasad",),
