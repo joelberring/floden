@@ -1,0 +1,114 @@
+{
+  "omrade": "goteborg_haga_nya_allen",
+  "projektruta_3011": [
+    -209900.0,
+    6413640.0,
+    -209620.0,
+    6413920.0
+  ],
+  "regn_mm": 40.0,
+  "kontrollpunkter": 597,
+  "andel_inom_10cm": 0.9698,
+  "andel_ratt_djupklass": 0.9698,
+  "punkter_mer_an_en_klass_for_lag": 0,
+  "medianfel_m": 0.0,
+  "max_fel_m": 0.9998,
+  "min_fel_m": -0.1726,
+  "mottagare_andring_over_5cm": 3,
+  "mottagare_ratt_tecken_antal": 3,
+  "andel_ratt_tecken": 1.0,
+  "mottagare": [
+    {
+      "id": "nya_allen",
+      "facit_fore_m": 0.0434,
+      "facit_efter_m": 0.0434,
+      "facit_diff_m": -0.0,
+      "upp_fore_m": 0.0011,
+      "upp_efter_m": 0.0011,
+      "upp_diff_m": 0.0,
+      "ratt_tecken": true
+    },
+    {
+      "id": "vastlanken_kant",
+      "facit_fore_m": 3.0174,
+      "facit_efter_m": 3.0167,
+      "facit_diff_m": -0.0007,
+      "upp_fore_m": 4.0167,
+      "upp_efter_m": 4.001,
+      "upp_diff_m": -0.0158,
+      "ratt_tecken": true
+    },
+    {
+      "id": "sprangkullsgatan",
+      "facit_fore_m": 0.0169,
+      "facit_efter_m": 0.0169,
+      "facit_diff_m": 0.0,
+      "upp_fore_m": 0.0,
+      "upp_efter_m": 0.0,
+      "upp_diff_m": 0.0,
+      "ratt_tecken": true
+    },
+    {
+      "id": "haga_magasin_kant",
+      "facit_fore_m": 0.0576,
+      "facit_efter_m": 0.1349,
+      "facit_diff_m": 0.0773,
+      "upp_fore_m": 0.0,
+      "upp_efter_m": 0.1112,
+      "upp_diff_m": 0.1112,
+      "ratt_tecken": true
+    },
+    {
+      "id": "haga_magasin_centrum",
+      "facit_fore_m": 0.3301,
+      "facit_efter_m": 0.4038,
+      "facit_diff_m": 0.0737,
+      "upp_fore_m": 0.2629,
+      "upp_efter_m": 0.3803,
+      "upp_diff_m": 0.1174,
+      "ratt_tecken": true
+    },
+    {
+      "id": "haga_uppfyllnad",
+      "facit_fore_m": 1.2424,
+      "facit_efter_m": 1.0078,
+      "facit_diff_m": -0.2346,
+      "upp_fore_m": 1.4307,
+      "upp_efter_m": 1.3757,
+      "upp_diff_m": -0.055,
+      "ratt_tecken": true
+    }
+  ],
+  "uppstroms_fore_info": {
+    "yttre_rotsankor": 108,
+    "rutans_lov": 1045,
+    "yttre_lovdelar": 392,
+    "celler_yttre_lov": 13235,
+    "nedstroms_utlopp": 47,
+    "regn_pa_yttre_lov_m3": 869.1,
+    "overfall_fran_sankor_langre_bort_m3": 1516.9,
+    "ej_placerat_m3": 0.0,
+    "utokningsvarv": 1,
+    "inkopplade_vid_behov": [
+      2247
+    ],
+    "takvatten_deduplicerad": true
+  },
+  "uppstroms_efter_info": {
+    "yttre_rotsankor": 108,
+    "rutans_lov": 1054,
+    "yttre_lovdelar": 392,
+    "celler_yttre_lov": 13235,
+    "nedstroms_utlopp": 47,
+    "regn_pa_yttre_lov_m3": 869.1,
+    "overfall_fran_sankor_langre_bort_m3": 1516.9,
+    "ej_placerat_m3": 0.0,
+    "utokningsvarv": 1,
+    "inkopplade_vid_behov": [
+      2247
+    ],
+    "takvatten_deduplicerad": true
+  },
+  "tid_s": 20.41,
+  "godkand_2026_12_04": true
+}

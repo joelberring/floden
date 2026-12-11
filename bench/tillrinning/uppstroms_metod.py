@@ -218,17 +218,23 @@ def kor_projekt(geografi: str, forslag: str = "", dynamik: bool = False) -> dict
     rc = f.bbox(prc)
     x0, y0, x1, y1 = f.xy(*rc)
     m = _mosaik((x0 - g.E0_M, y0 - g.N0_M, x1 - g.E0_M, y1 - g.N0_M), geografi, forslag)
-    from sankgraf.uppstroms import kontrollera_k1_rutor
-
-    k1_info = kontrollera_k1_rutor(f, [g.DATA / "k1"], prc)
     t_las = time.perf_counter() - t0
     _, _, regn_mm = g.regn_serie()
     regn_m = regn_mm / 1000.0
     t1 = time.perf_counter()
-    sk = skarva_med_utokning(f, prc, m["mark_z"], m["markslag"], m["geo"], regn_m, brytlinjer=tuple(m["brytlinjer"]),
-                             oppningar=tuple(m["oppningar"]))  # fmt: skip
+    sk = skarva_med_utokning(
+        f, prc, m["mark_z"], m["markslag"], m["geo"], regn_m,
+        brytlinjer=tuple(m["brytlinjer"]), oppningar=tuple(m["oppningar"]),
+        k1_rotter=[g.DATA / "k1"],
+    )  # fmt: skip
+    k1_info = {
+        k: sk.info[k]
+        for k in ("k1_rutor_kontrollerade", "k1_rutor_i_projektrutan")
+        if k in sk.info
+    }
     t_skarv = time.perf_counter() - t1
-    graf = _med_takvatten(sk.graf, m)
+    sk = _med_takvatten(sk, m, regn_m)
+    graf = sk.graf
     noter = f.kontrollera(regn_m=regn_m, takvatten=graf.takvatten is not None, avtappning=False, cellstorlek_m=f.px)
     res = statisk_fyllning(graf, sk.regn_raster(regn_m), extra_lov_m3=sk.extra_lov_m3)
     t_fyll = time.perf_counter() - t1
@@ -255,15 +261,16 @@ def kor_projekt(geografi: str, forslag: str = "", dynamik: bool = False) -> dict
     return info
 
 
-def _med_takvatten(graf: Any, m: dict[str, Any]) -> Any:
-    """Takvatten på grafen som i kärnans flerrutsväg (`_bygg_sankgraf_for_rutor`)."""
+def _med_takvatten(sk: Any, m: dict[str, Any], regn_m: float) -> Any:
+    """Takvatten på grafen med kantringsdeduplicering som i kärnans flerrutsväg."""
     from sankgraf.takvatten import bygg_takvatten
     from sankgraf.typer import MARKSLAG_BYGGNAD
 
+    graf = sk.graf
     oppning_mask = np.asarray((m["markslag"] == MARKSLAG_BYGGNAD) & (graf.markslag != MARKSLAG_BYGGNAD), dtype=np.bool_)
     tv = bygg_takvatten(graf.mark_z, graf.markslag, graf.geo, byggnader=m["takpolygoner"], andel_ledning=0.0,
                         oppning_mask=oppning_mask if np.any(oppning_mask) else None)  # fmt: skip
-    return replace(graf, takvatten=tv)
+    return sk.med_takvatten(tv, regn_m)
 
 
 def kor_jamforelse(geografi: str, fall: str) -> dict[str, Any]:

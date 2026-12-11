@@ -18,7 +18,7 @@ MUTATIONER = {
     "overfall_utifran_bort": ("            extra[mal_id] = extra.get(mal_id, 0.0) + v_\n", "            pass\n"),
     "i_rutan_dubbelt": ("            & ~i_rutan_rot[kalla_rot]\n", ""),
     "mottagare_som_utlopp": ("        if m >= 0 and not vald_rot[m]:\n            nedstroms[m] = True\n", "        pass\n"),
-    "dynamik_graf": ("        return replace(graf, noder=noder)\n\n    def efter_fyllning", "        return graf\n\n    def efter_fyllning"),
+    "dynamik_graf": ("        return replace(graf, noder=noder, takvatten=ny_tv)\n\n    def efter_fyllning", "        return graf\n\n    def efter_fyllning"),
     "ram": ("    gp = _granspar(ram_ct, ram_akt, ram_z, kb_ram, anvand_rust)", "    gp = _granspar(ct2.astype(ct_typ), aktiv, eff_z, kb, anvand_rust)"),
     "ut_celler": ("        ct[ut_celler] = np.where(ok, n_w + del_f[slut], HAV_NOD_ID)", "        ct[ut_celler] = HAV_NOD_ID"),
     "ringkontroll": (
@@ -29,7 +29,7 @@ MUTATIONER = {
     "utokning": ("        extra |= nya\n", "        break\n"),
     "utlopp_genom_rutan": ("    sel_f = kand_f & ((ct_of0 >= 0) | in_rutan)", "    sel_f = kand_f & (ct_of0 >= 0)"),
     "aterkommande_utlopp": ("        utlopp = nedstroms[r_] | ((ov_rot[r_] <= w) & ~aterv[r_])", "        utlopp = nedstroms[r_] | (ov_rot[r_] <= w)"),
-    "k1_kontroll": ("        uppstroms.kontrollera_k1(rutor)\n", ""),
+    "k1_kontroll": ("            k1_info = kontrollera_k1_rutor(f, k1_rotter, projekt_rc)", "            k1_info = {}"),
 }
 TESTER = ["tests/sankgraf/test_uppstroms.py", "tests/karna/test_uppstroms_p1c.py"]
 
@@ -38,7 +38,7 @@ def main(argv: list[str]) -> int:
     valda = {k: v for k, v in MUTATIONER.items() if not argv or k in argv}
     overlevande = []
     for namn, (a, b) in valda.items():
-        fil = KARNA if namn == "k1_kontroll" else SRC
+        fil = SRC
         orig = fil.read_text(encoding="utf-8")
         if a not in orig:
             raise SystemExit(f"Mutationen {namn} hittar inte sin rad.")

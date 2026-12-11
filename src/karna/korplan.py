@@ -518,6 +518,15 @@ def _overlappar_fokus(ruta: Ruta, fokus: tuple[float, float, float, float]) -> b
     return ruta.x_max > x0 and ruta.x_min < x1 and ruta.y_max > y0 and ruta.y_min < y1
 
 
+def _uppstroms_meta_hash(parametrar: Mapping[str, Any]) -> str | None:
+    """SHA-256 av K52-förberäkningens `meta.json` för K21-cache-invalidering (None om ej satt)."""
+    raw = parametrar.get("uppstroms_forberakning")
+    if not raw:
+        return None
+    meta_fil = Path(str(raw)) / "meta.json"
+    return sha256_fil(meta_fil) if meta_fil.is_file() else "saknad"
+
+
 def planera(fraga: KorbarFraga, cache: ResultatCache) -> Plan:
     """Materialiserar scenarier och räknar fram alla jobbnycklar utan att köra lösarna."""
     scenarier = {sid: materialisera_scenario(spec, cache) for sid, spec in fraga.scenarier.items()}
@@ -569,6 +578,7 @@ def planera(fraga: KorbarFraga, cache: ResultatCache) -> Plan:
                         ber[b] = list(alla)
                     else:
                         ber[b] = [(rid, n) for rid, n in alla if rid in rut_ids]
+                upp_hash = _uppstroms_meta_hash(parametrar)
                 objekt = {
                     "slag": "jobb",
                     "losare": losare.namn,
@@ -579,6 +589,7 @@ def planera(fraga: KorbarFraga, cache: ResultatCache) -> Plan:
                     "ruta": None if ruta is None else ruta.ruta_id,
                     "rutor": sorted([r.ruta_id, r.hash] for r in rutor),
                     "beroenden": {k: sorted(v) for k, v in sorted(ber.items())},
+                    **({"uppstroms_meta_sha256": upp_hash} if upp_hash is not None else {}),
                     **(
                         {"fokus": [float(c) for c in analys.fokus]}
                         if (
