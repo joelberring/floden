@@ -111,12 +111,24 @@ class _Uppstroms:
         self.sk: Any = None
         self.noter: list[str] = []
 
-    def kontrollera(self, *, regn_m: float, takvatten: bool, avtappning: bool, px: float) -> None:
+    def kontrollera(
+        self,
+        *,
+        regn_m: float,
+        takvatten: bool,
+        avtappning: bool,
+        px: float,
+        takvatten_andel_ledning: float | None = None,
+    ) -> None:
         from sankgraf.uppstroms import UppstromsFel
 
         try:
             self.noter = self.f.kontrollera(
-                regn_m=regn_m, takvatten=takvatten, avtappning=avtappning, cellstorlek_m=px
+                regn_m=regn_m,
+                takvatten=takvatten,
+                avtappning=avtappning,
+                cellstorlek_m=px,
+                takvatten_andel_ledning=takvatten_andel_ledning,
             )
         except UppstromsFel as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc
@@ -131,19 +143,36 @@ class _Uppstroms:
         except UppstromsFel as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc
 
-    def bygg(self, geo: Any, mark: Any, slag: Any, rec: Any, bryt: Any, opp: Any) -> Any:
+    def bygg(
+        self,
+        geo: Any,
+        mark: Any,
+        slag: Any,
+        rec: Any,
+        bryt: Any,
+        opp: Any,
+        *,
+        rutor: Sequence[Any] = (),
+    ) -> Any:
         from sankgraf.uppstroms import UppstromsFel, skarva_med_utokning
 
-        if rec is not None and bool(np.any(rec)):
-            raise LosarFel(f"{self.namn}: uppströmsmetoden stöder inte öppna recipienter ännu.")
+        rotter = sorted({Path(r.mapp).resolve().parent for r in rutor}) if rutor else None
         try:
             self.sk = skarva_med_utokning(
                 self.f, self.prc, np.asarray(mark, dtype=np.float32),
                 np.asarray(slag, dtype=np.uint8), geo, self.regn_m,
                 brytlinjer=tuple(bryt), oppningar=tuple(opp),
+                recipient_mask=np.asarray(rec, dtype=bool) if rec is not None else None,
+                k1_rotter=rotter,
+                tillat_okontrollerad_k1=not bool(self.f.meta.get("k1_kontrollsummor")),
             )  # fmt: skip
         except UppstromsFel as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc
+        self.k1_info = {
+            k: self.sk.info[k]
+            for k in ("k1_rutor_kontrollerade", "k1_rutor_i_projektrutan")
+            if k in self.sk.info
+        }
         return self.sk.graf
 
     def matvarden(self, nod_volym_m3: Mapping[int, float] | None, ut_m3: float) -> dict[str, Any]:
@@ -362,9 +391,12 @@ class StatiskFyllning(Analyslosare):
         extra_kw: dict[str, Any] = {}
         if upp is not None:
             upp.kontrollera(
-                regn_m=regn_mm / 1000.0, takvatten=graf.takvatten is not None,
-                avtappning=avt_raster is not None, px=float(geo.pixelstorlek_x),
-            )  # fmt: skip
+                regn_m=regn_mm / 1000.0,
+                takvatten=graf.takvatten is not None,
+                avtappning=avt_raster is not None,
+                px=float(geo.pixelstorlek_x),
+                takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
+            )
             regn_in = upp.sk.regn_raster(regn_mm / 1000.0)
             extra_kw["extra_lov_m3"] = upp.sk.extra_lov_m3
         res = statisk_fyllning(
@@ -609,9 +641,12 @@ class Dynamik(Analyslosare):
             # regnförlopp; överfall från sänkor längre bort kommer in utan fördröjning).
             regn_tot_m = upp.regn_m
             upp.kontrollera(
-                regn_m=regn_tot_m, takvatten=graf.takvatten is not None,
-                avtappning=False, px=float(geo.pixelstorlek_x),
-            )  # fmt: skip
+                regn_m=regn_tot_m,
+                takvatten=graf.takvatten is not None,
+                avtappning=False,
+                px=float(geo.pixelstorlek_x),
+                takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
+            )
             graf = upp.sk.dynamik_graf(graf, regn_tot_m)
             upp_matt = upp.matvarden(None, 0.0)
         # Avtappningen i dynamiken behöver ingen varaktighet; den gäller hela förloppet.
@@ -1723,7 +1758,7 @@ def _bygg_sankgraf_for_rutor(
     try:
         if uppstroms is not None:
             graf = uppstroms.bygg(
-                glob_geo, glob_mark, glob_slag, glob_rec, brytlinjer, oppningar
+                glob_geo, glob_mark, glob_slag, glob_rec, brytlinjer, oppningar, rutor=rutor
             )
         elif glob_rec is not None:
             graf = bygg_sankgraf(
@@ -1762,7 +1797,11 @@ def _bygg_sankgraf_for_rutor(
                 andel_ledning=takvatten_andel_ledning,
                 oppning_mask=oppning_mask if np.any(oppning_mask) else None,
             )
-            graf = replace(graf, takvatten=tv)
+            if uppstroms is not None:
+                uppstroms.sk = uppstroms.sk.med_takvatten(tv, uppstroms.regn_m)
+                graf = uppstroms.sk.graf
+            else:
+                graf = replace(graf, takvatten=tv)
             del oppning_mask
     except SankGrafFel as exc:
         raise LosarFel(f"{namn}: {exc}") from exc
@@ -2042,19 +2081,14 @@ def _extrahera_uppstroms_for_k21(
     metod = spec["metod"]
     min_yta = float(spec["min_tillrinning_m2"])
     yttre_mappar = _hitta_yttre_k1_rutor(namn, scenario_rutor, mal_geo, spec)
-    if not yttre_mappar:
-        return RandInflode(
-            punkter=(),
-            nar_yttre_kant=True,
-            metod=metod,
-            min_tillrinning_m2=min_yta,
-            varningar=(UPPSTROMS_RAND_OPPEN_VARNING,),
-        )
 
     dx = float(mal_geo.pixelstorlek_x)
     dy = float(mal_geo.pixelstorlek_y)
     epsg = int(mal_geo.epsg)
     yttre_delar: list[
+        tuple[GeoTransformInfo, NDArray[np.float32], NDArray[np.uint8], NDArray[np.bool_] | None]
+    ] = []
+    scenario_delar: list[
         tuple[GeoTransformInfo, NDArray[np.float32], NDArray[np.uint8], NDArray[np.bool_] | None]
     ] = []
     har_yttre_rec = mal_recipient_mask is not None
@@ -2067,7 +2101,13 @@ def _extrahera_uppstroms_for_k21(
         for tp in _las_takpolygoner_for_rutor(scenario_rutor):
             tak_karta.setdefault(tp.byggnad_id, tp)
 
-    for mapp in yttre_mappar:
+    def _las_och_samla(
+        mapp: Path,
+        mal_lista: list[tuple[
+            GeoTransformInfo, NDArray[np.float32], NDArray[np.uint8], NDArray[np.bool_] | None
+        ]],
+    ) -> None:
+        nonlocal har_yttre_rec
         z_r, g_r = las_geotiff(mapp / "mark.tif")
         ms_r, _ = las_geotiff(mapp / "markslag.tif")
         z_arr = np.asarray(z_r, dtype=np.float32)
@@ -2077,11 +2117,11 @@ def _extrahera_uppstroms_for_k21(
             or abs(g_r.pixelstorlek_x - dx) > 1e-6
             or abs(g_r.pixelstorlek_y - dy) > 1e-6
         ):
-            continue
+            return
         off_c = (float(g_r.x_min) - float(mal_geo.x_min)) / dx
         off_r = (float(mal_geo.y_max) - float(g_r.y_max)) / dy
         if abs(off_c - round(off_c)) > 1e-3 or abs(off_r - round(off_r)) > 1e-3:
-            continue
+            return
         opp_fil = mapp / "oppningar.gpkg"
         if opp_fil.is_file():
             opp_r = las_oppningar_fran_gpkg(opp_fil)
@@ -2093,7 +2133,7 @@ def _extrahera_uppstroms_for_k21(
             rec_raw_r, _ = las_geotiff(rec_fil_r)
             rec_r_arr = np.asarray(rec_raw_r, dtype=np.uint8) > 0
             har_yttre_rec = True
-        yttre_delar.append((g_r, z_arr, ms_arr, rec_r_arr))
+        mal_lista.append((g_r, z_arr, ms_arr, rec_r_arr))
         bryt_fil = mapp / "brytlinjer.gpkg"
         if bryt_fil.is_file():
             for b in las_brytlinjer_fran_gpkg(bryt_fil):
@@ -2107,7 +2147,21 @@ def _extrahera_uppstroms_for_k21(
                 for tp in las_takpolygoner(bygg_fil):
                     tak_karta.setdefault(tp.byggnad_id, tp)
 
-    if not yttre_delar:
+    for mapp in yttre_mappar:
+        _las_och_samla(mapp, yttre_delar)
+
+    # Bugg E-rättelse: inkludera projektets egna scenario_rutor som sträcker sig utanför fokus.
+    for r in scenario_rutor:
+        if (
+            float(r.x_min) < float(mal_geo.x_min) - 1e-6
+            or float(r.x_max) > float(mal_geo.x_max) + 1e-6
+            or float(r.y_min) < float(mal_geo.y_min) - 1e-6
+            or float(r.y_max) > float(mal_geo.y_max) + 1e-6
+        ):
+            _las_och_samla(Path(r.mapp), scenario_delar)
+
+    alla_delar = yttre_delar + scenario_delar
+    if not alla_delar:
         return RandInflode(
             punkter=(),
             nar_yttre_kant=True,
@@ -2116,10 +2170,10 @@ def _extrahera_uppstroms_for_k21(
             varningar=(UPPSTROMS_RAND_OPPEN_VARNING,),
         )
 
-    ux_min = min(float(mal_geo.x_min), min(float(g.x_min) for g, _, _, _ in yttre_delar))
-    ux_max = max(float(mal_geo.x_max), max(float(g.x_max) for g, _, _, _ in yttre_delar))
-    uy_min = min(float(mal_geo.y_min), min(float(g.y_min) for g, _, _, _ in yttre_delar))
-    uy_max = max(float(mal_geo.y_max), max(float(g.y_max) for g, _, _, _ in yttre_delar))
+    ux_min = min(float(mal_geo.x_min), min(float(g.x_min) for g, _, _, _ in alla_delar))
+    ux_max = max(float(mal_geo.x_max), max(float(g.x_max) for g, _, _, _ in alla_delar))
+    uy_min = min(float(mal_geo.y_min), min(float(g.y_min) for g, _, _, _ in alla_delar))
+    uy_max = max(float(mal_geo.y_max), max(float(g.y_max) for g, _, _, _ in alla_delar))
 
     ub = int(round((ux_max - ux_min) / dx))
     uh = int(round((uy_max - uy_min) / dy))
@@ -2129,7 +2183,9 @@ def _extrahera_uppstroms_for_k21(
         np.zeros((uh, ub), dtype=np.bool_) if har_yttre_rec else None
     )
 
-    for g_r, z_r, ms_r, rec_r in yttre_delar:
+    # Strikt överlappsordning: (1) yttre_mappar, (2) utskjutande scenario_rutor (bevarar K3/K9),
+    # (3) mal_* över fokus.
+    for g_r, z_r, ms_r, rec_r in alla_delar:
         c0 = int(round((float(g_r.x_min) - ux_min) / dx))
         r0 = int(round((uy_max - float(g_r.y_max)) / dy))
         h_r, b_r = z_r.shape

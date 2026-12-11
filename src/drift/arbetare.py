@@ -763,7 +763,59 @@ def _standard_https_exekverare(
     ut_mapp: Path,
     kontext: HttpsJobbKontext,
 ) -> JobbKorUtfall:
-    """Kör en uppackad K20-bunt (`fraga.json`/`fraga.toml`) i temp-arbetsmapp."""
+    """Kör en uppackad K20-bunt (`fraga.json`/`fraga.toml`) eller K52 `uppstroms_forberakning`."""
+    if jobb.nyttolast.get("uppdrag") == "uppstroms_forberakning":
+        from sankgraf.uppstroms import UppstromsFel, forbered_geografi_eller_koa
+
+        if kontext.stopp_event.is_set():
+            raise ArbetareAvbrutenFel("Avbröts före uppströmsförberäkning.")
+        dataklass_raw = str(jobb.nyttolast.get("dataklass", "")).strip()
+        if dataklass_raw != "oppet":
+            raise ArbetareJobbFel(
+                "uppstroms_forberakning tillåts bara för öppna data (dataklass='oppet'), "
+                f"fick {dataklass_raw!r}."
+            )
+        regn_raw = jobb.nyttolast.get("regn_m")
+        if isinstance(regn_raw, bool) or not isinstance(regn_raw, int | float):
+            raise ArbetareJobbFel("uppstroms_forberakning kräver giltigt numeriskt fält 'regn_m'.")
+        regn_m = float(regn_raw)
+        if not math.isfinite(regn_m) or regn_m <= 0.0:
+            raise ArbetareJobbFel(f"uppstroms_forberakning: regn_m måste vara > 0, fick {regn_m}.")
+        k1_rot = (
+            indata_mapp / "k1"
+            if (indata_mapp / "k1").is_dir() and any((indata_mapp / "k1").glob("*/mark.tif"))
+            else indata_mapp
+        )
+        if not any(k1_rot.glob("*/mark.tif")):
+            raise ArbetareJobbFel("Uppackad K1-bunt saknar rutor med mark.tif.")
+        anvand_rust = (
+            bool(jobb.nyttolast["anvand_rust"])
+            if jobb.nyttolast.get("anvand_rust") is not None
+            else None
+        )
+        try:
+            lokal = forbered_geografi_eller_koa(
+                k1_rot,
+                ut_mapp,
+                regn_m=regn_m,
+                takvatten=bool(jobb.nyttolast.get("takvatten", True)),
+                takvatten_andel_ledning=float(jobb.nyttolast.get("takvatten_andel_ledning", 0.0)),
+                anvand_rust=anvand_rust,
+                max_celler=10**12,
+            )
+        except UppstromsFel as exc:
+            raise ArbetareJobbFel(f"Uppströmsförberäkning misslyckades: {exc}") from exc
+        return JobbKorUtfall(
+            faktisk_kostnad_sek=0.0,
+            resultat_meta={
+                "typ": jobb.typ,
+                "uppdrag": "uppstroms_forberakning",
+                "enhet": kontext.enhet,
+                "antal_celler": int(lokal["antal_celler"]),
+                "meta": lokal["meta"],
+            },
+        )
+
     from karna.korplan import kor_utredning, planera
     from karna.resultatcache import ResultatCache
     from karna.utredning import las_fraga

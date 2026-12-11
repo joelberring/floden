@@ -155,7 +155,13 @@ _STANDARD_RUT_OVERLAPP_M = 25.0
 _STANDARD_SKYFALL_FOKUS_MARGINAL_M = 100.0
 """Standardmarginal (m) runt projektets avgränsning för automatiskt skyfallsfokus på äldre projekt."""
 _GILTIGA_SKYFALL_METODER = frozenset({"graf", "2d"})
-_TVAD_EJ_STODDA_NYCKLAR = ("persistens_faktor", "idf_kalla", "idf_klimatfaktor")
+_TVAD_EJ_STODDA_NYCKLAR = (
+    "persistens_faktor",
+    "idf_kalla",
+    "idf_klimatfaktor",
+    "uppstroms_forberakning",
+    "uppstroms_projektruta",
+)
 
 FORLUST_PROFIL_KONSERVATIV = "konservativ"
 FORLUST_PROFIL_P110 = "p110_schablon"

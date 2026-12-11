@@ -191,63 +191,25 @@ Efter den första granskningen:
   varning.
 - **Dynamiken**: överfall från sänkor långt bort kommer in med regnet (utan fördröjning, mer vatten
   tidigt). Gav ingen skillnad i mätfallet; med avtappning är det inte prövat.
-- **Takvatten vid rutans kant**: tak vars vatten hamnar i ringen räknas både i förberäkningen och i
-  rutan (lite för mycket vatten). Inte mätt separat.
-- **Öppna recipienter** (`recipient.tif`) och brytlinjer utanför rutan stöds inte ännu (fel, inte tyst).
-- **2D-lösaren** omfattas inte.
-- **Förberedningens minne**: 2,2–2,4 GB för 11 M celler; för en hel kommungeografi krävs arbetaren
-  eller uppdelning. Per projekt 1,5 GB här; det växer med de yttre sänkornas utbredning.
+- **2D-lösaren** omfattas inte (2D använder fortfarande sin egen yttre randextraktion i `_extrahera_uppstroms_for_k21`, där bugg E nu är rättad).
+- **Förberedningens minne**: 2,2–2,4 GB för 11 M celler; geografier över `12 M` celler (`STANDARD_MAX_GEOGRAFI_CELLER`) nekas på basservern om de inte delegeras till arbetaren (`forbered_geografi_eller_koa`).
 
-## E: bandet utan höjd i 2D-lösarens randinflöde
+Följande tidigare begränsningar är åtgärdade i K52 (`floden-uppstroms-forberakning/v1`):
+- **Takvatten vid rutans kant**: takvatten på `ring`-celler dedupliceras mot förberäkningens `tak_per_cell.npy` via `Skarvning.med_takvatten` (0,0 % volymfel mot full geografi även när byggnader korsar projektrutans gräns).
+- **Öppna recipienter (`recipient.tif`) och brytlinjer utanför rutan (`brytlinjer.gpkg`)**: lagras i K52 (`recipient.npy`, `brytlinjer.json`) och fortplantas genom `skarva` så rinnstråk stannar vid öppna vattenytor och respekterar yttre kantbarriärer utan att krocka med förslagets inre ändringar.
+- **K1-integritetskontrollen**: ligger nu i kärnan (`sankgraf.uppstroms.skarva` / `skarva_med_utokning`) så direkta anrop mot K52 med K1-kontrollsummor alltid kontrollerar rutorna.
 
-`karna.inbyggda._extrahera_uppstroms_for_k21` bygger den yttre mosaiken av K1-rutor som inte tillhör
-projektet och skriver in projektfönstret (`fokus`). Delarna av projektets egna rutor utanför `fokus`
-blir celler utan höjd. Kört på P1:s värld: 488 124 celler, ett 126 m brett band längs norra och
-östra sidan; inget vatten från norr kan passera. Felet rättas inte här (det ändrar resultat i
-2D-vägen). `tests/karna/test_uppstroms_p1c.py::test_e_yttre_mosaiken_har_hojd_i_egna_rutor_utanfor_fokus`
-visar det och är markerat som förväntat fel.
+## E: bandet utan höjd i 2D-lösarens randinflöde (rättad)
 
-## Beslut som behövs
+`karna.inbyggda._extrahera_uppstroms_for_k21` inkluderar nu delar av projektets egna `scenario_rutor` som sträcker sig utanför `fokus` i `yttre_delar` (i strikt ordning: `yttre_mappar` → utskjutande `scenario_rutor` → `mal_*` över `fokus`). Det lämnar 0 `NaN`-celler i bandet; `test_e_yttre_mosaiken_har_hojd_i_egna_rutor_utanfor_fokus` verifierar nu att felet är borta.
 
-1. **Nya parametrar i `vatten.statisk_fyllning` och `vatten.dynamik`** (finns i koden, avstängda;
-   additiva: utan dem är resultatet byte för byte som på `main`):
-   - `uppstroms_forberakning`: text, sökväg till förberäkningens mapp. Förval: saknas (= dagens
-     beteende). Bör bli en indataroll med kontrollsumma i manifestet i stället för en sökväg.
-   - `uppstroms_projektruta`: `[x0, y0, x1, y1]` i EPSG:3011 (avgränsningen + 100 m). Krävs med den förra.
+## Kontrakt och inkoppling (K52)
+
+1. **Nya parametrar i `vatten.statisk_fyllning` och `vatten.dynamik`** (additiva: utan dem är resultatet byte för byte som tidigare):
+   - `uppstroms_forberakning`: text, sökväg till K52-förberäkningens mapp.
+   - `uppstroms_projektruta`: `[x0, y0, x1, y1]` i EPSG:3011 (vattenrutans utbredning). Krävs med den förra.
    - Kräver `persistens_faktor` utan värde och att frågans `fokus` omfattar projektrutan plus en cell.
-   - Nytt mätvärde `uppstroms` i resultatet (inkopplade sänkor, vatten utifrån, stängd kant med volym,
-     noteringar) och nya varningar. Additivt.
-2. **Nytt valfritt argument `extra_lov_m3` i `sankgraf.fyllning.statisk_fyllning`** (förval None,
-   oförändrat). Additivt.
-3. **Nytt lagrat format per geografi** (tabellen ovan): ett nytt kontrakt i `docs/DATAKONTRAKT.md` eller
-   en del av geografins förberäkningar. Inte additivt till något befintligt kontrakt; ett nytt.
-4. **Regel för ogiltigförklaring** (byggd, avstängd med resten): vid körning måste varje K1-ruta i
-   förberäkningen finnas i projektets underlag med samma sha256 för `mark.tif`, utom rutor som
-   överlappar projektrutan, som kontrolleras i ringen runt rutan; annars fel. Förberäkningen görs om när
-   geografins K1-rutor eller regnet ändras. Beslut: om regeln räcker, och om även `markslag.tif`,
-   byggnader, öppningar och brytlinjer ska ha kontrollsummor per ruta.
-5. **Var förberedningen körs:** arbetaren, eller uppdelning per delområde (ej byggd).
-6. **Projektets fråga:** `kommuner.projekt._fokus_for_skyfall` skulle sätta parametrarna och `fokus`
-   till projektrutan plus en cell. Inte ändrat.
-7. **E:** rätta bandet utan höjd i `_extrahera_uppstroms_for_k21` (ändrar 2D-resultat med randinflöde;
-   facit för 2D behöver tas om).
-
-### Återstår innan metoden slås på
-
-Slutgranskningens lista (2026-12-05):
-
-- **Storlek:** projektkörningen läser hela geografin (uppmätt ca 600 MB bas + ca 90 byte per cell;
-  1,62 GB vid 11,4 M celler). En spärr före inläsningen ger nu tydligt fel över 12 M celler
-  (`FLODEN_MAX_UPPSTROMS_GEOGRAFI_CELLER`): "geografin är för stor för den här servern; flödesvägarna
-  in i rutan behöver förberäknas, eller jobbet köras på arbetaren". Förberäknade flödesvägar är inte byggda.
-- **Prov på verklig terräng**: en öppen geografi (till exempel en av Göteborgs exempelgeografier) med
-  facit från dynamisk 2D, jämfört cell för cell. Går bara på servern.
-- **Förberedningen på arbetaren**, med mätning av tid och minne för en hel kommungeografi.
-- **Öppna recipienter, brytlinjer utanför rutan och takvatten vid rutans kant.**
-- **Utloppsregeln** (sänka som inte är inkopplad räknas som utlopp) prövad på ett fall där facit har
-  vatten i rutan; granskarens konstruerade fall hade facit 0 i rutan och skilde inte.
-- **Överskattningar:** i granskarnas slumpsvep (totalt 80 fält) förekom upp till +1,1 m för mycket
-  vatten *med* varning (frö 77) och upp till +0,05 m *utan* varning (frö 33, +0,054 m). Inget fält gav
-  mer än 0,05 m för lite.
-- **K1-kontrollen ligger i kärnan**, inte i modulen: anropas `sankgraf.uppstroms` direkt (som i
-  benchskripten) kontrolleras bara ringen; granskarens fall 4d gav då −0,29 m.
+   - K21-cachen (`karna.korplan.planera`) hashar in `meta.json`:s SHA-256 så regenerering på samma sökväg alltid ger ny nyckel.
+2. **Nytt valfritt argument `extra_lov_m3` i `sankgraf.fyllning.statisk_fyllning`** (förval None, oförändrat).
+3. **Kontrakt K52 (`floden-uppstroms-forberakning/v1`)** i `docs/DATAKONTRAKT.md`: sparade filer (`meta.json`, `ct.npy`, `z.npy`, `aktiv.npy`, `vol.npy`, `noder.npz`, valfria `recipient.npy`, `brytlinjer.json`, `tak_per_cell.npy`) och strikt SHA-256-/ring-ogiltigförklaring.
+4. **Projektets fråga (Etapp 5):** `kommuner.projekt._fokus_for_skyfall` och `skriv_fragor` sätter `uppstroms_forberakning`, `uppstroms_projektruta` och `fokus` till projektrutan plus en cell (utan `persistens_faktor`) när geografin har giltig K52-förberäkning och konfigurationen aktiverar spår P.

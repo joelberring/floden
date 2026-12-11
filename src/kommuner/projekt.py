@@ -305,19 +305,146 @@ def _vatten_ruta(avgransning: Rektangel, gransen: Rektangel, marginal_m: float) 
     return (x0, y0, x1, y1)
 
 
-def _fokus_for_skyfall(
+def _spar_p_aktiv(
+    kommun: KommunKonfig,
+    konfig: Mapping[str, Any] | None = None,
+    spar_p: bool | None = None,
+) -> bool:
+    """Sant om konfiguration eller anropsparameter aktiverar spår P (`uppstroms_forberakning`)."""
+    if spar_p is not None:
+        return bool(spar_p)
+    if konfig is not None:
+        upp_k = konfig.get("uppstroms")
+        if isinstance(upp_k, Mapping) and "aktiv" in upp_k:
+            return bool(upp_k["aktiv"])
+        if "spar_p" in konfig:
+            return bool(konfig["spar_p"])
+        sky_k = konfig.get("skyfall")
+        if isinstance(sky_k, Mapping) and "spar_p" in sky_k:
+            return bool(sky_k["spar_p"])
+    if "spar_p" in kommun.skyfall:
+        return bool(kommun.skyfall["spar_p"])
+    if "uppstroms" in kommun.skyfall:
+        return bool(kommun.skyfall["uppstroms"])
+    env = os.environ.get("FLODEN_SPAR_P", "").strip().lower()
+    if env in ("1", "true", "ja", "on"):
+        return True
+    if env in ("0", "false", "nej", "off"):
+        return False
+    return False
+
+
+def _skyfall_regn_m_och_tak(kommun: KommunKonfig) -> tuple[float, bool]:
+    from gemensamt.regn import (
+        IDF_KALLOR,
+        IDF_STOCKHOLMSREGN_2024,
+        RegnFel,
+        hamta_regnforval,
+        skapa_regn_fran_idf_kalla,
+    )
+
+    takvatten = bool(kommun.skyfall.get("takvatten", True))
+    try:
+        forval = hamta_regnforval(str(kommun.skyfall["regn_id"]))
+    except RegnFel:
+        regn_mm, _, _ = regn_for_kommun(kommun)
+        return float(regn_mm) / 1000.0, takvatten
+    if forval.region == "Stockholm" and IDF_STOCKHOLMSREGN_2024 in IDF_KALLOR:
+        serie = skapa_regn_fran_idf_kalla(
+            IDF_STOCKHOLMSREGN_2024,
+            forval.aterkomsttid_ar,
+            klimatfaktor=forval.klimatfaktor,
+            typ=forval.typ,
+            varaktighet_min=forval.varaktighet_min,
+        )
+        return float(serie.total_djup_mm) / 1000.0, takvatten
+    regn_mm, _, _ = regn_for_kommun(kommun)
+    return float(regn_mm) / 1000.0, takvatten
+
+
+def _giltig_uppstroms_forberakning(
+    projekt: Mapping[str, Any],
+    kommun: KommunKonfig,
+    manifest: Mapping[str, Any],
+    *,
+    geo_rot: Path | None = None,
+    konfig: Mapping[str, Any] | None = None,
+    spar_p: bool | None = None,
+) -> tuple[Path, float] | None:
+    """Returnerar `(k52_mapp, px_m)` om spår P är aktivt och geografin har giltig K52-förberäkning."""
+    if not _spar_p_aktiv(kommun, konfig=konfig, spar_p=spar_p):
+        return None
+    forb = manifest.get("forberakningar")
+    kand_str: str | None = None
+    if isinstance(forb, Mapping):
+        upp = forb.get("uppstroms")
+        if isinstance(upp, str) and upp.strip():
+            kand_str = upp.strip()
+        elif isinstance(upp, Mapping):
+            raw = upp.get("mapp") or upp.get("sokvag") or upp.get("stig")
+            if isinstance(raw, str) and raw.strip():
+                kand_str = raw.strip()
+
+    ver_mapp: Path | None = None
+    geo_ref = projekt.get("geografi") or (
+        f"{manifest.get('id')}@{manifest.get('version')}"
+        if manifest.get("id") and manifest.get("version")
+        else None
+    )
+    if geo_rot is not None and isinstance(geo_ref, str) and "@" in geo_ref:
+        try:
+            gid, gver = tolka_ref(geo_ref)
+            ver_mapp = versionsmapp(geo_rot, gid, gver)
+        except GeografiFel:
+            ver_mapp = None
+
+    kandidater: list[Path] = []
+    if kand_str is not None:
+        p = Path(kand_str)
+        if p.is_absolute():
+            kandidater.append(p)
+        else:
+            if ver_mapp is not None:
+                kandidater.append(ver_mapp / p)
+            if geo_rot is not None:
+                kandidater.append(geo_rot / p)
+            kandidater.append(_REPO_ROT / p)
+    elif ver_mapp is not None:
+        kandidater.append(ver_mapp / "forberakningar" / "uppstroms")
+
+    from sankgraf.uppstroms import Forberakning, UppstromsFel
+
+    regn_m, takvatten = _skyfall_regn_m_och_tak(kommun)
+    tak_ledning = float(kommun.skyfall.get("takvatten_andel_ledning", 0.0))
+    px_manifest = float(
+        (manifest.get("parametrar") or {}).get("upplosning_m")
+        or kommun.lantmateriet.upplosning_m
+        or 0.25
+    )
+    for kand in kandidater:
+        if not (kand / "meta.json").is_file():
+            continue
+        try:
+            f = Forberakning.las(kand)
+            f.kontrollera(
+                regn_m=regn_m,
+                takvatten=takvatten,
+                avtappning=False,
+                cellstorlek_m=px_manifest,
+                takvatten_andel_ledning=tak_ledning,
+            )
+            return kand.resolve(), float(f.px)
+        except (OSError, ValueError, UppstromsFel):
+            continue
+    return None
+
+
+def _projektruta_for_skyfall(
     rutor: Sequence[tuple[str, Rektangel]],
     projekt: Mapping[str, Any],
     kommun: KommunKonfig,
     manifest: Mapping[str, Any],
-) -> list[float]:
-    """Fokusrektangel [x_min, y_min, x_max, y_max] (EPSG:3011) för `skyfall.toml`.
-
-    Använder projektets `vatten_ruta_3011` eller `avgransning_3011` med tillrinningsmarginal
-    (`kommun.lantmateriet.kontext_m`), klippt till geografin — inte hela kommungeografin.
-    Om ett äldre projekt sparade `vatten_ruta_3011 == gransen_3011` beräknas den snävare
-    marginalen ur `avgransning_3011` så att bara överlappande K1-rutor laddas.
-    """
+) -> Rektangel:
     avgr = _giltig_rektangel(projekt.get("avgransning_3011"))
     if avgr is None:
         raise SkapaFel("Projektet saknar giltig avgransning_3011.")
@@ -346,6 +473,37 @@ def _fokus_for_skyfall(
             kand = avgr
         else:
             raise SkapaFel("Skyfallsområdet ligger inte i någon K1-ruta i geografin.")
+    return kand
+
+
+def _fokus_for_skyfall(
+    rutor: Sequence[tuple[str, Rektangel]],
+    projekt: Mapping[str, Any],
+    kommun: KommunKonfig,
+    manifest: Mapping[str, Any],
+    *,
+    geo_rot: Path | None = None,
+    konfig: Mapping[str, Any] | None = None,
+    spar_p: bool | None = None,
+) -> list[float]:
+    """Fokusrektangel [x_min, y_min, x_max, y_max] (EPSG:3011) för `skyfall.toml`.
+
+    Använder projektets `vatten_ruta_3011` eller `avgransning_3011` med tillrinningsmarginal
+    (`kommun.lantmateriet.kontext_m`), klippt till geografin — inte hela kommungeografin.
+    Om ett äldre projekt sparade `vatten_ruta_3011 == gransen_3011` beräknas den snävare
+    marginalen ur `avgransning_3011` så att bara överlappande K1-rutor laddas.
+
+    När geografin har en giltig K52-uppströmsförberäkning (`forberakningar.uppstroms`) och
+    spår P är aktivt returneras projektrutan utökad med exakt en cell (`px`) på varje sida:
+    `[x0 - px, y0 - px, x1 + px, y1 + px]`.
+    """
+    kand = _projektruta_for_skyfall(rutor, projekt, kommun, manifest)
+    upp = _giltig_uppstroms_forberakning(
+        projekt, kommun, manifest, geo_rot=geo_rot, konfig=konfig, spar_p=spar_p
+    )
+    if upp is not None:
+        _, px = upp
+        return [kand[0] - px, kand[1] - px, kand[2] + px, kand[3] + px]
     return [kand[0], kand[1], kand[2], kand[3]]
 
 
@@ -807,6 +965,7 @@ def skriv_fragor(
     konfig: Mapping[str, Any] | None = None,
     lagring: Any = None,
     cache_rot: Path | None = None,
+    spar_p: bool | None = None,
 ) -> list[Path]:
     """(Åter)skriver projektets K20-frågor: nuläget och ett scenario per post i scenarier.json.
 
@@ -837,8 +996,20 @@ def skriv_fragor(
     )
     rutor_k1 = _rutor(geo)
     fokus = _fokus(rutor_k1, avgr, projekt_polygon(projekt))
-    fokus_skyfall = _fokus_for_skyfall(rutor_k1, projekt, kommun, manifest)
+    fokus_skyfall = _fokus_for_skyfall(
+        rutor_k1, projekt, kommun, manifest, geo_rot=geo_rot, konfig=konfig, spar_p=spar_p
+    )
     par_v, regn_text = _skyfall_parametrar(kommun)
+    upp_skyfall = _giltig_uppstroms_forberakning(
+        projekt, kommun, manifest, geo_rot=geo_rot, konfig=konfig, spar_p=spar_p
+    )
+    if upp_skyfall is not None:
+        upp_mapp, _ = upp_skyfall
+        upp_ruta = _projektruta_for_skyfall(rutor_k1, projekt, kommun, manifest)
+        par_v = (
+            f"{par_v}, uppstroms_forberakning = {_toml_str(str(upp_mapp))}, "
+            f"uppstroms_projektruta = [{upp_ruta[0]:.1f}, {upp_ruta[1]:.1f}, {upp_ruta[2]:.1f}, {upp_ruta[3]:.1f}]"
+        )
     d = kommun.dagsljus
     pid = str(projekt["projekt_id"])
     fok = "[" + ", ".join(f"{v:.1f}" for v in fokus) + "]"
