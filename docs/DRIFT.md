@@ -835,3 +835,166 @@ I `utv_drift_halsa` redovisas nu en PII- och K38-fri **`disk_fordelning_mb`** (`
 
 Basservern kostar lika mycket oavsett antal användare. Allt som kostar per timme (arbetare, GPU) går genom kostnadsbok
 och månadstak (S5k) och startas till en början bara av superadmin (demoläget, S6d).
+
+## Arbetare vid behov (S5k): start och radering hos Hetzner, med månadstak
+
+**Läge 2026-12-04:** koden finns (`src/drift/arbetarserver.py`, `floden drift arbetarserver`) och är testad mot en
+falsk leverantör, men den är **inte inkopplad** i webbserverns kö och **har inte körts skarpt**. Allt är avstängt som
+förval (`FLODEN_ARBETARE_AKTIV=0`, ingen token, timern inte aktiverad). Beslut: `docs/BESLUT.md` 2026-11-22 och
+2026-12-04.
+
+### Vad det gör
+
+Ett *styrvarv* (`floden drift arbetarserver kor-en-gang`) läser Hetzners serverlista, registret och kön i
+`data/lokal/drift/jobbko.sqlite`. Floden räknar bara servrar som bär **alla tre etiketterna** med Flodens värden:
+`floden-roll=arbetare`, `floden-instans=prod` och `floden-klass=liten`. Kontrollen görs i Floden också efter
+listanropet, så en server utan någon av etiketterna bokförs och raderas aldrig. Varvet:
+
+1. bokför varje påbörjad timme för varje sådan server i kostnadsboken (tabellen `serverkostnad`, mikro-euro,
+   bruttopris inklusive moms ur `GET /pricing`, servertyp plus primär IPv4);
+2. larmar en gång per månad och nivå vid 50, 80 och 100 % av taket (loggrad på nivå WARNING och en händelse som
+   `status` visar);
+3. raderar en server som är föräldralös (märkt men utan levande rad i registret), har nått högsta livslängd
+   (förval 3 h), **inte har hämtat ett enda jobb inom 15 min trots att arbetarjobb väntar**
+   (`FLODEN_ARBETARE_FORSTA_JOBB_MIN`; då sätts även en spärr, se nedan), har gått tomgång (förval 10 min utan pågående eller väntande jobb), eller när taket är nått
+   eller funktionen avstängd och inget jobb pågår. En misslyckad radering försöks igen varje varv och syns som
+   händelse `radering_misslyckad` i `status`. Hetzner raderar asynkront: en server som Floden just raderat kan
+   synas i listan en stund till; den raderas inte igen och ger inget larm under 10 min (den hindrar dock en ny
+   start så länge den syns), och svaret 404 på en radering räknas som redan raderad;
+4. startar en server när ett arbetarjobb väntar: ett jobb i kön med typ `2d`, `lbm` eller `batch`,
+   `"klass": "liten"` i nyttolasten och **bara öppna data** (`"dataklass": "oppet"`; saknad eller annan
+   dataklass, eller `stangd_baskarta`, spärrar). Ingen start görs så länge **någon** märkt server finns kvar i
+   listan, inte heller en som håller på att raderas; högst en arbetare åt gången och högst 3 starter per timme.
+   Start nekas också om priset inte går att läsa, om månadens bokförda kostnad för **alla arbetare tillsammans**
+   plus körningens värsta fall (högsta livslängd plus en timme) överskrider taket, om taket är nått, om spärren är
+   satt, eller (förval) om körningen inte är godkänd.
+
+**Spärren efter en arbetare som inte hämtar jobb:** har en server levt 15 min utan att hämta något jobb **medan
+arbetarjobb fortfarande väntar** raderas den, en händelse `sparr` loggas och inga nya starter görs på 24 h
+(`FLODEN_ARBETARE_SPARR_TIMMAR`); `status` visar när spärren släpper. Har jobben i stället tagits av någon annan
+(t.ex. en lokal arbetare) sätts ingen spärr: servern raderas som vid tomgång. Fallet där en lokal arbetare har ett
+eget långt jobb medan fler jobb väntar och molnservern ändå inte hämtat något på 15 min ger spärr: något är fel
+(trasig kö, eller en start som tar längre än 15 min). Tar uppstarten (nedladdning av avbildningen) mer än 15 min
+ska `FLODEN_ARBETARE_FORSTA_JOBB_MIN` höjas. Spärren kan hävas direkt:
+
+```bash
+docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm floden-arbetarserver \
+  floden drift arbetarserver aterstall-sparr
+```
+
+Tillståndet härleds varje varv ur Hetzners lista, registret och kön, så en omstart av basservern tappar inget.
+Arbetaren startas med `FLODEN_MOLNARBETARE=1` och leasar då bara jobb med öppna data (värdet tolkas robust:
+`1`, `ja`, `true`, `on` är på; `0`, `nej`, `false`, `off` eller tomt är av; allt annat ger fel och arbetaren
+startar inte). Den spärren ligger i dag i arbetarprocessen; **när kön över HTTPS byggs måste spärren ligga på
+basservern, per arbetartoken**, så att en arbetare aldrig ens kan be om ett jobb med stängda data. S3-nyckeln
+och Hetzner-tokenen finns aldrig i arbetarens cloud-init.
+
+### Vad det kostar som mest, och läckan som finns kvar
+
+Taket är **10 euro per kalendermånad för alla arbetare tillsammans** (`FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD`,
+Joels beslut 2026-12-04), räknat som Hetzners bruttotimpris per påbörjad timme. Basservern ingår inte. Taket
+**hålls bara så länge basserverns styrvarv körs**: start tillåts bara om värsta fallet ryms, och varven raderar
+servern i tid.
+
+Kvarvarande läcka: är basservern nere eller timern stoppad raderas ingen arbetare. Arbetaren stänger då av sig
+själv (`shutdown -h` i cloud-init efter högsta livslängd plus 15 min, utan token), men **Hetzner debiterar en
+server tills den raderas, även när den är avstängd** (Hetzners fakturerings-FAQ). Avstängningen stoppar alltså
+arbetet, inte kostnaden. Hetzner tar aldrig mer än serverns månadspris per månad, så en bortglömd server kostar
+högst sitt månadspris (för CX43 cirka 16,49 euro utan moms enligt Hetzners prissida 2026-12-04), utöver
+10-eurotaket. Raderas en server för hand i konsolen mitt i en timme kan den sista påbörjade timmen saknas i
+boken. Daglig avstämning mot Hetzners faktura finns inte än.
+
+**Yttre skydd (rekommenderas):** ställ in Hetzners eget kostnadslarm i Hetzner Console: välj *Usage* i
+menyraden ovanför projektlistan (direkt: `https://console.hetzner.com/usage`) och klicka på siffran för projektet
+`floden` för att sätta en gräns i euro. Hetzner mejlar när gränsen passeras. Det är ett larm, inte en spärr: inget
+stoppas automatiskt.
+
+### Slå på (Joel)
+
+1. Hetzner Console → projektet **`floden`** (inte O-Tids projekt) → *Security* → *API tokens* → *Generate API token*.
+   Beskrivning `floden-arbetare`, behörighet **Read & Write** (Hetzners token har bara *Read* eller *Read & Write*;
+   *Read* räcker inte för att skapa och radera servrar). Tokenen gäller bara det projektet, så arbetaren kan aldrig
+   röra O-Tids servrar.
+2. Lägg en SSH-nyckel i projektet (*Security* → *SSH keys*) och ange dess namn i `FLODEN_ARBETARE_SSH_NYCKEL`.
+   **Utan SSH-nyckel mejlar Hetzner ett rotlösenord vid varje start.**
+3. Ställ in kostnadslarmet ovan.
+4. Lägg in i `/srv/floden/.env` på basservern (tokenen klistras in efter likhetstecknet; aldrig i git, STATUS eller
+   chatt):
+
+   ```bash
+   FLODEN_HETZNER_TOKEN=
+   FLODEN_ARBETARE_AKTIV=1
+   FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD=10
+   FLODEN_ARBETARE_KRAV_GODKANNANDE=1
+   FLODEN_ARBETARE_SERVERTYP=cx43
+   FLODEN_ARBETARE_PLATS=nbg1
+   FLODEN_ARBETARE_SSH_NYCKEL=floden-arbetare
+   ```
+
+   Övriga variabler med förval: `FLODEN_ARBETARE_TOMGANG_MIN=10`, `FLODEN_ARBETARE_MAX_TIMMAR=3`,
+   `FLODEN_ARBETARE_FORSTA_JOBB_MIN=15`, `FLODEN_ARBETARE_SPARR_TIMMAR=24`, `FLODEN_ARBETARE_MAX_STARTER_PER_TIMME=3`,
+   `FLODEN_ARBETARE_JOBBTYPER=2d,lbm,batch`, `FLODEN_ARBETARE_KLASS=liten`, `FLODEN_ARBETARE_IPV4=1`,
+   `FLODEN_ARBETARE_INSTANS=prod`. Bara containern `floden-arbetarserver` (profilen `arbetarserver` i
+   `docker-compose.prod.yml`) får tokenen; webbservern ser den inte.
+5. Prova utan anrop, sedan med läsande anrop (priset och serverlistan):
+
+   ```bash
+   cd /srv/floden
+   docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm floden-arbetarserver \
+     floden drift arbetarserver status
+   docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm floden-arbetarserver \
+     floden drift arbetarserver planera --torrkor
+   docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm floden-arbetarserver \
+     floden drift arbetarserver planera
+   ```
+
+6. Ett skarpt varv; `--godkann` godkänner körningens värsta fall för just den starten (krävs så länge
+   `FLODEN_ARBETARE_KRAV_GODKANNANDE=1`; godkännandet kan också göras i Python med
+   `drift.arbetarserver.godkann_korning`):
+
+   ```bash
+   docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm floden-arbetarserver \
+     floden drift arbetarserver kor-en-gang --godkann
+   ```
+
+7. Automatiska varv (förslag, inte aktiverat): `deploy/floden-arbetarserver.service` och `.timer` (var annan minut).
+   Timern startar inga servrar utan godkännande så länge `FLODEN_ARBETARE_KRAV_GODKANNANDE=1`, men den raderar
+   tomgående och föräldralösa servrar och bokför kostnaden.
+
+   ```bash
+   sudo cp deploy/floden-arbetarserver.service deploy/floden-arbetarserver.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now floden-arbetarserver.timer
+   ```
+
+**Obs:** så länge kön över HTTPS saknas (se nedan) kan en startad arbetare inte hämta jobb från basservern. Den
+raderas då efter 15 min av spärren ovan (kostnad en påbörjad timme) och inga fler starter görs på 24 h, alltså
+högst en påbörjad timme per dygn (cirka 1 euro per månad med CX43). Slå därför inte på `FLODEN_ARBETARE_AKTIV=1` skarpt förrän det steget är klart.
+
+**Rollback:** jobbköns databas har schema v2 efter första körningen med den här koden. En äldre kodversion vägrar
+öppna en databas som är nyare än den själv ("Jobbköns databas (v2) är nyare än koden (v1)"), så vid återgång till
+en version före S5k måste `data/lokal/drift/jobbko.sqlite` flyttas undan (kön och kostnadsboken börjar då om).
+
+### Stänga av
+
+```bash
+# 1. Inga nya starter; befintlig server raderas när inget jobb pågår (sätt raden i /srv/floden/.env):
+#    FLODEN_ARBETARE_AKTIV=0
+cd /srv/floden
+docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm floden-arbetarserver
+# 2. Stoppa timern om den är på:
+sudo systemctl disable --now floden-arbetarserver.timer
+```
+
+Nödstopp: radera servrar med etiketten `floden-roll=arbetare` i Hetzner Console och ta bort API-tokenen
+`floden-arbetare` där (då kan Floden inte starta något alls).
+
+### Återstår för skarp drift
+
+- Kön över HTTPS med token per arbetare (O-Tids `geo-server`-mönster): `floden drift arbetare` läser i dag bara en
+  lokal SQLite-kö. Dataklass-spärren ska då ligga på basservern per arbetartoken. Arbetaren ska få presignerade
+  URL:er för indata och resultat; S3-nyckeln stannar på basservern.
+- Inkoppling i serverns kö (efter etapp 2.1): producenten ska sätta `klass` och `dataklass` (och gärna
+  `uppskattad_tid_s`) i nyttolasten.
+- Arbetarens avbildning: i dag Hetzners `docker-ce` plus `ghcr.io/joelberring/floden` som hämtas vid start.
+- Daglig avstämning av kostnadsboken mot Hetzner.
