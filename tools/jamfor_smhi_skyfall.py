@@ -6,7 +6,7 @@ Stöder två lägen:
    Kör `tvad.lokal_troghet.kor_2d_lokal_troghet` (spikfri kantkonsistent hastighet) med vald profil
    (`--profil konservativ|smhi_lik|mike21_matchad`), hård fysikalisk rimlighetskontroll
    (`vatten.rimlighet.kontrollera_skyfall_rimlighet`, tak `15,0 m/s`, `0` spikar), skriver K6-raster
-   och utvärderar mot förhandsbestämda godkännandegränser (`A13`, 2026-11-29).
+   och utvärderar mot Joels gällande godkännandegränser (2026-12-04, ersätter `A13` från 2026-11-29).
 2. **Ren raster-/kontrollpunktsjämförelse (`--floden-raster`, bakåtkompatibelt):**
    Jämför ett befintligt `max_djup.tif` mot externt referensraster (`--ref-raster`) och/eller
    kommunala kontrollpunkter (`--ref-punkter`, t.ex. `data/referens/goteborg_checkpoints.json`).
@@ -84,19 +84,28 @@ GILTIGA_REF_KALLOR: tuple[str, ...] = ("auto", "smhi_2026", "lsto_lagpunkter", "
 GILTIGA_SMHI_AVDRAG_LAGEN: tuple[str, ...] = ("initial", "avtappning")
 GILTIGA_UTVARDERINGSTYPER: tuple[str, ...] = ("punkt", "omrade_max")
 
-# Joels förhandsbestämda godkännandegränser (A13, godkända 2026-11-29, docs/VALIDERING.md).
+DJUPKLASS_ETIKETTER: tuple[str, ...] = ("< 0,1 m", "0,1–0,3 m", "0,3–0,5 m", "> 0,5 m")
+
+# Joels gällande godkännandegränser för skyfall (2026-12-04, docs/BESLUT.md & docs/VALIDERING.md;
+# ersätter tidigare A13-gränser från 2026-11-29).
 # Får inte ändras av agenter för att få ett test eller en körning att gå igenom.
-# Ersatt som gällande gräns 2026-12-04, se docs/BESLUT.md ("Mål och gränser"); talen här är oförändrade.
-A13_SKYFALL_GRANSER: dict[str, float | int] = {
+A13_SKYFALL_GRANSER: dict[str, Any] = {
     "max_volymfel_rel": 0.001,  # < 0,1 %
     "max_fysikalisk_hastighet_m_s": MAX_FYSIKALISK_HASTIGHET_M_S,  # <= 15,0 m/s
     "max_hastighetsspikar": 0,
-    "mike21_max_median_avvikelse_m": 0.05,
-    "mike21_intervall_marginal_m": 0.05,  # ± 0,05 m kring utredningens intervall
-    "mike21_min_andel_inom_intervall": 0.80,  # >= 80 %
+    "kontrollpunkter_tolerans_m": 0.10,  # ± 0,10 m mot facit
+    "kontrollpunkter_min_andel_inom_tolerans": 0.80,  # >= 80 %
+    "djupklass_granser_m": (0.10, 0.30, 0.50),  # < 0,1; 0,1–0,3; 0,3–0,5; > 0,5 m
+    "djupklass_min_andel_samma": 0.80,  # >= 80 % i samma djupklass
+    "djupklass_max_mer_an_en_klass_for_lag": 0,  # 0 punkter > 1 klass för låg
+    "riktning_troskel_m": 0.05,  # rätt tecken före/efter där facit ändras > 0,05 m
+    "medianfel_min_m": 0.0,  # medianfel >= 0,0 (aldrig negativt)
+    # Informativa SMHI-polygonmått (behålls för tredelad särredovisning):
     "smhi_troskel_m": 0.20,
     "smhi_min_iou": 0.55,
     "smhi_min_recall": 0.80,
+    # Bakåtkompatibel informativ nyckel (tidigare 2026-11-29):
+    "mike21_intervall_marginal_m": 0.05,
 }
 
 # Matchade MIKE 21 / P110-parametrar per Göteborgsområde enligt data/referens/goteborg_checkpoints.json.
@@ -1289,6 +1298,76 @@ def las_kontrollpunkter(sokvag: Path, *, omrade: str | None = None) -> list[dict
     return ut
 
 
+def djupklass(djup_m: float) -> int:
+    """Klassificerar vattendjup i 2026-12-04:s fyra klasser: <0,1; 0,1–0,3; 0,3–0,5; >0,5 m."""
+    g0, g1, g2 = (float(x) for x in A13_SKYFALL_GRANSER["djupklass_granser_m"])
+    if djup_m < g0:
+        return 0
+    if djup_m < g1:
+        return 1
+    if djup_m < g2:
+        return 2
+    return 3
+
+
+def _ref_djupklass_intervall(
+    *,
+    ref_m: float | None,
+    ref_min_m: float | None,
+    ref_max_m: float | None,
+) -> tuple[int, int] | None:
+    """Returnerar tillåtet djupklassintervall `[kl_min, kl_max]` för punkt- eller intervallfacit."""
+    lo = ref_min_m if ref_min_m is not None else ref_m
+    hi = ref_max_m if ref_max_m is not None else ref_m
+    if lo is None and hi is None:
+        return None
+    kl_min = djupklass(lo) if lo is not None else 0
+    if hi is None:
+        kl_max = 3
+    elif lo is not None and hi > lo and hi in (0.10, 0.30, 0.50):
+        kl_max = djupklass(hi - 1e-9)
+    else:
+        kl_max = djupklass(hi)
+    return kl_min, max(kl_min, kl_max)
+
+
+def utvardera_riktning_fore_efter(
+    floden_fore: Sequence[float] | NDArray[np.floating[Any]],
+    floden_efter: Sequence[float] | NDArray[np.floating[Any]],
+    ref_fore: Sequence[float] | NDArray[np.floating[Any]],
+    ref_efter: Sequence[float] | NDArray[np.floating[Any]],
+    *,
+    troskel_m: float = float(A13_SKYFALL_GRANSER["riktning_troskel_m"]),
+) -> dict[str, Any]:
+    """Kontrollerar rätt tecken på före/efter-ändring där facit ändras > 0,05 m (2026-12-04)."""
+    ff = np.asarray(floden_fore, dtype=np.float64)
+    fe = np.asarray(floden_efter, dtype=np.float64)
+    rf = np.asarray(ref_fore, dtype=np.float64)
+    re = np.asarray(ref_efter, dtype=np.float64)
+    if not (ff.shape == fe.shape == rf.shape == re.shape) or ff.ndim != 1:
+        raise ValueError("Alla fyra vektorer i utvardera_riktning_fore_efter måste vara 1D med samma längd.")
+    giltig = np.isfinite(ff) & np.isfinite(fe) & np.isfinite(rf) & np.isfinite(re)
+    n_andrade = 0
+    n_ratt = 0
+    for f0, f1, r0, r1 in zip(ff[giltig], fe[giltig], rf[giltig], re[giltig], strict=True):
+        dr = float(r1 - r0)
+        if abs(dr) <= troskel_m:
+            continue
+        n_andrade += 1
+        df = float(f1 - f0)
+        if (df > 0.0 and dr > 0.0) or (df < 0.0 and dr < 0.0):
+            n_ratt += 1
+    andel = (n_ratt / n_andrade) if n_andrade > 0 else None
+    return {
+        "troskel_m": float(troskel_m),
+        "antal_utvarderade": int(np.count_nonzero(giltig)),
+        "antal_andrade_over_troskel": n_andrade,
+        "antal_ratt_tecken": n_ratt,
+        "andel_ratt_tecken": _rent_tal(andel),
+        "alla_ratt_tecken": (n_ratt == n_andrade) if n_andrade > 0 else None,
+    }
+
+
 def _bedom_mot_intervall(
     varde: float | None,
     *,
@@ -1375,7 +1454,8 @@ def jamfor_kontrollpunkter(
     punkter = las_kontrollpunkter(punkter_fil, omrade=omrade)
     transformers: dict[int, Transformer] = {}
     h, w = f_arr.shape
-    marginal_a13 = float(A13_SKYFALL_GRANSER["mike21_intervall_marginal_m"])
+    marginal_5cm = float(A13_SKYFALL_GRANSER["mike21_intervall_marginal_m"])
+    tolerans_10cm = float(A13_SKYFALL_GRANSER["kontrollpunkter_tolerans_m"])
     halv_15m = max(1, int(round(15.0 / max(cell_m, 1e-6))))
     halv_30m = max(1, int(round(30.0 / max(cell_m, 1e-6))))
 
@@ -1389,10 +1469,18 @@ def jamfor_kontrollpunkter(
     n_inom_5cm_3x3 = 0
     n_inom_5cm_5x5 = 0
     n_inom_5cm_15m = 0
+    n_inom_10cm_cell = 0
+    n_inom_10cm_utv = 0
+    n_samma_klass_cell = 0
+    n_samma_klass_utv = 0
+    n_for_lag_klass_cell = 0
+    n_for_lag_klass_utv = 0
     n_inom_utv = 0
     n_inom_5cm_utv = 0
     abs_avvikelser: list[float] = []
     abs_avv_utv: list[float] = []
+    signerade_avvikelser: list[float] = []
+    signerade_avv_utv: list[float] = []
     abs_avv_exkl_mask: list[float] = []
     n_exkl_mask = 0
     n_inom_5cm_exkl_mask = 0
@@ -1466,11 +1554,19 @@ def jamfor_kontrollpunkter(
         inom_5cm_3x3: bool | None = None
         inom_5cm_5x5: bool | None = None
         inom_5cm_15m: bool | None = None
+        inom_10cm_cell: bool | None = None
+        inom_10cm_utv: bool | None = None
         inom_utv: bool | None = None
         inom_5cm_utv: bool | None = None
         avv_cell: float | None = None
         avv_3x3: float | None = None
         avv_utv: float | None = None
+        klass_cell: int | None = None
+        klass_utv: int | None = None
+        samma_klass_cell: bool | None = None
+        samma_klass_utv: bool | None = None
+        mer_an_en_klass_for_lag_cell: bool | None = None
+        mer_an_en_klass_for_lag_utv: bool | None = None
 
         if typ == "skyfallsdjup" and not utanfor:
             inom_cell, avv_cell = _bedom_mot_intervall(
@@ -1483,23 +1579,42 @@ def jamfor_kontrollpunkter(
                 max_5x5, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m
             )
             inom_5cm_cell, _ = _bedom_mot_intervall(
-                cell_v, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_a13
+                cell_v, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_5cm
             )
             inom_5cm_3x3, _ = _bedom_mot_intervall(
-                max_3x3, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_a13
+                max_3x3, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_5cm
             )
             inom_5cm_5x5, _ = _bedom_mot_intervall(
-                max_5x5, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_a13
+                max_5x5, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_5cm
             )
             inom_5cm_15m, _ = _bedom_mot_intervall(
-                max_15m, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_a13
+                max_15m, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_5cm
+            )
+            inom_10cm_cell, _ = _bedom_mot_intervall(
+                cell_v, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=tolerans_10cm
             )
             inom_utv, avv_utv = _bedom_mot_intervall(
                 utv_v, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m
             )
             inom_5cm_utv, _ = _bedom_mot_intervall(
-                utv_v, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_a13
+                utv_v, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=marginal_5cm
             )
+            inom_10cm_utv, _ = _bedom_mot_intervall(
+                utv_v, ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m, marginal_m=tolerans_10cm
+            )
+            ref_kl_iv = _ref_djupklass_intervall(
+                ref_m=ref_m, ref_min_m=ref_min_m, ref_max_m=ref_max_m
+            )
+            if ref_kl_iv is not None:
+                kl_lo, kl_hi = ref_kl_iv
+                if cell_v is not None:
+                    klass_cell = djupklass(cell_v)
+                    samma_klass_cell = kl_lo <= klass_cell <= kl_hi
+                    mer_an_en_klass_for_lag_cell = (kl_lo - klass_cell) > 1
+                if utv_v is not None:
+                    klass_utv = djupklass(utv_v)
+                    samma_klass_utv = kl_lo <= klass_utv <= kl_hi
+                    mer_an_en_klass_for_lag_utv = (kl_lo - klass_utv) > 1
             if inom_cell is not None:
                 n_djup_utvarderade += 1
                 if utv_typ == "omrade_max":
@@ -1518,14 +1633,28 @@ def jamfor_kontrollpunkter(
                     n_inom_5cm_5x5 += 1
                 if inom_5cm_15m:
                     n_inom_5cm_15m += 1
+                if inom_10cm_cell:
+                    n_inom_10cm_cell += 1
+                if inom_10cm_utv:
+                    n_inom_10cm_utv += 1
+                if samma_klass_cell:
+                    n_samma_klass_cell += 1
+                if samma_klass_utv:
+                    n_samma_klass_utv += 1
+                if mer_an_en_klass_for_lag_cell:
+                    n_for_lag_klass_cell += 1
+                if mer_an_en_klass_for_lag_utv:
+                    n_for_lag_klass_utv += 1
                 if inom_utv:
                     n_inom_utv += 1
                 if inom_5cm_utv:
                     n_inom_5cm_utv += 1
                 if avv_cell is not None:
                     abs_avvikelser.append(abs(avv_cell))
+                    signerade_avvikelser.append(avv_cell)
                 if avv_utv is not None:
                     abs_avv_utv.append(abs(avv_utv))
+                    signerade_avv_utv.append(avv_utv)
                 if not i_vatten:
                     n_exkl_mask += 1
                     if inom_5cm_cell:
@@ -1573,6 +1702,14 @@ def jamfor_kontrollpunkter(
                 "inom_intervall_plus_minus_5cm_3x3": inom_5cm_3x3,
                 "inom_intervall_plus_minus_5cm_5x5": inom_5cm_5x5,
                 "inom_intervall_plus_minus_5cm_15m": inom_5cm_15m,
+                "inom_10cm_cell": inom_10cm_cell,
+                "inom_10cm_utvarderad": inom_10cm_utv,
+                "djupklass_cell": klass_cell,
+                "djupklass_utvarderad": klass_utv,
+                "samma_djupklass_cell": samma_klass_cell,
+                "samma_djupklass_utvarderad": samma_klass_utv,
+                "mer_an_en_klass_for_lag_cell": mer_an_en_klass_for_lag_cell,
+                "mer_an_en_klass_for_lag_utvarderad": mer_an_en_klass_for_lag_utv,
             }
         )
 
@@ -1582,6 +1719,14 @@ def jamfor_kontrollpunkter(
     andel_5cm_5x5 = (n_inom_5cm_5x5 / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
     andel_5cm_15m = (n_inom_5cm_15m / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
     andel_5cm_exkl = (n_inom_5cm_exkl_mask / n_exkl_mask) if n_exkl_mask > 0 else None
+    andel_10cm = (n_inom_10cm_cell / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
+    andel_10cm_utv = (n_inom_10cm_utv / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
+    andel_samma_klass = (
+        (n_samma_klass_cell / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
+    )
+    andel_samma_klass_utv = (
+        (n_samma_klass_utv / n_djup_utvarderade) if n_djup_utvarderade > 0 else None
+    )
 
     return {
         "antal_punkter_totalt": len(ut_punkter),
@@ -1601,6 +1746,22 @@ def jamfor_kontrollpunkter(
         "andel_inom_intervall_plus_minus_5cm_5x5": _rent_tal(andel_5cm_5x5),
         "antal_inom_intervall_plus_minus_5cm_15m": n_inom_5cm_15m,
         "andel_inom_intervall_plus_minus_5cm_15m": _rent_tal(andel_5cm_15m),
+        "antal_inom_10cm_cell": n_inom_10cm_cell,
+        "andel_inom_10cm_cell": _rent_tal(andel_10cm),
+        "antal_inom_10cm_utvarderad": n_inom_10cm_utv,
+        "andel_inom_10cm_utvarderad": _rent_tal(andel_10cm_utv),
+        "antal_samma_djupklass_cell": n_samma_klass_cell,
+        "andel_samma_djupklass_cell": _rent_tal(andel_samma_klass),
+        "antal_samma_djupklass_utvarderad": n_samma_klass_utv,
+        "andel_samma_djupklass_utvarderad": _rent_tal(andel_samma_klass_utv),
+        "antal_mer_an_en_klass_for_lag_cell": n_for_lag_klass_cell,
+        "antal_mer_an_en_klass_for_lag_utvarderad": n_for_lag_klass_utv,
+        "medianfel_cell_m": (
+            float(np.median(signerade_avvikelser)) if signerade_avvikelser else None
+        ),
+        "medianfel_utvarderad_m": (
+            float(np.median(signerade_avv_utv)) if signerade_avv_utv else None
+        ),
         "medel_abs_avvikelse_cell_m": (
             float(np.mean(abs_avvikelser)) if abs_avvikelser else None
         ),
@@ -1628,8 +1789,9 @@ def utvardera_skyfall_a13(
     punkt_res: Mapping[str, Any] | None,
     raster_res: Mapping[str, Any] | None,
     ref_kalla: str | None,
+    riktning_res: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Utvärderar mätvärden mot Joels låsta A13-gränser (2026-11-29) och tredelar referenserna."""
+    """Utvärderar mätvärden mot Joels gällande gränser (2026-12-04) och tredelar referenserna."""
     krav: dict[str, dict[str, Any]] = {}
 
     # 1. Massbalans och fysikalisk hastighet (från 2D-körning om tillgänglig)
@@ -1664,60 +1826,139 @@ def utvardera_skyfall_a13(
             "kommentar": "Körd i ren rasterjämförelse utan 2D-hastighetsraster.",
         }
 
-    # 2. (a) MIKE 21-kontrollpunkter (Kretslopp & vatten)
+    # 2. (a) MIKE 21-kontrollpunkter (Kretslopp & vatten) — 2026-12-04-gränser
+    tol_10cm = float(A13_SKYFALL_GRANSER["kontrollpunkter_tolerans_m"])
+    min_andel_10cm = float(A13_SKYFALL_GRANSER["kontrollpunkter_min_andel_inom_tolerans"])
+    min_andel_klass = float(A13_SKYFALL_GRANSER["djupklass_min_andel_samma"])
+    max_for_lag = int(A13_SKYFALL_GRANSER["djupklass_max_mer_an_en_klass_for_lag"])
+    min_medianfel = float(A13_SKYFALL_GRANSER["medianfel_min_m"])
+
     if punkt_res is not None and int(punkt_res["antal_djup_utvarderade"]) > 0:
-        med = _rent_tal(punkt_res.get("median_abs_avvikelse_cell_m"))
-        andel = _rent_tal(punkt_res.get("andel_inom_intervall_plus_minus_5cm_cell"))
+        andel_10cm = _rent_tal(punkt_res.get("andel_inom_10cm_cell"))
+        andel_klass = _rent_tal(punkt_res.get("andel_samma_djupklass_cell"))
+        n_for_lag_ra = punkt_res.get("antal_mer_an_en_klass_for_lag_cell")
+        n_for_lag = int(n_for_lag_ra) if n_for_lag_ra is not None else None
+        medianfel = _rent_tal(punkt_res.get("medianfel_cell_m"))
+
+        krav["kontrollpunkter_inom_10cm"] = {
+            "grans": f">= {min_andel_10cm * 100:.0f} % inom ± {tol_10cm:.2f} m",
+            "uppmatt": andel_10cm,
+            "uppfylld": (andel_10cm is not None and andel_10cm >= min_andel_10cm),
+        }
+        krav["djupklass_samma_andel"] = {
+            "grans": f">= {min_andel_klass * 100:.0f} % i samma djupklass (<0,1; 0,1–0,3; 0,3–0,5; >0,5 m)",
+            "uppmatt": andel_klass,
+            "uppfylld": (andel_klass is not None and andel_klass >= min_andel_klass),
+        }
+        krav["djupklass_mer_an_en_klass_for_lag"] = {
+            "grans": f"<= {max_for_lag} punkter mer än en klass för låga",
+            "uppmatt": n_for_lag,
+            "uppfylld": (n_for_lag is not None and n_for_lag <= max_for_lag),
+        }
+        krav["medianfel_m"] = {
+            "grans": f">= {min_medianfel:.2f} m (aldrig negativt)",
+            "uppmatt": medianfel,
+            "uppfylld": (medianfel is not None and medianfel >= min_medianfel),
+        }
+
+        # Informativa äldre (2026-11-29) fält bevaras bakåtkompatibelt utan att styra 2026-12-04-godkännandet
+        med_abs = _rent_tal(punkt_res.get("median_abs_avvikelse_cell_m"))
+        andel_5cm = _rent_tal(punkt_res.get("andel_inom_intervall_plus_minus_5cm_cell"))
         krav["mike21_median_avvikelse_m"] = {
-            "grans": f"<= {A13_SKYFALL_GRANSER['mike21_max_median_avvikelse_m']:.2f} m",
-            "uppmatt": med,
-            "uppfylld": (med is not None and med <= float(A13_SKYFALL_GRANSER["mike21_max_median_avvikelse_m"])),
+            "grans": "<= 0.05 m (historisk 2026-11-29-gräns, informativ)",
+            "uppmatt": med_abs,
+            "uppfylld": (med_abs is not None and med_abs <= 0.05),
+            "informativ": True,
         }
         krav["mike21_andel_inom_5cm"] = {
-            "grans": f">= {A13_SKYFALL_GRANSER['mike21_min_andel_inom_intervall'] * 100:.0f} % inom intervall ± 0,05 m",
-            "uppmatt": andel,
-            "uppfylld": (andel is not None and andel >= float(A13_SKYFALL_GRANSER["mike21_min_andel_inom_intervall"])),
+            "grans": ">= 80 % inom intervall ± 0,05 m (historisk 2026-11-29-gräns, informativ)",
+            "uppmatt": andel_5cm,
+            "uppfylld": (andel_5cm is not None and andel_5cm >= 0.80),
+            "informativ": True,
         }
-        med_utv = _rent_tal(punkt_res.get("median_abs_avvikelse_utvarderad_m"))
-        andel_utv = _rent_tal(punkt_res.get("andel_inom_intervall_plus_minus_5cm_utvarderad"))
+
+        andel_10cm_utv = _rent_tal(punkt_res.get("andel_inom_10cm_utvarderad"))
+        andel_klass_utv = _rent_tal(punkt_res.get("andel_samma_djupklass_utvarderad"))
+        n_for_lag_utv_ra = punkt_res.get("antal_mer_an_en_klass_for_lag_utvarderad")
+        n_for_lag_utv = int(n_for_lag_utv_ra) if n_for_lag_utv_ra is not None else None
+        medianfel_utv = _rent_tal(punkt_res.get("medianfel_utvarderad_m"))
         uppfyller_geometri: bool | None = None
-        if med_utv is not None and andel_utv is not None:
+        if (
+            andel_10cm_utv is not None
+            and andel_klass_utv is not None
+            and n_for_lag_utv is not None
+            and medianfel_utv is not None
+        ):
             uppfyller_geometri = bool(
-                med_utv <= float(A13_SKYFALL_GRANSER["mike21_max_median_avvikelse_m"])
-                and andel_utv >= float(A13_SKYFALL_GRANSER["mike21_min_andel_inom_intervall"])
+                andel_10cm_utv >= min_andel_10cm
+                and andel_klass_utv >= min_andel_klass
+                and n_for_lag_utv <= max_for_lag
+                and medianfel_utv >= min_medianfel
             )
+
+        utv_krav_primara = [
+            krav["kontrollpunkter_inom_10cm"]["uppfylld"],
+            krav["djupklass_samma_andel"]["uppfylld"],
+            krav["djupklass_mer_an_en_klass_for_lag"]["uppfylld"],
+            krav["medianfel_m"]["uppfylld"],
+        ]
         mike21_del: dict[str, Any] = {
             "tillganglig": True,
             "ar_fullvardigt_facit": True,
             "kalla": "Göteborgs Stad, Kretslopp och vatten (offentliga MIKE 21 / P110-utredningar)",
             "antal_djup_utvarderade": int(punkt_res["antal_djup_utvarderade"]),
             "antal_omrade_max_punkter": punkt_res.get("antal_omrade_max_punkter", 0),
-            "median_abs_avvikelse_cell_m": med,
-            "andel_inom_intervall_plus_minus_5cm_cell": andel,
-            "median_abs_avvikelse_utvarderad_m": med_utv,
-            "andel_inom_intervall_plus_minus_5cm_utvarderad": andel_utv,
-            "andel_inom_intervall_plus_minus_5cm_15m": punkt_res.get("andel_inom_intervall_plus_minus_5cm_15m"),
+            "andel_inom_10cm_cell": andel_10cm,
+            "andel_samma_djupklass_cell": andel_klass,
+            "antal_mer_an_en_klass_for_lag_cell": n_for_lag,
+            "medianfel_cell_m": medianfel,
+            "andel_inom_10cm_utvarderad": andel_10cm_utv,
+            "andel_samma_djupklass_utvarderad": andel_klass_utv,
+            "antal_mer_an_en_klass_for_lag_utvarderad": n_for_lag_utv,
+            "medianfel_utvarderad_m": medianfel_utv,
+            "median_abs_avvikelse_cell_m": med_abs,
+            "andel_inom_intervall_plus_minus_5cm_cell": andel_5cm,
+            "median_abs_avvikelse_utvarderad_m": _rent_tal(
+                punkt_res.get("median_abs_avvikelse_utvarderad_m")
+            ),
+            "andel_inom_intervall_plus_minus_5cm_utvarderad": _rent_tal(
+                punkt_res.get("andel_inom_intervall_plus_minus_5cm_utvarderad")
+            ),
+            "andel_inom_intervall_plus_minus_5cm_15m": punkt_res.get(
+                "andel_inom_intervall_plus_minus_5cm_15m"
+            ),
             "antal_djup_exkl_vatten_byggnad": punkt_res.get("antal_djup_exkl_vatten_byggnad"),
             "median_abs_avvikelse_exkl_vatten_byggnad_m": punkt_res.get(
                 "median_abs_avvikelse_exkl_vatten_byggnad_m"
             ),
-            "uppfyller_a13": bool(
-                krav["mike21_median_avvikelse_m"]["uppfylld"]
-                and krav["mike21_andel_inom_5cm"]["uppfylld"]
-            ),
+            "uppfyller_a13": bool(all(v is True for v in utv_krav_primara)),
             "uppfyller_a13_geometrimatchad": uppfyller_geometri,
         }
     else:
+        for nyckel, grans in (
+            ("kontrollpunkter_inom_10cm", f">= {min_andel_10cm * 100:.0f} % inom ± {tol_10cm:.2f} m"),
+            ("djupklass_samma_andel", f">= {min_andel_klass * 100:.0f} % i samma djupklass (<0,1; 0,1–0,3; 0,3–0,5; >0,5 m)"),
+            ("djupklass_mer_an_en_klass_for_lag", f"<= {max_for_lag} punkter mer än en klass för låga"),
+            ("medianfel_m", f">= {min_medianfel:.2f} m (aldrig negativt)"),
+        ):
+            krav[nyckel] = {
+                "grans": grans,
+                "uppmatt": None,
+                "uppfylld": None,
+                "kommentar": "Inga utvärderade MIKE 21-djuppunkter i körningen.",
+            }
         krav["mike21_median_avvikelse_m"] = {
-            "grans": f"<= {A13_SKYFALL_GRANSER['mike21_max_median_avvikelse_m']:.2f} m",
+            "grans": "<= 0.05 m (historisk 2026-11-29-gräns, informativ)",
             "uppmatt": None,
             "uppfylld": None,
+            "informativ": True,
             "kommentar": "Inga utvärderade MIKE 21-djuppunkter i körningen.",
         }
         krav["mike21_andel_inom_5cm"] = {
-            "grans": f">= {A13_SKYFALL_GRANSER['mike21_min_andel_inom_intervall'] * 100:.0f} % inom intervall ± 0,05 m",
+            "grans": ">= 80 % inom intervall ± 0,05 m (historisk 2026-11-29-gräns, informativ)",
             "uppmatt": None,
             "uppfylld": None,
+            "informativ": True,
             "kommentar": "Inga utvärderade MIKE 21-djuppunkter i körningen.",
         }
         mike21_del = {
@@ -1725,6 +1966,31 @@ def utvardera_skyfall_a13(
             "ar_fullvardigt_facit": True,
             "skal": "Inga MIKE 21-djupkontrollpunkter utvärderade i denna körning.",
             "uppfyller_a13": None,
+        }
+
+    # 2b. Riktning före/efter förslag (där facit ändras > 0,05 m)
+    riktning_troskel = float(A13_SKYFALL_GRANSER["riktning_troskel_m"])
+    if riktning_res is not None:
+        n_andrade = int(riktning_res.get("antal_andrade_over_troskel", 0))
+        n_ratt = int(riktning_res.get("antal_ratt_tecken", 0))
+        andel_ratt = _rent_tal(riktning_res.get("andel_ratt_tecken"))
+        krav["riktning_fore_efter"] = {
+            "grans": f"Rätt tecken där facit ändras > {riktning_troskel:.2f} m",
+            "uppmatt": andel_ratt,
+            "antal_andrade_over_troskel": n_andrade,
+            "antal_ratt_tecken": n_ratt,
+            "uppfylld": (n_ratt == n_andrade) if n_andrade > 0 else None,
+        }
+        if n_andrade == 0:
+            krav["riktning_fore_efter"]["kommentar"] = (
+                f"Ingen referenspunkt ändras > {riktning_troskel:.2f} m mellan före och efter."
+            )
+    else:
+        krav["riktning_fore_efter"] = {
+            "grans": f"Rätt tecken där facit ändras > {riktning_troskel:.2f} m",
+            "uppmatt": None,
+            "uppfylld": None,
+            "kommentar": "Ingen före/efter-jämförelse angiven i enstaka körning.",
         }
 
     # 3. (b) SMHI 2026 10 m LISFLOOD-FP
@@ -1812,8 +2078,16 @@ def utvardera_skyfall_a13(
         "lsto_aldre_lagpunktskartering": lsto_del,
     }
 
-    utvarderade_utfall = [post["uppfylld"] for post in krav.values() if post["uppfylld"] is not None]
-    saknar_externt_facit = any(post["uppfylld"] is None for post in krav.values())
+    utvarderade_utfall = [
+        post["uppfylld"]
+        for post in krav.values()
+        if post["uppfylld"] is not None and not post.get("informativ", False)
+    ]
+    saknar_externt_facit = any(
+        post["uppfylld"] is None
+        for post in krav.values()
+        if not post.get("informativ", False)
+    )
     if not utvarderade_utfall:
         samlat: bool | None = None
     elif any(v is False for v in utvarderade_utfall):
@@ -1824,7 +2098,7 @@ def utvardera_skyfall_a13(
         samlat = True
 
     a13 = {
-        "godkand_av": "Joel (2026-11-29, docs/VALIDERING.md A13)",
+        "godkand_av": "Joel (2026-12-04, docs/BESLUT.md & docs/VALIDERING.md; ersätter A13 från 2026-11-29)",
         "granser": dict(A13_SKYFALL_GRANSER),
         "krav": krav,
         "alla_provade_krav_uppfyllda": (
@@ -1896,9 +2170,9 @@ def formatera_rapport_md(dok: Mapping[str, Any]) -> str:
     if a13 is not None:
         rader.extend(
             [
-                "## Utvärdering mot förhandsbestämda godkännandegränser (`A13`, 2026-11-29)",
+                "## Utvärdering mot gällande godkännandegränser (2026-12-04, ersätter A13 från 2026-11-29)",
                 "",
-                "| Delkrav | Förhandsbestämd gräns | Uppmätt | Utfall |",
+                "| Delkrav | Gällande gräns | Uppmätt | Utfall |",
                 "|---|---|---|---|",
             ]
         )
@@ -1911,8 +2185,15 @@ def formatera_rapport_md(dok: Mapping[str, Any]) -> str:
                 )
             elif namn == "volymfel_rel":
                 uppmatt_s = f"{post['uppmatt']:.3e}" if post["uppmatt"] is not None else "ej kört"
-            elif namn == "mike21_andel_inom_5cm":
+            elif namn in (
+                "kontrollpunkter_inom_10cm",
+                "djupklass_samma_andel",
+                "riktning_fore_efter",
+                "mike21_andel_inom_5cm",
+            ):
                 uppmatt_s = f"{post['uppmatt'] * 100:.1f} %" if post["uppmatt"] is not None else "ej prövat"
+            elif namn == "djupklass_mer_an_en_klass_for_lag":
+                uppmatt_s = str(post["uppmatt"]) if post["uppmatt"] is not None else "ej prövat"
             else:
                 uppmatt_s = _fmt_tal(post["uppmatt"], 4) if post["uppmatt"] is not None else "ej prövat"
             utfall_s = {True: "uppfyllt", False: "EJ UPPFYLLT", None: "ej prövat (saknar facit/körning)"}[
@@ -2065,6 +2346,7 @@ def kor_jamforelse(
     profil: str | None = None,
     ref_kalla: str = "auto",
     simulering_2d: Mapping[str, Any] | None = None,
+    riktning_res: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Kör komplett T09b/Etapp 4-jämförelse och returnerar ett K37-validerat dokument."""
     if ref_raster is None and ref_punkter is None and simulering_2d is None:
@@ -2129,6 +2411,7 @@ def kor_jamforelse(
         punkt_res=punkt_res,
         raster_res=raster_res,
         ref_kalla=eff_ref_kalla,
+        riktning_res=riktning_res,
     )
 
     avvikelse: dict[str, Any] | None = None
@@ -2329,13 +2612,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     det = dok["delar"]["skyfall"]["fall"][0]["detaljer"]
     if args.krav_godkand:
-        pj = det.get("punkt_jamforelse")
-        if (
-            pj is not None
-            and pj["antal_djup_utvarderade"] > 0
-            and pj["antal_inom_intervall_cell"] < pj["antal_djup_utvarderade"]
-        ):
-            return 1
         rj = det.get("raster_jamforelse")
         if rj is not None and rj["antal_celler_jamforda"] == 0:
             return 1
