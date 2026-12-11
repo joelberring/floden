@@ -10,7 +10,7 @@ Funktioner:
    `dagsljus.horisont.horisont_riktning_ruta` + `SoltimmarAckumulator`) på exakt samma
    fasad- och markpunkter (>= 200 punkter).
 3. Detekterar automatiskt om `oconv` + `rtrace` finns i `PATH` eller via körbar Docker-image.
-   - Finns `rtrace`: kör skarp jämförelse och utvärderar mot Joels låsta A13-gränser (2026-11-29).
+   - Finns `rtrace`: kör skarp jämförelse och utvärderar mot Joels gällande gränser (2026-12-04, ersätter A13 från 2026-11-29).
    - Saknas `rtrace` lokalt: verifierar `.rad`-exporten, samplingen och Flodens resultat
      deterministiskt, exporterar färdiga körkommandon samt markerar ärligt
      `"jamford_mot_radiance": false` tills skarp `rtrace`-körning genomförts.
@@ -64,17 +64,15 @@ from karna.paverkan import dagsljus_paverkansradie_m
 from markmodell.byggnadsregister import ByggnadsPost, Ring
 from sankgraf.typer import MARKSLAG_BYGGNAD
 
-# Ersatt som gällande gräns 2026-12-04, se docs/BESLUT.md ("Mål och gränser"); talen här är oförändrade.
-# Joels förhandsbestämda godkännandegränser (A13, godkända 2026-11-29, docs/VALIDERING.md).
+# Joels gällande godkännandegränser för dagsljus (2026-12-04, docs/BESLUT.md & docs/VALIDERING.md;
+# ersätter tidigare A13-gränser från 2026-11-29).
 # Får inte ändras av agenter för att få ett test eller en körning att gå igenom.
 A13_DAGSLJUS_GRANSER: dict[str, Any] = {
     "vsc_min_punkter": 200,
-    "vsc_max_mae_procentenheter": 1.5,
-    "vsc_max_p95_procentenheter": 3.5,
-    "vsc_max_abs_bias_procentenheter": 1.0,
+    "vsc_max_mae_procentenheter": 1.0,
+    "vsc_max_fel_procentenheter": 3.0,
     "sol_datum": ("2026-03-20", "2026-06-21"),
     "sol_max_mae_h": 0.25,
-    "sol_max_p95_h": 0.50,
 }
 
 STANDARD_RADIANCE_DOCKER_IMAGE = "ladybugtools/radiance:latest"
@@ -1400,7 +1398,7 @@ def utvardera_dagsljus_a13(
     sol_floden_per_datum: Mapping[str, NDArray[np.float64]] | None,
     sol_radiance_per_datum: Mapping[str, NDArray[np.float64]] | None,
 ) -> dict[str, Any]:
-    """Utvärderar VSC och direktsol mot Joels förhandsbestämda A13-gränser (2026-11-29)."""
+    """Utvärderar VSC och direktsol mot Joels gällande gränser (2026-12-04, ersätter A13 från 2026-11-29)."""
     krav: dict[str, dict[str, Any]] = {}
     vsc_matt: dict[str, Any] | None = None
     sol_matt_per_datum: dict[str, dict[str, Any]] = {}
@@ -1410,8 +1408,7 @@ def utvardera_dagsljus_a13(
         vsc_matt = berakna_felmatt(vsc_floden, vsc_radiance)
         n_vsc = int(vsc_matt["n_punkter"])
         mae_v = _rent_tal(vsc_matt["mae"])
-        p95_v = _rent_tal(vsc_matt["p95_abs_fel"])
-        bias_v = _rent_tal(vsc_matt["bias"])
+        max_fel_v = _rent_tal(vsc_matt["max_abs_fel"])
         krav["vsc_antal_punkter"] = {
             "grans": f">= {A13_DAGSLJUS_GRANSER['vsc_min_punkter']} fasadpunkter",
             "uppmatt": n_vsc,
@@ -1422,26 +1419,19 @@ def utvardera_dagsljus_a13(
             "uppmatt": mae_v,
             "uppfylld": mae_v is not None and mae_v <= float(A13_DAGSLJUS_GRANSER["vsc_max_mae_procentenheter"]),
         }
-        krav["vsc_p95_procentenheter"] = {
-            "grans": f"<= {A13_DAGSLJUS_GRANSER['vsc_max_p95_procentenheter']:.1f} procentenheter",
-            "uppmatt": p95_v,
-            "uppfylld": p95_v is not None and p95_v <= float(A13_DAGSLJUS_GRANSER["vsc_max_p95_procentenheter"]),
-        }
-        krav["vsc_abs_bias_procentenheter"] = {
-            "grans": f"<= {A13_DAGSLJUS_GRANSER['vsc_max_abs_bias_procentenheter']:.1f} procentenhet",
-            "uppmatt": abs(bias_v) if bias_v is not None else None,
-            "signerad_bias": bias_v,
+        krav["vsc_max_fel_procentenheter"] = {
+            "grans": f"<= {A13_DAGSLJUS_GRANSER['vsc_max_fel_procentenheter']:.1f} procentenheter",
+            "uppmatt": max_fel_v,
             "uppfylld": (
-                bias_v is not None
-                and abs(bias_v) <= float(A13_DAGSLJUS_GRANSER["vsc_max_abs_bias_procentenheter"])
+                max_fel_v is not None
+                and max_fel_v <= float(A13_DAGSLJUS_GRANSER["vsc_max_fel_procentenheter"])
             ),
         }
     else:
         for nyckel, grans in (
             ("vsc_antal_punkter", f">= {A13_DAGSLJUS_GRANSER['vsc_min_punkter']} fasadpunkter"),
             ("vsc_mae_procentenheter", f"<= {A13_DAGSLJUS_GRANSER['vsc_max_mae_procentenheter']:.1f} procentenheter"),
-            ("vsc_p95_procentenheter", f"<= {A13_DAGSLJUS_GRANSER['vsc_max_p95_procentenheter']:.1f} procentenheter"),
-            ("vsc_abs_bias_procentenheter", f"<= {A13_DAGSLJUS_GRANSER['vsc_max_abs_bias_procentenheter']:.1f} procentenhet"),
+            ("vsc_max_fel_procentenheter", f"<= {A13_DAGSLJUS_GRANSER['vsc_max_fel_procentenheter']:.1f} procentenheter"),
         ):
             krav[nyckel] = {
                 "grans": grans,
@@ -1467,14 +1457,6 @@ def utvardera_dagsljus_a13(
                 "uppmatt": _rent_tal(m["mae"]),
                 "uppfylld": m["mae"] is not None and float(m["mae"]) <= float(A13_DAGSLJUS_GRANSER["sol_max_mae_h"]),
             }
-            krav[f"sol_{datum}_p95_h"] = {
-                "grans": f"<= {A13_DAGSLJUS_GRANSER['sol_max_p95_h']:.2f} h",
-                "uppmatt": _rent_tal(m["p95_abs_fel"]),
-                "uppfylld": (
-                    m["p95_abs_fel"] is not None
-                    and float(m["p95_abs_fel"]) <= float(A13_DAGSLJUS_GRANSER["sol_max_p95_h"])
-                ),
-            }
         if alla_f:
             sol_samlat_matt = berakna_felmatt(np.concatenate(alla_f), np.concatenate(alla_r))
             krav["sol_samlat_mae_h"] = {
@@ -1485,25 +1467,13 @@ def utvardera_dagsljus_a13(
                     and float(sol_samlat_matt["mae"]) <= float(A13_DAGSLJUS_GRANSER["sol_max_mae_h"])
                 ),
             }
-            krav["sol_samlat_p95_h"] = {
-                "grans": f"<= {A13_DAGSLJUS_GRANSER['sol_max_p95_h']:.2f} h",
-                "uppmatt": _rent_tal(sol_samlat_matt["p95_abs_fel"]),
-                "uppfylld": (
-                    sol_samlat_matt["p95_abs_fel"] is not None
-                    and float(sol_samlat_matt["p95_abs_fel"]) <= float(A13_DAGSLJUS_GRANSER["sol_max_p95_h"])
-                ),
-            }
     else:
-        for nyckel, grans in (
-            ("sol_samlat_mae_h", f"<= {A13_DAGSLJUS_GRANSER['sol_max_mae_h']:.2f} h"),
-            ("sol_samlat_p95_h", f"<= {A13_DAGSLJUS_GRANSER['sol_max_p95_h']:.2f} h"),
-        ):
-            krav[nyckel] = {
-                "grans": grans,
-                "uppmatt": None,
-                "uppfylld": None,
-                "kommentar": "Ej jämfört mot Radiance rtrace ännu.",
-            }
+        krav["sol_samlat_mae_h"] = {
+            "grans": f"<= {A13_DAGSLJUS_GRANSER['sol_max_mae_h']:.2f} h",
+            "uppmatt": None,
+            "uppfylld": None,
+            "kommentar": "Ej jämfört mot Radiance rtrace ännu.",
+        }
 
     utvarderade = [post["uppfylld"] for post in krav.values() if post["uppfylld"] is not None]
     saknar_radiance = any(post["uppfylld"] is None for post in krav.values())
@@ -1517,7 +1487,7 @@ def utvardera_dagsljus_a13(
         komplett = True
 
     return {
-        "godkand_av": "Joel (2026-11-29, docs/VALIDERING.md A13)",
+        "godkand_av": "Joel (2026-12-04, docs/BESLUT.md & docs/VALIDERING.md; ersätter A13 från 2026-11-29)",
         "granser": dict(A13_DAGSLJUS_GRANSER),
         "vsc_matt": vsc_matt,
         "sol_matt_per_datum": sol_matt_per_datum,
@@ -1869,7 +1839,8 @@ def kor_radiance_validering(
         },
         anmarkning=(
             "Etapp 4 (A5) dagsljusvalidering mot öppen Radiance (oconv/rtrace) enligt "
-            "Joels låsta A13-gränser (2026-11-29). Metodstatus förblir skiss tills extern granskning."
+            "Joels gällande gränser (2026-12-04, ersätter A13 från 2026-11-29). "
+            "Metodstatus förblir skiss tills extern granskning."
         ),
     )
 
@@ -1949,9 +1920,9 @@ def formatera_radiance_rapport_md(dok: Mapping[str, Any]) -> str:
     rader.extend(
         [
             "",
-            "## Utvärdering mot förhandsbestämda godkännandegränser (`A13`, 2026-11-29)",
+            "## Utvärdering mot gällande godkännandegränser (2026-12-04, ersätter A13 från 2026-11-29)",
             "",
-            "| Delkrav | Förhandsbestämd gräns | Uppmätt | Utfall |",
+            "| Delkrav | Gällande gräns | Uppmätt | Utfall |",
             "|---|---|---|---|",
         ]
     )
@@ -1988,7 +1959,7 @@ def bygg_parser() -> argparse.ArgumentParser:
         prog="validera_radiance",
         description=(
             "Exporterar K1 v2-rutor till Radiance (.rad), kör Flodens VSC & soltimmar och "
-            "jämför mot öppen Radiance `rtrace` enligt Joels förhandsbestämda A13-gränser."
+            "jämför mot öppen Radiance `rtrace` enligt Joels gällande gränser (2026-12-04)."
         ),
     )
     ap.add_argument("--k1-ruta", type=Path, default=None, help="Sökväg till egen K1 v2-rutkatalog.")

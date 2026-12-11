@@ -18,9 +18,11 @@ from tools.jamfor_smhi_skyfall import (
     A13_SKYFALL_GRANSER,
     bygg_profil_kalltermer,
     bygg_profil_konfig,
+    djupklass,
     formatera_rapport_md,
     kor_2d_skyfall_for_jamforelse,
     kor_jamforelse,
+    utvardera_riktning_fore_efter,
     utvardera_skyfall_a13,
 )
 from tools.jamfor_smhi_skyfall import (
@@ -273,11 +275,11 @@ def test_tolka_rtrace_vsc_och_soltimmar_analytiskt() -> None:
 
 
 def test_dagsljus_a13_pass_och_fail_granser() -> None:
-    """Prövar varje enskild godkännandegräns i Joels låsta A13-tabell för dagsljus."""
+    """Prövar varje enskild godkännandegräns för dagsljus (2026-12-04, ersätter A13 2026-11-29)."""
     rng = np.random.default_rng(42)
     n = 240
     ref_vsc = rng.uniform(5.0, 39.0, size=n)
-    floden_vsc_ok = ref_vsc + rng.normal(0.1, 0.5, size=n)
+    floden_vsc_ok = ref_vsc + np.clip(rng.normal(0.1, 0.5, size=n), -2.5, 2.5)
     sol_ref = {"2026-03-20": rng.uniform(2.0, 10.0, size=200), "2026-06-21": rng.uniform(4.0, 16.0, size=200)}
     sol_ok = {
         d: v + rng.uniform(-0.12, 0.12, size=v.size) for d, v in sol_ref.items()
@@ -302,19 +304,31 @@ def test_dagsljus_a13_pass_och_fail_granser() -> None:
     assert res_fa["krav"]["vsc_antal_punkter"]["uppfylld"] is False
     assert res_fa["komplett_a13_uppfylld"] is False
 
-    # För stor VSC-bias (> 1,0 procentenhet) och MAE (> 1,5) => FAIL
-    res_bias = utvardera_dagsljus_a13(
-        vsc_floden=ref_vsc + 1.8,
+    # För stort VSC MAE (> 1,0 procentenheter, även under gamla 1,5) => FAIL
+    res_mae = utvardera_dagsljus_a13(
+        vsc_floden=ref_vsc + 1.2,
         vsc_radiance=ref_vsc,
         sol_floden_per_datum=sol_ok,
         sol_radiance_per_datum=sol_ref,
     )
-    assert res_bias["krav"]["vsc_abs_bias_procentenheter"]["uppfylld"] is False
-    assert res_bias["krav"]["vsc_mae_procentenheter"]["uppfylld"] is False
-    assert res_bias["komplett_a13_uppfylld"] is False
+    assert res_mae["krav"]["vsc_mae_procentenheter"]["uppfylld"] is False
+    assert res_mae["komplett_a13_uppfylld"] is False
 
-    # För stort soltimmarsfel (MAE > 0,25 h, p95 > 0,50 h) => FAIL
-    sol_dalig = {d: v + 0.60 for d, v in sol_ref.items()}
+    # Största VSC-fel > 3,0 procentenheter (trots litet MAE) => FAIL
+    vsc_spik = ref_vsc.copy()
+    vsc_spik[0] += 3.5
+    res_max = utvardera_dagsljus_a13(
+        vsc_floden=vsc_spik,
+        vsc_radiance=ref_vsc,
+        sol_floden_per_datum=sol_ok,
+        sol_radiance_per_datum=sol_ref,
+    )
+    assert res_max["krav"]["vsc_mae_procentenheter"]["uppfylld"] is True
+    assert res_max["krav"]["vsc_max_fel_procentenheter"]["uppfylld"] is False
+    assert res_max["komplett_a13_uppfylld"] is False
+
+    # För stort soltimmarsfel (MAE > 0,25 h) => FAIL
+    sol_dalig = {d: v + 0.30 for d, v in sol_ref.items()}
     res_sol = utvardera_dagsljus_a13(
         vsc_floden=floden_vsc_ok,
         vsc_radiance=ref_vsc,
@@ -322,7 +336,6 @@ def test_dagsljus_a13_pass_och_fail_granser() -> None:
         sol_radiance_per_datum=sol_ref,
     )
     assert res_sol["krav"]["sol_samlat_mae_h"]["uppfylld"] is False
-    assert res_sol["krav"]["sol_samlat_p95_h"]["uppfylld"] is False
     assert res_sol["komplett_a13_uppfylld"] is False
 
     # Utan Radiance => komplett_a13_uppfylld är None (aldrig påhittat godkännande)
@@ -628,37 +641,109 @@ def test_skyfall_a13_och_tredelad_referensuppdelning(tmp_path: Path) -> None:
     assert det_lsto["referens_uppdelning"]["smhi_2026_lisflood_10m"]["tillganglig"] is False
     assert det_lsto["a13_utvardering"]["krav"]["smhi_iou_vid_0_20m"]["uppfylld"] is None
 
-    # 4. MIKE 21 kontrollpunkter via utvardera_skyfall_a13 (PASS vs FAIL)
+    # 4. Kontrollpunkter & före/efter-riktning enligt 2026-12-04-gränserna (PASS vs FAIL)
+    assert [djupklass(d) for d in (0.05, 0.10, 0.29, 0.30, 0.49, 0.50)] == [0, 1, 1, 2, 2, 3]
+    rikt_ok = utvardera_riktning_fore_efter(
+        [0.10, 0.20, 0.15],
+        [0.25, 0.12, 0.16],
+        [0.10, 0.22, 0.15],
+        [0.20, 0.10, 0.18],  # punkt 3 ändras <= 0,05 m och ignoreras
+    )
+    assert rikt_ok["antal_andrade_over_troskel"] == 2
+    assert rikt_ok["alla_ratt_tecken"] is True
+
     a13_m_ok, upp_m_ok = utvardera_skyfall_a13(
         simulering=None,
         punkt_res={
             "antal_djup_utvarderade": 5,
-            "median_abs_avvikelse_cell_m": 0.03,
-            "andel_inom_intervall_plus_minus_5cm_cell": 0.80,
-            "andel_inom_intervall_plus_minus_5cm_15m": 1.0,
-            "antal_djup_exkl_vatten_byggnad": 5,
-            "median_abs_avvikelse_exkl_vatten_byggnad_m": 0.03,
+            "andel_inom_10cm_cell": 0.80,
+            "andel_samma_djupklass_cell": 0.80,
+            "antal_mer_an_en_klass_for_lag_cell": 0,
+            "medianfel_cell_m": 0.02,
+            "median_abs_avvikelse_cell_m": 0.07,
+            "andel_inom_intervall_plus_minus_5cm_cell": 0.40,
+        },
+        raster_res=None,
+        ref_kalla=None,
+        riktning_res=rikt_ok,
+    )
+    assert upp_m_ok["mike21_kretslopp_och_vatten"]["uppfyller_a13"] is True
+    assert a13_m_ok["krav"]["kontrollpunkter_inom_10cm"]["uppfylld"] is True
+    assert a13_m_ok["krav"]["djupklass_samma_andel"]["uppfylld"] is True
+    assert a13_m_ok["krav"]["djupklass_mer_an_en_klass_for_lag"]["uppfylld"] is True
+    assert a13_m_ok["krav"]["medianfel_m"]["uppfylld"] is True
+    assert a13_m_ok["krav"]["riktning_fore_efter"]["uppfylld"] is True
+    assert a13_m_ok["alla_provade_krav_uppfyllda"] is True
+
+    # Negativt medianfel (-0,02 m) underkänner trots >= 80 % inom ±0,10 m och samma klass
+    a13_neg_med, upp_neg_med = utvardera_skyfall_a13(
+        simulering=None,
+        punkt_res={
+            "antal_djup_utvarderade": 5,
+            "andel_inom_10cm_cell": 1.0,
+            "andel_samma_djupklass_cell": 1.0,
+            "antal_mer_an_en_klass_for_lag_cell": 0,
+            "medianfel_cell_m": -0.02,
         },
         raster_res=None,
         ref_kalla=None,
     )
-    assert upp_m_ok["mike21_kretslopp_och_vatten"]["uppfyller_a13"] is True
-    assert a13_m_ok["krav"]["mike21_median_avvikelse_m"]["uppfylld"] is True
-    assert a13_m_ok["krav"]["mike21_andel_inom_5cm"]["uppfylld"] is True
+    assert upp_neg_med["mike21_kretslopp_och_vatten"]["uppfyller_a13"] is False
+    assert a13_neg_med["krav"]["medianfel_m"]["uppfylld"] is False
+    assert a13_neg_med["alla_provade_krav_uppfyllda"] is False
+
+    # > 1 klass för låg punkt underkänner trots >= 80 % samma klass
+    a13_lag_kl, _ = utvardera_skyfall_a13(
+        simulering=None,
+        punkt_res={
+            "antal_djup_utvarderade": 5,
+            "andel_inom_10cm_cell": 0.80,
+            "andel_samma_djupklass_cell": 0.80,
+            "antal_mer_an_en_klass_for_lag_cell": 1,
+            "medianfel_cell_m": 0.0,
+        },
+        raster_res=None,
+        ref_kalla=None,
+    )
+    assert a13_lag_kl["krav"]["djupklass_mer_an_en_klass_for_lag"]["uppfylld"] is False
+    assert a13_lag_kl["alla_provade_krav_uppfyllda"] is False
+
+    # Fel tecken före/efter där facit ändras > 0,05 m => FAIL
+    rikt_fel = utvardera_riktning_fore_efter(
+        [0.10, 0.20],
+        [0.05, 0.10],  # punkt 0 minskar när facit ökar (+0,10 m)
+        [0.10, 0.22],
+        [0.20, 0.10],
+    )
+    assert rikt_fel["alla_ratt_tecken"] is False
+    a13_rikt_fel, _ = utvardera_skyfall_a13(
+        simulering=None,
+        punkt_res=None,
+        raster_res=None,
+        ref_kalla=None,
+        riktning_res=rikt_fel,
+    )
+    assert a13_rikt_fel["krav"]["riktning_fore_efter"]["uppfylld"] is False
+    assert a13_rikt_fel["alla_provade_krav_uppfyllda"] is False
 
     a13_m_fail, upp_m_fail = utvardera_skyfall_a13(
         simulering=None,
         punkt_res={
             "antal_djup_utvarderade": 5,
-            "median_abs_avvikelse_cell_m": 0.09,
-            "andel_inom_intervall_plus_minus_5cm_cell": 0.60,
+            "andel_inom_10cm_cell": 0.60,
+            "andel_samma_djupklass_cell": 0.60,
+            "antal_mer_an_en_klass_for_lag_cell": 1,
+            "medianfel_cell_m": -0.09,
         },
         raster_res=None,
         ref_kalla=None,
     )
     assert upp_m_fail["mike21_kretslopp_och_vatten"]["uppfyller_a13"] is False
-    assert a13_m_fail["krav"]["mike21_median_avvikelse_m"]["uppfylld"] is False
-    assert a13_m_fail["krav"]["mike21_andel_inom_5cm"]["uppfylld"] is False
+    assert a13_m_fail["krav"]["kontrollpunkter_inom_10cm"]["uppfylld"] is False
+    assert a13_m_fail["krav"]["djupklass_samma_andel"]["uppfylld"] is False
+    assert a13_m_fail["krav"]["djupklass_mer_an_en_klass_for_lag"]["uppfylld"] is False
+    assert a13_m_fail["krav"]["medianfel_m"]["uppfylld"] is False
+    assert a13_m_fail["alla_provade_krav_uppfyllda"] is False
 
     # 5. CLI end-to-end 2D på syntetisk K1-ruta + inga procentbetyg i Markdown
     ruta = _skapa_syntetisk_k1_v2_ruta(tmp_path / "k1_cli", hojd=20, bredd=20, cell_m=2.0)
@@ -690,31 +775,43 @@ def test_skyfall_a13_och_tredelad_referensuppdelning(tmp_path: Path) -> None:
     assert "0 spikar" in md_text
 
 
-# Prövar A13:s gamla gränser (2026-11-29); ersatta 2026-12-04 i docs/BESLUT.md, talen här är oförändrade.
 def test_validering_md_innehaller_a13_granser_och_a12_tvahandsprincip() -> None:
-    """Verifierar att docs/VALIDERING.md dokumenterar Joels godkända A13-gränser och A12-tvåhandsprincip."""
+    """Verifierar att docs/VALIDERING.md dokumenterar Joels gällande 2026-12-04-gränser (ersätter A13) och A12."""
     text = VALIDERING_MD.read_text(encoding="utf-8")
     for obligatorisk in (
+        "2026-12-04",
         "2026-11-29",
         "A13",
         "A12",
         "15,0 m/s",
-        "0,05 m",
+        "± 0,10 m",
         "80 %",
+        "0,1–0,3 m",
+        "0,3–0,5 m",
+        "0,05 m",
+        "Medianfelet",
         "IoU ≥ 0,55",
         "recall ≥ 0,80",
-        "MAE ≤ 1,5 procentenheter",
-        "p95 ≤ 3,5 procentenheter",
+        "MAE ≤ 1,0 procentenheter",
+        "största fel ≤ 3,0 procentenheter",
         "MAE ≤ 0,25 h",
-        "p95 ≤ 0,50 h",
         "Författare",
         "Granskare",
         "Stickprov (människa)",
         "GODKÄND (100 %)",
     ):
-        assert obligatorisk in text, f"Saknar obligatoriskt A12/A13-innehåll i docs/VALIDERING.md: {obligatorisk!r}"
+        assert obligatorisk in text, f"Saknar obligatoriskt A12/2026-12-04-innehåll i docs/VALIDERING.md: {obligatorisk!r}"
     assert A13_DAGSLJUS_GRANSER["vsc_min_punkter"] == 200
+    assert A13_DAGSLJUS_GRANSER["vsc_max_mae_procentenheter"] == pytest.approx(1.0)
+    assert A13_DAGSLJUS_GRANSER["vsc_max_fel_procentenheter"] == pytest.approx(3.0)
+    assert A13_DAGSLJUS_GRANSER["sol_max_mae_h"] == pytest.approx(0.25)
     assert A13_SKYFALL_GRANSER["max_hastighetsspikar"] == 0
+    assert A13_SKYFALL_GRANSER["kontrollpunkter_tolerans_m"] == pytest.approx(0.10)
+    assert A13_SKYFALL_GRANSER["kontrollpunkter_min_andel_inom_tolerans"] == pytest.approx(0.80)
+    assert A13_SKYFALL_GRANSER["djupklass_min_andel_samma"] == pytest.approx(0.80)
+    assert A13_SKYFALL_GRANSER["djupklass_max_mer_an_en_klass_for_lag"] == 0
+    assert A13_SKYFALL_GRANSER["riktning_troskel_m"] == pytest.approx(0.05)
+    assert A13_SKYFALL_GRANSER["medianfel_min_m"] == pytest.approx(0.0)
 
 
 def test_granskningspaket_k37_och_a12_integritet() -> None:
@@ -758,12 +855,21 @@ def test_granskningspaket_k37_och_a12_integritet() -> None:
                 assert rad_det[nyckel] is None or "/" not in str(rad_det[nyckel])
             a13 = det["a13_utvardering"]
             assert a13["komplett_a13_uppfylld"] is True
-            assert a13["vsc_matt"]["n_punkter"] >= A13_DAGSLJUS_GRANSER["vsc_min_punkter"]
-            assert a13["vsc_matt"]["mae"] <= A13_DAGSLJUS_GRANSER["vsc_max_mae_procentenheter"]
-            assert a13["vsc_matt"]["p95_abs_fel"] <= A13_DAGSLJUS_GRANSER["vsc_max_p95_procentenheter"]
-            assert abs(a13["vsc_matt"]["bias"]) <= A13_DAGSLJUS_GRANSER["vsc_max_abs_bias_procentenheter"]
-            assert a13["sol_samlat_matt"]["mae"] <= A13_DAGSLJUS_GRANSER["sol_max_mae_h"]
-            assert a13["sol_samlat_matt"]["p95_abs_fel"] <= A13_DAGSLJUS_GRANSER["sol_max_p95_h"]
+            if "2026-11-29" in str(a13.get("godkand_av", "")):
+                # Fryst historiskt granskningspaket (2026-11-29 / 2026-12-03, t.ex. max_abs_fel=6,447 > 3,0):
+                # prövas mot sin egen dokumenterade historiska gränstabell utan att ändra mätvärdena.
+                hist_gr = a13["granser"]
+                assert a13["vsc_matt"]["n_punkter"] >= hist_gr["vsc_min_punkter"]
+                assert a13["vsc_matt"]["mae"] <= hist_gr["vsc_max_mae_procentenheter"]
+                assert a13["vsc_matt"]["p95_abs_fel"] <= hist_gr["vsc_max_p95_procentenheter"]
+                assert abs(a13["vsc_matt"]["bias"]) <= hist_gr["vsc_max_abs_bias_procentenheter"]
+                assert a13["sol_samlat_matt"]["mae"] <= hist_gr["sol_max_mae_h"]
+                assert a13["sol_samlat_matt"]["p95_abs_fel"] <= hist_gr["sol_max_p95_h"]
+            else:
+                assert a13["vsc_matt"]["n_punkter"] >= A13_DAGSLJUS_GRANSER["vsc_min_punkter"]
+                assert a13["vsc_matt"]["mae"] <= A13_DAGSLJUS_GRANSER["vsc_max_mae_procentenheter"]
+                assert a13["vsc_matt"]["max_abs_fel"] <= A13_DAGSLJUS_GRANSER["vsc_max_fel_procentenheter"]
+                assert a13["sol_samlat_matt"]["mae"] <= A13_DAGSLJUS_GRANSER["sol_max_mae_h"]
             assert det["svf_floden"]["radiance_jamforelse"]["n_punkter"] >= 200
             assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["rtrace_vsc"]
             assert "-lw 0.0001" in det["reproducerbara_radiance_kommandon"]["docker_exempel"]
