@@ -46,7 +46,17 @@ HAR = Path(__file__).resolve().parent
 REPO = HAR.parents[1]
 VS = REPO / "bench" / "verklig_storlek"
 STANDARD_SIDOR = (500.0, 1000.0, 1874.0)
-STANDARD_FALL = ("skyfall", "vsc", "ekologi", "sol", "sol_1datum", "sol_2m", "svf", "sol_varm")
+STANDARD_FALL = (
+    "skyfall",
+    "dynamik",
+    "vsc",
+    "ekologi",
+    "sol",
+    "sol_1datum",
+    "sol_2m",
+    "svf",
+    "sol_varm",
+)
 EXTRA_FALL = ("sol_10_14", "sol_sammanhangande", "skuggmask")
 """Rådet för sol prövat: tidsfönstret 10–14 som förhandsgranskningen föreslår för 1 874 m."""
 
@@ -110,6 +120,15 @@ def _skriv_extra_fragor(data: Path) -> None:
     (fdir / "skuggmask.toml").write_text("\n".join(rader) + "\n", encoding="utf-8")
     eko = (fdir / "ekologi_max500.toml").read_text(encoding="utf-8")
     (fdir / "ekologi.toml").write_text(eko, encoding="utf-8")
+    skyfall = (fdir / "skyfall.toml").read_text(encoding="utf-8")
+    (fdir / "dynamik.toml").write_text(
+        skyfall.replace('"vatten.statisk_fyllning"', '"vatten.dynamik"')
+        .replace('id = "skyfall"', 'id = "dynamik"')
+        .replace("-skyfall", "-dynamik")
+        .replace("ämne skyfall", "ämne dynamik")
+        .replace("storlek: skyfall", "storlek: dynamik"),
+        encoding="utf-8",
+    )
 
 
 def forberakna_horisont(data: Path) -> dict[str, Any]:
@@ -167,6 +186,11 @@ def forberakna_horisont(data: Path) -> dict[str, Any]:
 def _kor_fall(fall: str, data: Path, ram_mb: float, tid_s: float) -> dict[str, Any]:
     _, matning = _importera_vs()
     post: dict[str, Any] = matning.kor_ett_amne(fall, data, ram_mb, tid_s)
+    # På macOS (darwin) returnerar resource.getrusage().ru_maxrss byte i stället för KiB.
+    if sys.platform == "darwin":
+        matt = post.get("matt")
+        if isinstance(matt, dict) and isinstance(matt.get("maxrss_mb_karna"), int | float):
+            matt["maxrss_mb_karna"] = round(float(matt["maxrss_mb_karna"]) / 1024.0, 1)
     return post
 
 

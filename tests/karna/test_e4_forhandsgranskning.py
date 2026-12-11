@@ -377,7 +377,7 @@ def test_horisontpass_inte_under_nagot_uppmatt_fall(
 ) -> None:
     kal = korplan_mod.KALIBRERING["dagsljus.horisontpass"]
     n_rikt, mal, cellsteg = _sol_geometri(sida, cell, rikt)
-    tid = korplan_mod._tid_s(kal, cellsteg)  # noqa: SLF001
+    tid = korplan_mod._tid_s(kal, cellsteg, n_rikt * mal)  # noqa: SLF001
     assert _inte_under(kalla, tid, cpu_s) and tid <= 3.5 * cpu_s, (kalla, tid)
     k1 = mal * cell * cell
     ram = korplan_mod._ram_mb(  # noqa: SLF001
@@ -416,10 +416,16 @@ def test_horisontpass_inte_under_nagot_uppmatt_fall(
         ("ekologi.konnektivitet", 11_175, 3_511_876, 19.5, 452.1, "verklig_storlek, 150"),
         ("dagsljus.forberaknad_horisont", 180 * 250_000, 250_000, 1.8, None, "mätmaskinen, varm"),
         ("dagsljus.forberaknad_horisont", 180_000_000, 1_000_000, 4.3, None, "mätmaskinen, varm"),
-        # Servern 2026-12-08 (väggtid s, RSS MB; matning-server.json)
+        ("vatten.dynamik", 250_000, 250_000, 1.4, 241.2, "lokal"),
+        ("vatten.dynamik", 1_000_000, 1_000_000, 3.1, 392.6, "lokal"),
+        ("vatten.dynamik", 3_511_876, 3_511_876, 10.3, 812.0, "lokal"),
+        # Servern 2026-12-08 och 2026-12-11 (väggtid s, RSS MB; matning-server.json)
         ("vatten.statisk_fyllning", 250_000, 250_000, 3.6, 284.6, "servern"),
         ("vatten.statisk_fyllning", 1_000_000, 1_000_000, 6.8, 414.9, "servern"),
         ("vatten.statisk_fyllning", 3_511_876, 3_511_876, 19.5, 884.0, "servern"),
+        ("vatten.dynamik", 250_000, 250_000, 4.0, 283.9, "servern"),
+        ("vatten.dynamik", 1_000_000, 1_000_000, 8.0, 405.3, "servern"),
+        ("vatten.dynamik", 3_511_876, 3_511_876, 23.3, 743.1, "servern"),
         ("dagsljus.vsc_fasad", 250_000, 250_000, 2.9, 263.1, "servern"),
         ("dagsljus.vsc_fasad", 1_000_000, 1_000_000, 4.3, 336.4, "servern"),
         ("dagsljus.vsc_fasad", 3_511_876, 3_511_876, 10.2, 396.9, "servern"),
@@ -476,3 +482,78 @@ def test_sakerhetsmarginalen_ar_minst_1_1() -> None:
     fall ≥ 10 s är 1,16). Den står kvar som spridning mellan körningar på samma maskin (delade
     vCPU, annan belastning); sänks den under 1,1 ska det vara ett medvetet beslut med ny mätning."""
     assert korplan_mod.SAKERHETSMARGINAL_TID >= 1.1
+
+
+def test_svf_1000_m_under_300_s_med_tva_termsmodell() -> None:
+    """2-termsmodellen för dagsljus sänker SVF 1 000 m under 300 s (server 169,3 s, CPU 181,4 s),
+    utan att modellen utan marginaler ligger under mätmaskinen."""
+    kal = korplan_mod.KALIBRERING["dagsljus.horisontpass"]
+    n_rikt, mal, cellsteg = _sol_geometri(1000, 1, "alla")
+    tid = korplan_mod._tid_s(kal, cellsteg, n_rikt * mal)  # noqa: SLF001
+    ra_tid, _ = _ra(kal, tid, 0.0)
+    assert ra_tid >= 181.4
+    assert 169.3 <= tid < 300.0
+
+
+@pytest.mark.parametrize(
+    ("dx_m", "server_vagg_s", "server_rss_mb"),
+    [
+        (16.0, 33.5, 150.1),
+        (12.0, 48.65, 150.1),
+        (8.0, 132.38, 158.4),
+    ],
+)
+def test_luft_kalibrering_mot_server_och_omatt_status(
+    tmp_path: Path, ruta_500: Path, dx_m: float, server_vagg_s: float, server_rss_mb: float
+) -> None:
+    """KALIBRERING['luft'] täcker matning_luft-server.json (dx 16/12/8 m) men behåller
+    kalibrerad=False (omätt i full projektstorlek)."""
+    kal = korplan_mod.KALIBRERING["luft"]
+    assert kal.kalibrerad is False
+    assert kal.matt_max_celler == 57_879
+
+    # Samma 500 m-geometri och domänparametrar som i matning_luft-server.json (1 riktning, 2 g).
+    vader = tmp_path / "vader.csv"
+    vader.write_text("tid,vindriktning_grad,vindhastighet_m_s\n2026-01-01T00:00,270,5\n", "utf-8")
+    hojd_m = 96.0 if dx_m == 16.0 else (72.0 if dx_m == 12.0 else 64.0)
+    plan = _plan(
+        tmp_path,
+        ruta_500,
+        "luft.vindkomfort",
+        {"dx_m": dx_m, "riktningar": 1, "genomstromningar": 2.0, "hojd_doman_m": hojd_m},
+        indata={"vader": str(vader)},
+    )
+    res = forhandsgranska(plan, ram_grans_mb=2200.0, tid_grans_s=300.0)
+    j = res.jobb[0]
+    assert res.godkand  # varnar som omätt, nekas först över 3 * 300 = 900 s
+    assert j.skattning_osaker
+    assert server_vagg_s <= j.uppskattad_tid_s < 3.0 * 300.0
+    assert j.uppskattad_ram_mb >= server_rss_mb
+
+
+@pytest.mark.parametrize(
+    ("sida", "server_vagg_s", "server_rss_mb", "lokal_cpu_s", "lokal_ram_mb"),
+    [
+        (500, 4.0, 283.9, 1.4, 241.2),
+        (1000, 8.0, 405.3, 3.1, 392.6),
+        (1874, 23.3, 743.1, 10.3, 812.0),
+    ],
+)
+def test_vatten_dynamik_server_och_lokal_godkanns_och_inte_under(
+    sida: int,
+    server_vagg_s: float,
+    server_rss_mb: float,
+    lokal_cpu_s: float,
+    lokal_ram_mb: float,
+) -> None:
+    """vatten.dynamik (500 / 1 000 / 1 874 m) ryms i serverns budget (300 s, 2 200 MB) och
+    skattningen ligger på eller över uppmätt RAM samt uppmätt väggtid >= 10 s."""
+    celler = sida * sida
+    kal = korplan_mod.KALIBRERING["vatten.dynamik"]
+    tid = korplan_mod._tid_s(kal, celler)  # noqa: SLF001
+    ram = korplan_mod._ram_mb(kal, celler)  # noqa: SLF001
+    assert tid < 300.0 and ram < 2200.0
+    assert tid >= lokal_cpu_s
+    if server_vagg_s >= korplan_mod.MIN_BEDOMBAR_TIDSGRANS_S:
+        assert tid >= server_vagg_s
+    assert ram >= server_rss_mb and ram >= lokal_ram_mb

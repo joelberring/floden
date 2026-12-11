@@ -11,7 +11,7 @@ Status: `redo` · `pågår` · `klar` · `blockerad` · `väntar` (väntar på n
 | Etapp 1 (körningarnas livscykel, väntan i webben, drift) | `#259–#261` | **klar** |
 | Etapp 2 (tunga vägar genom kön, webben: ett ekologianrop åt gången och nya försök vid 503 m.m.) | `#263`, `#268` | **klar** |
 | Etapp 3 (resultat som ska stämma: skuggmask, ekologins gräns, MCP, rapportkontroll, webben, rapportjobb) | `#271–#273`, `#275–#278` | **klar** |
-| Etapp 4 (förhandsgranskning kalibrerad och varnar) | `#274`, `#280` | **klar**; servern mätt 2026-12-08 (`#280`) |
+| Etapp 4 (förhandsgranskning kalibrerad och varnar) | `#274`, `#280` | **klar**; servern mätt 2026-12-08 (`#280`) + 2026-12-11 (2-terms dagsljus, luft & `vatten.dynamik`, `feat/e4-dagsljus-2term-och-dynamik`) |
 | Spår B (snabbskiss i webbläsaren) | `#265`, `#266` | etapp 1 klar; inte inkopplad i arbetsflödet (K51 väntar på Joel) |
 | Spår C (arbetare vid behov, tak 10 euro/månad) | `#262` | del 1 klar (#262); Fas 2A (`/api/arbetare/*`) & Fas 2B (webb-/kartverktygskö) klara på `feat/s5k-https-arbetare`; Hetzner-styrning (Fas 3) återstår |
 | Spår P (tillrinning uppströms) | `#267`, `#269`, `#270` | P1 och P1b klara; P1c (`#270`, avstängd) väntar på Joel; etapp 5 kräver Joels beslut |
