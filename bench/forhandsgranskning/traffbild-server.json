@@ -27,6 +27,30 @@
     },
     {
       "sida_m": 500.0,
+      "fall": "dynamik",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 3.176,
+        "ram_mb": 314.03,
+        "celler": 250000,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 3.5,
+        "vagg_s": 4.0,
+        "ram_mb": 283.9
+      },
+      "kvot_tid": 0.79,
+      "kvot_ram": 1.11
+    },
+    {
+      "sida_m": 500.0,
       "fall": "vsc",
       "kalla": "bench/forhandsgranskning",
       "skattat": {
@@ -90,7 +114,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 24.092,
+        "tid_s": 24.383,
         "ram_mb": 383.81,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -110,7 +134,7 @@
         "vagg_s": 18.6,
         "ram_mb": 353.2
       },
-      "kvot_tid": 1.3,
+      "kvot_tid": 1.31,
       "kvot_ram": 1.09
     },
     {
@@ -122,7 +146,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 5.221,
+        "tid_s": 5.617,
         "ram_mb": 305.62,
         "celler": 62500,
         "ekologi_flackar": null,
@@ -142,7 +166,7 @@
         "vagg_s": 5.5,
         "ram_mb": 274.0
       },
-      "kvot_tid": 0.95,
+      "kvot_tid": 1.02,
       "kvot_ram": 1.12
     },
     {
@@ -154,7 +178,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 45.26,
+        "tid_s": 45.825,
         "ram_mb": 472.93,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -174,7 +198,7 @@
         "vagg_s": 34.0,
         "ram_mb": 431.9
       },
-      "kvot_tid": 1.33,
+      "kvot_tid": 1.35,
       "kvot_ram": 1.09
     },
     {
@@ -231,6 +255,30 @@
         "ram_mb": 414.9
       },
       "kvot_tid": 1.09,
+      "kvot_ram": 1.06
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "dynamik",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 9.24,
+        "ram_mb": 429.3,
+        "celler": 1000000,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 7.6,
+        "vagg_s": 8.0,
+        "ram_mb": 405.3
+      },
+      "kvot_tid": 1.16,
       "kvot_ram": 1.06
     },
     {
@@ -298,7 +346,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 155.812,
+        "tid_s": 148.93,
         "ram_mb": 716.24,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -318,7 +366,7 @@
         "vagg_s": 85.8,
         "ram_mb": 670.7
       },
-      "kvot_tid": 1.82,
+      "kvot_tid": 1.74,
       "kvot_ram": 1.07
     },
     {
@@ -330,7 +378,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 21.678,
+        "tid_s": 22.258,
         "ram_mb": 403.5,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -350,7 +398,7 @@
         "vagg_s": 14.8,
         "ram_mb": 354.6
       },
-      "kvot_tid": 1.46,
+      "kvot_tid": 1.5,
       "kvot_ram": 1.14
     },
     {
@@ -358,15 +406,13 @@
       "fall": "svf",
       "kalla": "bench/forhandsgranskning",
       "skattat": {
-        "godkand": false,
-        "hinder": [
-          "svf/bas/mm_150000_6575000: uppskattad körtid 306.2 s (1000000 celler) överstiger gränsen 300.0 s."
+        "godkand": true,
+        "hinder": [],
+        "varningar": [
+          "svf/bas/mm_150000_6575000: körningen kan komma att avbrytas av tidsgränsen: uppskattad körtid 292.6 s (1000000 celler) mot gränsen 300.0 s. Skattningen har marginal; servern är uppmätt."
         ],
-        "varningar": [],
-        "atgarder": [
-          "Räkna i en egen fråga (K20, MCP:s fraga_skapa) med cellstorlek_m = 2: skattas 40 s och 493 MB. Cellstorleken går inte att ändra i webben."
-        ],
-        "tid_s": 306.246,
+        "atgarder": [],
+        "tid_s": 292.57,
         "ram_mb": 1072.73,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -386,7 +432,7 @@
         "vagg_s": 169.3,
         "ram_mb": 989.9
       },
-      "kvot_tid": 1.81,
+      "kvot_tid": 1.73,
       "kvot_ram": 1.08
     },
     {
@@ -444,6 +490,30 @@
       },
       "kvot_tid": 1.16,
       "kvot_ram": 1.01
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "dynamik",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 29.549,
+        "ram_mb": 815.38,
+        "celler": 3511876,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 21.7,
+        "vagg_s": 23.3,
+        "ram_mb": 743.1
+      },
+      "kvot_tid": 1.27,
+      "kvot_ram": 1.1
     },
     {
       "sida_m": 1874.0,
@@ -508,15 +578,15 @@
       "skattat": {
         "godkand": false,
         "hinder": [
-          "sol/bas/mm_150000_6575000: uppskattad körtid 689.0 s (3511876 celler) överstiger gränsen 300.0 s."
+          "sol/bas/mm_150000_6575000: uppskattad körtid 647.0 s (3511876 celler) överstiger gränsen 300.0 s."
         ],
         "varningar": [
           "sol/bas/mm_150000_6575000: körningen kan komma att avbrytas av minnesvakten: uppskattad topp-RAM 1829.6 MB (3511876 celler) mot gränsen 2200.0 MB. Skattningen har marginal."
         ],
         "atgarder": [
-          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 10–14 skattas 277 s och 1070 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar). Eller: Räkna i en egen fråga (K20, MCP:s fraga_skapa) med cellstorlek_m = 2: skattas 88 s och 731 MB. Cellstorleken går inte att ändra i webben."
+          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 10–14 skattas 260 s och 1070 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar). Eller: Räkna i en egen fråga (K20, MCP:s fraga_skapa) med cellstorlek_m = 2: skattas 88 s och 731 MB. Cellstorleken går inte att ändra i webben."
         ],
-        "tid_s": 688.975,
+        "tid_s": 647.029,
         "ram_mb": 1829.62,
         "celler": 3511876,
         "ekologi_flackar": null,
@@ -536,7 +606,7 @@
         "vagg_s": 348.7,
         "ram_mb": 1732.3
       },
-      "kvot_tid": 1.98,
+      "kvot_tid": 1.86,
       "kvot_ram": 1.06
     },
     {
@@ -548,7 +618,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 88.313,
+        "tid_s": 88.126,
         "ram_mb": 731.29,
         "celler": 877969,
         "ekologi_flackar": null,
@@ -579,10 +649,10 @@
         "godkand": true,
         "hinder": [],
         "varningar": [
-          "sol/bas/mm_150000_6575000: körningen kan komma att avbrytas av tidsgränsen: uppskattad körtid 277.0 s (3511876 celler) mot gränsen 300.0 s. Skattningen har marginal men servern är inte uppmätt."
+          "sol/bas/mm_150000_6575000: körningen kan komma att avbrytas av tidsgränsen: uppskattad körtid 260.5 s (3511876 celler) mot gränsen 300.0 s. Skattningen har marginal; servern är uppmätt."
         ],
         "atgarder": [],
-        "tid_s": 277.041,
+        "tid_s": 260.537,
         "ram_mb": 1070.02,
         "celler": 3511876,
         "ekologi_flackar": null,
@@ -602,7 +672,7 @@
         "vagg_s": 140.0,
         "ram_mb": 1005.2
       },
-      "kvot_tid": 1.98,
+      "kvot_tid": 1.86,
       "kvot_ram": 1.06
     }
   ]
