@@ -10,6 +10,7 @@ Alla konstanter står på ett ställe: `KALIBRERING`, `TIDSFAKTOR_SERVER`, `SAKE
 ```
 PYTHONPATH=src python bench/forhandsgranskning/matning.py                 # alla fall, 500/1000/1874 m (ca 1 h på 2 kärnor;
                                                                           # SVF och förberäknad horisont bara upp till 1 000 m)
+PYTHONPATH=src python bench/forhandsgranskning/matning.py --sidor 500 1000 1874 --fall dynamik
 PYTHONPATH=src python bench/forhandsgranskning/matning.py --sidor 1874 --fall sol_10_14
 PYTHONPATH=src python bench/forhandsgranskning/matning_luft.py            # luftens LBM, grova rutnät (ca 2 min)
 PYTHONPATH=src python bench/forhandsgranskning/matning_demovarld.py       # sol på demovärlden 1 000 m
@@ -35,18 +36,18 @@ Data genereras i `/tmp` och tas bort efteråt. Sänkgrafens Rust-kärna behövs 
 
 ## Skattningens form
 
-Skattningen är modellen nedan gånger marginaler: tid × `TIDSFAKTOR_SERVER` (1,0, servern omätt) ×
-`SAKERHETSMARGINAL_TID` (1,25) × lösarens `marginal_tid`; minne × lösarens `marginal_ram`.
+Skattningen är modellen nedan gånger marginaler: tid × `TIDSFAKTOR_SERVER` (1,0) ×
+`SAKERHETSMARGINAL_TID` (1,1) × lösarens `marginal_tid`; minne × lösarens `marginal_ram`.
 
 | Lösare | Modell: tid | Modell: minne (utöver barnprocessens 260 MB) | marginal tid / minne |
 |---|---|---|---|
-| sol, SVF, horisont (kallt) | 2 s + 2,5·10⁻⁹ s × cellsteg | 50 MB/M mosaikceller + 25 MB/M K1-celler + 4 byte × riktningar × målceller | 1,15 / 1,05 |
+| sol, SVF, horisont (kallt) | 2 s + 0,1 s/M × (målcell × riktningar × pass) + 2,2·10⁻⁹ s × cellsteg | 50 MB/M mosaikceller + 25 MB/M K1-celler + 4 byte × riktningar × målceller | 1,15 / 1,05 |
 | sammanhängande sol, skuggmask | som ovan (samma horisontpass) | som ovan, men 0,4 byte × solläge × målcell i stället för kuben | 1,15 / 1,05 |
 | d:o med förberäknad horisont | 2 s + 1,5·10⁻⁸ s × riktningar × målceller | 5 byte × **alla** riktningar × målceller + mosaiken | 1,1 / 1,0 |
 | VSC (fasad) | 1,5 s + 3,3·10⁻⁶ s × mosaikceller | 65 MB/M mosaikceller | 1,6 / 1,15 |
-| skyfall statisk / dynamik | 1 s + 4,6 / 7,0·10⁻⁶ s × celler (räknade som lösaren: pixeljusterad beskärning till fokus) | 180 / 145 MB/M celler | 1,1 och 1,05 / 1,0 |
-| ekologi | 1,5 s + 1,6·10⁻³ s × fläckpar + 1 s/M K1-celler | 65 MB/M K1-celler | 1,1 / 1,0 |
-| luft (LBM) | 2 s + 8,5·10⁻⁸ s × 3D-celler × tidssteg × riktningar | 200 byte × 3D-celler | omätt |
+| skyfall statisk / dynamik | 1 s + 4,6 / 7,0·10⁻⁶ s × celler (räknade som lösaren: pixeljusterad beskärning till fokus) | 180 / 145 MB/M celler | 1,2 och 1,05 / 1,0 och 1,06 |
+| ekologi | 1,5 s + 1,6·10⁻³ s × fläckpar + 1 s/M K1-celler | 65 MB/M K1-celler | 1,1 / 1,02 |
+| luft (LBM) | 2 s + 2,9·10⁻⁷ s × 3D-celler × tidssteg × riktningar | 200 byte × 3D-celler | omätt |
 | solfasad, 2D, buller, övrigt | gamla konstanter (solfasad: VSC:s form) | gamla konstanter | omätt |
 
 - **Cellsteg** = summan över solens riktningar av (målcell, strålsteg) där strålen ligger inom mosaiken, alltså
@@ -287,24 +288,23 @@ tidsgränsen 10 s (`MIN_BEDOMBAR_TIDSGRANS_S`; `test_fasta_starttiden_raknas_en_
 servern är starten 2,4–2,8 s mot modellens 1–2 s, så korta jobb underskattas med ca 1 s. Det nekar inget
 och ryms av `VARNINGSBAND`; ändras inte här.
 
-Mot serverns verkliga gränser:
-- **SVF 1 000 m nekas fortfarande** (skattat 306 s mot gränsen 300 s) fast jobbet tog 169 s på servern.
-  Kvarstående överskattning: dagsljusmodellens form överskattar stora områden på servern ca 2 ×
-  (kvot 1,81–1,98 för sol, SVF och sol 10–14 vid 1 000 och 1 874 m). En ny anpassning av
-  dagsljusmodellen är ett eget paket och görs inte här.
-- Sol 1 874 m nekas (skattat 689 s, uppmätt 349 s): rätt, jobbet tog längre än 300 s.
-- Sol 10–14 1 874 m godkänns med varning (skattat 277 s, uppmätt 140 s). Alla övriga fall ryms.
-- Minnet: inget fall närmar sig 1 928 MB (högst skattat 1 830 MB, sol 1 874 m, som nekas på tiden).
+Mot serverns verkliga gränser (före 2026-12-11 års 2-termsmodell för dagsljus):
+- **SVF 1 000 m nekades tidigare** (skattat 306 s mot gränsen 300 s) fast jobbet tog 169 s på servern.
+  Kvarstående överskattning berodde på 1-termsformen (`2,5·10⁻⁹ s × cellsteg`).
 
-Luft är fortfarande omätt (ingen kalibrering ändrad). Serverns tre LBM-körningar (en riktning, 500 m,
-numpy, `matning_luft-server.json`) och modellens värde för samma rutnät:
+### Uppdatering 2026-12-11 (Fas 1 / Etapp 4-svansen)
 
-| dx m | Väggtid server s | CPU mätmaskinen s | Modellen s | RSS server MB | Modellen MB |
-|---|---|---|---|---|---|
-| 16 | 33,5 | 8,6 | 11,7 | 150 | 262 |
-| 12 | 48,7 | 16,4 | 23,0 | 150 | 264 |
-| 8 | 132,4 | 65,8 | 94,0 | 158 | 271 |
-
-Luften går alltså 2,0–3,9 gånger långsammare på servern än på mätmaskinen och modellen underskattar den
-(0,35–0,71 av serverns väggtid); minnet överskattas. Luften bedöms som omätt (varning, nekas först över
-3 × gränsen), så underskattningen nekar inget i förväg men en för stor luftkörning kan dö på tidsgränsen.
+1. **2-termsmodell för dagsljus (`dagsljus.horisontpass`):**
+   - `tid_bas_s = 2,0`, `tid_s_per_mcell = 0,1` (målcell × riktning × pass), `tid_per_enhet_s = 2,2·10⁻⁹` (cellsteg).
+   - **SVF 1 000 m** skattas nu till **292,6 s < 300,0 s** (godkänns med varning mot `300 s`; servern mätte `169,3 s`, mätmaskinen `181,4 s` CPU med `ra = 231,3 s >= 181,4 s`).
+   - **1 874 m sol** skattas till **647,0 s** (`ra = 511,5 s >= 508,9 s` CPU i `bench/verklig_storlek`, `kvot = 1,86` mot serverns `348,7 s`); **sol 10–14** skattas till `260,5 s` (`kvot = 1,86` mot serverns `140,0 s`); **sol 2 m 1 874 m** skattas till `88,1 s` (`kvot = 1,59` mot `55,4 s`).
+2. **`vatten.dynamik` mätt på CX23-servern och lokalt (`500 / 1 000 / 1 874 m`, Stockholms 100-årsregn):**
+   - Servern (`--cpus 1 --memory 3g`, `matning-server.json`):
+     - `500 m`: `4,0 s` vägg (`3,5 s` CPU), `283,9 MB` RSS → skattat `3,2 s` (`0,79`), `314,0 MB` (`1,11`).
+     - `1 000 m`: `8,0 s` vägg (`7,6 s` CPU), `405,3 MB` RSS → skattat `9,2 s` (`1,16`), `429,3 MB` (`1,06`).
+     - `1 874 m`: `23,3 s` vägg (`21,7 s` CPU), `743,1 MB` RSS → skattat `29,5 s` (`1,27`), `815,4 MB` (`1,10`).
+   - Lokalt (`matning.json`, macOS): `500 / 1 000 / 1 874 m` gav `1,4 / 3,1 / 10,3 s` CPU och `241,2 / 392,6 / 812,0 MB`.
+   - `KALIBRERING["vatten.dynamik"].marginal_ram` höjd `1,0 → 1,06`: annars låg `1 000 m` på servern (`405,0` mot `405,3 MB`, `kvot_ram = 1,00`) och `1 874 m` lokalt (`769,2` mot `812,0 MB`, `kvot_ram = 0,95`) under uppmätt toppminne. Nu har samtliga serverfall (23 st) `kvot_ram >= 1,00` och samtliga serverfall `>= 10 s` `kvot_tid >= 1,16`.
+3. **Kalibrering av `KALIBRERING["luft"]` mot `matning_luft-server.json` (`dx = 16 / 12 / 8 m`, 500 m, 1 riktning, numpy):**
+   - `tid_bas_s = 2,0`, `tid_per_enhet_s = 2,9·10⁻⁷`, `matt_max_celler = 57 879` (antal celler vid `dx = 8 m`); **`kalibrerad = False`** behålls eftersom luft fortfarande är omätt i full projektstorlek.
+   - Modellens tid (`× 1,1`): `dx = 16 m` `34,6 s` (server `33,5 s`), `dx = 12 m` `73,2 s` (server `48,65 s`), `dx = 8 m` `315,4 s` (server `132,38 s`, under `3 × 300 = 900 s`). `1 km²` med förval (`dx = 4 m`, 4 riktningar) nekas fortsatt hårt (`>> 900 s`).

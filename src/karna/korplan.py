@@ -66,8 +66,9 @@ _ADAPTIV_KRETS_MAL_CELLER = 30_000
 # Alla konstanter för förhandsgranskningens skattning av tid och minne står här, på ett ställe.
 # Uppmätta i `bench/forhandsgranskning` (matning.json, matning_luft.json; träffbilden i
 # README.md där) och `bench/tillrinning` (vatten.dynamik) på en molnmaskin med 2 kärnor
-# (Python 3.13). Kontrollerade på servern 2026-12-08 (matning-server.json, traffbild-server.json;
-# README.md, "Provkörningar på servern"): vatten.dynamik och luft är inte mätta där.
+# (Python 3.13). Kontrollerade på servern 2026-12-08 och 2026-12-11 (matning-server.json,
+# matning_luft-server.json, traffbild-server.json; README.md, "Provkörningar på servern"):
+# luft är bara mätt på grova rutnät (500 m, dx 16/12/8 m) och förblir omätt i projektstorlek.
 
 
 @dataclass(frozen=True)
@@ -161,8 +162,9 @@ KALIBRERING: dict[str, Kalibrering] = {
         ram_mb_per_mcell=145.0,
         matt_max_celler=23_755_876,
         kalibrerad=True,
-        kalla="bench/tillrinning (3,5–23,8 M)",
+        kalla="bench/tillrinning (3,5–23,8 M) och bench/forhandsgranskning (0,25–3,5 M)",
         marginal_tid=1.05,
+        marginal_ram=1.06,
     ),
     "vatten.2d": Kalibrering(
         tid_bas_s=0.0,
@@ -175,13 +177,14 @@ KALIBRERING: dict[str, Kalibrering] = {
     ),
     "dagsljus.horisontpass": Kalibrering(
         tid_bas_s=2.0,
-        tid_per_enhet_s=2.5e-9,
-        enhet="cellsteg (målcell × riktning × strålsteg inom mosaiken)",
+        tid_s_per_mcell=0.1,
+        tid_per_enhet_s=2.2e-9,
+        enhet="cellsteg (+ målcell × riktning)",
         ram_mb_per_mcell=50.0,
         ram_mb_per_mcell_k1=25.0,
         matt_max_celler=3_511_876,
         kalibrerad=True,
-        kalla="bench/forhandsgranskning sol, sol_2m, svf (0,06–3,5 M målceller)",
+        kalla="bench/forhandsgranskning sol, sol_2m, svf (0,06–3,5 M målceller; 2-termsmodell)",
         marginal_tid=1.15,
         marginal_ram=1.05,
     ),
@@ -221,8 +224,9 @@ KALIBRERING: dict[str, Kalibrering] = {
     ),
     "dagsljus.solsynlighet": Kalibrering(
         tid_bas_s=2.0,
-        tid_per_enhet_s=2.5e-9,
-        enhet="cellsteg (som horisontpasset); minnet: solläge × målcell",
+        tid_s_per_mcell=0.1,
+        tid_per_enhet_s=2.2e-9,
+        enhet="cellsteg (+ målcell × riktning, som horisontpasset); minnet: solläge × målcell",
         ram_mb_per_mcell=50.0,
         ram_mb_per_mcell_k1=25.0,
         matt_max_celler=1_000_000,
@@ -244,12 +248,15 @@ KALIBRERING: dict[str, Kalibrering] = {
     ),
     "luft": Kalibrering(
         tid_bas_s=2.0,
-        tid_per_enhet_s=8.5e-8,
+        tid_per_enhet_s=2.9e-7,
         enhet="3D-cell × LBM-steg × riktning",
         ram_mb_per_mcell=0.0,
-        matt_max_celler=0,
+        matt_max_celler=57_879,
         kalibrerad=False,
-        kalla="bench/forhandsgranskning/matning_luft.json (bara grova rutnät; osäker)",
+        kalla=(
+            "bench/forhandsgranskning/matning_luft-server.json "
+            "(dx=16/12/8 m, 1 riktning; omätt i projektstorlek)"
+        ),
     ),
     "buller": Kalibrering(
         tid_bas_s=0.0,
@@ -1447,7 +1454,7 @@ def _dagsljus_skattning(
                     f"({kal_f.matt_max_celler})"
                 )
         else:
-            tid = _tid_s(kal_pass, cellsteg)
+            tid = _tid_s(kal_pass, cellsteg, mal * len(riktningar) * pass_faktor)
             tid_bas = _tid_s(kal_pass, 0.0)
             k1_bytes = kal_pass.ram_mb_per_mcell_k1 * k1_celler * 2**20 / 1e6
             if losare in _HORISONTLOSARE_MED_KUB:
@@ -1497,7 +1504,7 @@ def _dagsljus_skattning(
                 (
                     start_h,
                     slut_h,
-                    round(_tid_s(kal_pass, steg_alt), 1),
+                    round(_tid_s(kal_pass, steg_alt, mal * len(rikt_alt) * pass_faktor), 1),
                     round(
                         _ram_mb(
                             kal_pass,

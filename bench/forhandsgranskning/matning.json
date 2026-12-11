@@ -1,21 +1,11 @@
 {
   "paket": "4.1 (åtgärdsplanen 2026-12-03): kalibrering av förhandsgranskningen",
   "beskrivning": "Påhittat område (bench/verklig_storlek/generera.py) i flera storlekar, läget idag, ett fall per körning i egen barnprocess, tom cache, serverns barnprocessväg och RAM-gräns; tidsgränsen höjd så att varje fall mäts klart.",
-  "datum": "2026-12-06T06:20:50+00:00",
+  "datum": "2026-12-11T13:41:57+00:00",
   "maskin": {
-    "karnor": 2,
-    "ram_mb": 8024,
-    "swap": "ingen",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
-    "os": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
-    "python": "3.13.18",
-    "numpy": "2.1.3",
-    "commit": "20413d596f5545c921a154da16477d184a62dc24",
-    "andrade_filer_utanfor_bench": [
-      " M src/karna/korplan.py"
-    ],
-    "sankgraf_karna": "/home/claude/wt-p1c/rust/sankgraf_karna/target/release/sankgraf_karna",
-    "delad_maskin": "Ja: maskinen delas med två andra agenter. Ämnena kördes ett i taget, men andra processer kan ha tagit CPU under mätningen (se belastning per ämne)."
+    "python": "3.12.16",
+    "karnor": 10,
+    "fel": "[Errno 2] No such file or directory: '/proc/meminfo'"
   },
   "omraden": {
     "500": {
@@ -48,8 +38,8 @@
         "ekologi": "fragor/ekologi.toml",
         "ekologi_max500": "fragor/ekologi_max500.toml"
       },
-      "tid_k1_s": 0.8,
-      "tid_totalt_s": 0.8
+      "tid_k1_s": 0.4,
+      "tid_totalt_s": 0.4
     },
     "1000": {
       "kodversion": "bench-verklig-storlek/1",
@@ -81,8 +71,8 @@
         "ekologi": "fragor/ekologi.toml",
         "ekologi_max500": "fragor/ekologi_max500.toml"
       },
-      "tid_k1_s": 1.8,
-      "tid_totalt_s": 1.8
+      "tid_k1_s": 0.6,
+      "tid_totalt_s": 0.6
     },
     "1874": {
       "kodversion": "bench-verklig-storlek/1",
@@ -114,8 +104,8 @@
         "ekologi": "fragor/ekologi.toml",
         "ekologi_max500": "fragor/ekologi_max500.toml"
       },
-      "tid_k1_s": 27.7,
-      "tid_totalt_s": 27.9
+      "tid_k1_s": 3.3,
+      "tid_totalt_s": 3.3
     }
   },
   "forberakning_horisont": {
@@ -208,6 +198,66 @@
       "sida_m": 500.0,
       "fall": "skyfall",
       "matdatum": "2026-12-05T20:04:04+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "dynamik",
+      "fraga": "fragor/dynamik.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 296.25,
+        "uppskattad_tid_s": 3.176,
+        "jobb": [
+          {
+            "jobb": "dynamik/bas",
+            "losare": "vatten.dynamik",
+            "uppskattat_celler": 250000,
+            "uppskattad_ram_mb": 296.25,
+            "uppskattad_tid_s": 3.176,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.03
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 1.4,
+        "topp_rss_mb_vakt": 241.2,
+        "topp_rss_mb_sampling": 240.2,
+        "maxrss_mb_karna": 240.2,
+        "cpu_s_barn": 1.4,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          2.83,
+          2.62,
+          2.52
+        ],
+        "belastning_efter": [
+          2.83,
+          2.62,
+          2.52
+        ],
+        "jobb": [
+          {
+            "analys": "dynamik",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 0.6,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 500.0,
+      "fall": "dynamik",
+      "matdatum": "2026-12-11T13:41:38+00:00",
       "granser": {
         "jobb_max_ram_mb": 2200.0,
         "jobb_max_tid_s": 3000.0
@@ -814,6 +864,66 @@
       }
     },
     {
+      "amne": "dynamik",
+      "fraga": "fragor/dynamik.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 405.0,
+        "uppskattad_tid_s": 9.24,
+        "jobb": [
+          {
+            "jobb": "dynamik/bas",
+            "losare": "vatten.dynamik",
+            "uppskattat_celler": 1000000,
+            "uppskattad_ram_mb": 405.0,
+            "uppskattad_tid_s": 9.24,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.05
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 3.1,
+        "topp_rss_mb_vakt": 392.6,
+        "topp_rss_mb_sampling": 397.6,
+        "maxrss_mb_karna": 392.6,
+        "cpu_s_barn": 3.1,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          2.77,
+          2.61,
+          2.52
+        ],
+        "belastning_efter": [
+          2.77,
+          2.61,
+          2.52
+        ],
+        "jobb": [
+          {
+            "analys": "dynamik",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 2.2,
+            "antal_varningar": 5
+          }
+        ]
+      },
+      "sida_m": 1000.0,
+      "fall": "dynamik",
+      "matdatum": "2026-12-11T13:41:43+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
       "amne": "vsc",
       "fraga": "fragor/vsc.toml",
       "skattning": {
@@ -1408,6 +1518,66 @@
       "sida_m": 1874.0,
       "fall": "skyfall",
       "matdatum": "2026-12-05T20:43:44+00:00",
+      "granser": {
+        "jobb_max_ram_mb": 2200.0,
+        "jobb_max_tid_s": 3000.0
+      }
+    },
+    {
+      "amne": "dynamik",
+      "fraga": "fragor/dynamik.toml",
+      "skattning": {
+        "godkand": true,
+        "hinder": [],
+        "atgarder": [],
+        "varningar": [],
+        "uppskattad_ram_mb": 769.22,
+        "uppskattad_tid_s": 29.549,
+        "jobb": [
+          {
+            "jobb": "dynamik/bas",
+            "losare": "vatten.dynamik",
+            "uppskattat_celler": 3511876,
+            "uppskattad_ram_mb": 769.22,
+            "uppskattad_tid_s": 29.549,
+            "ekologi_flackar": null
+          }
+        ],
+        "tid_for_skattning_s": 0.15
+      },
+      "matt": {
+        "utfall": "ok",
+        "fel": null,
+        "kortid_s": 10.2,
+        "topp_rss_mb_vakt": 811.9,
+        "topp_rss_mb_sampling": 811.5,
+        "maxrss_mb_karna": 812.0,
+        "cpu_s_barn": 10.3,
+        "jobb_klara": 1,
+        "jobb_totalt": 1,
+        "belastning_fore": [
+          2.7,
+          2.6,
+          2.51
+        ],
+        "belastning_efter": [
+          3.06,
+          2.68,
+          2.54
+        ],
+        "jobb": [
+          {
+            "analys": "dynamik",
+            "scenario": "bas",
+            "ruta": null,
+            "kortid_s": 9.2,
+            "antal_varningar": 2
+          }
+        ]
+      },
+      "sida_m": 1874.0,
+      "fall": "dynamik",
+      "matdatum": "2026-12-11T13:41:57+00:00",
       "granser": {
         "jobb_max_ram_mb": 2200.0,
         "jobb_max_tid_s": 3000.0

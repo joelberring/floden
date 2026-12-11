@@ -10,7 +10,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 2.956,
+        "tid_s": 2.838,
         "ram_mb": 305.0,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -22,8 +22,32 @@
         "vagg_s": 2.3,
         "ram_mb": 265.2
       },
-      "kvot_tid": 1.97,
+      "kvot_tid": 1.89,
       "kvot_ram": 1.15
+    },
+    {
+      "sida_m": 500.0,
+      "fall": "dynamik",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 3.176,
+        "ram_mb": 314.03,
+        "celler": 250000,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 1.4,
+        "vagg_s": 1.4,
+        "ram_mb": 241.2
+      },
+      "kvot_tid": 2.27,
+      "kvot_ram": 1.3
     },
     {
       "sida_m": 500.0,
@@ -34,7 +58,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 4.65,
+        "tid_s": 4.092,
         "ram_mb": 317.69,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -54,7 +78,7 @@
         "vagg_s": 2.9,
         "ram_mb": 245.4
       },
-      "kvot_tid": 3.88,
+      "kvot_tid": 3.41,
       "kvot_ram": 1.29
     },
     {
@@ -66,8 +90,8 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 2.428,
-        "ram_mb": 276.25,
+        "tid_s": 2.137,
+        "ram_mb": 281.77,
         "celler": 2500,
         "ekologi_flackar": 5,
         "skattning_osaker": []
@@ -78,8 +102,8 @@
         "vagg_s": 2.2,
         "ram_mb": 246.1
       },
-      "kvot_tid": 2.02,
-      "kvot_ram": 1.12
+      "kvot_tid": 1.78,
+      "kvot_ram": 1.14
     },
     {
       "sida_m": 500.0,
@@ -90,7 +114,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 27.377,
+        "tid_s": 24.383,
         "ram_mb": 383.81,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -110,7 +134,7 @@
         "vagg_s": 21.1,
         "ram_mb": 327.3
       },
-      "kvot_tid": 1.7,
+      "kvot_tid": 1.51,
       "kvot_ram": 1.17
     },
     {
@@ -122,7 +146,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 27.377,
+        "tid_s": 24.383,
         "ram_mb": 383.81,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -142,7 +166,7 @@
         "vagg_s": 31.3,
         "ram_mb": 325.2
       },
-      "kvot_tid": 1.63,
+      "kvot_tid": 1.45,
       "kvot_ram": 1.18
     },
     {
@@ -154,7 +178,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 5.933,
+        "tid_s": 5.617,
         "ram_mb": 305.62,
         "celler": 62500,
         "ekologi_flackar": null,
@@ -174,7 +198,7 @@
         "vagg_s": 9.3,
         "ram_mb": 262.7
       },
-      "kvot_tid": 1.6,
+      "kvot_tid": 1.52,
       "kvot_ram": 1.16
     },
     {
@@ -186,7 +210,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 51.432,
+        "tid_s": 45.825,
         "ram_mb": 472.93,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -206,7 +230,7 @@
         "vagg_s": 57.0,
         "ram_mb": 408.0
       },
-      "kvot_tid": 1.58,
+      "kvot_tid": 1.41,
       "kvot_ram": 1.16
     },
     {
@@ -218,7 +242,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 3.678,
+        "tid_s": 3.237,
         "ram_mb": 493.33,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -238,7 +262,7 @@
         "vagg_s": 3.6,
         "ram_mb": 444.6
       },
-      "kvot_tid": 2.04,
+      "kvot_tid": 1.8,
       "kvot_ram": 1.11
     },
     {
@@ -250,7 +274,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 4.803,
+        "tid_s": 4.276,
         "ram_mb": 293.09,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -270,7 +294,7 @@
         "vagg_s": 2.9,
         "ram_mb": 246.6
       },
-      "kvot_tid": 1.66,
+      "kvot_tid": 1.47,
       "kvot_ram": 1.19
     },
     {
@@ -282,7 +306,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 27.377,
+        "tid_s": 24.383,
         "ram_mb": 321.53,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -302,7 +326,7 @@
         "vagg_s": 19.6,
         "ram_mb": 277.4
       },
-      "kvot_tid": 1.42,
+      "kvot_tid": 1.26,
       "kvot_ram": 1.16
     },
     {
@@ -314,7 +338,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 7.7,
+        "tid_s": 7.392,
         "ram_mb": 440.0,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -326,8 +350,32 @@
         "vagg_s": 6.9,
         "ram_mb": 396.7
       },
-      "kvot_tid": 2.08,
+      "kvot_tid": 2.0,
       "kvot_ram": 1.11
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "dynamik",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 9.24,
+        "ram_mb": 429.3,
+        "celler": 1000000,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 3.1,
+        "vagg_s": 3.1,
+        "ram_mb": 392.6
+      },
+      "kvot_tid": 2.98,
+      "kvot_ram": 1.09
     },
     {
       "sida_m": 1000.0,
@@ -338,7 +386,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 9.6,
+        "tid_s": 8.448,
         "ram_mb": 373.75,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -358,7 +406,7 @@
         "vagg_s": 3.8,
         "ram_mb": 317.5
       },
-      "kvot_tid": 3.56,
+      "kvot_tid": 3.13,
       "kvot_ram": 1.18
     },
     {
@@ -370,8 +418,8 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 4.098,
-        "ram_mb": 325.0,
+        "tid_s": 3.606,
+        "ram_mb": 331.5,
         "celler": 10000,
         "ekologi_flackar": 25,
         "skattning_osaker": []
@@ -382,8 +430,8 @@
         "vagg_s": 3.2,
         "ram_mb": 291.6
       },
-      "kvot_tid": 1.58,
-      "kvot_ram": 1.11
+      "kvot_tid": 1.39,
+      "kvot_ram": 1.14
     },
     {
       "sida_m": 1000.0,
@@ -394,7 +442,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 177.059,
+        "tid_s": 148.93,
         "ram_mb": 716.24,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -414,7 +462,7 @@
         "vagg_s": 218.1,
         "ram_mb": 634.8
       },
-      "kvot_tid": 1.96,
+      "kvot_tid": 1.65,
       "kvot_ram": 1.13
     },
     {
@@ -426,7 +474,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 177.059,
+        "tid_s": 148.93,
         "ram_mb": 716.24,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -446,7 +494,7 @@
         "vagg_s": 250.2,
         "ram_mb": 627.1
       },
-      "kvot_tid": 1.95,
+      "kvot_tid": 1.64,
       "kvot_ram": 1.14
     },
     {
@@ -458,7 +506,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 24.634,
+        "tid_s": 22.258,
         "ram_mb": 403.5,
         "celler": 250000,
         "ekologi_flackar": null,
@@ -478,7 +526,7 @@
         "vagg_s": 55.6,
         "ram_mb": 338.4
       },
-      "kvot_tid": 1.58,
+      "kvot_tid": 1.43,
       "kvot_ram": 1.19
     },
     {
@@ -486,15 +534,13 @@
       "fall": "svf",
       "kalla": "bench/forhandsgranskning",
       "skattat": {
-        "godkand": false,
-        "hinder": [
-          "svf/bas/mm_150000_6575000: uppskattad körtid 348.0 s (1000000 celler) överstiger gränsen 300.0 s."
+        "godkand": true,
+        "hinder": [],
+        "varningar": [
+          "svf/bas/mm_150000_6575000: körningen kan komma att avbrytas av tidsgränsen: uppskattad körtid 292.6 s (1000000 celler) mot gränsen 300.0 s. Skattningen har marginal; servern är uppmätt."
         ],
-        "varningar": [],
-        "atgarder": [
-          "Räkna i en egen fråga (K20, MCP:s fraga_skapa) med cellstorlek_m = 2: skattas 46 s och 493 MB. Cellstorleken går inte att ändra i webben."
-        ],
-        "tid_s": 348.007,
+        "atgarder": [],
+        "tid_s": 292.57,
         "ram_mb": 1072.73,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -514,7 +560,7 @@
         "vagg_s": 566.2,
         "ram_mb": 963.3
       },
-      "kvot_tid": 1.92,
+      "kvot_tid": 1.61,
       "kvot_ram": 1.11
     },
     {
@@ -526,7 +572,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 6.462,
+        "tid_s": 5.687,
         "ram_mb": 1193.31,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -546,7 +592,7 @@
         "vagg_s": 4.4,
         "ram_mb": 1119.0
       },
-      "kvot_tid": 1.5,
+      "kvot_tid": 1.32,
       "kvot_ram": 1.07
     },
     {
@@ -558,7 +604,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 16.818,
+        "tid_s": 14.339,
         "ram_mb": 353.35,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -578,7 +624,7 @@
         "vagg_s": 10.2,
         "ram_mb": 299.4
       },
-      "kvot_tid": 1.68,
+      "kvot_tid": 1.43,
       "kvot_ram": 1.18
     },
     {
@@ -590,7 +636,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 177.059,
+        "tid_s": 148.93,
         "ram_mb": 467.11,
         "celler": 1000000,
         "ekologi_flackar": null,
@@ -610,7 +656,7 @@
         "vagg_s": 103.3,
         "ram_mb": 429.9
       },
-      "kvot_tid": 1.75,
+      "kvot_tid": 1.47,
       "kvot_ram": 1.09
     },
     {
@@ -622,7 +668,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 23.588,
+        "tid_s": 22.644,
         "ram_mb": 892.14,
         "celler": 3511876,
         "ekologi_flackar": null,
@@ -634,8 +680,32 @@
         "vagg_s": 42.1,
         "ram_mb": 851.2
       },
-      "kvot_tid": 1.95,
+      "kvot_tid": 1.87,
       "kvot_ram": 1.05
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "dynamik",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 29.549,
+        "ram_mb": 815.38,
+        "celler": 3511876,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 10.3,
+        "vagg_s": 10.2,
+        "ram_mb": 812.0
+      },
+      "kvot_tid": 2.87,
+      "kvot_ram": 1.0
     },
     {
       "sida_m": 1874.0,
@@ -646,7 +716,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 26.178,
+        "tid_s": 23.037,
         "ram_mb": 561.51,
         "celler": 3511876,
         "ekologi_flackar": null,
@@ -666,7 +736,7 @@
         "vagg_s": 29.7,
         "ram_mb": 379.1
       },
-      "kvot_tid": 2.94,
+      "kvot_tid": 2.59,
       "kvot_ram": 1.48
     },
     {
@@ -678,8 +748,8 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 31.476,
-        "ram_mb": 488.27,
+        "tid_s": 27.699,
+        "ram_mb": 498.04,
         "celler": 35344,
         "ekologi_flackar": 150,
         "skattning_osaker": []
@@ -690,8 +760,8 @@
         "vagg_s": 48.4,
         "ram_mb": 450.4
       },
-      "kvot_tid": 2.02,
-      "kvot_ram": 1.08
+      "kvot_tid": 1.78,
+      "kvot_ram": 1.11
     },
     {
       "sida_m": 1874.0,
@@ -702,7 +772,7 @@
         "hinder": [],
         "varningar": [],
         "atgarder": [],
-        "tid_s": 100.356,
+        "tid_s": 88.126,
         "ram_mb": 731.29,
         "celler": 877969,
         "ekologi_flackar": null,
@@ -722,7 +792,7 @@
         "vagg_s": 117.1,
         "ram_mb": 629.8
       },
-      "kvot_tid": 1.85,
+      "kvot_tid": 1.63,
       "kvot_ram": 1.16
     },
     {
@@ -730,15 +800,13 @@
       "fall": "sol_10_14",
       "kalla": "bench/forhandsgranskning",
       "skattat": {
-        "godkand": false,
-        "hinder": [
-          "sol/bas/mm_150000_6575000: uppskattad körtid 314.8 s (3511876 celler) överstiger gränsen 300.0 s."
+        "godkand": true,
+        "hinder": [],
+        "varningar": [
+          "sol/bas/mm_150000_6575000: körningen kan komma att avbrytas av tidsgränsen: uppskattad körtid 260.5 s (3511876 celler) mot gränsen 300.0 s. Skattningen har marginal; servern är uppmätt."
         ],
-        "varningar": [],
-        "atgarder": [
-          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 11–13 skattas 153 s och 817 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar). Eller: Räkna i en egen fråga (K20, MCP:s fraga_skapa) med cellstorlek_m = 2: skattas 42 s och 541 MB. Cellstorleken går inte att ändra i webben."
-        ],
-        "tid_s": 314.819,
+        "atgarder": [],
+        "tid_s": 260.537,
         "ram_mb": 1070.02,
         "celler": 3511876,
         "ekologi_flackar": null,
@@ -758,7 +826,7 @@
         "vagg_s": 389.8,
         "ram_mb": 945.4
       },
-      "kvot_tid": 2.01,
+      "kvot_tid": 1.66,
       "kvot_ram": 1.13
     },
     {
@@ -768,15 +836,15 @@
       "skattat": {
         "godkand": false,
         "hinder": [
-          "sol/bas/mm_150000_6575000: uppskattad körtid 782.9 s (3511876 celler) överstiger gränsen 300.0 s."
+          "sol/bas/mm_150000_6575000: uppskattad körtid 647.0 s (3511876 celler) överstiger gränsen 300.0 s."
         ],
         "varningar": [
-          "sol/bas/mm_150000_6575000: körningen kan komma att avbrytas av minnesvakten: uppskattad topp-RAM 1829.6 MB (3511876 celler) mot gränsen 2200.0 MB. Skattningen har marginal men servern är inte uppmätt."
+          "sol/bas/mm_150000_6575000: körningen kan komma att avbrytas av minnesvakten: uppskattad topp-RAM 1829.6 MB (3511876 celler) mot gränsen 2200.0 MB. Skattningen har marginal."
         ],
         "atgarder": [
-          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 11–13 skattas 153 s och 817 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar). Eller: Räkna i en egen fråga (K20, MCP:s fraga_skapa) med cellstorlek_m = 2: skattas 100 s och 731 MB. Cellstorleken går inte att ändra i webben."
+          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 10–14 skattas 260 s och 1070 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar). Eller: Räkna i en egen fråga (K20, MCP:s fraga_skapa) med cellstorlek_m = 2: skattas 88 s och 731 MB. Cellstorleken går inte att ändra i webben."
         ],
-        "tid_s": 782.926,
+        "tid_s": 647.029,
         "ram_mb": 1829.62,
         "celler": 3511876,
         "ekologi_flackar": null,
@@ -796,7 +864,7 @@
         "vagg_s": 514.9,
         "ram_mb": 1673.1
       },
-      "kvot_tid": 1.54,
+      "kvot_tid": 1.27,
       "kvot_ram": 1.09
     }
   ]
