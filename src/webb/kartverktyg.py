@@ -32,6 +32,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET  # noqa: S405 - svaret begränsas i storlek, inga externa entiteter hämtas
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -41,7 +42,7 @@ from shapely.geometry import Polygon
 
 from gemensamt import avgransning as avgr_mod
 from gemensamt.hash import sha256_fil
-from gemensamt.objektlagring import ObjektLagringFel
+from gemensamt.objektlagring import ObjektLagringFel, S3Lagring
 from geografi.forberaknad_lager import (
     STANDARD_RUTSTORLEK_M,
     DataskyddFel,
@@ -70,7 +71,12 @@ from karna.utredning import las_fraga
 from lapp.kontrakt import LappFel
 from webb.fel import FlodenWebbFel
 from webb.felforklaring import SLUTET_INFO
-from webb.fragor import FragaTjanst, skriv_atomiskt_text
+from webb.fragor import (
+    STANDARD_ARBETARE_BESKED,
+    FragaTjanst,
+    _ar_enbart_resursgrans_hinder,
+    skriv_atomiskt_text,
+)
 from webb.moduler import visningsnamn
 from webb.projektkalla import (
     Mall,
@@ -955,6 +961,14 @@ class KartverktygTjanst:
         self.fragedir = mapp / "fragor"
         if self.fragedir not in fragor.fragemappar:
             fragor.fragemappar.append(self.fragedir)
+        if getattr(fragor, "kv_rot", None) is None:
+            fragor.kv_rot = self.mapp
+        if getattr(fragor, "geomapp", None) is None and self.geomapp is not None:
+            fragor.geomapp = self.geomapp
+        if getattr(fragor, "konfig", None) is None and self.konfig is not None:
+            fragor.konfig = dict(self.konfig)
+        if getattr(fragor, "arbetare_lagring", None) is None and isinstance(self.lagring, S3Lagring):
+            fragor.arbetare_lagring = self.lagring
         self._mallar: dict[str, Mall] | None = None
         self._byggnader: dict[str, list[dict[str, Any]]] = {}
         self._kallor: dict[str, Projektkalla] = {}
@@ -2656,18 +2670,49 @@ class KartverktygTjanst:
             )
         return ut
 
-    def _forhandsgranska_poster(self, poster: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
+    def _forhandsgranska_poster(
+        self,
+        poster: Sequence[Mapping[str, Any]],
+        *,
+        projekt: str | None = None,
+    ) -> dict[str, list[str]]:
         """Kör deterministisk A9-förhandsgranskning på alla frågor innan något läggs i körkön.
         Returnerar förhandsgranskningens varningar per fråga (ref), så att de följer med i
-        startsvaret (etapp 4, granskningen av #274)."""
+        startsvaret (etapp 4, granskningen av #274).
+
+        När `FLODEN_ARBETARE_AKTIV=1` och hindren enbart gäller basserverns resursgränser
+        prövas de tre kraven (S3, rekursiv öppenhet, budget/spärr); annars höjs 422."""
         varningar: dict[str, list[str]] = {}
+        aktiv, konfig_fel, _ = self.fragor._arbetare_konfig()
         for p in poster:
+            ref = str(p["ref"])
             granskning = self.fragor.forhandsgranska_fraga(
-                str(p["ref"]), tillat_isolerad_2d_nan=True
+                ref, tillat_isolerad_2d_nan=True, tillat_arbetare=False
             )
             if not granskning.godkand:
-                raise ForhandsgranskningWebbFel(granskning)
-            varningar[str(p["ref"])] = list(granskning.varningar)
+                if konfig_fel is not None:
+                    raise ForhandsgranskningWebbFel(
+                        replace(granskning, hinder=(konfig_fel, *granskning.hinder), atgarder=())
+                    )
+                if not aktiv or not _ar_enbart_resursgrans_hinder(granskning):
+                    raise ForhandsgranskningWebbFel(granskning)
+                _, fraga = self.fragor._las(ref)
+                _, sparr_fel = self.fragor._kontrollera_arbetare_forutsattningar(
+                    fraga,
+                    granskning,
+                    projekt_id=projekt,
+                    kv_rot=self.mapp,
+                    geomapp=self.geomapp,
+                    konfig=self.konfig,
+                    lagring=self.lagring,
+                )
+                if sparr_fel is not None:
+                    raise ForhandsgranskningWebbFel(
+                        replace(granskning, hinder=(sparr_fel, *granskning.hinder), atgarder=())
+                    )
+                varningar[ref] = [*granskning.varningar, STANDARD_ARBETARE_BESKED]
+            else:
+                varningar[ref] = list(granskning.varningar)
         return varningar
 
     def kor(
@@ -2702,12 +2747,21 @@ class KartverktygTjanst:
             forlust_profil=profil,
             infiltration=inf_val,
         )
-        fg_varningar = self._forhandsgranska_poster(poster)
+        fg_varningar = self._forhandsgranska_poster(poster, projekt=projekt)
         d = self._las(projekt, namn_slug)
         korningar: dict[str, Any] = dict(d.get("korningar", {}))
         ut: list[dict[str, Any]] = []
+        har_arbetare = False
+        arbetare_besked: str | None = None
         for p in poster:
-            svar = self.fragor.starta_korning(p["ref"], projekt)
+            svar = self.fragor.starta_korning(
+                p["ref"],
+                projekt,
+                kv_rot=self.mapp,
+                geomapp=self.geomapp,
+                konfig=self.konfig,
+                lagring=self.lagring,
+            )
             if fg_varningar.get(str(p["ref"])):
                 # Additivt (etapp 4): användaren ska veta i förväg om körningen kan avbrytas.
                 svar = {**svar, "forhandsgranskning_varningar": fg_varningar[str(p["ref"])]}
@@ -2722,11 +2776,23 @@ class KartverktygTjanst:
                     FORLUST_PROFIL_EGET if (avt_val is not None or inf_val is not None) else FORLUST_PROFIL_KONSERVATIV
                 )
             korningar[p["mall"]] = post_k
-            ut.append({**p, "korning": svar})
+            fraga_ut: dict[str, Any] = {**p, "korning": svar}
+            if svar.get("till_arbetare"):
+                har_arbetare = True
+                besked = str(svar.get("arbetare_besked") or STANDARD_ARBETARE_BESKED)
+                arbetare_besked = arbetare_besked or besked
+                fraga_ut["till_arbetare"] = True
+                fraga_ut["arbetare_besked"] = besked
+            ut.append(fraga_ut)
         d["korningar"] = korningar
         fil = self._fil(projekt, namn_slug)
         skriv_atomiskt_text(fil, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
-        return {"slug": namn_slug, "fragor": ut}
+        resultat: dict[str, Any] = {"slug": namn_slug, "fragor": ut}
+        if har_arbetare:
+            resultat["till_arbetare"] = True
+            if arbetare_besked is not None:
+                resultat["arbetare_besked"] = arbetare_besked
+        return resultat
 
     # ------------------------------------------------------------------ läget idag (U5a)
 
@@ -2956,20 +3022,29 @@ class KartverktygTjanst:
             profil,
             inf_val,
         )
-        fg_varningar = self._forhandsgranska_poster(poster)
+        fg_varningar = self._forhandsgranska_poster(poster, projekt=projekt)
         d = self._las_lage(projekt)
         korningar: dict[str, Any] = dict(d.get("korningar", {}))
         senast_klara: dict[str, Any] = (
             dict(d["senast_klara"]) if isinstance(d.get("senast_klara"), dict) else {}
         )
         ut: list[dict[str, Any]] = []
+        har_arbetare = False
+        arbetare_besked: str | None = None
         for p in poster:
             # Är den förra körningen för mallen klar, sparas den som senast klara innan
             # pekaren byts, så att den finns kvar om den nya fastnar eller faller (1.3, W3).
             tidigare = korningar.get(p["mall"])
             if isinstance(tidigare, dict) and self._ar_klar(tidigare.get("korning_id")):
                 senast_klara[p["mall"]] = tidigare
-            svar = self.fragor.starta_korning(p["ref"], projekt)
+            svar = self.fragor.starta_korning(
+                p["ref"],
+                projekt,
+                kv_rot=self.mapp,
+                geomapp=self.geomapp,
+                konfig=self.konfig,
+                lagring=self.lagring,
+            )
             if fg_varningar.get(str(p["ref"])):
                 # Additivt (etapp 4): användaren ska veta i förväg om körningen kan avbrytas.
                 svar = {**svar, "forhandsgranskning_varningar": fg_varningar[str(p["ref"])]}
@@ -2985,7 +3060,14 @@ class KartverktygTjanst:
                     FORLUST_PROFIL_EGET if (avt_val is not None or inf_val is not None) else FORLUST_PROFIL_KONSERVATIV
                 )
             korningar[p["mall"]] = post_k
-            ut.append({**p, "korning": svar})
+            fraga_ut: dict[str, Any] = {**p, "korning": svar}
+            if svar.get("till_arbetare"):
+                har_arbetare = True
+                besked = str(svar.get("arbetare_besked") or STANDARD_ARBETARE_BESKED)
+                arbetare_besked = arbetare_besked or besked
+                fraga_ut["till_arbetare"] = True
+                fraga_ut["arbetare_besked"] = besked
+            ut.append(fraga_ut)
         fil = self._lage_fil(projekt)
         skriv_atomiskt_text(
             fil,
@@ -2996,7 +3078,12 @@ class KartverktygTjanst:
             )
             + "\n",
         )
-        return {"lage": "idag", "fragor": ut}
+        resultat: dict[str, Any] = {"lage": "idag", "fragor": ut}
+        if har_arbetare:
+            resultat["till_arbetare"] = True
+            if arbetare_besked is not None:
+                resultat["arbetare_besked"] = arbetare_besked
+        return resultat
 
     def _ar_klar(self, korning_id: Any) -> bool:
         if not isinstance(korning_id, str) or not korning_id:
@@ -3370,6 +3457,10 @@ class KartverktygTjanst:
                 "infiltration": None,
                 "sol": None,
             }
+            if st.get("till_arbetare"):
+                post["till_arbetare"] = True
+                if st.get("arbetare_besked"):
+                    post["arbetare_besked"] = st["arbetare_besked"]
             if st["status"] == "klar":
                 try:
                     res = self.fragor.resultat(k["korning_id"])
@@ -3629,6 +3720,10 @@ class KartverktygTjanst:
                 "infiltration": None,
                 "sol": None,
             }
+            if st.get("till_arbetare"):
+                post["till_arbetare"] = True
+                if st.get("arbetare_besked"):
+                    post["arbetare_besked"] = st["arbetare_besked"]
             if st["status"] == "klar":
                 try:
                     res = self.fragor.resultat(k["korning_id"])

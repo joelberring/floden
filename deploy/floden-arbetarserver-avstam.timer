@@ -1,0 +1,11 @@
+[Unit]
+Description=Daglig avstämning av Flodens arbetarservrar mot Hetzner kl. 04:00
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=floden-arbetarserver-avstam.service
+
+[Install]
+WantedBy=timers.target

@@ -269,6 +269,34 @@ export const planeraScenario = (
     ...(forlust_profil && forlust_profil !== "konservativ" ? { forlust_profil } : {}),
     ...(infiltration ? { infiltration } : {}),
   });
+/** Additiva fält på körningspost och startsvar när jobbet köas till extern beräkningsarbetare (Spår C del 2). */
+export interface KorningStartPost {
+  korning_id: string;
+  forhandsgranskning_varningar?: string[];
+  till_arbetare?: boolean;
+  arbetare_besked?: string;
+}
+
+export interface KorFragaSvar extends PlanPost {
+  korning: KorningStartPost;
+  till_arbetare?: boolean;
+  arbetare_besked?: string;
+}
+
+export interface KorSvar {
+  slug: string;
+  fragor: KorFragaSvar[];
+  till_arbetare?: boolean;
+  arbetare_besked?: string;
+}
+
+export interface LageIdagKorSvar {
+  lage: "idag";
+  fragor: KorFragaSvar[];
+  till_arbetare?: boolean;
+  arbetare_besked?: string;
+}
+
 export const korScenario = (
   p: string,
   slug: string,
@@ -279,7 +307,7 @@ export const korScenario = (
   skyfall_metod: SkyfallMetod | null = null,
   forlust_profil: ForlustProfilId | null = null,
   infiltration: InfiltrationParam | null = null,
-): Promise<{ slug: string; fragor: Array<PlanPost & { korning: { korning_id: string } }> }> =>
+): Promise<KorSvar> =>
   post(`${BAS}/${encodeURIComponent(p)}/scenarier/${encodeURIComponent(slug)}/kor`, {
     analyser,
     avtappning_mm_h,
@@ -325,7 +353,7 @@ export const korLageIdag = (
   skyfall_metod: SkyfallMetod | null = null,
   forlust_profil: ForlustProfilId | null = null,
   infiltration: InfiltrationParam | null = null,
-): Promise<{ lage: "idag"; fragor: Array<PlanPost & { korning: { korning_id: string } }> }> =>
+): Promise<LageIdagKorSvar> =>
   post(`${BAS}/${encodeURIComponent(p)}/lage-idag/kor`, {
     analyser,
     avtappning_mm_h,

@@ -222,6 +222,18 @@ class ObjektLagring(ABC):
     def presigned_url(self, nyckel: str, giltig_s: int = 3600) -> str:
         """Returnerar en tidsbegränsad läs-URL (eller lokal `file://`-URI för `LokalLagring`)."""
 
+    def presigned_put_url(self, nyckel: str, giltig_s: int = 3600) -> str:
+        """Returnerar en tidsbegränsad skriv-URL (eller lokal `file://`-URI för `LokalLagring`)."""
+        raise ObjektLagringFel(
+            f"{type(self).__name__} saknar stöd för presigned_put_url."
+        )
+
+    def objekt_storlek(self, nyckel: str) -> int:
+        """Returnerar objektets storlek i byte, eller kastar `ObjektLagringFel` om det saknas."""
+        raise ObjektLagringFel(
+            f"{type(self).__name__} saknar stöd för objekt_storlek."
+        )
+
 
 def _kopiera_atomiskt(kalla: Path, mal: Path) -> None:
     """Kopierar en fil atomärt via temporärfil i målmappen följt av `os.replace`."""
@@ -329,6 +341,18 @@ class LokalLagring(ObjektLagring):
         if not mal.is_file():
             raise ObjektLagringFel(f"Objektet finns inte i lokal lagring: {nyckel!r}")
         return mal.as_uri()
+
+    def presigned_put_url(self, nyckel: str, giltig_s: int = 3600) -> str:
+        if giltig_s <= 0:
+            raise ObjektLagringFel(f"giltig_s måste vara > 0, fick {giltig_s}.")
+        mal = self._sokvag_for(nyckel)
+        return mal.as_uri()
+
+    def objekt_storlek(self, nyckel: str) -> int:
+        mal = self._sokvag_for(nyckel)
+        if not mal.is_file():
+            raise ObjektLagringFel(f"Objektet finns inte i lokal lagring: {nyckel!r}")
+        return int(mal.stat().st_size)
 
 
 def _ar_s3_not_found(exc: Exception) -> bool:
@@ -614,6 +638,34 @@ class S3Lagring(ObjektLagring):
                 f"S3 generate_presigned_url misslyckades för {full!r}: {exc}"
             ) from exc
         return str(url)
+
+    def presigned_put_url(self, nyckel: str, giltig_s: int = 3600) -> str:
+        if giltig_s <= 0:
+            raise ObjektLagringFel(f"giltig_s måste vara > 0, fick {giltig_s}.")
+        full = self._full_nyckel(nyckel)
+        try:
+            url = self._klient.generate_presigned_url(
+                "put_object",
+                Params={"Bucket": self._bucket, "Key": full},
+                ExpiresIn=int(giltig_s),
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise ObjektLagringFel(
+                f"S3 generate_presigned_url(put_object) misslyckades för {full!r}: {exc}"
+            ) from exc
+        return str(url)
+
+    def objekt_storlek(self, nyckel: str) -> int:
+        full = self._full_nyckel(nyckel)
+        try:
+            head = self._klient.head_object(Bucket=self._bucket, Key=full)
+        except Exception as exc:  # noqa: BLE001
+            if _ar_s3_not_found(exc):
+                raise ObjektLagringFel(f"Objektet finns inte i S3-lagring: {full!r}") from exc
+            raise ObjektLagringFel(f"S3 head_object misslyckades för {full!r}: {exc}") from exc
+        if isinstance(head, Mapping) and head.get("ContentLength") is not None:
+            return int(head["ContentLength"])
+        raise ObjektLagringFel(f"S3 head_object saknade ContentLength för {full!r}.")
 
 
 def skapa_lagring(

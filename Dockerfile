@@ -42,6 +42,43 @@ RUN curl -fsSL -o libredwg.tar.xz \
  && make install \
  && /opt/libredwg/bin/dwgread --version
 
+# 4a. Minimal arbetaravbildning (`docker build --target arbetare`): hoppar över Node-bygget (webb/dist)
+#     och innehåller bara Python-kärnan + [s3], Rust-binärerna och dwgread.
+FROM python:3.12-slim-bookworm AS arbetare
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    FLODEN_LASCLIP=/usr/local/bin/lasclip \
+    FLODEN_TVAD_KARNA=/usr/local/bin/tvad_karna \
+    FLODEN_SANKGRAF_KARNA=/usr/local/bin/sankgraf_karna \
+    FLODEN_BULLER_KARNA=/usr/local/bin/buller_karna \
+    FLODEN_DWGREAD=/usr/local/bin/dwgread
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libexpat1 \
+ && rm -rf /var/lib/apt/lists/*
+RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin floden
+WORKDIR /app
+COPY pyproject.toml README.md LICENSE config.toml ./
+COPY src ./src
+COPY data/regn ./data/regn
+COPY data/kommuner ./data/kommuner
+COPY data/lagerprofiler ./data/lagerprofiler
+RUN pip install -e ".[s3]"
+COPY --from=rust /src/tools/lasclip/target/release/lasclip /usr/local/bin/lasclip
+COPY --from=rust /src/rust/tvad_karna/target/release/tvad_karna /usr/local/bin/tvad_karna
+COPY --from=rust /src/rust/sankgraf_karna/target/release/sankgraf_karna /usr/local/bin/sankgraf_karna
+COPY --from=rust /src/rust/buller_karna/target/release/buller_karna /usr/local/bin/buller_karna
+COPY --from=libredwg /opt/libredwg/bin/dwgread /usr/local/bin/dwgread
+RUN dwgread --version \
+ && sankgraf_karna --version \
+ && buller_karna --version \
+ && test -x /usr/local/bin/lasclip \
+ && test -x /usr/local/bin/tvad_karna \
+ && floden drift arbetare --help >/dev/null
+USER floden
+ENTRYPOINT ["floden", "drift", "arbetare"]
+
 # 4. Körning: Python 3.12 med Floden installerat från repot (redigerbart, eftersom koden läser repots mappar)
 FROM python:3.12-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 \
