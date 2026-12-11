@@ -71,6 +71,11 @@ services:
       FLODEN_MCP_UTVECKLINGSLAGE: ${FLODEN_MCP_UTVECKLINGSLAGE:-0}
       # Varningsgräns (GB) för ledigt diskutrymme i utv_drift_halsa (A16, standard 8,0 GB).
       FLODEN_DISK_VARNING_GB: ${FLODEN_DISK_VARNING_GB:-8.0}
+      # Arbetare vid behov (S5k del 2, HTTPS pull-API): avstängt som förval.
+      FLODEN_ARBETARE_AKTIV: ${FLODEN_ARBETARE_AKTIV:-0}
+      FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD: ${FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD:-10}
+      FLODEN_ARBETARE_API_TOKEN: ${FLODEN_ARBETARE_API_TOKEN:-}
+      FLODEN_JOBBKO_ROT: ${FLODEN_JOBBKO_ROT:-}
     volumes:
       - ./config.local.toml:/app/config.local.toml:ro
       # Bara på serverns disk tills förrådet (S4) finns. Kontodatabasen är det enda som inte går att räkna om.
@@ -146,6 +151,9 @@ services:
     mem_limit: 256m
     environment:
       FLODEN_JOBBKO_ROT: ${FLODEN_JOBBKO_ROT:-/app/data/lokal/drift}
+      FLODEN_DOMAIN: ${FLODEN_DOMAIN:-}
+      FLODEN_ARBETARE_SERVER_URL: ${FLODEN_ARBETARE_SERVER_URL:-}
+      FLODEN_ARBETARE_API_TOKEN: ${FLODEN_ARBETARE_API_TOKEN:-}
       FLODEN_HETZNER_TOKEN: ${FLODEN_HETZNER_TOKEN:-}
       FLODEN_ARBETARE_AKTIV: ${FLODEN_ARBETARE_AKTIV:-0}
       FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD: ${FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD:-10}

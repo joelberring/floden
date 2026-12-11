@@ -82,6 +82,9 @@ const senasteRitSlug = new Map<string, string>();
 const vakter = new Map<string, Vakt>();
 /** Vilka körningar väntan gällde när den slutade utan svar, så att Fortsätt vänta kan ta upp samma igen. */
 const avbrutnaFilter = new Map<string, AktivKorningFilter>();
+/** Svenskt besked när en tung öppen körning köas till extern beräkningsarbetare (Spår C del 2). */
+const arbetareBeskedPerProjekt = new Map<string, string>();
+const avbrutetArbetareBesked = new Map<string, string>();
 
 /**
  * "Räkna alla" (W7): ämnen som inte gick att starta (nekade i förväg eller fel vid start), per
@@ -97,6 +100,9 @@ const ejStartadePerProjekt = new Map<string, EjStartat[]>();
 function sparaForFortsatt(projekt: string): void {
   const f = aktivaFilter.get(projekt);
   if (f) avbrutnaFilter.set(projekt, f);
+  const arb = arbetareBeskedPerProjekt.get(projekt);
+  if (arb) avbrutetArbetareBesked.set(projekt, arb);
+  else avbrutetArbetareBesked.delete(projekt);
 }
 
 const MALL_ETIKETT: Record<string, string> = {
@@ -150,10 +156,97 @@ export function forhandsVarningar(svar: unknown): string[] {
   return ut;
 }
 
-/** Sätter förhandsgranskningens varningar som besked på den pågående körningen. */
-function medForhandsVarningar(t: FlodeTillstand, svar: unknown): void {
-  const v = forhandsVarningar(svar);
-  if (v.length > 0 && t.korning) t.korning = { ...t.korning, besked: `Förhandsgranskningen: ${v.join(" ")}` };
+export const STANDARD_ARBETARE_BESKED =
+  "Körningen ryms inte på basservern och skickas till beräkningsarbetaren (kan ta några minuter extra vid uppstart).";
+
+/**
+ * Läser besked om att körningen köas till beräkningsarbetaren ur startsvaret (Spår C del 2,
+ * additiva fält `till_arbetare` / `arbetare_besked` på toppnivå eller per fråga/körning).
+ * Returnerar `null` för vanliga lokala körningar där `till_arbetare` saknas eller är `false`.
+ */
+export function arbetareBesked(svar: unknown): string | null {
+  if (!svar || typeof svar !== "object") return null;
+  const rot = svar as {
+    till_arbetare?: unknown;
+    arbetare_besked?: unknown;
+    fragor?: unknown;
+  };
+  let harArbetare = rot.till_arbetare === true;
+  const texter: string[] = [];
+  const laggTillText = (v: unknown): void => {
+    if (typeof v !== "string") return;
+    const t = v.trim();
+    if (t && !texter.includes(t)) texter.push(t);
+  };
+  if (rot.till_arbetare !== false) {
+    laggTillText(rot.arbetare_besked);
+    if (typeof rot.arbetare_besked === "string" && rot.arbetare_besked.trim()) harArbetare = true;
+  }
+  if (Array.isArray(rot.fragor)) {
+    for (const post of rot.fragor) {
+      if (!post || typeof post !== "object") continue;
+      const p = post as {
+        till_arbetare?: unknown;
+        arbetare_besked?: unknown;
+        korning?: { till_arbetare?: unknown; arbetare_besked?: unknown } | null;
+      };
+      const pTill = p.till_arbetare;
+      const kTill = p.korning?.till_arbetare;
+      if (pTill === true || kTill === true) harArbetare = true;
+      if (pTill !== false && kTill !== false) {
+        laggTillText(p.arbetare_besked);
+        laggTillText(p.korning?.arbetare_besked);
+        if (
+          (typeof p.arbetare_besked === "string" && p.arbetare_besked.trim()) ||
+          (typeof p.korning?.arbetare_besked === "string" && p.korning.arbetare_besked.trim())
+        ) {
+          harArbetare = true;
+        }
+      }
+    }
+  }
+  if (!harArbetare) return null;
+  return texter.length > 0 ? texter.join(" ") : STANDARD_ARBETARE_BESKED;
+}
+
+function arbetareBeskedFranStatus(poster: readonly KorningPost[]): string | null {
+  let harArbetare = false;
+  const texter: string[] = [];
+  for (const p of poster) {
+    const pObj = p as unknown as Record<string, unknown>;
+    const stObj = (p.status ?? {}) as Record<string, unknown>;
+    if (pObj.till_arbetare === true || stObj.till_arbetare === true) harArbetare = true;
+    for (const kalla of [pObj.arbetare_besked, stObj.arbetare_besked]) {
+      if (typeof kalla === "string" && kalla.trim()) {
+        harArbetare = true;
+        if (!texter.includes(kalla.trim())) texter.push(kalla.trim());
+      }
+    }
+  }
+  if (!harArbetare) return null;
+  return texter.length > 0 ? texter.join(" ") : STANDARD_ARBETARE_BESKED;
+}
+
+/** Sätter förhandsgranskningens varningar och ev. arbetarbesked på den pågående körningen. */
+function sattStartBesked(t: FlodeTillstand, svar: unknown): void {
+  const arb = arbetareBesked(svar);
+  const fg = forhandsVarningar(svar);
+  if (arb) {
+    arbetareBeskedPerProjekt.set(t.projekt, arb);
+  } else {
+    arbetareBeskedPerProjekt.delete(t.projekt);
+  }
+  if (!t.korning) return;
+  const delar: string[] = [];
+  if (arb) delar.push(arb);
+  if (fg.length > 0) delar.push(`Förhandsgranskningen: ${fg.join(" ")}`);
+  if (delar.length > 0) {
+    t.korning = {
+      ...t.korning,
+      besked: delar.join(" "),
+      ...(arb ? { text: `${t.korning.text} ${arb}`.trim() } : {}),
+    };
+  }
 }
 
 function extraktStartatFilter(svar: unknown, analyser: readonly string[]): AktivKorningFilter {
@@ -427,18 +520,35 @@ async function startaAnalyser(
   const fragor: unknown[] = [];
   const startade: string[] = [];
   const ejStartade: EjStartat[] = [];
+  let tillArbetare = false;
+  const arbetareTexter: string[] = [];
   for (const g of grupper) {
     try {
       const svar = await anrop(g.analyser);
-      const f = svar && typeof svar === "object" ? (svar as { fragor?: unknown }).fragor : undefined;
-      if (Array.isArray(f)) fragor.push(...f);
+      if (svar && typeof svar === "object") {
+        const sObj = svar as { fragor?: unknown; till_arbetare?: unknown; arbetare_besked?: unknown };
+        if (Array.isArray(sObj.fragor)) fragor.push(...sObj.fragor);
+        if (sObj.till_arbetare === true) tillArbetare = true;
+        if (sObj.till_arbetare !== false && typeof sObj.arbetare_besked === "string" && sObj.arbetare_besked.trim()) {
+          tillArbetare = true;
+          if (!arbetareTexter.includes(sObj.arbetare_besked.trim())) arbetareTexter.push(sObj.arbetare_besked.trim());
+        }
+      }
       startade.push(...g.analyser);
     } catch (e) {
       if (e instanceof OinloggadFel) throw e;
       ejStartade.push({ mall: g.mall, text: felMedRad(e), nekad: e instanceof ApiFel && e.status === 422 });
     }
   }
-  return { svar: { fragor }, startade, ejStartade };
+  return {
+    svar: {
+      fragor,
+      ...(tillArbetare ? { till_arbetare: true } : {}),
+      ...(arbetareTexter.length > 0 ? { arbetare_besked: arbetareTexter.join(" ") } : {}),
+    },
+    startade,
+    ejStartade,
+  };
 }
 
 /** Startar körningen av förslaget (sparat som scenario) för de valda analyserna. */
@@ -462,6 +572,8 @@ export async function startaKorning(
   stoppa(t.projekt);
   aktivaFilter.delete(t.projekt);
   avbrutnaFilter.delete(t.projekt);
+  arbetareBeskedPerProjekt.delete(t.projekt);
+  avbrutetArbetareBesked.delete(t.projekt);
   klaraAvsnittPerProjekt.set(t.projekt, []);
   ejStartadePerProjekt.delete(t.projekt);
   t.korning = { slug: sc.slug, text: "Beräknar … (0 s)", klar: false, fel: null, startadMs };
@@ -501,7 +613,7 @@ export async function startaKorning(
   }
   if (utfall.ejStartade.length > 0) ejStartadePerProjekt.set(t.projekt, utfall.ejStartade);
   aktivaFilter.set(t.projekt, extraktStartatFilter(utfall.svar, utfall.startade));
-  medForhandsVarningar(t, utfall.svar);
+  sattStartBesked(t, utfall.svar);
   await borjaFolja(t, kApi);
 }
 
@@ -518,6 +630,8 @@ export async function startaLageIdag(
   stoppa(t.projekt);
   aktivaFilter.delete(t.projekt);
   avbrutnaFilter.delete(t.projekt);
+  arbetareBeskedPerProjekt.delete(t.projekt);
+  avbrutetArbetareBesked.delete(t.projekt);
   klaraAvsnittPerProjekt.set(t.projekt, []);
   ejStartadePerProjekt.delete(t.projekt);
   t.korning = { slug: "", text: `Beräknar nuläge … (${formatera(0, 0)} s)`, klar: false, fel: null, startadMs, lage: true };
@@ -556,7 +670,7 @@ export async function startaLageIdag(
   }
   if (utfall.ejStartade.length > 0) ejStartadePerProjekt.set(t.projekt, utfall.ejStartade);
   aktivaFilter.set(t.projekt, extraktStartatFilter(utfall.svar, utfall.startade));
-  medForhandsVarningar(t, utfall.svar);
+  sattStartBesked(t, utfall.svar);
   await borjaFolja(t, kApi);
 }
 
@@ -584,6 +698,7 @@ export function avbrytVantan(t: FlodeTillstand): void {
   if (k && !k.klar) sparaForFortsatt(t.projekt);
   stoppa(t.projekt);
   aktivaFilter.delete(t.projekt);
+  arbetareBeskedPerProjekt.delete(t.projekt);
   vakter.delete(t.projekt);
   if (!k || k.klar) return;
   klaraAvsnittPerProjekt.set(t.projekt, []);
@@ -602,9 +717,21 @@ export async function fortsattVanta(t: FlodeTillstand, api?: KorningApi): Promis
   if (!k || !k.klar || !k.kanFortsatta || !f) return aterupptaKorning(t, api);
   const kApi = api ?? (await standardApi());
   avbrutnaFilter.delete(t.projekt);
+  const sparatArb = avbrutetArbetareBesked.get(t.projekt);
+  avbrutetArbetareBesked.delete(t.projekt);
+  if (sparatArb) arbetareBeskedPerProjekt.set(t.projekt, sparatArb);
+  else arbetareBeskedPerProjekt.delete(t.projekt);
   aktivaFilter.set(t.projekt, f);
   klaraAvsnittPerProjekt.set(t.projekt, []);
-  t.korning = { slug: k.slug, lage: k.lage, startadMs: k.startadMs, klar: false, fel: null, text: k.lage ? "Beräknar nuläge …" : "Beräknar …" };
+  t.korning = {
+    slug: k.slug,
+    lage: k.lage,
+    startadMs: k.startadMs,
+    klar: false,
+    fel: null,
+    text: k.lage ? "Beräknar nuläge …" : "Beräknar …",
+    ...(sparatArb ? { besked: sparatArb } : {}),
+  };
   signalera();
   await borjaFolja(t, kApi);
   return true;
@@ -668,10 +795,22 @@ export async function aterupptaKorning(t: FlodeTillstand, api?: KorningApi): Pro
     const starter = pagaende.map(serverStartMs).filter((x): x is number => x !== null);
     const startadMs = starter.length > 0 ? Math.min(...starter) : Date.now();
     avbrutnaFilter.delete(t.projekt);
+    avbrutetArbetareBesked.delete(t.projekt);
+    const arb = arbetareBeskedFranStatus(pagaende);
+    if (arb) arbetareBeskedPerProjekt.set(t.projekt, arb);
+    else arbetareBeskedPerProjekt.delete(t.projekt);
     aktivaFilter.set(t.projekt, { korningIds, mallar, analyser: [] });
     klaraAvsnittPerProjekt.set(t.projekt, []);
     const prefix = kand.lage ? "Beräknar nuläge …" : "Beräknar …";
-    t.korning = { slug: kand.slug, text: prefix, klar: false, fel: null, startadMs, lage: kand.lage };
+    t.korning = {
+      slug: kand.slug,
+      text: arb ? `${prefix} ${arb}` : prefix,
+      klar: false,
+      fel: null,
+      startadMs,
+      lage: kand.lage,
+      ...(arb ? { besked: arb } : {}),
+    };
     signalera();
     await borjaFolja(t, kApi);
     return true;
@@ -753,25 +892,33 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
       sparaForFortsatt(t.projekt);
       stoppa(t.projekt);
       aktivaFilter.delete(t.projekt);
+      arbetareBeskedPerProjekt.delete(t.projekt);
       vakter.delete(t.projekt);
       klaraAvsnittPerProjekt.set(t.projekt, []);
       t.korning = { ...k, klar: true, text: "", fel: medEjStartade(stillaText(gransMs), t.projekt), kanFortsatta: true };
     } else if (pagaende.length > 0 || vantarPaFler) {
+      const arb = arbetareBeskedPerProjekt.get(t.projekt);
       const fr = relevanta
         .map((x) => x.status.framsteg as { klara: number; totalt: number } | undefined)
         .filter((x): x is { klara: number; totalt: number } => Boolean(x));
       const klara_ = fr.reduce((a, b) => a + b.klara, 0);
       const tot = fr.reduce((a, b) => a + b.totalt, 0);
+      const koarPaArbetare =
+        Boolean(arb) &&
+        (relevanta.length === 0 || relevanta.every((x) => x.status?.status === "ko"));
+      const basText = tot > 0
+        ? `Beräknar … ${formatera(klara_, 0)} av ${formatera(tot, 0)} delar klara (${formatera(s, 0)} s).`
+        : koarPaArbetare
+          ? `Väntar i kö hos beräkningsarbetaren … (${formatera(s, 0)} s)`
+          : `Beräknar … (${formatera(s, 0)} s)`;
       t.korning = {
         ...k,
-        text:
-          tot > 0
-            ? `Beräknar … ${formatera(klara_, 0)} av ${formatera(tot, 0)} delar klara (${formatera(s, 0)} s).`
-            : `Beräknar … (${formatera(s, 0)} s)`,
+        text: arb ? `${basText} ${arb}` : basText,
       };
     } else {
       stoppa(t.projekt);
       aktivaFilter.delete(t.projekt);
+      arbetareBeskedPerProjekt.delete(t.projekt);
       if (klara.length > 0) {
         tillampaKlaraKorningar(t, klara, Boolean(k.lage));
         const avsnitt = [
@@ -808,6 +955,7 @@ async function kolla(t: FlodeTillstand, api: KorningApi): Promise<void> {
         if (arTillfalligtFel(e)) sparaForFortsatt(t.projekt);
         stoppa(t.projekt);
         aktivaFilter.delete(t.projekt);
+        arbetareBeskedPerProjekt.delete(t.projekt);
         vakter.delete(t.projekt);
         klaraAvsnittPerProjekt.set(t.projekt, []);
         t.korning = { ...k, klar: true, text: "", fel: medEjStartade(beslut.text, t.projekt), ...(arTillfalligtFel(e) ? { kanFortsatta: true } : {}) };

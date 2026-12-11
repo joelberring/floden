@@ -989,12 +989,13 @@ sudo systemctl disable --now floden-arbetarserver.timer
 Nödstopp: radera servrar med etiketten `floden-roll=arbetare` i Hetzner Console och ta bort API-tokenen
 `floden-arbetare` där (då kan Floden inte starta något alls).
 
-### Återstår för skarp drift
+### HTTPS-kö och kortlivade presignerade URL:er (`POST /api/arbetare/*`)
 
-- Kön över HTTPS med token per arbetare (O-Tids `geo-server`-mönster): `floden drift arbetare` läser i dag bara en
-  lokal SQLite-kö. Dataklass-spärren ska då ligga på basservern per arbetartoken. Arbetaren ska få presignerade
-  URL:er för indata och resultat; S3-nyckeln stannar på basservern.
-- Inkoppling i serverns kö (efter etapp 2.1): producenten ska sätta `klass` och `dataklass` (och gärna
-  `uppskattad_tid_s`) i nyttolasten.
-- Arbetarens avbildning: i dag Hetzners `docker-ce` plus `ghcr.io/joelberring/floden` som hämtas vid start.
-- Daglig avstämning av kostnadsboken mot Hetzner.
+Fristående molnarbetare hämtar och rapporterar jobb över HTTPS mot basservern (`floden drift arbetare --lagring https --server-url https://<domän>`):
+
+- **Separat arbetartoken (`FLODEN_ARBETARE_API_TOKEN`):** aldrig användarens sessionskaka, aldrig MCP-token och aldrig `FLODEN_HETZNER_TOKEN`. `arbetarserver` skapar vid serverstart en tids- och arbetarbunden HMAC-token (`v1.<arbetare_id>.<exp_utc>.<hmac>`) som gäller `max_livslangd_s + avstangning_marginal_s` och bara läggs i arbetarens `/etc/floden-arbetare.env` (`0600`). Om `FLODEN_ARBETARE_API_TOKEN` saknas nekas samtliga `/api/arbetare/*`-anrop fail-closed (HTTP `401`).
+- **Hård server-side öppenhetsspärr:** `POST /api/arbetare/lease` kontrollerar på basservern både `dataklass_sparr_orsak` (`dataklass == "oppet"`) och rekursiv `Oppenhet.bedom` över samtliga indatasökvägar, K20-frågan (`bas`, `k9`, `lappar`, `landxml`, `analyser[].indata`, `uppstroms_forberakning`) och K46-`manifest.json` (`lager.*`, `kallor`). Saknad/oläsbar fil eller saknad `oppenhet.toml` spärrar jobbet.
+- **S3-nycklar stannar på basservern:** basservern utfärdar kortlivade presignerade GET-URL:er (`900 s`) för indatabunt (`.tar.gz`) och PUT-URL:er (`3600 s`) för resultatbunt. Vid `POST /api/arbetare/jobb/<id>/slutfor` kontrolleras storlek (`FLODEN_ARBETARE_MAX_RESULTAT_MB`, förval `2048` MB) och exakt `resultat_sha256` innan bunten packas upp säkert (path traversal, symlänkar, hårda länkar och specialfiler avvisas) och skrivs atomärt till körningens resultatkatalog och `ResultatCache`.
+- **Minimal arbetaravbildning (`Dockerfile` target `arbetare`):** `docker build --target arbetare .` bygger arbetaravbildningen utan Node/webbklient (`pip install -e ".[s3]"`, Rust-binärerna och `dwgread`, `ENTRYPOINT ["floden", "drift", "arbetare"]`).
+- **Daglig avstämning mot Hetzner:** `floden drift arbetarserver avstam` (samt `deploy/floden-arbetarserver-avstam.service` och `.timer`) stämmer av i två steg: (1) existerande märkta servrar från `GET /servers` och pris från `GET /pricing` mot levande registerrader, och (2) historiska/raderade registerrader mot `serverkostnad`, och bokför/larmar vid saknade kostnadsenheter eller pris-/tidsdiffar.
+

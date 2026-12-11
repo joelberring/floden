@@ -24,6 +24,7 @@ from drift.arbetarserver import (
     ArbetarserverFel,
     HetznerKlient,
     VarvResultat,
+    avstam_mot_hetzner,
     godkann_korning,
     kor_ett_varv,
     las_arbetarserver_konfig,
@@ -51,6 +52,7 @@ def registrera(drift_sub: Any) -> None:
         ("status", "Visa registret och månadens kostnad (inga anrop mot Hetzner).", False),
         ("planera", "Visa vad nästa varv skulle göra (läser bara).", True),
         ("kor-en-gang", "Kör ett styrvarv: bokför, radera och starta.", True),
+        ("avstam", "Stäm av kostnadsboken mot Hetzner (levande och historiska).", True),
         (
             "aterstall-sparr",
             "Häv spärren mot nya starter (efter en arbetare som inte hämtade något jobb).",
@@ -76,6 +78,12 @@ def registrera(drift_sub: Any) -> None:
                 "--godkann",
                 action="store_true",
                 help="Godkänn körningens värsta fall för den här starten (om taket räcker).",
+            )
+        if namn == "avstam":
+            sp.add_argument(
+                "--ej-korrigera",
+                action="store_true",
+                help="Rapportera saknade kostnadsenheter utan att bokföra dem.",
             )
 
 
@@ -134,14 +142,22 @@ def _mansklig(d: dict[str, Any]) -> str:
             f"Aktiv: {'ja' if d['konfig']['aktiv'] else 'nej'}; token satt: "
             f"{'ja' if d.get('token_satt') else 'nej'}."
         )
+    if "avvikelser" in d:
+        rader.append(
+            f"Avstämning {d.get('ar_manad')}: {d.get('bokfort_eur')} av {d.get('tak_eur')} euro "
+            f"(nybokfört {d.get('nybokfort_eur')} euro), "
+            f"{len(d.get('avvikelser') or [])} avvikelse(r)."
+        )
+        for av in d.get("avvikelser") or []:
+            rader.append(f"Avvikelse [{av['typ']}] {av['namn']}: {av['orsak']}")
     return "\n".join(rader) if rader else "Inget att visa."
 
 
 def kor(args: argparse.Namespace) -> int:
     kommando = getattr(args, "arbetarserver_kommando", None)
-    if kommando not in ("status", "planera", "kor-en-gang", "aterstall-sparr"):
+    if kommando not in ("status", "planera", "kor-en-gang", "avstam", "aterstall-sparr"):
         print(
-            "Ange underkommando: status, planera, kor-en-gang eller aterstall-sparr.",
+            "Ange underkommando: status, planera, kor-en-gang, avstam eller aterstall-sparr.",
             file=sys.stderr,
         )
         return 2
@@ -167,6 +183,18 @@ def kor(args: argparse.Namespace) -> int:
             return 2
         klient = None if torr or token is None else HetznerKlient(token)
         nu = time.time()
+        if kommando == "avstam":
+            av_res = avstam_mot_hetzner(
+                konfig,
+                ko,
+                klient,
+                torrkor=torr,
+                korrigera=not bool(getattr(args, "ej_korrigera", False)),
+                nu=nu,
+                token=token,
+            )
+            _skriv(av_res.till_dict(), args.json, token)
+            return 1 if av_res.fel else 0
         if kommando == "planera":
             lage = samla_lage(konfig, ko, klient, nu=nu, token_finns=token is not None)
             res = VarvResultat(plan=planera(lage, konfig), torrkor=torr)

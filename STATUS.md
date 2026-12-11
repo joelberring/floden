@@ -2,6 +2,19 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-11 – Spår C del 2 (Fas 2A, UI & Fas 2B) – HTTPS-pull-API och webb-/kartverktygskö till beräkningsarbetaren (gren feat/s5k-https-arbetare)
+Gjort:
+- **Fas 2A (`src/webb/api_arbetare.py`, `src/drift/arbetare.py`, `src/webb/api.py`, `src/webb/api_http.py`, `src/gemensamt/objektlagring.py`, `src/drift/arbetare_cli.py`, `src/drift/arbetarserver.py`):** Pull-API över HTTPS (`/api/arbetare/lease`, `heartbeat`, `slutfor`, `misslyckad`) med HMAC/tidsbunden Bearer-autentisering, presignerade S3 GET/PUT-URL:er, deterministisk säker `.tar.gz`-buntning (`packa_indatabunt`, `ladda_upp_indatabunt`), rekursiv öppenhetskontroll (`sparr_orsak_indata_for_arbetare` + `Oppenhet.bedom`), atomisk resultatinstallation samt arbetarklienten `HttpsJobbKlient` / `kor_https_arbetare`.
+- **UI (`webb/src/flode/korning.ts`, `webb/src/karta/kartapi.ts`, `webb/src/flode/korning_arbetare.test.ts`):** Typade additiva startsvar- och körningsfält (`till_arbetare`, `arbetare_besked`) i arbetsflöde och kartverktyg.
+- **Fas 2B (`src/webb/fragor.py`, `src/webb/kartverktyg.py`):** Stöd i `FragaTjanst` (`forhandsgranska_fraga`, `starta_korning`, `_synka_jobbko_status`), `Korning` och `KartverktygTjanst` (`_forhandsgranska_poster`, `kor`, `kor_lage_idag`, `status`, `status_lage_idag`) för arbetare vid behov (`FLODEN_ARBETARE_AKTIV=1`). När `FLODEN_ARBETARE_AKTIV=0` är beteendet 100 % oförändrat (HTTP 422 / lokal exekvering). När `FLODEN_ARBETARE_AKTIV=1` ger kvalitetshinder (`over_troskel`/katastrofal NaN/habitatfläckar) alltid HTTP 422, medan rena resursgränshinder (RAM, körtid, `FLODEN_MAX_SANKGRAF_CELLER`, `FLODEN_MAX_DAGSLJUS_CELLER`) prövas fail-closed mot (a) S3-lagring (`typ == "s3"` med endpoint/bucket/nycklar), (b) rekursiv öppenhet (`sparr_orsak_indata_for_arbetare`), (c) månadsbudget/spärr (`kan_koa_till_arbetare`) innan `.tar.gz`-uppladdning, köning i `JobbKo` (`2d`/`lbm`/`batch`) och svar `202` med `till_arbetare=True` + `arbetare_besked`. `_synka_jobbko_status` synkar `ko` → `"ko"`, `pagaende` → `"kor"`, `klar` (inkl. atomisk S3-installation vid behov) → `"klar"` samt `misslyckad`/`avbruten` → `"fel"`.
+- **Tester (`tests/webb/test_fragor_arbetare.py`, `tests/webb/test_api_arbetare.py`, `tests/drift/test_arbetare_https.py`):** Täcker `FLODEN_ARBETARE_AKTIV=0` (422), `=1` + lokal lagring (422), stängd data (422), förbrukad månadsbudget/spärr (422), kvalitetshinder NaN (422) samt S3 + öppet tungt jobb → 202 + `JobbKo` + full HTTPS-roundtrip via `api_arbetare` + `kor_https_arbetare` till `status == "klar"` för både `fragor.py` och `kartverktyg.py` (`kor` och `kor_lage_idag`).
+Mätt:
+- `.venv/bin/ruff check src tests`: grönt (`All checks passed!`).
+- `.venv/bin/mypy --platform linux src`: grönt (`Success: no issues found in 457 source files`).
+- `PYTHONPATH=src .venv/bin/pytest -q tests/webb/test_fragor_arbetare.py tests/webb/test_api_arbetare.py tests/webb/test_fragor.py tests/webb/test_kartverktyg.py tests/webb/test_k3_k6_utkast_och_forhandsgranska.py tests/webb/test_e6_modulgranser.py`: `97 passed` (85,50 s; inklusive `5 passed` i `test_fragor_arbetare.py` och `7 passed` i `test_api_arbetare.py`).
+Öppet: Hetzner-serverlivscykel/provisionering (Fas 3; `avstam_mot_hetzner` och systemd-enheter för avstämning är klara).
+Nästa: Gå vidare med Spår C Fas 3 (serverprovisionering mot Hetzner).
+
 ## 2026-12-11 – Etapp 4-svansen (Fas 1) – 2-termsmodell för dagsljus, luftkalibrering och vatten.dynamik på servern
 Gjort:
 - `src/karna/korplan.py`: 2-termsmodell för `dagsljus.horisontpass` (och speglad tid i `dagsljus.solsynlighet`): `tid_bas_s=2.0`, `tid_s_per_mcell=0.1`, `tid_per_enhet_s=2.2e-9`, `enhet="cellsteg (+ målcell × riktning)"`; `_dagsljus_skattning` och `sol_alternativ` skickar `mal * len(riktningar) * pass_faktor` som tredje argument till `_tid_s`.

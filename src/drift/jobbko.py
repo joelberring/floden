@@ -1170,3 +1170,43 @@ class JobbKo:
                     (manad, kl),
                 ).fetchone()
             return int(rad[0])
+
+    def serverkostnad_poster(
+        self,
+        server_namn: str | None = None,
+        *,
+        ar_manad: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Returnerar bokförda serverkostnadsposter för avstämning mot Hetzner."""
+        villkor: list[str] = []
+        param: list[Any] = []
+        if server_namn is not None:
+            villkor.append("server_namn = ?")
+            param.append(_validera_anonymt_id(server_namn, "server_namn"))
+        if ar_manad is not None:
+            villkor.append("ar_manad = ?")
+            param.append(_validera_ar_manad(ar_manad))
+        where = f"WHERE {' AND '.join(villkor)}" if villkor else ""
+        with self._lasning() as conn:
+            rader = conn.execute(
+                f"""
+                SELECT server_namn, klass, enhet_nr, enhet_start_utc, ar_manad,
+                       belopp_mikroeur, bokford_utc
+                FROM serverkostnad
+                {where}
+                ORDER BY server_namn ASC, enhet_nr ASC
+                """,
+                param,
+            ).fetchall()
+        return [
+            {
+                "server_namn": str(r["server_namn"]),
+                "klass": str(r["klass"]),
+                "enhet_nr": int(r["enhet_nr"]),
+                "enhet_start_utc": float(r["enhet_start_utc"]),
+                "ar_manad": str(r["ar_manad"]),
+                "belopp_mikroeur": int(r["belopp_mikroeur"]),
+                "bokford_utc": float(r["bokford_utc"]),
+            }
+            for r in rader
+        ]

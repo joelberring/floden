@@ -544,6 +544,42 @@ VAT_YTA_M = 0.02
 """Vattenyta: celler med större djup än så här (2 cm)."""
 _SANKMATT = ("max_djup_m", "medel_djup_m", "vat_yta_m2", "volym_m3")
 
+STANDARD_ARBETARE_BESKED = (
+    "Körningen ryms inte på basservern och skickas till beräkningsarbetaren "
+    "(kan ta några minuter extra vid uppstart)."
+)
+_KVALITETS_HINDER_MARKORER = (
+    "over_troskel",
+    "höjdmodellluckor",
+    "höjdluckor",
+    "habitatfläckar",
+)
+
+
+def _ar_enbart_resursgrans_hinder(granskning: ForhandsgranskningResultat) -> bool:
+    """True endast när samtliga hinder avser basserverns resursgränser (RAM, körtid, celltak)."""
+    if granskning.godkand or not granskning.hinder:
+        return False
+    for hinder in granskning.hinder:
+        if any(m in hinder for m in _KVALITETS_HINDER_MARKORER):
+            return False
+        ar_ram = "topp-RAM" in hinder and "överstiger gränsen" in hinder
+        ar_tid = "körtid" in hinder and "överstiger gränsen" in hinder
+        ar_sankgraf = "FLODEN_MAX_SANKGRAF_CELLER" in hinder
+        ar_dagsljus = "FLODEN_MAX_DAGSLJUS_CELLER" in hinder
+        if not (ar_ram or ar_tid or ar_sankgraf or ar_dagsljus):
+            return False
+    return True
+
+
+def _klassificera_arbetar_jobbtyp(fraga: KorbarFraga) -> str:
+    """Klassificerar frågans analyser till en giltig JobbKo-jobbtyp (`2d`, `lbm` eller `batch`)."""
+    if any(a.losare == "luft.skiss_lbm" or a.losare.startswith("luft.") for a in fraga.analyser):
+        return "lbm"
+    if any(a.losare.startswith("vatten.") for a in fraga.analyser):
+        return "2d"
+    return "batch"
+
 
 @dataclass
 class Korning:
@@ -569,6 +605,10 @@ class Korning:
     inte till något projekt, utom demokörningarna som `demo.json` pekar ut."""
     jobbko_id: str | None = None
     """Valfritt jobb-ID i `drift.jobbko.JobbKo` när `FLODEN_EXEKUTOR=jobbko` används (K5)."""
+    till_arbetare: bool = False
+    """True när körningen köats till extern beräkningsarbetare (Spår C del 2)."""
+    arbetare_besked: str | None = None
+    """Användarvänligt besked om arbetarkö (Spår C del 2)."""
     fragekopia: Path | None = None
     """Körningens låsta kopia av frågefilen (`<mapp>/fraga.<suffix>`, 1.2/K4); bara i minnet."""
 
@@ -579,9 +619,15 @@ class Korning:
     def som_dict(self) -> dict[str, Any]:
         projekt = {} if self.projekt_id is None else {"projekt_id": self.projekt_id}
         jobbko = {} if self.jobbko_id is None else {"jobbko_id": self.jobbko_id}
+        arbetare: dict[str, Any] = {}
+        if self.till_arbetare:
+            arbetare["till_arbetare"] = True
+            if self.arbetare_besked is not None:
+                arbetare["arbetare_besked"] = self.arbetare_besked
         return {
             **projekt,
             **jobbko,
+            **arbetare,
             "korning_id": self.korning_id,
             "ref": self.ref,
             "fraga_id": self.fraga_id,
@@ -616,6 +662,10 @@ class FragaTjanst:
         min_ledig_disk_mb: float | None = None,
         jobbko_rot: Path | None = None,
         max_samtidiga_berakningar: int | None = None,
+        geomapp: Path | None = None,
+        kv_rot: Path | None = None,
+        konfig: Mapping[str, Any] | None = None,
+        arbetare_lagring: Any = None,
     ) -> None:
         if max_ko < 0:
             raise ValueError("max_ko måste vara >= 0.")
@@ -637,6 +687,10 @@ class FragaTjanst:
         self._tid_vid_start = self.jobb_max_tid_s
         self.min_ledig_disk_mb = las_min_ledig_disk_mb(min_ledig_disk_mb)
         self.jobbko_rot = jobbko_rot
+        self.geomapp = geomapp
+        self.kv_rot = kv_rot
+        self.konfig: dict[str, Any] | None = dict(konfig) if konfig is not None else None
+        self.arbetare_lagring = arbetare_lagring
         self._jobbko_instans: Any = None
         self._cache: ResultatCache | None = None
         self._lock = threading.RLock()
@@ -1302,11 +1356,144 @@ class FragaTjanst:
             return las_jobb_max_tid_s()
         return self.jobb_max_tid_s
 
+    def _arbetare_konfig(self) -> tuple[bool, str | None, str]:
+        from drift.arbetarserver import ArbetarserverFel, las_arbetarserver_konfig
+
+        try:
+            k = las_arbetarserver_konfig()
+        except ArbetarserverFel as exc:
+            return False, str(exc), "liten"
+        return k.aktiv, None, k.klass
+
+    def _effektiv_konfig(self, konfig: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        if konfig is not None:
+            return dict(konfig)
+        if self.konfig is not None:
+            return dict(self.konfig)
+        from gemensamt.konfig import KonfigFel, las_konfig
+
+        huvud = self.rot / "config.toml"
+        lokal = self.rot / "config.local.toml"
+        if huvud.is_file() or lokal.is_file():
+            with contextlib.suppress(KonfigFel):
+                return las_konfig(huvud, lokal if lokal.is_file() else None)
+        return {}
+
+    def _effektiv_geomapp(self, geomapp: Path | None = None) -> Path | None:
+        if geomapp is not None:
+            return geomapp
+        if self.geomapp is not None:
+            return self.geomapp
+        kandidat = self.rot / "data" / "geografi"
+        return kandidat if kandidat.is_dir() else None
+
+    def _effektiv_kv_rot(self, kv_rot: Path | None = None) -> Path | None:
+        return kv_rot if kv_rot is not None else self.kv_rot
+
+    def _kontrollera_arbetare_forutsattningar(
+        self,
+        fraga: KorbarFraga,
+        granskning: ForhandsgranskningResultat,
+        *,
+        projekt_id: str | None = None,
+        kv_rot: Path | None = None,
+        geomapp: Path | None = None,
+        konfig: Mapping[str, Any] | None = None,
+        lagring: Any = None,
+    ) -> tuple[Any | None, str | None]:
+        """Fail-closed 3-stegskontroll innan tung körning får köas till arbetaren:
+        (a) S3 krävs, (b) rekursiv öppenhet via `Oppenhet.bedom`, (c) budget/spärr."""
+        from gemensamt.objektlagring import (
+            ObjektLagringFel,
+            S3Lagring,
+            las_lagring_konfig,
+            skapa_lagring,
+        )
+        from webb.api_arbetare import (
+            kan_koa_till_arbetare,
+            sparr_orsak_indata_for_arbetare,
+        )
+
+        eff_konfig = self._effektiv_konfig(konfig)
+        try:
+            lk = las_lagring_konfig(eff_konfig)
+        except ObjektLagringFel as exc:
+            return None, f"Körningen kräver giltig S3-lagring för beräkningsarbetaren: {exc}"
+        if lk.typ != "s3":
+            return (
+                None,
+                "Körningen ryms inte på basservern och kan inte skickas till beräkningsarbetaren "
+                'eftersom S3-lagring inte är aktiverad ([lagring].typ = "s3" krävs, '
+                "lokal lagring stöds inte).",
+            )
+        if not (
+            lk.endpoint
+            and lk.endpoint.strip()
+            and lk.bucket
+            and lk.bucket.strip()
+            and lk.access_key
+            and lk.access_key.strip()
+            and lk.secret_key
+            and lk.secret_key.strip()
+        ):
+            return (
+                None,
+                "Körningen kan inte skickas till beräkningsarbetaren eftersom S3-konfigurationen "
+                "saknar endpoint, bucket eller nycklar.",
+            )
+        kand_lagring = lagring if lagring is not None else self.arbetare_lagring
+        if isinstance(kand_lagring, S3Lagring):
+            eff_lagring: Any = kand_lagring
+        else:
+            try:
+                eff_lagring = skapa_lagring(lk)
+            except ObjektLagringFel as exc:
+                return None, f"Kunde inte initiera S3-lagring för beräkningsarbetaren: {exc}"
+
+        fraga_fil = fraga.kalla
+        if fraga_fil is None:
+            return None, "Frågan saknar källfil och kan inte verifieras för beräkningsarbetaren."
+
+        nyttolast_kontroll: dict[str, Any] = {
+            "dataklass": "oppet",
+            "fraga_fil": str(fraga_fil.resolve()),
+        }
+        sparr = sparr_orsak_indata_for_arbetare(
+            nyttolast_kontroll,
+            rot=self.rot,
+            kv_rot=self._effektiv_kv_rot(kv_rot),
+            konfig=eff_konfig,
+            geomapp=self._effektiv_geomapp(geomapp),
+            projektmapp=self.projektrot,
+            projekt_id=projekt_id,
+            krav_dataklass_falt=True,
+        )
+        if sparr is not None:
+            return (
+                None,
+                f"Körningen innehåller stängd eller ej verifierad data ({sparr}) och får "
+                "aldrig skickas till extern beräkningsarbetare.",
+            )
+
+        uppskattad_tid_s = float(granskning.total_uppskattad_tid_s or 0.0)
+        ok_budget, budget_fel = kan_koa_till_arbetare(
+            self._jobbko(),
+            uppskattad_tid_s=uppskattad_tid_s,
+        )
+        if not ok_budget:
+            return (
+                None,
+                budget_fel or "Månadens arbetarbudget eller spärr hindrar start av arbetare.",
+            )
+
+        return eff_lagring, None
+
     def forhandsgranska_fraga(
         self,
         ref: str,
         *,
         tillat_isolerad_2d_nan: bool = False,
+        tillat_arbetare: bool = True,
     ) -> ForhandsgranskningResultat:
         """Deterministisk A9-förhandsgranskning av frågan `ref` mot serverns RAM-/tidsgräns.
 
@@ -1327,6 +1514,21 @@ class FragaTjanst:
             res = replace(
                 res, hinder=tuple(h + not_ if "topp-RAM" in h else h for h in res.hinder)
             )
+        if tillat_arbetare and not res.godkand:
+            aktiv, konfig_fel, _ = self._arbetare_konfig()
+            if konfig_fel is not None:
+                return replace(res, godkand=False, hinder=(konfig_fel, *res.hinder), atgarder=())
+            if aktiv and _ar_enbart_resursgrans_hinder(res):
+                _, sparr_fel = self._kontrollera_arbetare_forutsattningar(fraga, res)
+                if sparr_fel is not None:
+                    return replace(res, godkand=False, hinder=(sparr_fel, *res.hinder), atgarder=())
+                return replace(
+                    res,
+                    godkand=True,
+                    hinder=(),
+                    atgarder=(),
+                    varningar=(*res.varningar, STANDARD_ARBETARE_BESKED),
+                )
         return res
 
     def _jobbko(self) -> Any:
@@ -1356,6 +1558,67 @@ class FragaTjanst:
                 )
             return self._jobbko_instans
 
+    def _sakerstall_arbetarresultat(self, k: Korning, post: Any) -> str | None:
+        """Verifierar lokalt arbetarresultat och installerar atomärt från S3 vid behov."""
+        if (k.utmapp / "sammanstallning.json").is_file():
+            return None
+        res_nyckel_raw = post.nyttolast.get("resultat_nyckel")
+        res_nyckel = (
+            str(res_nyckel_raw).strip()
+            if isinstance(res_nyckel_raw, str) and res_nyckel_raw.strip()
+            else f"arbetare/resultat/{post.jobb_id}/resultat.tar.gz"
+        )
+        from drift.arbetare import BuntFel, las_bunt_granser, packa_upp_tar_gz_sakert
+        from gemensamt.objektlagring import (
+            ObjektLagringFel,
+            S3Lagring,
+            las_lagring_konfig,
+            skapa_lagring,
+        )
+        from webb.api_arbetare import _installera_katalog_atomiskt, _sammanfoga_resultatcache
+
+        lagring: Any = self.arbetare_lagring
+        if not isinstance(lagring, S3Lagring):
+            try:
+                lk = las_lagring_konfig(self._effektiv_konfig())
+                if lk.typ != "s3" or not (
+                    lk.endpoint and lk.bucket and lk.access_key and lk.secret_key
+                ):
+                    return None
+                lagring = skapa_lagring(lk)
+            except ObjektLagringFel:
+                return None
+
+        try:
+            if not lagring.finns(res_nyckel):
+                return None
+        except ObjektLagringFel:
+            return None
+
+        _, max_upp_bytes, max_filer = las_bunt_granser()
+        max_komp_bytes = max(max_upp_bytes, 512 * 1024 * 1024)
+        tmp_rot = Path(tempfile.mkdtemp(prefix=f"floden_synk_{k.korning_id}_"))
+        try:
+            arkiv = tmp_rot / "resultat.tar.gz"
+            lagring.ladda_ner_fil(res_nyckel, arkiv)
+            staging = tmp_rot / "staging"
+            packa_upp_tar_gz_sakert(
+                arkiv,
+                staging,
+                max_komprimerad_bytes=max_komp_bytes,
+                max_uppackad_bytes=max_upp_bytes,
+                max_filer=max_filer,
+            )
+            res_kalla = staging / "resultat" if (staging / "resultat").is_dir() else staging
+            _installera_katalog_atomiskt(res_kalla, k.utmapp)
+            if (staging / "cache").is_dir():
+                _sammanfoga_resultatcache(staging / "cache", self.cache().rot)
+            return None
+        except (BuntFel, ObjektLagringFel, OSError) as exc:
+            return f"Kunde inte hämta eller packa upp arbetarens resultatbunt: {exc}"
+        finally:
+            shutil.rmtree(tmp_rot, ignore_errors=True)
+
     def _synka_jobbko_status(self, k: Korning) -> None:
         """Speglar live-status från `JobbKo` in i `Korning` och `korning.json`."""
         if not k.jobbko_id or k.status not in ("ko", "kor"):
@@ -1369,19 +1632,31 @@ class FragaTjanst:
             return
         if post is None:
             return
+        install_fel: str | None = None
+        if post.status == "klar":
+            install_fel = self._sakerstall_arbetarresultat(k, post)
         with self._lock:
             if k.status not in ("ko", "kor"):
                 return
             andrad = False
-            if post.status == "pagaende" and k.status != "kor":
+            if post.status == "ko" and k.status != "ko":
+                k.status = "ko"
+                andrad = True
+            elif post.status == "pagaende" and k.status != "kor":
                 k.status = "kor"
                 k.start = k.start or _nu()
                 andrad = True
             elif post.status == "klar":
-                k.status = "klar"
-                k.start = k.start or _nu()
-                k.slut = k.slut or _nu()
-                k.plan = None
+                if install_fel is not None:
+                    k.status = "fel"
+                    k.slut = k.slut or _nu()
+                    k.fel = install_fel
+                    k.plan = None
+                else:
+                    k.status = "klar"
+                    k.start = k.start or _nu()
+                    k.slut = k.slut or _nu()
+                    k.plan = None
                 andrad = True
             elif post.status in ("misslyckad", "avbruten"):
                 k.status = "fel"
@@ -1462,6 +1737,12 @@ class FragaTjanst:
                 k.jobb_totalt = int(d.get("jobb_totalt", k.jobb_totalt))
             if isinstance(d.get("plan_nyckel"), str):
                 k.plan_nyckel = d["plan_nyckel"]
+            if isinstance(d.get("till_arbetare"), bool):
+                k.till_arbetare = d["till_arbetare"]
+            if isinstance(d.get("arbetare_besked"), str):
+                k.arbetare_besked = d["arbetare_besked"]
+            elif not k.till_arbetare:
+                k.arbetare_besked = None
             if status not in ("ko", "kor"):
                 k.plan = None
             self._disk_stampel[k.korning_id] = stampel
@@ -1597,6 +1878,12 @@ class FragaTjanst:
                         jobbko_id=(
                             d["jobbko_id"] if isinstance(d.get("jobbko_id"), str) else None
                         ),
+                        till_arbetare=bool(d.get("till_arbetare", False)),
+                        arbetare_besked=(
+                            d["arbetare_besked"]
+                            if isinstance(d.get("arbetare_besked"), str)
+                            else None
+                        ),
                     )
                 except (OSError, ValueError, KeyError):
                     continue  # en trasig post hindrar inte de andra
@@ -1657,7 +1944,16 @@ class FragaTjanst:
                 return k
         return None
 
-    def starta_korning(self, ref: str, projekt_id: str | None = None) -> dict[str, Any]:
+    def starta_korning(
+        self,
+        ref: str,
+        projekt_id: str | None = None,
+        *,
+        kv_rot: Path | None = None,
+        geomapp: Path | None = None,
+        konfig: Mapping[str, Any] | None = None,
+        lagring: Any = None,
+    ) -> dict[str, Any]:
         fil, fraga = self._las(ref)
         # Ögonblicksbild av frågefilen som körningens kopia (1.2, K4). Hinner filen ändras mellan
         # inläsningen och kopian upptäcker barnprocessen det på planens nyckel.
@@ -1674,6 +1970,38 @@ class FragaTjanst:
         self._kontrollera_diskutrymme()
         plan = self._planera(fraga)  # tydligt fel direkt, innan något köas
         plan_nyckel = _plan_nyckel(plan)
+
+        skickas_till_arbetare = False
+        eff_arbetar_lagring: Any = None
+        arbetar_klass = "liten"
+        aktiv_arbetare, konfig_fel, arbetar_klass = self._arbetare_konfig()
+        if konfig_fel is not None:
+            raise FlodenWebbFel(konfig_fel, status_kod=422)
+        if aktiv_arbetare:
+            granskning = forhandsgranska(
+                plan,
+                ram_grans_mb=self._effektiv_jobb_max_ram_mb(),
+                tid_grans_s=self._effektiv_jobb_max_tid_s(),
+            )
+            if not granskning.godkand:
+                if not _ar_enbart_resursgrans_hinder(granskning):
+                    raise FlodenWebbFel(
+                        "; ".join(granskning.hinder) or "Körningen nekades i förhandsgranskningen.",
+                        status_kod=422,
+                    )
+                eff_arbetar_lagring, sparr_fel = self._kontrollera_arbetare_forutsattningar(
+                    fraga,
+                    granskning,
+                    projekt_id=projekt_id,
+                    kv_rot=kv_rot,
+                    geomapp=geomapp,
+                    konfig=konfig,
+                    lagring=lagring,
+                )
+                if sparr_fel is not None:
+                    raise FlodenWebbFel(sparr_fel, status_kod=422)
+                skickas_till_arbetare = True
+
         korning_id = (
             f"{fraga.fraga_id}-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
         )
@@ -1687,6 +2015,8 @@ class FragaTjanst:
             plan_nyckel=plan_nyckel,
             plan=plan,
             projekt_id=projekt_id,
+            till_arbetare=skickas_till_arbetare,
+            arbetare_besked=STANDARD_ARBETARE_BESKED if skickas_till_arbetare else None,
         )
         with self._lock:
             if self._stangd:
@@ -1699,6 +2029,65 @@ class FragaTjanst:
                 self._synka_jobbko_status(befintlig)
                 if befintlig.status in ("ko", "kor"):
                     return {**self._status(befintlig), "ateranvand": True}
+            if skickas_till_arbetare:
+                fraga_fil = fraga.kalla
+                if fraga_fil is None:
+                    raise FlodenWebbFel(
+                        "Frågan saknar källfil och kan inte paketeras till beräkningsarbetaren.",
+                        status_kod=422,
+                    )
+                from drift.arbetare import BuntFel
+                from drift.jobbko import JobbKoFel, KvotOverskridenFel
+                from gemensamt.objektlagring import ObjektLagringFel
+                from webb.api_arbetare import ladda_upp_indatabunt
+
+                indata_mal_nyckel = f"arbetare/indata/{korning_id}/indata.tar.gz"
+                try:
+                    uppladdad_nyckel, indata_sha, _ = ladda_upp_indatabunt(
+                        fraga_fil,
+                        eff_arbetar_lagring,
+                        indata_mal_nyckel,
+                    )
+                except (BuntFel, ObjektLagringFel) as exc:
+                    raise FlodenWebbFel(
+                        f"Kunde inte paketera eller ladda upp indata till S3: {exc}",
+                        status_kod=422,
+                    ) from exc
+
+                try:
+                    post = self._jobbko().lagg_till(
+                        org_id="webb",
+                        konto_id="webb",
+                        projekt_id=_saker_jobbko_id(projekt_id, standard="lokal"),
+                        typ=_klassificera_arbetar_jobbtyp(fraga),
+                        nyttolast={
+                            "fraga_fil": str(fraga_fil.resolve()),
+                            "cache_mapp": str(self.cachemapp.resolve()),
+                            "ut_mapp": str(k.utmapp.resolve()),
+                            "korning_id": k.korning_id,
+                            "dataklass": "oppet",
+                            "indata_nyckel": uppladdad_nyckel,
+                            "indata_sha256": indata_sha,
+                            "klass": arbetar_klass,
+                        },
+                        uppskattad_kostnad_sek=0.0,
+                    )
+                except KvotOverskridenFel as exc:
+                    with contextlib.suppress(Exception):
+                        eff_arbetar_lagring.radera_prefix(f"arbetare/indata/{korning_id}/")
+                    raise KoFullFel(str(exc), retry_after_s=10) from exc
+                except JobbKoFel as exc:
+                    with contextlib.suppress(Exception):
+                        eff_arbetar_lagring.radera_prefix(f"arbetare/indata/{korning_id}/")
+                    raise FlodenWebbFel(
+                        f"Kunde inte lägga körningen i pull-jobbkön: {exc}",
+                        status_kod=500,
+                    ) from exc
+                k.jobbko_id = post.jobb_id
+                self._korningar[korning_id] = k
+                self._skriv_status(k)
+                self._uppdatera_ko_snapshot()
+                return {**self._status(k), "ateranvand": False}
             if self.exekutor_lage == "jobbko":
                 fraga_fil = fraga.kalla
                 if fraga_fil is None:

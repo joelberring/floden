@@ -30,6 +30,8 @@ from drift.arbetarserver import (
     PrisOkantFel,
     SkapaBegaran,
     StartUpptagenFel,
+    avstam_mot_hetzner,
+    bygg_tidsbegransad_arbetartoken,
     bygg_user_data,
     dataklass_sparr_orsak,
     far_skickas_till_molnarbetare,
@@ -1026,3 +1028,99 @@ def test_p7d_hetzner_404_pa_delete_ar_redan_raderad() -> None:
             return super().__call__(beg, timeout)
 
     HetznerKlient(HEMLIG, oppnare=Http404(Klocka())).radera_server(4711)  # inget fel
+
+
+def test_user_data_https_token_och_inga_s3_eller_hetzner_nycklar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    konfig = replace(KONFIG, server_url="https://floden.example.com")
+    monkeypatch.setenv("FLODEN_ARBETARE_API_TOKEN", "master-hemlig-nyckel")
+    token = bygg_tidsbegransad_arbetartoken("master-hemlig-nyckel", "arb-node-1", 3600, nu=T0)
+    ud = bygg_user_data(konfig, "arb-node-1", api_token=token)
+    assert "FLODEN_ARBETARE_SERVER_URL=https://floden.example.com" in ud
+    assert f"FLODEN_ARBETARE_API_TOKEN={token}" in ud
+    assert "--lagring https" in ud
+    assert "master-hemlig-nyckel" not in ud
+    assert "FLODEN_S3_" not in ud
+    assert "FLODEN_HETZNER_TOKEN" not in ud
+
+
+def test_avstam_mot_hetzner_live_och_historisk(tmp_path: Path) -> None:
+    klocka = Klocka()
+    ko = _ko(tmp_path, klocka)
+    klient = FalskKlient(klocka)
+    reg = ArbetarRegister(ko)
+
+    # 1. Historisk raderad rad som var aktiv i 2 timmar men bara har 1 enhet bokförd.
+    reg.reservera_start("arb-hist-1", "liten", PRIS, T0 - 7200, godkannande_id=None)
+    reg.satt_aktiv(
+        "arb-hist-1",
+        MolnServer(
+            server_id=201,
+            namn="arb-hist-1",
+            skapad_utc=T0 - 7200,
+            etiketter=KONFIG.etiketter(),
+        ),
+    )
+    ko.bokfor_serverenhet("arb-hist-1", "liten", 1, T0 - 7200, PRIS.mikroeur_per_enhet)
+    reg.avsluta("arb-hist-1", "raderad", "tomgång", T0 - 3000)
+
+    # 2. Okänd levande server hos Hetzner som saknas i arbetarserver + har saknad kostnadsenhet.
+    etiketter = {**KONFIG.etiketter(), ETIKETT_PRIS: str(PRIS.mikroeur_per_enhet)}
+    klient.servrar[999] = MolnServer(
+        server_id=999,
+        namn="arb-okand-999",
+        skapad_utc=T0 - 1800,
+        etiketter=etiketter,
+    )
+
+    # Torrkörning bokför ingenting och gör inga Hetzner-anrop.
+    torr = avstam_mot_hetzner(KONFIG, ko, klient, torrkor=True, nu=T0)
+    assert torr.torrkor is True
+    assert torr.nybokfort_mikroeur == 0
+    assert any(a.typ == "saknad_kostnadsenhet" and not a.bokford for a in torr.avvikelser)
+    assert klient.anrop == []
+
+    # Skarp avstämning upptäcker både okänd live-server och saknade enheter och efterbokför dem.
+    skarp = avstam_mot_hetzner(KONFIG, ko, klient, torrkor=False, nu=T0)
+    assert not skarp.ok
+    typer = {a.typ for a in skarp.avvikelser}
+    assert "okand_server" in typer
+    assert "saknad_kostnadsenhet" in typer
+    assert skarp.nybokfort_mikroeur == 2 * PRIS.mikroeur_per_enhet
+
+
+def test_cli_avstam_torrkor_och_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ko = _ko(tmp_path, Klocka())
+    reg = ArbetarRegister(ko)
+    reg.reservera_start("arb-cli-1", "liten", PRIS, T0 - 600, godkannande_id=None)
+    reg.satt_aktiv(
+        "arb-cli-1",
+        MolnServer(
+            server_id=301,
+            namn="arb-cli-1",
+            skapad_utc=T0 - 600,
+            etiketter=KONFIG.etiketter(),
+        ),
+    )
+    reg.avsluta("arb-cli-1", "raderad", "tomgång", T0 - 100)
+
+    rc = main(
+        [
+            "drift",
+            "arbetarserver",
+            "avstam",
+            "--ko-rot",
+            str(tmp_path / "drift"),
+            "--torrkor",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    ut = json.loads(capsys.readouterr().out)
+    assert ut["torrkor"] is True
+    assert ut["historiska_rader"] == 1
+    assert any(a["typ"] == "saknad_kostnadsenhet" for a in ut["avvikelser"])
+

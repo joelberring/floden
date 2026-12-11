@@ -135,7 +135,7 @@ class ArbetareResultat:
 
     arbetare_id: str
     enhet: BackendNamn
-    lagring_typ: LagringTyp
+    lagring_typ: Literal["lokal", "s3", "https"]
     antal_behandlade: int
     antal_klara: int
     antal_misslyckade: int
@@ -949,9 +949,18 @@ def registrera(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
     )
     arb.add_argument(
         "--lagring",
-        choices=("lokal", "s3"),
+        choices=("lokal", "s3", "https"),
         default="lokal",
-        help="Lagringstyp: 'lokal' (standard, utan S3) eller 's3' (Hetzner Object Storage).",
+        help=(
+            "Lagringstyp: 'lokal' (standard, utan S3), 's3' (Hetzner Object Storage) "
+            "eller 'https' (fristående arbetare mot basserverns pull-API)."
+        ),
+    )
+    arb.add_argument(
+        "--server-url",
+        type=str,
+        default=None,
+        help="Basserverns HTTPS-URL vid --lagring https (standard: $FLODEN_ARBETARE_SERVER_URL).",
     )
     arb.add_argument(
         "--lagring-rot",
@@ -1127,31 +1136,64 @@ def _kor_arbetare_cli(args: argparse.Namespace) -> int:
     try:
         # Fail-fast enhets- och lagringsvalidering innan kön ens öppnas.
         vald_enhet = los_enhet(args.enhet)
-        lagring_typ: LagringTyp = "s3" if args.lagring == "s3" else "lokal"
-        lagring = skapa_arbetare_lagring(
-            lagring_typ,
-            konfig_fil=args.konfig,
-            lagring_rot=args.lagring_rot,
-        )
         typer: list[str] | None = None
         if args.typer is not None:
             typer = [t.strip() for t in args.typer.split(",") if t.strip()]
             if not typer:
                 raise ArbetareFel("--typer får inte vara tom.")
-        db_sokvag = los_ko_databas(args.ko_rot)
-        ko = JobbKo(db_sokvag)
-        res = kor_arbetare(
-            ko,
-            arbetare_id=args.arbetare_id,
-            enhet=vald_enhet,
-            lagring=lagring,
-            lagring_typ=lagring_typ,
-            typer=typer,
-            intervall_s=args.intervall_s,
-            lease_s=args.lease_s,
-            en_gang=bool(args.en_gang),
-            max_jobb=args.max_jobb,
-        )
+        if args.lagring == "https":
+            from drift.arbetare import (
+                FLODEN_ARBETARE_API_TOKEN_ENV,
+                FLODEN_ARBETARE_SERVER_URL_ENV,
+                HttpsJobbKlient,
+                kor_https_arbetare,
+            )
+
+            server_url = (
+                args.server_url or os.environ.get(FLODEN_ARBETARE_SERVER_URL_ENV, "")
+            ).strip()
+            if not server_url:
+                raise ArbetareFel(
+                    f"--server-url eller {FLODEN_ARBETARE_SERVER_URL_ENV} "
+                    "krävs vid --lagring https."
+                )
+            token = os.environ.get(FLODEN_ARBETARE_API_TOKEN_ENV, "").strip()
+            if not token:
+                raise ArbetareFel(
+                    f"{FLODEN_ARBETARE_API_TOKEN_ENV} måste vara satt vid --lagring https."
+                )
+            klient = HttpsJobbKlient(server_url, token)
+            res = kor_https_arbetare(
+                klient,
+                arbetare_id=args.arbetare_id,
+                enhet=vald_enhet,
+                typer=typer,
+                intervall_s=args.intervall_s,
+                lease_s=args.lease_s,
+                en_gang=bool(args.en_gang),
+                max_jobb=args.max_jobb,
+            )
+        else:
+            lagring_typ: LagringTyp = "s3" if args.lagring == "s3" else "lokal"
+            lagring = skapa_arbetare_lagring(
+                lagring_typ,
+                konfig_fil=args.konfig,
+                lagring_rot=args.lagring_rot,
+            )
+            db_sokvag = los_ko_databas(args.ko_rot)
+            ko = JobbKo(db_sokvag)
+            res = kor_arbetare(
+                ko,
+                arbetare_id=args.arbetare_id,
+                enhet=vald_enhet,
+                lagring=lagring,
+                lagring_typ=lagring_typ,
+                typer=typer,
+                intervall_s=args.intervall_s,
+                lease_s=args.lease_s,
+                en_gang=bool(args.en_gang),
+                max_jobb=args.max_jobb,
+            )
     except (ArbetareFel, JobbKoFel, ObjektLagringFel, GpuFel) as exc:
         print(f"Fel i driftarbetare: {exc}", file=sys.stderr)
         return 2

@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
+import hmac
 import json
 import logging
 import math
@@ -116,6 +118,30 @@ def tvatta(text: str, *hemligheter: str | None) -> str:
             ren = ren.replace(h, "[redakterad]")
     ren = _BEARER_RE.sub("Bearer [redakterad]", ren)
     return " ".join(ren.split())[:500]
+
+
+def bygg_tidsbegransad_arbetartoken(
+    hemlighet: str,
+    arbetare_id: str,
+    giltig_s: int | float,
+    *,
+    nu: float | None = None,
+) -> str:
+    """Skapar en tids- och arbetarbunden HMAC-SHA256-token `v1.<arbetare_id>.<exp_utc>.<hmac>`."""
+    if not isinstance(hemlighet, str) or not hemlighet.strip():
+        raise ArbetarserverFel("Arbetarhemlighet saknas för token-signering.")
+    if not isinstance(arbetare_id, str) or not re.match(
+        r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$", arbetare_id
+    ):
+        raise ArbetarserverFel(f"Ogiltigt arbetare_id för token: {arbetare_id!r}.")
+    giltig_f = float(giltig_s)
+    if not math.isfinite(giltig_f) or giltig_f <= 0.0:
+        raise ArbetarserverFel(f"giltig_s måste vara ändligt och > 0, fick {giltig_s!r}.")
+    tid = time.time() if nu is None else float(nu)
+    exp_utc = int(math.ceil(tid + giltig_f))
+    meddelande = f"v1.{arbetare_id}.{exp_utc}".encode()
+    sig = hmac.new(hemlighet.strip().encode("utf-8"), meddelande, hashlib.sha256).hexdigest()
+    return f"v1.{arbetare_id}.{exp_utc}.{sig}"
 
 
 # --------------------------------------------------------------------------------------------
@@ -231,6 +257,8 @@ class ArbetarserverKonfig:
     forsta_jobb_s: float = 900.0
     sparr_s: float = 24 * 3600.0
     avstangning_marginal_s: float = 900.0
+    server_url: str | None = None
+    arbetare_api_token_env: str = "FLODEN_ARBETARE_API_TOKEN"
 
     @property
     def budget_mikroeur(self) -> int:
@@ -262,6 +290,7 @@ class ArbetarserverKonfig:
             "krav_godkannande": self.krav_godkannande,
             "forsta_jobb_min": round(self.forsta_jobb_s / 60.0, 2),
             "sparr_timmar": round(self.sparr_s / 3600.0, 3),
+            "server_url": self.server_url,
         }
 
 
@@ -305,6 +334,21 @@ def las_arbetarserver_konfig(miljo: Mapping[str, str] | None = None) -> Arbetars
     if ssh is not None and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,63}$", ssh):
         raise ArbetarserverFel("FLODEN_ARBETARE_SSH_NYCKEL har otillåtna tecken.")
     starter = _env_tal(env, "FLODEN_ARBETARE_MAX_STARTER_PER_TIMME", 3, minst=0)
+    server_url_raw = env.get("FLODEN_ARBETARE_SERVER_URL", "").strip()
+    if not server_url_raw:
+        domain = env.get("FLODEN_DOMAIN", "").strip()
+        if domain and domain not in {"localhost", "127.0.0.1", "::1"}:
+            server_url_raw = f"https://{domain}"
+    server_url: str | None = None
+    if server_url_raw:
+        if any(ch.isspace() for ch in server_url_raw):
+            raise ArbetarserverFel("FLODEN_ARBETARE_SERVER_URL får inte innehålla blanktecken.")
+        parsed = urllib.parse.urlsplit(server_url_raw)
+        if parsed.scheme.lower() != "https" or not parsed.netloc:
+            raise ArbetarserverFel(
+                "FLODEN_ARBETARE_SERVER_URL måste vara en giltig https://-adress."
+            )
+        server_url = server_url_raw.rstrip("/")
     return ArbetarserverKonfig(
         aktiv=_env_bool(env, "FLODEN_ARBETARE_AKTIV", False),
         budget_eur_per_manad=_env_tal(env, "FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD", 10.0, minst=0),
@@ -323,6 +367,7 @@ def las_arbetarserver_konfig(miljo: Mapping[str, str] | None = None) -> Arbetars
         krav_godkannande=_env_bool(env, "FLODEN_ARBETARE_KRAV_GODKANNANDE", True),
         forsta_jobb_s=60.0 * _env_tal(env, "FLODEN_ARBETARE_FORSTA_JOBB_MIN", 15.0, minst=1.0),
         sparr_s=3600.0 * _env_tal(env, "FLODEN_ARBETARE_SPARR_TIMMAR", 24.0, minst=0.1),
+        server_url=server_url,
     )
 
 
@@ -1335,35 +1380,55 @@ def samla_lage(
     )
 
 
-def bygg_user_data(konfig: ArbetarserverKonfig, namn: str) -> str:
-    """Cloud-init för arbetaren. Innehåller inga hemligheter (ingen S3-nyckel, ingen token).
+def bygg_user_data(
+    konfig: ArbetarserverKonfig,
+    namn: str,
+    *,
+    api_token: str | None = None,
+) -> str:
+    """Cloud-init för arbetaren. Aldrig S3-nycklar och aldrig Hetzner-token.
 
-    Arbetaren körs med `FLODEN_MOLNARBETARE=1`, så den leasar bara jobb med öppna data.
-    OBS: `floden drift arbetare` läser i dag bara en lokal SQLite-kö; kön över HTTPS och
-    presignerade URL:er återstår (se `docs/DRIFT.md`, *Arbetare vid behov*).
+    Arbetaren körs med `FLODEN_MOLNARBETARE=1` och, när `konfig.server_url` är satt,
+    `--lagring https --server-url <url>` med en kortlivad arbetarbunden HMAC-token.
     """
     if not re.match(r"^[a-z0-9][a-z0-9\-]{0,62}$", namn):
         raise ArbetarserverFel("Ogiltigt servernamn.")
+    if konfig.server_url is not None and any(ch.isspace() for ch in konfig.server_url):
+        raise ArbetarserverFel("Ogiltig server_url i arbetarkonfigurationen.")
+    if api_token is not None and any(ch.isspace() for ch in api_token):
+        raise ArbetarserverFel("Ogiltig api_token (innehåller blanktecken).")
+
     avstangning_min = math.ceil((konfig.max_livslangd_s + konfig.avstangning_marginal_s) / 60.0)
+    env_rader = [
+        "      FLODEN_MOLNARBETARE=1",
+        f"      FLODEN_ARBETARE_KLASS={konfig.klass}",
+        "      OMP_NUM_THREADS=1",
+    ]
+    if konfig.server_url:
+        env_rader.append(f"      FLODEN_ARBETARE_SERVER_URL={konfig.server_url}")
+    if api_token:
+        env_rader.append(f"      FLODEN_ARBETARE_API_TOKEN={api_token}")
+
+    extra_cmd = (
+        f" --lagring https --server-url {konfig.server_url}" if konfig.server_url else ""
+    )
     rader = [
         "#cloud-config",
         "write_files:",
         "  - path: /etc/floden-arbetare.env",
         "    permissions: '0600'",
         "    content: |",
-        "      FLODEN_MOLNARBETARE=1",
-        f"      FLODEN_ARBETARE_KLASS={konfig.klass}",
-        "      OMP_NUM_THREADS=1",
+        *env_rader,
         "runcmd:",
-        # Avstängning efter högsta livslängd plus marginal, utan token. OBS: Hetzner debiterar en
-        # avstängd server tills den raderas; detta stoppar arbetet, inte kostnaden (docs/DRIFT.md).
+        # Avstängning efter högsta livslängd plus marginal, utan Hetzner-token. OBS: Hetzner
+        # debiterar en avstängd server tills den raderas; detta stoppar arbetet, inte kostnaden.
         f"  - shutdown -h +{avstangning_min}",
         f"  - docker pull {konfig.container}",
         (
             "  - docker run -d --name floden-arbetare --restart unless-stopped "
             "--env-file /etc/floden-arbetare.env --entrypoint floden "
             f"{konfig.container} drift arbetare --arbetare-id {namn} --enhet cpu "
-            f"--typer {','.join(konfig.jobbtyper)}"
+            f"--typer {','.join(konfig.jobbtyper)}{extra_cmd}"
         ),
     ]
     return "\n".join(rader) + "\n"
@@ -1435,7 +1500,8 @@ def utfor(
                 _skapa(a, plan, konfig, register, klient, nu, godkannande_id)
             res.utforda.append(a.till_dict())
         except Exception as exc:  # noqa: BLE001 - ett fel ska inte stoppa resten av varvet
-            text = tvatta(f"{a.typ} {a.namn}: {exc}", token)
+            arb_hemlighet = os.environ.get(konfig.arbetare_api_token_env, "").strip() or None
+            text = tvatta(f"{a.typ} {a.namn}: {exc}", token, arb_hemlighet)
             res.fel.append(text)
             _logg.error("Arbetare vid behov: %s", text)
             typ = "radering_misslyckad" if a.typ == "radera" else f"{a.typ}_misslyckad"
@@ -1468,6 +1534,16 @@ def _skapa(
         godkannande_id=godkannande_id if konfig.krav_godkannande else None,
     )
     etiketter = {**konfig.etiketter(), ETIKETT_PRIS: str(u.pris_mikroeur_per_enhet)}
+    api_token: str | None = None
+    if konfig.server_url:
+        hemlighet = os.environ.get(konfig.arbetare_api_token_env, "").strip()
+        if hemlighet:
+            api_token = bygg_tidsbegransad_arbetartoken(
+                hemlighet,
+                a.namn,
+                giltig_s=konfig.max_livslangd_s + konfig.avstangning_marginal_s,
+                nu=nu,
+            )
     try:
         server = klient.skapa_server(
             SkapaBegaran(
@@ -1476,7 +1552,7 @@ def _skapa(
                 plats=konfig.plats,
                 os_avbildning=konfig.os_avbildning,
                 etiketter=etiketter,
-                user_data=bygg_user_data(konfig, a.namn),
+                user_data=bygg_user_data(konfig, a.namn, api_token=api_token),
                 ipv4=konfig.ipv4,
                 ssh_nyckel=konfig.ssh_nyckel,
             )
@@ -1583,8 +1659,257 @@ def status(
     }
 
 
+@dataclass(frozen=True)
+class AvstamningAvvikelse:
+    """En avvikelse mellan Hetzner/registret och `serverkostnad`."""
+
+    typ: Literal["okand_server", "saknad_kostnadsenhet", "pris_diff", "tids_diff"]
+    namn: str
+    orsak: str
+    server_id: int | None = None
+    enhet_nr: int | None = None
+    bokford: bool = False
+
+    def till_dict(self) -> dict[str, Any]:
+        return {
+            "typ": self.typ,
+            "namn": self.namn,
+            "orsak": self.orsak,
+            "server_id": self.server_id,
+            "enhet_nr": self.enhet_nr,
+            "bokford": self.bokford,
+        }
+
+
+@dataclass(frozen=True)
+class AvstamningResultat:
+    """Resultat från tvåstegs-avstämning mot Hetzner och `serverkostnad`."""
+
+    ar_manad: str
+    torrkor: bool
+    levande_hetzner: int
+    historiska_rader: int
+    bokfort_eur: float
+    nybokfort_mikroeur: int
+    tak_eur: float
+    avvikelser: tuple[AvstamningAvvikelse, ...] = ()
+    fel: tuple[str, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return not self.avvikelser and not self.fel
+
+    def till_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "ar_manad": self.ar_manad,
+            "torrkor": self.torrkor,
+            "levande_hetzner": self.levande_hetzner,
+            "historiska_rader": self.historiska_rader,
+            "bokfort_eur": self.bokfort_eur,
+            "nybokfort_eur": round(self.nybokfort_mikroeur / MIKRO_PER_EUR, 6),
+            "tak_eur": self.tak_eur,
+            "avvikelser": [a.till_dict() for a in self.avvikelser],
+            "fel": list(self.fel),
+        }
+
+
+def avstam_mot_hetzner(
+    konfig: ArbetarserverKonfig,
+    ko: JobbKo,
+    klient: MolnKlient | None,
+    *,
+    torrkor: bool = False,
+    korrigera: bool = True,
+    nu: float | None = None,
+    ar_manad: str | None = None,
+    token: str | None = None,
+) -> AvstamningResultat:
+    """Daglig avstämning mot Hetzner i två steg (live + historiska registerrader).
+
+    1. Existerande märkta servrar från `GET /servers` och enhetspris från `GET /pricing`
+       jämförs mot levande rader i `arbetarserver` och `serverkostnad`.
+    2. Historiska/raderade `arbetarserver`-rader jämförs mot förväntat antal påbörjade
+       timmar/enheter i `serverkostnad`. Saknade enheter bokförs vid `korrigera=True`
+       (utom vid `torrkor=True`).
+    """
+    tid = time.time() if nu is None else float(nu)
+    manad = ar_manad or _manad(tid)
+    register = ArbetarRegister(ko)
+    alla_rader = register.lista(klass=konfig.klass)
+    rader_per_namn = {r.namn: r for r in alla_rader}
+    poster_per_server: dict[str, dict[int, dict[str, Any]]] = {}
+    for p in ko.serverkostnad_poster():
+        poster_per_server.setdefault(str(p["server_namn"]), {})[int(p["enhet_nr"])] = p
+
+    avvikelser: list[AvstamningAvvikelse] = []
+    fel: list[str] = []
+    nybokfort_mikroeur = 0
+    levande_hetzner = 0
+
+    # Steg 1: Existerande märkta servrar hos Hetzner.
+    if klient is not None and not torrkor:
+        pris: Pris | None = None
+        try:
+            pris = klient.las_pris(konfig.servertyp, konfig.plats, ipv4=konfig.ipv4)
+        except (PrisOkantFel, MolnFel) as exc:
+            fel.append(tvatta(f"Prisläsning misslyckades vid avstämning: {exc}", token))
+        try:
+            servrar = [
+                s for s in klient.lista_servrar(konfig.etiketter()) if ar_var_server(s, konfig)
+            ]
+        except MolnFel as exc:
+            servrar = []
+            fel.append(tvatta(f"Serverlista misslyckades vid avstämning: {exc}", token))
+
+        levande_hetzner = len(servrar)
+        for s in servrar:
+            rad = rader_per_namn.get(s.namn)
+            if rad is None or rad.status not in LEVANDE_STATUSAR:
+                avvikelser.append(
+                    AvstamningAvvikelse(
+                        typ="okand_server",
+                        namn=s.namn,
+                        server_id=s.server_id,
+                        orsak=(
+                            "märkt server hos Hetzner saknar levande rad "
+                            "i arbetarserver-registret"
+                        ),
+                    )
+                )
+            enhet_s = (
+                rad.enhet_s
+                if rad is not None
+                else (pris.enhet_s if pris is not None else 3600)
+            )
+            pris_mikro = (
+                rad.pris_mikroeur_per_enhet
+                if rad is not None and rad.pris_mikroeur_per_enhet is not None
+                else tolka_pris_etikett(s.etiketter.get(ETIKETT_PRIS))
+            )
+            if pris_mikro is None and pris is not None:
+                pris_mikro = pris.mikroeur_per_enhet
+            if (
+                rad is not None
+                and rad.pris_mikroeur_per_enhet is not None
+                and pris is not None
+                and rad.pris_mikroeur_per_enhet != pris.mikroeur_per_enhet
+            ):
+                avvikelser.append(
+                    AvstamningAvvikelse(
+                        typ="pris_diff",
+                        namn=s.namn,
+                        server_id=s.server_id,
+                        orsak=(
+                            f"registerpris {rad.pris_mikroeur_per_enhet} != "
+                            f"aktuellt Hetzner-pris {pris.mikroeur_per_enhet} mikro-EUR"
+                        ),
+                    )
+                )
+            enheter = max(1, math.ceil(max(0.0, tid - s.skapad_utc) / enhet_s))
+            bokade = poster_per_server.get(s.namn, {})
+            for n in range(1, enheter + 1):
+                if n not in bokade:
+                    start = s.skapad_utc + (n - 1) * enhet_s
+                    bokford = False
+                    if korrigera and pris_mikro is not None:
+                        bokford = ko.bokfor_serverenhet(
+                            s.namn, konfig.klass, n, start, pris_mikro
+                        )
+                        if bokford and _manad(start) == manad:
+                            nybokfort_mikroeur += pris_mikro
+                    avvikelser.append(
+                        AvstamningAvvikelse(
+                            typ="saknad_kostnadsenhet",
+                            namn=s.namn,
+                            server_id=s.server_id,
+                            enhet_nr=n,
+                            bokford=bokford,
+                            orsak=f"påbörjad timme/enhet {n} saknades i serverkostnad",
+                        )
+                    )
+
+    # Steg 2: Historiska/raderade registerrader mot serverkostnad.
+    historiska = [r for r in alla_rader if r.status in ("raderad", "misslyckad")]
+    for r in historiska:
+        bokade = poster_per_server.get(r.namn, {})
+        if r.server_id is None and not bokade:
+            # Start misslyckades innan någon server skapades hos Hetzner.
+            continue
+        slut = r.avslutad_utc if r.avslutad_utc is not None else r.senast_aktiv_utc
+        if slut < r.skapad_utc:
+            avvikelser.append(
+                AvstamningAvvikelse(
+                    typ="tids_diff",
+                    namn=r.namn,
+                    server_id=r.server_id,
+                    orsak="avslutad_utc är tidigare än skapad_utc",
+                )
+            )
+            continue
+        forvantade_enheter = max(1, math.ceil(max(0.0, slut - r.skapad_utc) / r.enhet_s))
+        for n in range(1, forvantade_enheter + 1):
+            if n not in bokade:
+                start = r.skapad_utc + (n - 1) * r.enhet_s
+                bokford = False
+                if korrigera and not torrkor and r.pris_mikroeur_per_enhet is not None:
+                    bokford = ko.bokfor_serverenhet(
+                        r.namn, r.klass, n, start, r.pris_mikroeur_per_enhet
+                    )
+                    if bokford and _manad(start) == manad:
+                        nybokfort_mikroeur += r.pris_mikroeur_per_enhet
+                avvikelser.append(
+                    AvstamningAvvikelse(
+                        typ="saknad_kostnadsenhet",
+                        namn=r.namn,
+                        server_id=r.server_id,
+                        enhet_nr=n,
+                        bokford=bokford,
+                        orsak=f"historisk enhet {n} ({r.status}) saknades i serverkostnad",
+                    )
+                )
+            elif r.pris_mikroeur_per_enhet is not None:
+                bokad_belopp = int(bokade[n]["belopp_mikroeur"])
+                if bokad_belopp != r.pris_mikroeur_per_enhet:
+                    avvikelser.append(
+                        AvstamningAvvikelse(
+                            typ="pris_diff",
+                            namn=r.namn,
+                            server_id=r.server_id,
+                            enhet_nr=n,
+                            orsak=(
+                                f"bokfört belopp {bokad_belopp} != "
+                                f"registerpris {r.pris_mikroeur_per_enhet} mikro-EUR"
+                            ),
+                        )
+                    )
+
+    if avvikelser and not torrkor:
+        sammanfattning = f"{len(avvikelser)} avvikelse(r) vid Hetzner-avstämning"
+        _logg.warning("Arbetarserver avstämning: %s", sammanfattning)
+        with contextlib.suppress(Exception):
+            register.logga_handelse(
+                konfig.klass, "avstamning_avvikelse", manad, sammanfattning, tid
+            )
+
+    total_manad = ko.serverkostnad_manad_mikroeur(manad)
+    return AvstamningResultat(
+        ar_manad=manad,
+        torrkor=torrkor,
+        levande_hetzner=levande_hetzner,
+        historiska_rader=len(historiska),
+        bokfort_eur=round(total_manad / MIKRO_PER_EUR, 6),
+        nybokfort_mikroeur=nybokfort_mikroeur,
+        tak_eur=konfig.budget_eur_per_manad,
+        avvikelser=tuple(avvikelser),
+        fel=tuple(fel),
+    )
+
+
 __all__ = [
     "ArbetarRegister",
+    "AvstamningAvvikelse",
+    "AvstamningResultat",
     "BUDGET_NYCKEL",
     "ArbetarserverFel",
     "ArbetarserverKonfig",
@@ -1605,6 +1930,8 @@ __all__ = [
     "VarvResultat",
     "ar_arbetarjobb",
     "ar_var_server",
+    "avstam_mot_hetzner",
+    "bygg_tidsbegransad_arbetartoken",
     "bygg_user_data",
     "dataklass_sparr_orsak",
     "far_skickas_till_molnarbetare",
