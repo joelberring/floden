@@ -39,7 +39,7 @@ VERKTYG = {
     "projekt_lista", "projekt_info", "geometri_sammanfattning", "byggnader_lista", "fragor_lista",
     "korningar_lista", "korning_status", "resultat_sammanfattning", "resultat_varde", "karta_bild",
     "metoder_lista", "scenario_skapa", "fraga_skapa", "korplan", "kor", "vanta", "jamfor",
-    "korlogg_hamta", "session_deklarera", "projekt_skapa",
+    "korlogg_hamta", "session_deklarera", "projekt_skapa", "hjalp",
 }  # fmt: skip
 
 

@@ -2,6 +2,23 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-11 – Fas 5B – Rebase och aktualisering av PR `#232` (`#/hjalp`) efter Fas 1–4
+Gjort:
+- Rebasat `feat/hjalp-guide` (`295f22c`, `1b18bef`) ovanpå post-Fas-4 `main` (`bb60523`, inkl. PR `#286` `snabbskiss`) och löst konflikter i `STATUS.md` samt `src/floden_mcp/server.py` (bevarat all ny `main`-funktionalitet inkl. `RAPPORT_HAMTA_MAX_TECKEN`/`_sida_av`/`_rapport_utdrag` och MCP-verktyget `hjalp`; verifierat att alla `AGENTS.md`-regler inkl. 2026-12-04-breddfrysningen bevarats).
+- Uppdaterat `data/hjalp/anvanda.toml`, `data/hjalp/teknik.toml` och `data/hjalp/begransningar.toml` (`uppdaterad = "2026-12-11"`) efter Fas 1–4: Etapp 4 (kalibrerad förhandsgranskning, 2-terms dagsljusmodell med `SVF 1 000 m < 300 s`, kalibrerad `vatten.dynamik`, uppmätt grovrutnäts-`luft` med `kalibrerad = False`), Spår C del 2 (HTTPS-arbetare via `FLODEN_ARBETARE_AKTIV=1`, `Oppenhet.bedom`, presignerade S3-URL:er och `10 €/mån`-tak; `=0` oförändrat), Spår P (K52 `uppstroms_forberakning`, Etapp 5 i `kommuner.projekt._fokus_for_skyfall`, öppna recipienter, yttre brytlinjer, ringdeduplicerat takvatten, `> 12 M`-arbetarväg), Spår B (Steg 2 *Snabbskiss* i WebGPU `f32` med transparent `NaN`-maskning, fast banderoll, projektroll för K51, når aldrig Steg 3 Rapport/server `f64`, K38-spärren för MCP/extern AI orörd; `kallor` utökade med `src/webb/snabbskiss.py`, `src/webb/api_snabbskiss.py` och `webb/src/flode/snabbskiss.ts`), 2026-12-04-mål/gränser i `docs/BESLUT.md`, samlad rapport i webbflödet samt oförändrad `16/16 skiss` i `data/mcp/metodstatus.toml` och `NORD2000_KONFORM = False`.
+- Regenererat `docs/HJALP.md` och `webb/src/hjalp/data.generated.ts` via `tools/generera_hjalp.py`.
+- Lazy-laddat `./hjalp/sida` i `webb/src/router.ts` (`import("./hjalp/sida")` med asynksäker `aktuell`-parametrisering) så att den initiala webbunten håller valideringsgränserna (`<= 1,7 MB` rå / `<= 500 kB` gzip).
+
+Mätt:
+- `PYTHONPATH=src .venv/bin/python tools/generera_hjalp.py --kontrollera`: godkänd (`0` fel, alla `kallor`-sökvägar verifierade).
+- `.venv/bin/ruff check src tests tools/generera_hjalp.py`: `All checks passed!`.
+- `.venv/bin/mypy --platform linux src`: `Success: no issues found in 461 source files`.
+- `PYTHONPATH=src .venv/bin/pytest tests/gemensamt/test_hjalp.py tests/floden_mcp/ tests/webb/test_e6_modulgranser.py -q`: `184 passed`.
+- `npm --prefix webb test && npm --prefix webb run typecheck && npm --prefix webb run build`: `675 passed, 0 failed`, `tsc --noEmit` `0` fel, `webb/dist` totalt `3,1 MB` (`<= 3,5 MB`), `index-*.js` `1 644,04 kB` rå (`<= 1,7 MB`) / `480,95 kB` gzip (`<= 500 kB`).
+
+Öppet: Gate-kontroll och ev. rebase-/push-steg av `feat/hjalp-guide` hanteras av samordnaren; A12-stickprov av människa på texterna kvarstår.
+Nästa: Slutför Fas 5 (A13-gränser & städning) och slå ihop PR `#232`.
+
 ## 2026-12-11 – Spår B (Fas 4) – Snabbskiss i webbläsaren (K51 + WebGPU < 10 s)
 Gjort: K51 (`floden-snabbskiss-dagsljus/v1`) i `docs/DATAKONTRAKT.md`, Joels 2026-12-11-beslut i `docs/BESLUT.md` + `docs/SNABBSKISS-PLAN.md` (K38 orörd), `src/webb/snabbskiss.py` + `src/webb/api_snabbskiss.py` (CX23 `Semaphore(1)` + 2-post LRU + `FLODEN_MAX_DAGSLJUS_CELLER` 422 + `401/403/404/200` på öppet & stängt projekt med projektroll), `webb/src/gpu/shaders/dagsljus_horisont.wgsl` (`fonster`-begränsning + `NaN`-skydd) + `dagsljusLayout.ts`, `webb/src/flode/snabbskiss.ts` + Steg 2 UI (`arbetsyta*.ts`, *Snabbskiss*-knapp, icke-stängbar banner, reservväg utan WebGPU, hård isolering mot Steg 3 Rapport).
 Mätt:
@@ -1076,6 +1093,12 @@ Mätt:
 
 Öppet: Livekomplettering `goteborg-centrum@v2 -> @v3` (Trafikverket + SLU Artdatabanken), tre nya Göteborgsprojekt samt samlad AI-rapport med skarp Anthropic-nyckel i produktion återstår efter driftsättning på `https://floden.berring.se` (M3–M5).
 Nästa: Slutför PR till `main` (11/11 CI, utan att radera fjärrgrenar), verifiera GHCR-bygge och auto-deploy på `https://floden.berring.se`, och genomför därefter M3–M5.
+
+## 2026-11-29 – Hjälp i Floden: sidan `#/hjalp`, `docs/HJALP.md` och MCP-verktyget `hjalp`
+Gjort: En källa för hjälpen, `data/hjalp/{anvanda,teknik,begransningar}.toml` (format och regler i `data/hjalp/README.md`), med 43 avsnitt i tre delar: *Så använder du Floden* (15), *Så fungerar Floden* (15) och *Begränsningar just nu* (13). `tools/generera_hjalp.py` (logik i `src/gemensamt/hjalp.py`) skriver `docs/HJALP.md` och `webb/src/hjalp/data.generated.ts`; kontrollen kräver att varje avsnitt har en källa som finns i repot, kända steg och ämnen, unika id och inga personuppgifter eller nycklar. Metodstatus (antal skiss/rapport) räknas ur metodregistret, aldrig för hand. Webben: ny sida `#/hjalp` (innehållsförteckning, sökfält som filtrerar i webbläsaren, `#/hjalp/<avsnitt>` hoppar till ett avsnitt), länken *Hjälp* i sidhuvudet som leder till `#/hjalp?steg=<steget man står i>` med stegets avsnitt överst, *Hjälp* i kontomenyn och en hänvisning från Om Floden. MCP: läsande verktyget `hjalp` (ingen projektroll, dataklass öppen, läser filerna vid varje anrop; utan argument innehållsförteckning, annars urval på `del`, `avsnitt`, `steg`, `amne`, `sok`) och en rad i `INSTRUKTIONER`. Innehållet skrevs av tre agenter parallellt och faktagranskades mot koden av två andra agenter utan tillgång till författarnas arbete (26 rättningar). Granskarna var samma modellfamilj som författarna, så `A12` är **inte** uppfyllt: människans stickprov återstår. Rättat på vägen: `docs/KOM-IGANG.md` och `docs/MCP.md` beskrev OAuth för Claude-appen som fungerande; det är parkerat enligt `PLAN.md`.
+Mätt: `pytest tests/gemensamt/test_hjalp.py tests/floden_mcp tests/webb` gröna (MCP-sviten 147 tester varav 10 nya); webbens `npm test` 550/550 före slutjusteringar, `tsc --noEmit` utan fel; `ruff check src tests testsvit` utan anmärkning; skärmbilder i headless Chrome 1440×1000 och 390×844 (sidan, sökning, hopp till avsnitt, Hjälp i huvudet på steget Karta & analys utan extra rad i mobilhuvudet), 0 sidfel.
+Öppet: Människans stickprov av texterna (särskilt *Begränsningar just nu*). Granskarna noterade inaktuella uppgifter i `docs/` som hjälpen inte ärver: `docs/MATEMATIK.md` (2D och buller "ej i webbflödet", steg 4), upplösning 0,25 m i K1 mot 1 m i kommunfilerna, K46 "sänkgrafen inte förberäknad", statusraden i `docs/KONTO.md`, `docs/DAGSLJUS.md` om Radiance, och fältet `begransningar` i `data/om/floden.toml` (2026-11-25). UI-fynd: "läget idag" heter "Nuläge" i kartan; frågevyn använder det gamla flödets stegnummer; `rapportjobb.py` hänvisar till "Konto" i stället för "Nycklar"; `forslag.ts` ser oanvänd ut.
+Nästa: Uppdatera `data/hjalp/*.toml` i samma PR som en ändring som påverkar vad användaren ser eller vad som är begränsat, och kör `python tools/generera_hjalp.py`.
 
 ## 2026-11-29 – Våg 4 PR C (`K7`, `M8`, `M6`) & Etapp 6A–6B (`#220–#221`, `057ac76`) – Sann nämnare i `webbflode.py`, dynamisk SK-05, legacy `POST /api/rapport`-tröskel & dokumentationssynk
 

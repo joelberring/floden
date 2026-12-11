@@ -145,6 +145,7 @@ export function omFlodenHtml(data: OmData = OM): string {
       <h1 class="flode-h">Om Floden</h1>
       <p class="mat-text flode-dampad">${txt(data.ingress)}</p>
       <p class="mat-text"><strong>Metodstatus:</strong> ${esc(data.statusText)} Skiss: ${esc(formatera(data.metodAntal.skiss, 0))} av ${esc(formatera(data.metodAntal.alla, 0))} metoder i registret. Sidan genereras ur <a href="${esc(data.kodbas)}" target="_blank" rel="noopener noreferrer"><code>docs/OM-FLODEN.md</code></a>; uppdaterad ${esc(data.uppdaterad)}.</p>
+      <p class="mat-text">Hur Floden används, hur det fungerar och vad som inte går än står i <a href="#/hjalp">Hjälp</a>.</p>
       <nav class="mat-nav" aria-label="Avsnitt">${nav}</nav>
 
       <section class="mat-doman" aria-labelledby="om-kan">
