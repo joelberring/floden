@@ -356,7 +356,7 @@ Uppdragen och deras status står i `tasks/B00-buller-oversikt.md`; kontrakt i `d
 | B8, B9 | Operatorlager, klustring med felgräns, inkrementell omräkning, lägen och manifest | KB1–KB2 | klar (första version) |
 | B1, B5 | Testfall grupp N (lokalt, ej i repot) och källmodell väg med direktivitet | källmapp | klar (första version) |
 | B4 | Referenskärna Nord2000: delmodell 1–10 inkl. markbegränsad cirkelstråle, spridningskoherens och `overgangshojd="bis"` (P-S6, #122: **57 av 80 godkända** [43/62 rak väg, 10 kurvig väg, 4 stadsgata], 15 ska utredas, 4 underkända `N18R052`/`062`/`102`/`103`, 4 ej körbara årsmedel `N18A1–A4`, se `docs/buller/logg/P-S6.md`); K21-skisslösare `buller.nord2000` klar (#171, `docs/buller/k21.md`, rapport spärrad); årsmedel (`VTT-R-02530-06`) och 4 underkända fall återstår; `nord2000_konform = False` | B1, källmapp | pågår (K21-skiss klar #171) |
-| B7, B10–B13 | Snabbkärna, rapport, jämförelse, gradienter, vågfysik | B4 | väntar |
+| B7, B10–B13 | Snabbkärna, rapport, jämförelse, gradienter, vågfysik | B4 | pågår (Spår A **klar**: `buller.skiss`, `buller.vaxel` & `snabblage` på `feat/buller-skiss-vaxel`, se `STATUS.md` 2026-12-11; B10–B13 väntar) |
 
 **Klar när:** rapportläget kör med en kärna som passerar testsvit grupp N, och en jämförelse mot en utredning i
 etablerad programvara är redovisad.
