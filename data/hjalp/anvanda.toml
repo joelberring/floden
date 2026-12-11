@@ -1,7 +1,7 @@
 [del]
 id = "anvanda"
 rubrik = "Så använder du Floden"
-uppdaterad = "2026-11-29"
+uppdaterad = "2026-12-11"
 ingress = "Hur du loggar in, skapar och öppnar ett projekt, ritar ett förslag, räknar och läser resultatet, och tar fram en rapport. Knapparnas namn står som i webben."
 
 # ---------------------------------------------------------------- kom igång
@@ -136,19 +136,22 @@ steg = ["karta"]
 text = [
   "Beräkningarna startas i panelen till höger, för det ämne du har valt. Utan förslag heter knappen ”Beräkna nuläge” (läget idag); med ett ritat förslag ”Beräkna förslag”. Har projektet flera ämnen står ämnet i knappen, till exempel ”Beräkna skyfall (förslag)”, och ”Beräkna alla ämnen” räknar alla på en gång. Floden räknar på servern; du kan byta steg medan det pågår.",
   "För skyfall väljer du regn och metod ovanför knappen. Ändrar du regnet efter en beräkning säger panelen att det visade resultatet gäller ett annat regn, och du räknar om. För Sol & Dagsljus väljer du på samma sätt under ”Solstudie”.",
-  "Innan något räknas gör servern en plan: vilka rutor som berörs, ungefär hur många celler, och om något redan finns i cachen. Samma indata och samma version ger samma resultat, så det som redan är räknat räknas inte igen. För skyfall visar panelen omfattningen som en rad med rutor och celler, och en förvarning när området närmar sig serverns gräns.",
-  "En beräkning kan nekas i förväg. Det händer när planen överskrider serverns gränser för celler, arbetsminne eller tid, när ett ekologinätverk har fler habitatfläckar än gränsen, eller när indata har för stora luckor i höjdmodellen. Beskedet börjar med ”Körningen nekades i förväg” och säger vad du kan göra, oftast att rita en mindre avgränsning eller räkna ett ämne i taget.",
+  "Innan något räknas gör servern en plan: vilka rutor som berörs, ungefär hur många celler, och om något redan finns i cachen. Samma indata och samma version ger samma resultat, så det som redan är räknat räknas inte igen. För skyfall visar panelen omfattningen som en rad med rutor och celler, och en förvarning när området närmar sig serverns gräns. Förhandsgranskningen är kalibrerad mot serverns mätningar och varnar när skattningen är osäker eller närmar sig gränsen.",
+  "En beräkning kan nekas i förväg. Det händer när planen överskrider serverns gränser för celler, arbetsminne eller tid (till exempel en 1 km² luftkörning där luft ännu bara är mätt på grova rutnät), när ett ekologinätverk har fler habitatfläckar än gränsen, eller när indata har för stora luckor i höjdmodellen. Beskedet börjar med ”Körningen nekades i förväg” och ger råd som går att följa, som ett snävare tidsfönster för sol eller en mindre avgränsning. När den valfria beräkningsarbetaren är aktiverad på servern kan tunga öppna jobb i stället köas till arbetaren med ett besked i panelen; stängda projekt och läget med avstängd arbetare (förval) nekas som förut.",
+  "Under Sol & Dagsljus finns också knappen ”Snabbskiss” (med ”Soltimmar” eller ”SVF”, och ”Läget idag” eller ”Förslag” när ett förslag finns). Snabbskissen räknar direkt i din webbläsare med grafikkortet (WebGPU, f32) på några sekunder utan att vänta på servern. Den kräver att du är inloggad med en roll i projektet, visar alltid en fast skissbanderoll som inte går att stänga och når aldrig Steg 3 (Rapport); rapporter bygger alltid på serverns f64-beräkning.",
 ]
 punkter = [
   "Regn: Standard (projektets förval), 10-årsregn, 100-årsregn, Extremregn eller Eget (”Återkomsttid (IDF)” med återkomsttid, varaktighet och klimatfaktor, eller ”Direkt (mm)”).",
   "Metod: ”Graf (snabb)” eller ”2D lokal tröghet (fördjupad)”. I grafen väljer du ”Maxdjup (statisk)” eller ”Flöde i tid (dynamisk)”; den dynamiska och 2D ger också regntyp, ”CDS-regn (topp)” eller ”Blockregn (jämnt)”.",
   "”Ledningsavdrag & infiltration”: Konservativ (förval, fullt ledningsnät), P110 schablon, SMHI-lik eller Eget. Källan till varje förval står under knapparna.",
   "Solstudie: ”Soltimmar” eller ”Ögonblicksskugga”, datum (Vårdagjämning 21/3, Midsommar 21/6 eller Eget), ”Hela dagen” eller 09–17, ”Sammanhängande soltimmar” och ”Fasadpunkter (VSC)”.",
+  "”Snabbskiss” (under Sol & Dagsljus): snabb förhandsvisning på ditt grafikkort (WebGPU, f32) i Steg 2. Saknas WebGPU visas ett ärligt reservbesked i stället för resultat.",
 ]
 tips = [
   "2D lokal tröghet och den dynamiska beräkningen tar längre tid än grafen. Börja med grafen för att se var vattnet samlas, och fördjupa där det spelar roll.",
+  "Använd ”Snabbskiss” för att snabbt prova hur ett ritat hus skuggar innan du startar en full serverberäkning inför rapport.",
   "Frågekatalogen (kontomenyn) visar alla utredningsfrågor per ämne. Frågorna väljs i steg 3, se Rapport.",
-  "Hur lösarna, rutorna och cachen fungerar står i delen Så fungerar Floden.",
+  "Hur lösarna, arbetarkön och cachen fungerar står i delen Så fungerar Floden.",
 ]
 kallor = [
   "webb/src/flode/arbetsyta.ts",
@@ -160,6 +163,12 @@ kallor = [
   "webb/src/flode/korning.ts",
   "src/karna/korplan.py",
   "src/webb/felforklaring.py",
+  "docs/SNABBSKISS-PLAN.md",
+  "docs/DRIFT.md",
+  "docs/BESLUT.md",
+  "src/webb/snabbskiss.py",
+  "src/webb/api_snabbskiss.py",
+  "webb/src/flode/snabbskiss.ts",
 ]
 
 # ---------------------------------------------------------------- steg 2: läsa resultat
@@ -273,8 +282,8 @@ id = "rapport-steget"
 rubrik = "Rapport"
 steg = ["rapport"]
 text = [
-  "I steg 3 skapar du ett skissunderlag för ett ämne i taget: Skyfall, Dagsljus och sol, Ekologi eller Luft. Ett ämne som saknar rapportmall eller beräkning är grått, och förklaringen står under. En samlad rapport för flera ämnen finns inte i webben.",
-  "Rutan ”Rapporten bygger på” säger vilken beräkning rapporten använder. Har du ritat och räknat ett förslag är det ditt förslag. Annars faller den tillbaka på en annan beräkning i projektet, till sist demokörningen, och säger det med en varning. Saknas beräkning helt hänvisar rutan till steg 2.",
+  "I steg 3 skapar du ett skissunderlag för ett enskilt ämne (Skyfall, Dagsljus och sol, Ekologi eller Luft) eller en samlad rapport över de körbara ämnen du väljer under ”Ämnen i samlad rapport”. Ett ämne som saknar rapportmall eller beräkning är grått, och förklaringen står under. ”Buller (spärrat)” går inte att välja i webbens rapportflik.",
+  "Rutan ”Rapporten bygger på” säger vilken beräkning rapporten använder. Har du ritat och räknat ett förslag är det ditt förslag. Annars faller den tillbaka på en annan beräkning i projektet, till sist demokörningen, och säger det med en varning. Saknas beräkning helt hänvisar rutan till steg 2. Snabbskissen i Steg 2 (WebGPU, f32) kan aldrig användas i rapporter; rapporter bygger alltid på serverns f64-beräkning.",
   "Under ”Frågeurval & beställning” väljer du vilka frågor ur frågekatalogen som ska ingå. Väljer du inga tar rapporten alla frågor för ämnet. Länken ”hela frågevyn” öppnar en större lista med uppskattad tid för beräkningarna.",
 ]
 punkter = [
@@ -297,6 +306,7 @@ kallor = [
   "src/webb/rapportjobb.py",
   "src/rapport/webbflode.py",
   "docs/RAPPORTER.md",
+  "docs/SNABBSKISS-PLAN.md",
 ]
 
 # ---------------------------------------------------------------- nycklar
@@ -347,8 +357,9 @@ id = "vanliga-fragor"
 rubrik = "Vanliga frågor"
 steg = ["karta", "rapport"]
 fragor = [
-  { f = "Varför tar beräkningen tid?", s = "Floden räknar på servern, och tiden beror på avgränsningens storlek, ämnet och metoden. 2D lokal tröghet och den dynamiska skyfallsberäkningen tar längre tid än grafen. Det som redan är räknat med samma indata hämtas ur cachen och räknas inte igen. Du kan byta steg medan beräkningen pågår." },
-  { f = "Varför nekades beräkningen?", s = "Servern gör en plan före varje beräkning och nekar den om den skulle överskrida gränserna för celler, arbetsminne eller tid, eller om indata har för stora luckor. Beskedet säger vad du kan göra, till exempel rita en mindre avgränsning eller räkna ett ämne i taget. Stoppas en beräkning under arbetet förklarar panelen varför." },
+  { f = "Varför tar beräkningen tid?", s = "Floden räknar på servern, och tiden beror på avgränsningens storlek, ämnet och metoden. 2D lokal tröghet och den dynamiska skyfallsberäkningen tar längre tid än grafen. Det som redan är räknat med samma indata hämtas ur cachen och räknas inte igen. Om ett tungt öppet jobb skickas till den valfria beräkningsarbetaren kan uppstarten ta några minuter extra, och panelen visar då det. Du kan byta steg medan beräkningen pågår." },
+  { f = "Varför nekades beräkningen?", s = "Servern gör en kalibrerad plan före varje beräkning och nekar den om den skulle överskrida gränserna för celler, arbetsminne eller tid (eller om lösaren, som luft i projektstorlek, inte är kalibrerad i den storleken), eller om indata har för stora luckor. Beskedet ger konkreta råd, som ett snävare tidsfönster för sol eller en mindre avgränsning. När beräkningsarbetaren är aktiverad och inom månadstaket köas tunga öppna jobb till arbetaren i stället för att nekas. Stoppas en beräkning under arbetet förklarar panelen varför." },
+  { f = "Vad är skillnaden mellan Snabbskiss och Beräkna nuläge eller förslag?", s = "”Snabbskiss” under Sol & Dagsljus räknar direkt på ditt grafikkort (WebGPU, f32) på några sekunder som ett skissverktyg i Steg 2, märks med en fast banderoll och når aldrig Steg 3. ”Beräkna nuläge” och ”Beräkna förslag” körs på servern med full f64-precision och ligger till grund för rapporter." },
   { f = "Varför är resultatet märkt skiss?", s = "Alla metoder i Floden är skisser tills en människa har prövat dem och klassat dem för rapport. Resultatet ger riktning i tidigt skede men ersätter inte en fördjupad utredning. Se Begränsningar just nu." },
   { f = "Varför saknas ett tal?", s = "Floden visar bara tal som den har räknat. Ett streck betyder att talet inte är beräknat, inte kan räknas med underlaget eller inte gäller i läget, till exempel skillnad utan förslag. I en byggnad står ”tak, inte mark”, eftersom tak inte räknas som mark." },
   { f = "Vad är läget idag?", s = "Projektet utan ditt förslag, som det ser ut i underlaget. På kartan heter det ”Nuläge”. Det räknas med ”Beräkna nuläge” och är det som förslaget jämförs med." },
@@ -365,4 +376,7 @@ kallor = [
   "src/karna/korplan.py",
   "src/webb/felforklaring.py",
   "data/mcp/metodstatus.toml",
+  "docs/SNABBSKISS-PLAN.md",
+  "docs/BESLUT.md",
+  "webb/src/flode/snabbskiss.ts",
 ]

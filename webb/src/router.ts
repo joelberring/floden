@@ -25,7 +25,6 @@ import { ritaFlodeHuvud, type SkalSida } from "./flode/huvud";
 import { visaMatematik } from "./matematik/sida";
 import { avslutaProv, visaProvWebgpu } from "./prov/webgpuProv";
 import { visaAdministration, visaNycklar } from "./kontosidor";
-import { hjalpHtml, kopplaHjalp } from "./hjalp/sida";
 import { kopplaOm, sidaOmFloden } from "./om/sida";
 import { sidaForvaltning, sidaInloggning } from "./sidor";
 import { omdirigering, SIDTITLAR, tolkaHash, type RuttSida } from "./rutter";
@@ -173,8 +172,14 @@ export function startaRouter(krokar: RouterKrokar): void {
         void visaAdministration(vySida);
         break;
       case "hjalp":
-        vySida.innerHTML = hjalpHtml(undefined, rutt.parametrar.get("steg"));
-        kopplaHjalp(vySida, rutt.id); // hoppar till avsnittet i #/hjalp/<id> efter scrollTo nedan
+        vySida.innerHTML = "";
+        void import("./hjalp/sida").then(({ hjalpHtml, kopplaHjalp }) => {
+          const aktuell = tolkaHash(window.location.hash);
+          if (aktuell.sida !== "hjalp" || kontoLage().lage === "ut" || tolkaFlodeAdress(window.location.hash)) return;
+          vySida.innerHTML = hjalpHtml(undefined, aktuell.parametrar.get("steg"));
+          kopplaHjalp(vySida, aktuell.id); // hoppar till avsnittet i #/hjalp/<id> efter scrollTo nedan
+          if (!aktuell.id) fokuseraRubrik();
+        });
         break;
       case "om":
         vySida.innerHTML = sidaOmFloden(moduler, omraden);

@@ -2,7 +2,7 @@
 
 # Hjälp – Floden
 
-Hur du använder Floden, hur det fungerar tekniskt och vad som inte går än. Samma innehåll finns i appen under *Hjälp* (`#/hjalp`) och via MCP-verktyget `hjalp`. Källan är `data/hjalp/`; senast avstämd 2026-11-29.
+Hur du använder Floden, hur det fungerar tekniskt och vad som inte går än. Samma innehåll finns i appen under *Hjälp* (`#/hjalp`) och via MCP-verktyget `hjalp`. Källan är `data/hjalp/`; senast avstämd 2026-12-11.
 
 Metodstatus: 16 av 16 metoder i registret är skisser och 0 är klassade som rapportmetod. Klassningen sätts bara av en människa i `data/mcp/metodstatus.toml`.
 
@@ -57,7 +57,7 @@ Metodstatus: 16 av 16 metoder i registret är skisser och 0 är klassade som rap
 
 ## Så använder du Floden
 
-*Avstämd 2026-11-29.* Hur du loggar in, skapar och öppnar ett projekt, ritar ett förslag, räknar och läser resultatet, och tar fram en rapport. Knapparnas namn står som i webben.
+*Avstämd 2026-12-11.* Hur du loggar in, skapar och öppnar ett projekt, ritar ett förslag, räknar och läser resultatet, och tar fram en rapport. Knapparnas namn står som i webben.
 
 <a id="kom-igang"></a>
 
@@ -172,22 +172,26 @@ Beräkningarna startas i panelen till höger, för det ämne du har valt. Utan f
 
 För skyfall väljer du regn och metod ovanför knappen. Ändrar du regnet efter en beräkning säger panelen att det visade resultatet gäller ett annat regn, och du räknar om. För Sol & Dagsljus väljer du på samma sätt under ”Solstudie”.
 
-Innan något räknas gör servern en plan: vilka rutor som berörs, ungefär hur många celler, och om något redan finns i cachen. Samma indata och samma version ger samma resultat, så det som redan är räknat räknas inte igen. För skyfall visar panelen omfattningen som en rad med rutor och celler, och en förvarning när området närmar sig serverns gräns.
+Innan något räknas gör servern en plan: vilka rutor som berörs, ungefär hur många celler, och om något redan finns i cachen. Samma indata och samma version ger samma resultat, så det som redan är räknat räknas inte igen. För skyfall visar panelen omfattningen som en rad med rutor och celler, och en förvarning när området närmar sig serverns gräns. Förhandsgranskningen är kalibrerad mot serverns mätningar och varnar när skattningen är osäker eller närmar sig gränsen.
 
-En beräkning kan nekas i förväg. Det händer när planen överskrider serverns gränser för celler, arbetsminne eller tid, när ett ekologinätverk har fler habitatfläckar än gränsen, eller när indata har för stora luckor i höjdmodellen. Beskedet börjar med ”Körningen nekades i förväg” och säger vad du kan göra, oftast att rita en mindre avgränsning eller räkna ett ämne i taget.
+En beräkning kan nekas i förväg. Det händer när planen överskrider serverns gränser för celler, arbetsminne eller tid (till exempel en 1 km² luftkörning där luft ännu bara är mätt på grova rutnät), när ett ekologinätverk har fler habitatfläckar än gränsen, eller när indata har för stora luckor i höjdmodellen. Beskedet börjar med ”Körningen nekades i förväg” och ger råd som går att följa, som ett snävare tidsfönster för sol eller en mindre avgränsning. När den valfria beräkningsarbetaren är aktiverad på servern kan tunga öppna jobb i stället köas till arbetaren med ett besked i panelen; stängda projekt och läget med avstängd arbetare (förval) nekas som förut.
+
+Under Sol & Dagsljus finns också knappen ”Snabbskiss” (med ”Soltimmar” eller ”SVF”, och ”Läget idag” eller ”Förslag” när ett förslag finns). Snabbskissen räknar direkt i din webbläsare med grafikkortet (WebGPU, f32) på några sekunder utan att vänta på servern. Den kräver att du är inloggad med en roll i projektet, visar alltid en fast skissbanderoll som inte går att stänga och når aldrig Steg 3 (Rapport); rapporter bygger alltid på serverns f64-beräkning.
 
 - Regn: Standard (projektets förval), 10-årsregn, 100-årsregn, Extremregn eller Eget (”Återkomsttid (IDF)” med återkomsttid, varaktighet och klimatfaktor, eller ”Direkt (mm)”).
 - Metod: ”Graf (snabb)” eller ”2D lokal tröghet (fördjupad)”. I grafen väljer du ”Maxdjup (statisk)” eller ”Flöde i tid (dynamisk)”; den dynamiska och 2D ger också regntyp, ”CDS-regn (topp)” eller ”Blockregn (jämnt)”.
 - ”Ledningsavdrag & infiltration”: Konservativ (förval, fullt ledningsnät), P110 schablon, SMHI-lik eller Eget. Källan till varje förval står under knapparna.
 - Solstudie: ”Soltimmar” eller ”Ögonblicksskugga”, datum (Vårdagjämning 21/3, Midsommar 21/6 eller Eget), ”Hela dagen” eller 09–17, ”Sammanhängande soltimmar” och ”Fasadpunkter (VSC)”.
+- ”Snabbskiss” (under Sol & Dagsljus): snabb förhandsvisning på ditt grafikkort (WebGPU, f32) i Steg 2. Saknas WebGPU visas ett ärligt reservbesked i stället för resultat.
 
 **Tips**
 
 - 2D lokal tröghet och den dynamiska beräkningen tar längre tid än grafen. Börja med grafen för att se var vattnet samlas, och fördjupa där det spelar roll.
+- Använd ”Snabbskiss” för att snabbt prova hur ett ritat hus skuggar innan du startar en full serverberäkning inför rapport.
 - Frågekatalogen (kontomenyn) visar alla utredningsfrågor per ämne. Frågorna väljs i steg 3, se Rapport.
-- Hur lösarna, rutorna och cachen fungerar står i delen Så fungerar Floden.
+- Hur lösarna, arbetarkön och cachen fungerar står i delen Så fungerar Floden.
 
-Källor: `webb/src/flode/arbetsyta.ts`, `webb/src/flode/arbetsyta-html.ts`, `webb/src/flode/arbetsyta-hjalp.ts`, `webb/src/flode/regnval.ts`, `webb/src/flode/solval.ts`, `webb/src/flode/berakningsomfang.ts`, `webb/src/flode/korning.ts`, `src/karna/korplan.py`, `src/webb/felforklaring.py`
+Källor: `webb/src/flode/arbetsyta.ts`, `webb/src/flode/arbetsyta-html.ts`, `webb/src/flode/arbetsyta-hjalp.ts`, `webb/src/flode/regnval.ts`, `webb/src/flode/solval.ts`, `webb/src/flode/berakningsomfang.ts`, `webb/src/flode/korning.ts`, `src/karna/korplan.py`, `src/webb/felforklaring.py`, `docs/SNABBSKISS-PLAN.md`, `docs/DRIFT.md`, `docs/BESLUT.md`, `src/webb/snabbskiss.py`, `src/webb/api_snabbskiss.py`, `webb/src/flode/snabbskiss.ts`
 
 <a id="lasa-resultat"></a>
 
@@ -286,9 +290,9 @@ Källor: `webb/src/flode/bullerflik.ts`, `webb/src/flode/gyf-utci.ts`, `webb/src
 
 *Gäller: Rapport.*
 
-I steg 3 skapar du ett skissunderlag för ett ämne i taget: Skyfall, Dagsljus och sol, Ekologi eller Luft. Ett ämne som saknar rapportmall eller beräkning är grått, och förklaringen står under. En samlad rapport för flera ämnen finns inte i webben.
+I steg 3 skapar du ett skissunderlag för ett enskilt ämne (Skyfall, Dagsljus och sol, Ekologi eller Luft) eller en samlad rapport över de körbara ämnen du väljer under ”Ämnen i samlad rapport”. Ett ämne som saknar rapportmall eller beräkning är grått, och förklaringen står under. ”Buller (spärrat)” går inte att välja i webbens rapportflik.
 
-Rutan ”Rapporten bygger på” säger vilken beräkning rapporten använder. Har du ritat och räknat ett förslag är det ditt förslag. Annars faller den tillbaka på en annan beräkning i projektet, till sist demokörningen, och säger det med en varning. Saknas beräkning helt hänvisar rutan till steg 2.
+Rutan ”Rapporten bygger på” säger vilken beräkning rapporten använder. Har du ritat och räknat ett förslag är det ditt förslag. Annars faller den tillbaka på en annan beräkning i projektet, till sist demokörningen, och säger det med en varning. Saknas beräkning helt hänvisar rutan till steg 2. Snabbskissen i Steg 2 (WebGPU, f32) kan aldrig användas i rapporter; rapporter bygger alltid på serverns f64-beräkning.
 
 Under ”Frågeurval & beställning” väljer du vilka frågor ur frågekatalogen som ska ingå. Väljer du inga tar rapporten alla frågor för ämnet. Länken ”hela frågevyn” öppnar en större lista med uppskattad tid för beräkningarna.
 
@@ -305,7 +309,7 @@ Under ”Frågeurval & beställning” väljer du vilka frågor ur frågekatalog
 - Har projektet flera rapporter väljer du bland dem i listan ”Rapport” i innehållsförteckningen.
 - Rapportkedjan och kontrollerna beskrivs i Så fungerar Floden.
 
-Källor: `webb/src/flode/rapport.ts`, `webb/src/flode/rapportskapa.ts`, `webb/src/flode/fragor.ts`, `src/webb/rapportjobb.py`, `src/rapport/webbflode.py`, `docs/RAPPORTER.md`
+Källor: `webb/src/flode/rapport.ts`, `webb/src/flode/rapportskapa.ts`, `webb/src/flode/fragor.ts`, `src/webb/rapportjobb.py`, `src/rapport/webbflode.py`, `docs/RAPPORTER.md`, `docs/SNABBSKISS-PLAN.md`
 
 <a id="nycklar-sidan"></a>
 
@@ -352,9 +356,11 @@ Källor: `docs/MCP.md`, `docs/KOM-IGANG.md`, `webb/src/kontosidor-html.ts`
 
 *Gäller: Karta & analys, Rapport.*
 
-**Varför tar beräkningen tid?** Floden räknar på servern, och tiden beror på avgränsningens storlek, ämnet och metoden. 2D lokal tröghet och den dynamiska skyfallsberäkningen tar längre tid än grafen. Det som redan är räknat med samma indata hämtas ur cachen och räknas inte igen. Du kan byta steg medan beräkningen pågår.
+**Varför tar beräkningen tid?** Floden räknar på servern, och tiden beror på avgränsningens storlek, ämnet och metoden. 2D lokal tröghet och den dynamiska skyfallsberäkningen tar längre tid än grafen. Det som redan är räknat med samma indata hämtas ur cachen och räknas inte igen. Om ett tungt öppet jobb skickas till den valfria beräkningsarbetaren kan uppstarten ta några minuter extra, och panelen visar då det. Du kan byta steg medan beräkningen pågår.
 
-**Varför nekades beräkningen?** Servern gör en plan före varje beräkning och nekar den om den skulle överskrida gränserna för celler, arbetsminne eller tid, eller om indata har för stora luckor. Beskedet säger vad du kan göra, till exempel rita en mindre avgränsning eller räkna ett ämne i taget. Stoppas en beräkning under arbetet förklarar panelen varför.
+**Varför nekades beräkningen?** Servern gör en kalibrerad plan före varje beräkning och nekar den om den skulle överskrida gränserna för celler, arbetsminne eller tid (eller om lösaren, som luft i projektstorlek, inte är kalibrerad i den storleken), eller om indata har för stora luckor. Beskedet ger konkreta råd, som ett snävare tidsfönster för sol eller en mindre avgränsning. När beräkningsarbetaren är aktiverad och inom månadstaket köas tunga öppna jobb till arbetaren i stället för att nekas. Stoppas en beräkning under arbetet förklarar panelen varför.
+
+**Vad är skillnaden mellan Snabbskiss och Beräkna nuläge eller förslag?** ”Snabbskiss” under Sol & Dagsljus räknar direkt på ditt grafikkort (WebGPU, f32) på några sekunder som ett skissverktyg i Steg 2, märks med en fast banderoll och når aldrig Steg 3. ”Beräkna nuläge” och ”Beräkna förslag” körs på servern med full f64-precision och ligger till grund för rapporter.
 
 **Varför är resultatet märkt skiss?** Alla metoder i Floden är skisser tills en människa har prövat dem och klassat dem för rapport. Resultatet ger riktning i tidigt skede men ersätter inte en fördjupad utredning. Se Begränsningar just nu.
 
@@ -370,11 +376,11 @@ Källor: `docs/MCP.md`, `docs/KOM-IGANG.md`, `webb/src/kontosidor-html.ts`
 
 **Kan jag lita på demokvarteret?** Demokvarteret är påhittat och finns för att visa hur verktygen fungerar. Inga slutsatser om verkliga platser kan dras av det.
 
-Källor: `webb/src/flode/arbetsyta.ts`, `webb/src/flode/arbetsyta-hjalp.ts`, `webb/src/flode/rapportskapa.ts`, `webb/src/flode/projektkalla.ts`, `src/karna/korplan.py`, `src/webb/felforklaring.py`, `data/mcp/metodstatus.toml`
+Källor: `webb/src/flode/arbetsyta.ts`, `webb/src/flode/arbetsyta-hjalp.ts`, `webb/src/flode/rapportskapa.ts`, `webb/src/flode/projektkalla.ts`, `src/karna/korplan.py`, `src/webb/felforklaring.py`, `data/mcp/metodstatus.toml`, `docs/SNABBSKISS-PLAN.md`, `docs/BESLUT.md`, `webb/src/flode/snabbskiss.ts`
 
 ## Så fungerar Floden
 
-*Avstämd 2026-11-29.* Vad som händer bakom knapparna: hur geografin byggs, hur ett ritat förslag blir en beräkning, hur lösarna räknar och hur varje tal i en rapport kan spåras tillbaka till en körning. Delen riktar sig till dig som vill kunna lita på resultaten, eller ifrågasätta dem.
+*Avstämd 2026-12-11.* Vad som händer bakom knapparna: hur geografin byggs, hur ett ritat förslag blir en beräkning, hur lösarna räknar och hur varje tal i en rapport kan spåras tillbaka till en körning. Delen riktar sig till dig som vill kunna lita på resultaten, eller ifrågasätta dem.
 
 <a id="teknik-grundprincip"></a>
 
@@ -407,11 +413,11 @@ Geografin har en giltig kärna och en buffert runt den. Bufferten är den störr
 En mappning blir först ett utkast (`<id>@utkast`). Den publiceras som en oföränderlig version (`<id>@v1`, `@v2` …) bara om kvalitetsgrinden godkänner den; föregående version arkiveras. Ett projekt låses till en version och dess manifest och kan flyttas till en ny version med `floden projekt flytta`, som visar skillnaden i läget idag.
 
 - Kvalitetsgrinden stoppar publicering om minst hälften av en kärnruta saknar höjd (NaN eller saknade värden) eller om en ruta i kärnan eller dagsljusbufferten saknar höjd helt. Mindre hål ger en varning och visas som osäker data. Grinden kör också ett röktest av läget idag för skyfall, himmelsexponering och sol.
-- Förberäkningar vid publicering: sänkgrafen och komprimerade horisontprofiler per ruta, så att projektens första beräkningar går fortare. Begreppen förklaras under Skyfall och Dagsljus.
+- Förberäkningar vid publicering: sänkgrafen, komprimerade horisontprofiler per ruta samt valfri förberäkning för uppströms tillrinning enligt kontrakt K52 (`floden-uppstroms-forberakning/v1`, opt-in via `uppstroms_forberakning` och automatiskt använd i `kommuner.projekt._fokus_for_skyfall` när geografin har giltig förberäkning). För geografier över 12 000 000 celler kan K52-förberäkningen köras på den valfria beräkningsarbetaren.
 - Valfria tilläggslager: marktäcke (NMD), våtmarker (VMI), trafik, väder och luft, skyddad natur och publika artfynd. Skyddsklassade artfynd filtreras alltid bort vid hämtningen.
 - Rådata är alltid stängda för MCP. Det härledda är stängt tills villkoren för källorna kontrollerats, och geografier byggda på Stockholms 3D-baskarta är alltid stängda.
 
-Källor: `docs/DATAKONTRAKT.md`, `src/geografi/mappa.py`, `src/geografi/kvalitetsgrind.py`, `data/kommuner/stockholm.toml`, `data/kommuner/goteborg.toml`, `docs/KOM-IGANG.md`
+Källor: `docs/DATAKONTRAKT.md`, `docs/UPPSTROMS-METOD.md`, `src/geografi/mappa.py`, `src/geografi/kvalitetsgrind.py`, `src/kommuner/projekt.py`, `src/sankgraf/uppstroms.py`, `data/kommuner/stockholm.toml`, `data/kommuner/goteborg.toml`, `docs/KOM-IGANG.md`
 
 <a id="teknik-rutor-kontrakt"></a>
 
@@ -460,17 +466,17 @@ Källor: `src/karna/ritlager.py`, `src/karna/k9_till_k1.py`, `src/karna/paverkan
 
 En beräkning beskrivs som en fråga (kontrakt K20): vilka scenarier som ska räknas, vilka lösare med vilka parametrar och vilka jämförelser före och efter. Varje projekt har grundfrågor; knapparna Beräkna nuläge och Beräkna förslag kör dem. Lösarna (kontrakt K21) registreras i kärnan, och listan med version och metodstatus finns i MCP-verktyget `metoder_lista`.
 
-Kärnan gör frågan till en körplan. Varje analys och scenario blir ett eller flera jobb: ett jobb för hela området om lösaren är global (skyfall), annars ett jobb per ruta. Före start görs en förhandsgranskning som uppskattar celler, minne och tid per jobb och nekar körningen i förväg om en gräns överskrids eller om minst hälften av en kärnruta saknar höjd. Via MCP visar `korplan` vad som skulle räknas och vad som redan finns i cachen.
+Kärnan gör frågan till en körplan. Varje analys och scenario blir ett eller flera jobb: ett jobb för hela området om lösaren är global (skyfall), annars ett jobb per ruta. Före start görs en kalibrerad förhandsgranskning (`KALIBRERING` i `src/karna/korplan.py`) som skattar celler, minne och tid per jobb: bland annat med 2-termsmodell för dagsljusets horisontpass (så `SVF` 1 000 m ryms under 300 s), kalibrerad `vatten.dynamik` och uppmätt grovrutnätskonstant för `luft` (`kalibrerad = False`, vilket fortfarande nekar 1 km² med tydliga råd). Kalibrerade lösare varnas mellan 0,8 × och 1,0 × gränsen och nekas däröver; omätta bedöms med gråzonen `OSAKERHET_OMATT = 3,0`. Via MCP visar `korplan` vad som skulle räknas och vad som redan finns i cachen.
 
 Tunga beräkningar körs i en separat barnprocess med vakt på minne och tid, så att webbservern fortsätter svara även om ett jobb tar slut på minne. Varje jobb skrivs till cachen först när det är helt klart. Når körningen tidsgränsen ligger de klara jobben kvar, och nästa körning fortsätter där den slutade.
 
 - Tidsgräns per beräkning: 300 s på servern (`FLODEN_JOBB_MAX_TID_S`).
-- Minnesgräns per beräkning: 2 200 MB (`FLODEN_JOBB_MAX_RAM_MB`).
-- Högst två tunga beräkningar samtidigt på servern (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`; kodens förval utan inställning är fyra). Fler får vänta i en kort kö, och är kön full svarar servern att den är upptagen.
-- Sänkgrafen har ett celltak (`FLODEN_MAX_SANKGRAF_CELLER`) som ger ett tydligt fel i stället för att servern tar slut på minne. Välj då en mindre avgränsning.
-- En valfri bakgrundsarbetare för tunga körningar finns men är avstängd som förval.
+- Minnesgräns per beräkning (`FLODEN_JOBB_MAX_RAM_MB`): när variabeln lämnas tom (förval i `docker-compose.prod.yml`) härleds taket automatiskt ur containerns minnesgräns (`FLODEN_MEM_LIMIT`) minus huvudprocessen och marginal.
+- Samtidiga tunga beräkningar: förval 2 i `docker-compose.prod.yml` (`FLODEN_MAX_SAMTIDIGA_BERAKNINGAR`, högst så många som minnesbudgeten rymmer; kodens förval utan inställning är 4). Fler får vänta i en kort kö.
+- Celltak för sänkgraf och dagsljus (`FLODEN_MAX_SANKGRAF_CELLER`, `FLODEN_MAX_DAGSLJUS_CELLER`, standard 4 500 000 celler) ger ett tydligt besked innan servern tar slut på minne.
+- Beräkningsarbetare över HTTPS (Spår C): avstängd som förval (`FLODEN_ARBETARE_AKTIV=0`, serverbeteendet helt oförändrat med HTTP 422 vid resursgräns). När `FLODEN_ARBETARE_AKTIV=1` köas tunga öppna jobb som enbart nekas på grund av basserverns RAM-, tid- eller cellgräns (efter fail-closed-kontroll av S3, öppenhet via `Oppenhet.bedom` och månadstaket `FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD`, förval 10 euro/månad) till en arbetare med kortlivade presignerade S3-URL:er. Stängda projekt skickas aldrig till arbetaren.
 
-Källor: `src/karna/korplan.py`, `src/webb/subproc_kor.py`, `src/webb/asgi.py`, `docker-compose.prod.yml`, `docs/DRIFT.md`, `webb/src/flode/arbetsyta-hjalp.ts`
+Källor: `src/karna/korplan.py`, `src/webb/subproc_kor.py`, `src/webb/asgi.py`, `src/webb/fragor.py`, `src/webb/kartverktyg.py`, `src/webb/api_arbetare.py`, `src/drift/arbetare.py`, `src/drift/arbetarserver.py`, `docker-compose.prod.yml`, `docs/DRIFT.md`, `docs/BESLUT.md`, `webb/src/flode/arbetsyta-hjalp.ts`
 
 <a id="teknik-skyfall"></a>
 
@@ -490,9 +496,10 @@ Regnet väljs som återkomsttid ur en IDF-källa (som förval Dahlström 2010 en
 - Avtappning till ledningsnät anges i mm/h och är 0 som förval, alltså ledningsnätet antas fullt. Värdet och källan visas alltid under Antaganden. I 2D kan markinfiltration per markslag läggas till.
 - Slutsänkor: en gård som helt omges av byggnader blir en slutsänka där vattnet stannar. Den flaggas alltid, eftersom portar och brunnar inte finns i markmodellen.
 - Rimlighetsvakter: ett hastighetstak på 15 m/s och kontroll av ogiltiga värden stoppar ett orimligt resultat med plats och värde. Djup över 2 m utanför vattenytor och mark under −1 m (till exempel byggschakt) flaggas som möjliga artefakter.
+- Tillrinning uppströms (Spår P, kontrakt K52 `floden-uppstroms-forberakning/v1`): med `uppstroms_forberakning` (opt-in eller aktiverad i `kommuner.projekt._fokus_for_skyfall` när geografin har giltig förberäkning) kopplas yttre avrinningsområden, öppna recipienter (`recipient.tif`), yttre brytlinjer och dämning in som noder utan celler i projektrutans sänkgraf, med deduplicerat takvatten i kantringen, K1-kontrollsummekontroll i `sankgraf.uppstroms` och K52 `meta.json`-hash i K21-cachen.
 - Visa osäkerhet: intervallet [min; max] kommer ur två extremkörningar för läget idag. Lagret Känsliga överfall visar platser där höjdosäkerheten kan få vattnet att välja ett annat utlopp (en bifurkation); det är en tumregel, ingen garanti.
 
-Källor: `docs/VATTEN.md`, `docs/MATEMATIK.md`, `src/vatten/rimlighet.py`, `src/sankgraf/takvatten.py`, `src/sankgraf/bifurkation.py`, `src/dynamik/intervall.py`, `webb/src/flode/regnval.ts`, `docs/DATA.md`, `src/gemensamt/regn.py`
+Källor: `docs/VATTEN.md`, `docs/MATEMATIK.md`, `docs/UPPSTROMS-METOD.md`, `src/vatten/rimlighet.py`, `src/sankgraf/takvatten.py`, `src/sankgraf/bifurkation.py`, `src/sankgraf/uppstroms.py`, `src/kommuner/projekt.py`, `src/dynamik/intervall.py`, `webb/src/flode/regnval.ts`, `docs/DATA.md`, `src/gemensamt/regn.py`
 
 <a id="teknik-dagsljus"></a>
 
@@ -509,9 +516,10 @@ En horisontprofil anger, för varje punkt och ett antal riktningar runt om, hur 
 - VSC (vertical sky component): hur stor andel av ljuset från en mulen himmel (CIE) som når en punkt på fasaden, mätt på det sätt som BRE anger och redovisat i procent.
 - Påverkansradien är högsta byggnadshöjd delad med tangens för lägsta solhöjd som räknas, som förval 60 m och 5 grader. Låg vintersol under den gränsen ingår inte; välj en lägre gräns om det spelar roll.
 - Förenklingar: platta tak, lodräta väggar utan utsprång, vegetation av som förval, ingen reflektion och ingen dagsljusfaktor i rum.
-- Ett valideringsverktyg (`tools/validera_radiance.py`) skriver geometrin som en Radiance-scen (`.rad`) för jämförelse mot `rtrace`. Den skarpa jämförelsen är inte gjord.
+- Snabbskiss i webbläsaren (Spår B, kontrakt K51 `floden-snabbskiss-dagsljus/v1`): i Steg 2 finns knappen ”Snabbskiss” som hämtar lösarens exakta höjdmosaik och solbana för inloggade användare med projektroll (`lasare` eller högre) och räknar soltimmar eller SVF på ditt grafikkort (WebGPU, `f32`). Snabbskissen bär en fast skissbanderoll och når aldrig rapporter; K38-spärren för MCP och extern AI är oförändrad.
+- Ett valideringsverktyg (`tools/validera_radiance.py`) skriver geometrin som en Radiance-scen (`.rad`) för jämförelse mot `rtrace`.
 
-Källor: `docs/DAGSLJUS.md`, `src/dagsljus/floden_losare.py`, `src/karna/paverkan.py`, `tools/validera_radiance.py`, `docs/VALIDERING.md`, `docs/BESLUT.md`
+Källor: `docs/DAGSLJUS.md`, `docs/SNABBSKISS-PLAN.md`, `src/dagsljus/floden_losare.py`, `src/karna/paverkan.py`, `src/webb/snabbskiss.py`, `src/webb/api_snabbskiss.py`, `webb/src/flode/snabbskiss.ts`, `tools/validera_radiance.py`, `docs/VALIDERING.md`, `docs/BESLUT.md`
 
 <a id="teknik-ekologi"></a>
 
@@ -553,9 +561,9 @@ Bullret räknas med Flodens egen implementation av Nord2000: ljudets väg från 
 
 Trafikuppgifterna (årsdygnstrafik, hastighet, andel tung trafik) anges alltid uttryckligen, från geografins trafiklager, Trafikverkets vägdata eller egna värden. Floden hittar aldrig på trafik.
 
-Implementationen är inte konform med Nord2000 (`nord2000_konform = False`). Därför går buller bara att köra i skissläge, med en varning som inte kan döljas, och bullerrapporter är spärrade, även som skissunderlag. Testfallen får inte användas för att välja mellan olika läsningar av metodtexten; avvikelserna redovisas i stället. Se delen "Begränsningar just nu".
+Implementationen är inte konform med Nord2000 (`nord2000_konform = False`). Därför körs buller bara i skissläge med en varning som inte kan döljas. I webbens rapportflik är `Buller (spärrat)` fortsatt spärrat, medan skissrapporter i kärn- och API-lagret (enligt beslut 2026-12-04) alltid kräver tvingande brasklapp och inte ersätter en formell utredning. Testfallen får inte användas för att välja mellan olika läsningar av metodtexten; avvikelserna redovisas i stället. Se delen "Begränsningar just nu".
 
-Källor: `docs/buller/KONTRAKT.md`, `docs/MATEMATIK.md`, `src/buller/losare_k21.py`, `webb/src/flode/bullerflik.ts`, `docs/RAPPORTER.md`, `docs/BESLUT.md`
+Källor: `docs/buller/KONTRAKT.md`, `docs/MATEMATIK.md`, `src/buller/losare_k21.py`, `webb/src/flode/bullerflik.ts`, `webb/src/flode/rapportskapa.ts`, `docs/RAPPORTER.md`, `docs/BESLUT.md`
 
 <a id="teknik-rapportkedjan"></a>
 
@@ -563,7 +571,7 @@ Källor: `docs/buller/KONTRAKT.md`, `docs/MATEMATIK.md`, `src/buller/losare_k21.
 
 *Gäller: Rapport.*
 
-En rapport börjar valfritt med en beställning (kontrakt K30): syfte, skede, mottagarens roll och ämnen. Beställningen väljer vilka frågor ur frågekatalogen som tas med och hur ingressen skrivs. Bara skedet skiss kan köras; ett publicerbart planunderlag (nivå 2) är inte byggt.
+En rapport börjar valfritt med en beställning (kontrakt K30): syfte, skede, mottagarens roll och ämnen. Beställningen väljer vilka frågor ur frågekatalogen som tas med och hur ingressen skrivs. I webben kan du skapa skissunderlag per ämne eller en samlad rapport (`samlad`) över valda körbara ämnen; ett publicerbart planunderlag (nivå 2) är inte byggt. Rapporter bygger alltid på serverns `f64`-beräkningar, aldrig på webbläsarens WebGPU-snabbskiss.
 
 Rapporten är en lista påståenden (kontrakt K32) som var och en besvarar en fråga och är bunden till belägg ur körningarna. Tal skrivs bara som platshållare, `{{matt:<adress>}}`, som Floden fyller i med svensk sifferform. En siffra utanför en platshållare vägras. Varje fråga får en status och ett trafikljus som anger om den behöver fördjupas.
 
@@ -571,7 +579,7 @@ Före export körs en kontroll: varje belägg hämtas på nytt och ska ge samma 
 
 Om du kryssar i Låt en språkmodell skriva löptexten skriver en modell hos Anthropic den löpande texten, med din egen nyckel. Bara underlag i klassen `oppet` skickas, aldrig projektnamn, diarienummer, handläggare eller syfte. Modellen får inte skriva siffror, varje stycke ska peka ut sina påståenden och en annan modell granskar. Texten sparas i rapporten, så exporten anropar aldrig modellen. Utan valet gör Floden inga anrop till en språkmodell.
 
-Källor: `docs/RAPPORTER.md`, `src/rapport/pastaende.py`, `src/rapport/kontroll.py`, `src/rapport/resonemang.py`, `src/rapport/aiklient.py`, `webb/src/flode/rapportskapa.ts`, `webb/src/flode/rapport.ts`
+Källor: `docs/RAPPORTER.md`, `src/rapport/pastaende.py`, `src/rapport/kontroll.py`, `src/rapport/resonemang.py`, `src/rapport/aiklient.py`, `src/rapport/samlad.py`, `webb/src/flode/rapportskapa.ts`, `webb/src/flode/rapport.ts`
 
 <a id="teknik-mcp"></a>
 
@@ -583,7 +591,7 @@ Med MCP (`floden mcp`) kan en AI-klient styra Floden: läsa projektet, rita ett 
 
 Behörigheten prövas i två led. Projektrollen avgör vad du får göra i ett projekt: skrivande verktyg (till exempel `scenario_skapa`, `kor`, `rapport_skapa`, `rapport_exportera`) kräver rollen utredare, övriga minst läsare. Tokenens omfång (`lasare`, `utredare` eller `superadmin`, förval `utredare`) begränsar dessutom vad en token kan användas till.
 
-- Spärr för data som inte är öppna: före varje anrop och efter svaret kontrolleras att alla körningar bygger på öppna källor. Annars lämnas inget ut.
+- Spärr för data som inte är öppna (K38): före varje anrop och efter svaret kontrolleras att alla körningar bygger på öppna källor. Annars lämnas inget ut. Beslutet 2026-12-11 om att inloggade användare med projektroll får hämta K51-höjddata till webbläsarens snabbskiss ändrar inte K38-spärren för MCP eller extern AI.
 - Inget verktyg läser eller skriver API-nycklar, och konton administreras inte via MCP. Bara utvecklingsläget (nedan) kan sätta roller i öppna projekt.
 - Körlogg: varje anrop loggas med klient, deklarerad modell och roll, verktyg, kontrollsummor för indata och svar och utfall, men aldrig argumentvärdena. Raderna är hashkedjade och `korlogg_hamta` verifierar kedjan.
 - Du väljer själv modell i din klient; den deklareras med `session_deklarera` och står i körloggen.
@@ -622,17 +630,17 @@ Källor: `LICENSE`, `src/luft/LICENSE`, `pyproject.toml`, `src/tvad/sfincs_io.py
 
 ### Validering: skiss eller rapport
 
-Varje ändring som kan påverka resultat körs mot testsviten (`floden testsvit`). Den har syntetiska fall med känt svar för skyfall, standardiserade jämförelsefall och analytiska facit för 2D, egna grupper för dagsljus, ekologi och luft samt bullrets referensfall. Krav som volymfel och att samma manifest ger samma kontrollsummor är fasta; gränserna för jämförelser mot andra verktyg bestäms av en människa i förväg och får inte ändras för att ett test ska gå igenom.
+Varje ändring som kan påverka resultat körs mot testsviten (`floden testsvit`). Den har syntetiska fall med känt svar för skyfall, standardiserade jämförelsefall och analytiska facit för 2D, egna grupper för dagsljus, ekologi och luft samt bullrets referensfall. I `docs/BESLUT.md` gäller från 2026-12-04 målen och gränserna "förfina, inte bredda" (ersätter `A13`): snabbskiss inom 10 s och standardfråga på servern högst 2 min per ämne; skyfall minst 80 % av kontrollpunkterna inom ±0,10 m, minst 80 % i rätt djupklass utan att ligga mer än en klass för lågt, rätt ändringstecken vid skillnad över 0,05 m och icke-negativt medianfel; dagsljus VSC medelfel högst 1,0 procentenheter (max 3) och direktsol medelfel högst 0,25 h. Gränserna bestäms i förväg av projektets ägare och får inte ändras för att ett test ska gå igenom.
 
 Granskning följer en tvåhandsprincip: koden och valideringsunderlaget granskas av en modell från en annan leverantör, utan tillgång till författarens arbetslogg, och kompletteras med stickprov av en människa. Procentbetyg som "godkänd 100 %" används inte; i stället redovisas uppmätta värden mot förhandsbestämda gränser.
 
 Skiss betyder att metoden duger för att utforska och jämföra alternativ. Rapport betyder att en människa efter fackgranskning beslutat att metoden får ligga till grund för en formell rapport. I dag är alla metoder skiss. Mätresultaten står i `docs/VALIDERING.md`, `docs/OM-FLODEN.md` och `STATUS.md`; delen "Begränsningar just nu" sammanfattar vad det innebär.
 
-Källor: `docs/VALIDERING.md`, `AGENTS.md`, `data/mcp/metodstatus.toml`, `docs/OM-FLODEN.md`, `STATUS.md`, `testsvit`
+Källor: `docs/VALIDERING.md`, `docs/BESLUT.md`, `AGENTS.md`, `data/mcp/metodstatus.toml`, `docs/OM-FLODEN.md`, `STATUS.md`, `testsvit`
 
 ## Begränsningar just nu
 
-*Avstämd 2026-11-29.* Vad Floden inte kan, inte är prövat mot eller inte får användas till i dag, och vad du behöver tänka på för att inte dra fel slutsatser. Metodstatusen ovanför räknas ur metodregistret; resten är avstämt mot repot det datum som står här.
+*Avstämd 2026-12-11.* Vad Floden inte kan, inte är prövat mot eller inte får användas till i dag, och vad du behöver tänka på för att inte dra fel slutsatser. Metodstatusen ovanför räknas ur metodregistret; resten är avstämt mot repot det datum som står här.
 
 <a id="begr-viktigast"></a>
 
@@ -663,13 +671,13 @@ Källor: `data/mcp/metodstatus.toml`, `docs/RAPPORTER.md`, `docs/MCP.md`, `AGENT
 
 Metoderna är prövade mot syntetiska fall med känt svar, standardiserade testfall och analytiska lösningar. Det visar att beräkningarna gör det de ska i kontrollerade fall, men inte att de stämmer i en verklig stadsmiljö med verkliga data.
 
-Jämförelser mot externa referenser i verkliga områden är påbörjade men inte klara. Skyfallet jämfört med kommunens egna skyfallsutredningar i Göteborg uppfyllde inte de gränser som bestämdes i förväg, delvis på grund av kända fel i underlaget. Jämförelsen mot SMHI:s skyfallskartering och dagsljusjämförelsen mot Radiance är inte körda. Länsstyrelsens äldre lågpunktskartering är en statisk analys utan byggnader och räknas inte som facit.
+Jämförelser mot externa referenser i verkliga områden pågår. De gällande målen och gränserna för tidiga skeden fastställdes 2026-12-04 i `docs/BESLUT.md` (ersätter de tidigare `A13`-gränserna). Göteborgsprovet för uppströms tillrinning uppfyller 2026-12-04-gränserna mot 2D-facit, och jämförelsen av dagsljus mot öppen Radiance (`tools/validera_radiance.py`) är körd på ett öppet Göteborgskvarter; jämförelsen mot SMHI:s 10 m-skyfallskartering kräver lokalt referensraster. Länsstyrelsens äldre lågpunktskartering är en statisk analys utan byggnader och räknas inte som facit.
 
-Ingen oberoende granskning är gjord. Reglerna kräver en granskare från en annan modellfamilj eller en extern fackperson, och stickprov av en människa. Granskningspaketet för skyfall och dagsljus är förberett men inte granskat.
+Ingen oberoende extern fackgranskning av människa är gjord. Reglerna kräver en oberoende granskare och stickprov av en människa innan någon metod kan flyttas från skiss till rapport i `data/mcp/metodstatus.toml`.
 
-Floden använder inga sammanfattande betyg i procent. Uppmätta värden mot gränserna står i `docs/VALIDERING.md` och i granskningspaketet.
+Floden använder inga sammanfattande betyg i procent. Uppmätta värden mot gränserna står i `docs/VALIDERING.md`, `STATUS.md` och granskningspaketet.
 
-Källor: `docs/VALIDERING.md`, `docs/validering/granskningspaket-skyfall-dagsljus/README.md`, `docs/VANTAR-PA-JOEL.md`, `AGENTS.md`
+Källor: `docs/VALIDERING.md`, `docs/BESLUT.md`, `docs/validering/granskningspaket-skyfall-dagsljus/README.md`, `docs/VANTAR-PA-JOEL.md`, `tools/validera_radiance.py`, `AGENTS.md`
 
 <a id="begr-skyfall"></a>
 
@@ -683,13 +691,13 @@ Skyfallet räknas på markytan. Ledningsnätet finns inte som modell: det finns 
 - Celler som är klassade som vattenyta får inget vattendjup. Låglänt mark som felaktigt klassats som vatten visar därför ingen översvämning; ett sådant fel är känt på Lindholmen i Göteborg.
 - Höjdmodellen kan innehålla byggschakt, brunnar och hål. Floden flaggar mark under −1 m (RH 2000) och vattendjup över 2 m utanför vattenytor som möjliga fel i underlaget, men ändrar inte höjderna. Kontrollera djupa punkter mot verkligheten innan du tolkar dem.
 - Takvatten fördelas jämnt längs takfoten, eftersom stuprörens lägen är okända. Saknas takformen räknas taket som sadeltak med vattnet till långsidorna. Gröna tak och fördröjning på taket ingår inte.
-- Vatten från områden uppströms geografin kommer in som ett beräknat inflöde vid kanten. Når tillrinningsområdet utanför de rutor som finns flaggas det, och en del av tillrinningen saknas då.
+- Vatten från områden uppströms geografin kommer in när geografin har en giltig K52-förberäkning (`uppstroms_forberakning`, inklusive öppna recipienter och yttre brytlinjer); utanför kartlagd geografi eller utan K52-förberäkning antas fritt utlopp vid kanten och det flaggas.
 - Det snabba grafspåret förutsätter att en sänka svämmar över direkt och har plan vattenyta. Felindikatorn visar var en 2D-beräkning behövs.
 - Kartor och rapport visar vattendjup över mark, inte vattenytans nivå i RH 2000.
 - Förluster på grövre rutnät räknades för lågt före rättelsen 2026-11-29. Räkna om äldre beräkningar med förluster innan du jämför dem med nya.
 - Gränserna i skarvkontrollen för ny mark är förslag och inte fastställda.
 
-Källor: `docs/VATTEN.md`, `src/vatten/rimlighet.py`, `src/rapport/referensflode.py`, `docs/validering/granskningspaket-skyfall-dagsljus/README.md`, `src/geografi/mappa.py`, `data/om/floden.toml`, `docs/RAPPORTER.md`, `docs/VANTAR-PA-JOEL.md`
+Källor: `docs/VATTEN.md`, `docs/UPPSTROMS-METOD.md`, `src/sankgraf/uppstroms.py`, `src/vatten/rimlighet.py`, `src/rapport/referensflode.py`, `docs/validering/granskningspaket-skyfall-dagsljus/README.md`, `src/geografi/mappa.py`, `data/om/floden.toml`, `docs/RAPPORTER.md`, `docs/VANTAR-PA-JOEL.md`
 
 <a id="begr-dagsljus"></a>
 
@@ -699,7 +707,7 @@ Källor: `docs/VATTEN.md`, `src/vatten/rimlighet.py`, `src/rapport/referensflode
 
 Dagsljus och sol räknas som direkt himmelsljus och direkt sol över en höjdmodell där byggnaderna är lodräta prismor med platta tak. Reflekterat ljus från mark och fasader ingår inte, och dagsljusfaktor i rum finns inte. VSC räknas bara under mulen himmel enligt CIE.
 
-Jämförelsen mot Radiance är förberedd men inte körd. Hur mycket Floden avviker från ett etablerat ljusverktyg i en verklig stadsmiljö är alltså inte mätt.
+Jämförelsen mot Radiance (`tools/validera_radiance.py`) är körd på ett öppet Göteborgskvarter med skarpa `A13`-siffror som referens, men metoden är fortsatt `skiss` utan extern mänsklig fackgranskning.
 
 - Taksprång, burspråk, balkonger och indragna fasader finns inte i modellen. Fasadpunkter under utkragningar får för höga värden.
 - Sluttande tak räknas som platta på takhöjden. Skuggan från sadeltak överskattas.
@@ -708,8 +716,9 @@ Jämförelsen mot Radiance är förberedd men inte körd. Hur mycket Floden avvi
 - Vegetation ingår inte som förval. Med vegetation påslagen räknas trädkronor som ogenomskinliga.
 - Saknas grannrutor runt projektet blir horisonten för låg nära kanten, och ljuset överskattas där. Floden varnar för det.
 - Utblick och årsstatistik finns inte. Demons förberäknade dagsljusberäkning gäller ett datum.
+- Snabbskissen i Steg 2 (WebGPU, `f32`) använder enkel precision och förenklad strålgång utan bilinjär terrängbehandling, vattenmask eller VSC på fasader; skillnader mellan grafikkort accepteras som skiss, lagret bär en fast banderoll och rapporter använder alltid serverns `f64`-beräkning.
 
-Källor: `docs/DAGSLJUS.md`, `docs/DATA.md`, `docs/validering/granskningspaket-skyfall-dagsljus/README.md`, `docs/RAPPORTER.md`
+Källor: `docs/DAGSLJUS.md`, `docs/SNABBSKISS-PLAN.md`, `docs/BESLUT.md`, `docs/DATA.md`, `docs/validering/granskningspaket-skyfall-dagsljus/README.md`, `docs/RAPPORTER.md`, `src/webb/snabbskiss.py`, `src/webb/api_snabbskiss.py`, `webb/src/flode/snabbskiss.ts`
 
 <a id="begr-ekologi"></a>
 
@@ -734,7 +743,7 @@ Källor: `docs/EKOLOGI.md`, `docs/GYF.md`, `data/gyf/profiler.toml`, `docs/VANTA
 
 *Gäller: Luft, Mikroklimat.*
 
-Luftdelen räknar vind och spridning i 3D. En beräkning tar lång tid på CPU (körtiderna står i `STATUS.md`), och servern har ingen GPU. Luft är därför inte förberäknad i demon och är tung att köra på servern.
+Luftdelen räknar vind och spridning i 3D. En beräkning tar lång tid på CPU (körtiderna står i `STATUS.md`), och servern har ingen GPU. Luft är enbart uppmätt på grova rutnät (500 m, `dx = 16/12/8 m`) och är fortsatt okalibrerad (`kalibrerad = False`) i full projektstorlek; därför nekas en 1 km²-körning i förhandsgranskningen med tydliga råd.
 
 - Vindmodellen är inte jämförd mot vindtunneldata eller mätstationer. De testfall som finns är analytiska.
 - Kontrollen mot miljökvalitetsnormen för PM10 räknar inte fram halterna själv. Den behöver en timserie från ett annat verktyg och en bakgrundshalt som du anger, och intervallet är en känslighet för två faktorer, inte ett konfidensintervall.
@@ -742,9 +751,9 @@ Luftdelen räknar vind och spridning i 3D. En beräkning tar lång tid på CPU (
 - En ändring i förslaget räknar om hela scenariot; luft har ingen lokal omräkning.
 - Värmestress (UTCI och medelstrålningstemperatur) är inte jämförd med SOLWEIG eller UMEP. Modellen utgår från klar himmel om inget annat anges och saknar ytornas värmetröghet.
 - Platser med mycket svag vind ligger utanför UTCI-formelns giltighet och markeras som osäkra.
-- Luft och mikroklimat utvecklas inte vidare just nu: skyfall och dagsljus prioriteras.
+- Luft och mikroklimat omfattas av breddfrysningen från 2026-12-04: inga nya funktioner läggs till utöver buggrättningar.
 
-Källor: `docs/LUFT.md`, `data/mcp/metodstatus.toml`, `docs/MIKROKLIMAT.md`, `webb/src/kartsida3d.ts`, `PLAN.md`
+Källor: `docs/LUFT.md`, `data/mcp/metodstatus.toml`, `src/karna/korplan.py`, `bench/forhandsgranskning/README.md`, `docs/MIKROKLIMAT.md`, `docs/BESLUT.md`, `webb/src/kartsida3d.ts`, `PLAN.md`
 
 <a id="begr-buller"></a>
 
@@ -752,16 +761,16 @@ Källor: `docs/LUFT.md`, `data/mcp/metodstatus.toml`, `docs/MIKROKLIMAT.md`, `we
 
 *Gäller: Buller.*
 
-Bullerberäkningen bygger på Nord2000 men är inte konform med metoden. Alla officiella testfall är inte godkända och årsmedelvärden saknas; läget står i `STATUS.md` och `docs/buller/logg/`.
+Bullerberäkningen (`buller.nord2000`) bygger på Nord2000 men är inte konform med metoden (`nord2000_konform = False`). Alla officiella testfall är inte godkända och årsmedelvärden saknas; läget står i `STATUS.md` och `docs/buller/logg/`.
 
-Formella bullerrapporter är spärrade. Floden skapar inget skissunderlag för buller, och spärren hävs inte förrän testsviten är godkänd.
+I webbens rapportflik är `Buller (spärrat)` fortsatt spärrat. Skissrapporter för buller med tvingande brasklapp är öppnade i kärn- och API-lagret (`RAPPORT_SPARRAD = False` enligt beslut 2026-12-04), men de är inte granskade och ersätter aldrig en formell bullerutredning.
 
 Fliken Buller i Karta & analys visar resultat märkta som skiss, ej för beslut. Använd dem inte för att bedöma riktvärden för trafikbuller.
 
 - Ljudvägar som kärnan inte täcker räknas med en enklare modell och flaggas i varningarna.
 - Testfallens facit ligger i en lokal mapp och finns inte i det publika repot.
 
-Källor: `docs/buller/k21.md`, `src/rapport/r2_domaner.py`, `docs/RAPPORTER.md`, `webb/src/flode/bullerflik.ts`, `data/om/floden.toml`, `PLAN.md`
+Källor: `docs/buller/KONTRAKT.md`, `src/buller/losare_k21.py`, `src/rapport/r2_domaner.py`, `docs/RAPPORTER.md`, `docs/BESLUT.md`, `webb/src/flode/bullerflik.ts`, `webb/src/flode/rapportskapa.ts`, `data/om/floden.toml`, `PLAN.md`
 
 <a id="begr-data"></a>
 
@@ -790,15 +799,15 @@ Källor: `data/kommuner/goteborg.toml`, `data/kommuner/stockholm.toml`, `docs/VA
 
 Floden körs på en enda liten server utan GPU. Tunga beräkningar körs i egna processer med gränser för minne och tid, och servern tar bara emot ett fåtal beräkningar åt gången. Gränserna är inställningar som den som driver servern kan ändra. Förvalen är:
 
-- Högst 2 beräkningar samtidigt och därefter en kö på 16. När kön är full svarar servern att du ska försöka igen senare.
-- Tidsgräns 300 sekunder och minnesgräns 2 200 MB per beräkning. Ett jobb som går över gränsen avbryts; jobb som hunnit bli klara sparas.
-- Celltak 4 500 000 celler för skyfall och dagsljus och 1 000 000 för ekologi.
-- Körplanen uppskattar minne och tid i förväg och nekar en beräkning som inte ryms, i stället för att låta den krascha. Minska då avgränsningen eller öka cellstorleken.
+- Högst 2 beräkningar samtidigt i `docker-compose.prod.yml` (så länge containerns minnesbudget räcker; kodens förval utan miljöinställning är 4) och därefter en kö på 16.
+- Tidsgräns 300 sekunder (`FLODEN_JOBB_MAX_TID_S`) och automatiskt härledd minnesgräns per barnprocess när `FLODEN_JOBB_MAX_RAM_MB` lämnas tom (annars angivet tak, kodens fristående standard 2 200 MB). Ett jobb som går över gränsen avbryts; jobb som hunnit bli klara sparas.
+- Celltak 4 500 000 celler för skyfall och dagsljus (`FLODEN_MAX_SANKGRAF_CELLER`, `FLODEN_MAX_DAGSLJUS_CELLER`) och 1 000 000 för ekologi.
+- Körplanen är kalibrerad mot serverns mätningar (`KALIBRERING`) och nekar en beräkning som överskrider gränsen (eller varnar i bandet 0,8–1,0 × gränsen för kalibrerade lösare och ger råd). Minska då avgränsningen, snäva in soltiden eller öka cellstorleken.
 - Under 0,5 GB ledigt diskutrymme stoppas nya beräkningar. Diskutrymmet på servern är begränsat och bevakas.
-- Separata arbetare för tunga jobb, kostnadsbok, kvoter per konto och demoläge är inte i drift.
-- Säkerhetskopieringen av kontodatabasen är byggd men inte verifierad i drift. Spara de exporterade rapporter du behöver.
+- Beräkningsarbetare över HTTPS (Spår C): avstängd som förval (`FLODEN_ARBETARE_AKTIV=0`), då nekas jobb som inte ryms på basservern med HTTP 422. När `FLODEN_ARBETARE_AKTIV=1` köas tunga öppna jobb (och K52-förberäkningar över 12 000 000 celler) till arbetaren via presignerade S3-URL:er inom månadstaket `FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD` (förval 10 euro/månad); stängda projekt skickas aldrig till arbetaren.
+- Säkerhetskopieringen av kontodatabasen är byggd men behöver verifieras löpande i drift (`floden konto verifiera-backup --s3`). Spara de exporterade rapporter du behöver.
 
-Källor: `docs/DRIFT.md`, `src/karna/korplan.py`, `PLAN.md`, `docs/VANTAR-PA-JOEL.md`, `docker-compose.prod.yml`, `src/webb/asgi.py`, `src/webb/fragor.py`, `src/karna/inbyggda.py`, `src/dagsljus/floden_losare.py`, `src/ekologi/krets.py`
+Källor: `docs/DRIFT.md`, `docs/BESLUT.md`, `src/karna/korplan.py`, `PLAN.md`, `docs/VANTAR-PA-JOEL.md`, `docker-compose.prod.yml`, `src/webb/asgi.py`, `src/webb/fragor.py`, `src/webb/api_arbetare.py`, `src/drift/arbetarserver.py`, `src/karna/inbyggda.py`, `src/dagsljus/floden_losare.py`, `src/ekologi/krets.py`
 
 <a id="begr-rapporter"></a>
 
@@ -810,17 +819,17 @@ Floden skapar skissunderlag för skyfall, dagsljus och sol, ekologi och luft, so
 
 Kontrollen inför export stoppar tal som saknar belägg och vissa formuleringar, men den avgör inte om en slutsats är rimlig. Det gör du.
 
-- Buller har inget skissunderlag; rapporten är spärrad.
-- Det blir en rapport per ämne. En samlad rapport över flera ämnen finns inte.
+- Buller är spärrat i webbens rapportflik (`Buller (spärrat)`). Skissrapporter för buller via kärn-/API-lagret (`RAPPORT_SPARRAD = False`, `nord2000_konform = False`) bär alltid en tvingande brasklapp.
+- En samlad rapport (`samlad`) kan väljas över körbara ämnen (Skyfall, Dagsljus och sol, Ekologi och Luft), men varje del redovisas fortfarande som skissunderlag.
+- Webbläsarens WebGPU-snabbskiss (Steg 2, `f32`) når aldrig Steg 3: rapporter använder alltid serverns `f64`-beräkning.
 - Kravtexterna i kapitlet Krav och utgångspunkter och frågekatalogens koppling till beräkningarna är inte granskade av projektets ägare.
 - Låter du en språkmodell skriva löptexten skriver modellen inga tal, och en annan modell granskar texten, men ingen människa har läst den före export. Läs hela texten och jämför med påståendena i den tekniska bilagan innan rapporten används.
-- Löptext från en språkmodell är inte provad mot leverantörens riktiga tjänst, och promptarna är ett första utkast.
 - Dagsljusfaktor i rum, utblick och årsstatistik redovisas som underlag som saknas.
 - Rapporter skapade före den grafiska profilen 2026-11-28 underkänns i kontrollen och behöver skapas på nytt.
 
 **Kan jag skicka en rapport till en extern part?** Den är ett skissunderlag utan granskning och signering. Skickar du den, säg att den är en skiss och att metoderna inte är fackgranskade.
 
-Källor: `docs/RAPPORTER.md`, `src/rapport/r2_domaner.py`, `src/rapport/resonemang.py`, `docs/VANTAR-PA-JOEL.md`, `STATUS.md`
+Källor: `docs/RAPPORTER.md`, `docs/SNABBSKISS-PLAN.md`, `src/rapport/r2_domaner.py`, `src/rapport/samlad.py`, `src/rapport/resonemang.py`, `webb/src/flode/rapportskapa.ts`, `webb/src/flode/snabbskiss.ts`, `src/webb/snabbskiss.py`, `docs/VANTAR-PA-JOEL.md`, `STATUS.md`
 
 <a id="begr-ai-mcp"></a>
 
@@ -832,10 +841,10 @@ En AI-assistent kan styra Floden genom MCP. Floden räknar och äger varje tal; 
 
 - Kopplingen från Claude-appen med inloggning (OAuth) fungerar inte än: flödet stannar efter godkännandet och arbetet är parkerat. Anslut i stället med en personlig MCP-token från sidan Nycklar.
 - En token som skapas på sidan Nycklar får omfånget utredare och kan alltså köra och skriva i dina projekt. Ett snävare omfång (läsare) går inte att välja på sidan Nycklar; det sätts från serverns kommandorad. Återkalla en token som inte används.
-- Bara data i dataklassen öppet lämnas ut. Projekt som bygger på data som inte är öppna nekas helt via MCP.
+- Bara data i dataklassen öppet lämnas ut (K38). Projekt som bygger på data som inte är öppna nekas helt via MCP, även efter beslutet 2026-12-11 om att inloggade användare med projektroll får hämta K51-höjddata till webbläsarens snabbskiss.
 - Löptext skriven av en språkmodell går inte att beställa via MCP, och bara Anthropic stöds för den.
 
-Källor: `docs/MCP.md`, `docs/KONTO.md`, `src/konto/mcptoken.py`, `src/konto/kontoapi.py`, `PLAN.md`, `docs/RAPPORTER.md`, `STATUS.md`
+Källor: `docs/MCP.md`, `docs/KONTO.md`, `docs/BESLUT.md`, `src/konto/mcptoken.py`, `src/konto/kontoapi.py`, `PLAN.md`, `docs/RAPPORTER.md`, `STATUS.md`
 
 <a id="begr-webb"></a>
 
@@ -856,10 +865,11 @@ Källor: `PLAN.md`, `STATUS.md`
 
 Planen står i `PLAN.md` under Lägesbild. I korthet, utan datum:
 
-- Extern oberoende granskning av skyfall och dagsljus, med jämförelse mot Radiance och SMHI:s skyfallskartering.
+- Extern oberoende granskning (`A12`) av skyfall och dagsljus mot 2026-12-04-gränserna och lokalt SMHI 10 m-referensraster.
 - Rättning av markslag och vattenmask i Göteborgs geografier före nästa version.
 - Därefter beslut om någon metod kan klassas som rapportmetod, och en formell rapport.
-- Senare: ledningsnät och radarnederbörd, arbetare och kö för tunga beräkningar, GPU för luft, Hägersten-Älvsjö med Skärholmen när Stockholmsfrågan är utredd, och inloggning från Claude-appen.
-- Ekologi, luft och buller utvecklas vidare när skyfall och dagsljus har nått extern granskning.
+- Live-aktivering av beräkningsarbetaren hos Hetzner (`FLODEN_ARBETARE_AKTIV=1`) när serverdriften och tokenrotation är på plats.
+- Senare: ledningsnät och radarnederbörd, GPU för luft, Hägersten-Älvsjö med Skärholmen när Stockholmsfrågan är utredd, och inloggning från Claude-appen.
+- Breddfrysning (2026-12-04): ekologi, luft och buller får bara buggrättningar under arbetet med skyfall, dagsljus, snabbskiss (Spår B) och beräkningsarbetare (Spår C).
 
-Källor: `PLAN.md`, `docs/VANTAR-PA-JOEL.md`
+Källor: `PLAN.md`, `docs/VANTAR-PA-JOEL.md`, `docs/BESLUT.md`

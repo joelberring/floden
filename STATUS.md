@@ -2,6 +2,23 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-11 – Fas 5B – Rebase och aktualisering av PR `#232` (`#/hjalp`) efter Fas 1–4
+Gjort:
+- Rebasat `feat/hjalp-guide` (`295f22c`, `1b18bef`) ovanpå post-Fas-4 `main` (`bb60523`, inkl. PR `#286` `snabbskiss`) och löst konflikter i `STATUS.md` samt `src/floden_mcp/server.py` (bevarat all ny `main`-funktionalitet inkl. `RAPPORT_HAMTA_MAX_TECKEN`/`_sida_av`/`_rapport_utdrag` och MCP-verktyget `hjalp`; verifierat att alla `AGENTS.md`-regler inkl. 2026-12-04-breddfrysningen bevarats).
+- Uppdaterat `data/hjalp/anvanda.toml`, `data/hjalp/teknik.toml` och `data/hjalp/begransningar.toml` (`uppdaterad = "2026-12-11"`) efter Fas 1–4: Etapp 4 (kalibrerad förhandsgranskning, 2-terms dagsljusmodell med `SVF 1 000 m < 300 s`, kalibrerad `vatten.dynamik`, uppmätt grovrutnäts-`luft` med `kalibrerad = False`), Spår C del 2 (HTTPS-arbetare via `FLODEN_ARBETARE_AKTIV=1`, `Oppenhet.bedom`, presignerade S3-URL:er och `10 €/mån`-tak; `=0` oförändrat), Spår P (K52 `uppstroms_forberakning`, Etapp 5 i `kommuner.projekt._fokus_for_skyfall`, öppna recipienter, yttre brytlinjer, ringdeduplicerat takvatten, `> 12 M`-arbetarväg), Spår B (Steg 2 *Snabbskiss* i WebGPU `f32` med transparent `NaN`-maskning, fast banderoll, projektroll för K51, når aldrig Steg 3 Rapport/server `f64`, K38-spärren för MCP/extern AI orörd; `kallor` utökade med `src/webb/snabbskiss.py`, `src/webb/api_snabbskiss.py` och `webb/src/flode/snabbskiss.ts`), 2026-12-04-mål/gränser i `docs/BESLUT.md`, samlad rapport i webbflödet samt oförändrad `16/16 skiss` i `data/mcp/metodstatus.toml` och `NORD2000_KONFORM = False`.
+- Regenererat `docs/HJALP.md` och `webb/src/hjalp/data.generated.ts` via `tools/generera_hjalp.py`.
+- Lazy-laddat `./hjalp/sida` i `webb/src/router.ts` (`import("./hjalp/sida")` med asynksäker `aktuell`-parametrisering) så att den initiala webbunten håller valideringsgränserna (`<= 1,7 MB` rå / `<= 500 kB` gzip).
+
+Mätt:
+- `PYTHONPATH=src .venv/bin/python tools/generera_hjalp.py --kontrollera`: godkänd (`0` fel, alla `kallor`-sökvägar verifierade).
+- `.venv/bin/ruff check src tests tools/generera_hjalp.py`: `All checks passed!`.
+- `.venv/bin/mypy --platform linux src`: `Success: no issues found in 461 source files`.
+- `PYTHONPATH=src .venv/bin/pytest tests/gemensamt/test_hjalp.py tests/floden_mcp/ tests/webb/test_e6_modulgranser.py -q`: `184 passed`.
+- `npm --prefix webb test && npm --prefix webb run typecheck && npm --prefix webb run build`: `675 passed, 0 failed`, `tsc --noEmit` `0` fel, `webb/dist` totalt `3,1 MB` (`<= 3,5 MB`), `index-*.js` `1 644,04 kB` rå (`<= 1,7 MB`) / `480,95 kB` gzip (`<= 500 kB`).
+
+Öppet: Gate-kontroll och ev. rebase-/push-steg av `feat/hjalp-guide` hanteras av samordnaren; A12-stickprov av människa på texterna kvarstår.
+Nästa: Slutför Fas 5 (A13-gränser & städning) och slå ihop PR `#232`.
+
 ## 2026-12-11 – Spår B (Fas 4) – Snabbskiss i webbläsaren (K51 + WebGPU < 10 s)
 Gjort: K51 (`floden-snabbskiss-dagsljus/v1`) i `docs/DATAKONTRAKT.md`, Joels 2026-12-11-beslut i `docs/BESLUT.md` + `docs/SNABBSKISS-PLAN.md` (K38 orörd), `src/webb/snabbskiss.py` + `src/webb/api_snabbskiss.py` (CX23 `Semaphore(1)` + 2-post LRU + `FLODEN_MAX_DAGSLJUS_CELLER` 422 + `401/403/404/200` på öppet & stängt projekt med projektroll), `webb/src/gpu/shaders/dagsljus_horisont.wgsl` (`fonster`-begränsning + `NaN`-skydd) + `dagsljusLayout.ts`, `webb/src/flode/snabbskiss.ts` + Steg 2 UI (`arbetsyta*.ts`, *Snabbskiss*-knapp, icke-stängbar banner, reservväg utan WebGPU, hård isolering mot Steg 3 Rapport).
 Mätt:

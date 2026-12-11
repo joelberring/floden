@@ -77,8 +77,8 @@ test("#/hjalp är Hjälp: rutt, titel, avsnitt i adressen, meny och router", () 
   settKontoLage({ lage: "av" });
   assert.match(kontoMenyHtml("hjalp"), /href="#\/hjalp" aria-current="page">Hjälp</);
   const k = readFileSync(new URL("../router.ts", import.meta.url), "utf8");
-  assert.match(k, /hjalpHtml\(undefined, rutt\.parametrar\.get\("steg"\)\)/);
-  assert.match(k, /kopplaHjalp\(vySida, rutt\.id\)/);
+  assert.match(k, /hjalpHtml\(undefined, (?:rutt|aktuell)\.parametrar\.get\("steg"\)\)/);
+  assert.match(k, /kopplaHjalp\(vySida, (?:rutt|aktuell)\.id\)/);
 });
 
 test("Hjälp i huvudet leder till hjälpen för steget man står i", () => {
