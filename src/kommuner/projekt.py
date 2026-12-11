@@ -415,6 +415,7 @@ def _giltig_uppstroms_forberakning(
     from sankgraf.uppstroms import Forberakning, UppstromsFel
 
     regn_m, takvatten = _skyfall_regn_m_och_tak(kommun)
+    tak_ledning = float(kommun.skyfall.get("takvatten_andel_ledning", 0.0))
     px_manifest = float(
         (manifest.get("parametrar") or {}).get("upplosning_m")
         or kommun.lantmateriet.upplosning_m
@@ -430,6 +431,7 @@ def _giltig_uppstroms_forberakning(
                 takvatten=takvatten,
                 avtappning=False,
                 cellstorlek_m=px_manifest,
+                takvatten_andel_ledning=tak_ledning,
             )
             return kand.resolve(), float(f.px)
         except (OSError, ValueError, UppstromsFel):

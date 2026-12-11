@@ -557,3 +557,149 @@ def test_arbetare_krok_over_12m_celler(tmp_path: Path) -> None:
     )
     assert lokal["status"] == "klar"
     assert (tmp_path / "ut4" / "meta.json").is_file()
+
+
+def test_kontrollera_takvatten_andel_ledning_mismatch(tmp_path: Path) -> None:
+    """K52 regel 2: avvikande `takvatten_andel_ledning` med `takvatten=True` ger `UppstromsFel`."""
+    from dataclasses import replace as dc_replace
+
+    from sankgraf.takvatten import bygg_takvatten
+    from sankgraf.typer import MARKSLAG_BYGGNAD
+
+    z = _dal()
+    slag = np.ones(z.shape, dtype=np.uint8)
+    slag[14:18, 14:18] = MARKSLAG_BYGGNAD
+    z[14:18, 14:18] = 35.0
+    g0 = bygg_sankgraf(z, np.zeros_like(z), slag, _geo(z.shape), anvand_rust=False)
+    tv = bygg_takvatten(g0.mark_z, g0.markslag, g0.geo, andel_ledning=0.0)
+    g0 = dc_replace(g0, takvatten=tv)
+    r0 = statisk_fyllning(g0, 0.04)
+    forbered(
+        g0, r0.nod_niva_rh2000, 0.04, tmp_path / "f_led",
+        lagrat_m3=r0.lagrat_m3, anvand_rust=False,
+    )
+    f = Forberakning.las(tmp_path / "f_led")
+
+    # Samma andel eller takvatten=False godtas.
+    f.kontrollera(
+        regn_m=0.04, takvatten=True, avtappning=False,
+        cellstorlek_m=1.0, takvatten_andel_ledning=0.0,
+    )
+    f.kontrollera(
+        regn_m=0.04, takvatten=False, avtappning=False,
+        cellstorlek_m=1.0, takvatten_andel_ledning=0.25,
+    )
+    # Avvikande andel när takvatten=True måste stoppas.
+    with pytest.raises(UppstromsFel, match="takvatten_andel_ledning"):
+        f.kontrollera(
+            regn_m=0.04,
+            takvatten=True,
+            avtappning=False,
+            cellstorlek_m=1.0,
+            takvatten_andel_ledning=0.25,
+        )
+
+
+def test_takvatten_fall_a_b_c_exakt_volym(tmp_path: Path) -> None:
+    """Fall A, B och C (inkl. andel_ledning) har <1e-6 relativt volymfel mot full geografi."""
+    from dataclasses import replace as dc_replace
+
+    from sankgraf.takvatten import bygg_takvatten
+    from sankgraf.typer import MARKSLAG_BYGGNAD
+
+    n = 60
+    rr, cc = np.meshgrid(np.arange(n) + 0.5, np.arange(n) + 0.5, indexing="ij")
+    z_base = (10.0 + 0.03 * ((rr - 32.0) ** 2 + (cc - 30.0) ** 2)).astype(np.float32)
+    regn = 0.05
+    prc = (20, 48, 12, 48)
+    geo_full = _geo(z_base.shape)
+
+    def _kor_fall(
+        namn: str,
+        slag0: np.ndarray,
+        z0: np.ndarray,
+        slag1: np.ndarray,
+        z1: np.ndarray,
+        *,
+        andel_ledning: float = 0.0,
+    ) -> None:
+        g0 = bygg_sankgraf(z0, np.zeros_like(z0), slag0, geo_full, anvand_rust=False)
+        g0 = dc_replace(
+            g0,
+            takvatten=bygg_takvatten(
+                g0.mark_z, g0.markslag, g0.geo, andel_ledning=andel_ledning
+            ),
+        )
+        r0_f = statisk_fyllning(g0, regn)
+        forbered(
+            g0, r0_f.nod_niva_rh2000, regn, tmp_path / f"f_{namn}",
+            lagrat_m3=r0_f.lagrat_m3, anvand_rust=False,
+        )
+        f = Forberakning.las(tmp_path / f"f_{namn}")
+
+        g_full = bygg_sankgraf(z1, np.zeros_like(z1), slag1, geo_full, anvand_rust=False)
+        g_full = dc_replace(
+            g_full,
+            takvatten=bygg_takvatten(
+                g_full.mark_z, g_full.markslag, g_full.geo, andel_ledning=andel_ledning
+            ),
+        )
+        res_full = statisk_fyllning(g_full, regn)
+
+        r0, r1, c0, c1 = f.bbox(prc)
+        x0, _, _, y1 = f.xy(r0, r1, c0, c1)
+        sk = skarva_med_utokning(
+            f,
+            prc,
+            np.ascontiguousarray(z1[r0:r1, c0:c1]),
+            np.ascontiguousarray(slag1[r0:r1, c0:c1]),
+            _geo((r1 - r0, c1 - c0), x0, y1),
+            regn,
+            anvand_rust=False,
+        )
+        tv_sk = bygg_takvatten(
+            sk.graf.mark_z, sk.graf.markslag, sk.graf.geo, andel_ledning=andel_ledning
+        )
+        sk_med = sk.med_takvatten(tv_sk, regn)
+        res_sk = statisk_fyllning(
+            sk_med.graf, sk_med.regn_raster(regn), extra_lov_m3=sk_med.extra_lov_m3
+        )
+        rel_fel = abs(res_sk.in_m3 - res_full.in_m3) / res_full.in_m3
+        assert rel_fel < 1e-6, f"{namn}: rel_fel={rel_fel}"
+        p0, p1, q0, q1 = prc
+        d_sk = np.asarray(res_sk.djup_m)[p0 - r0 : p1 - r0, q0 - c0 : q1 - c0]
+        d_full = np.asarray(res_full.djup_m)[p0:p1, q0:q1]
+        assert float(np.max(np.abs(d_sk - d_full))) < 1e-3
+
+    # Fall A: oförändrad gränsbyggnad bredvid sänkt mark i W (oforandrad[g] == False).
+    slagA = np.ones((n, n), dtype=np.uint8)
+    slagA[18:23, 26:34] = MARKSLAG_BYGGNAD
+    zA0 = z_base.copy()
+    zA0[18:23, 26:34] = 20.0
+    zA1 = zA0.copy()
+    zA1[23, 26:34] -= 0.5
+    _kor_fall("A", slagA, zA0, slagA, zA1)
+
+    # Fall B: oförändrad gränsbyggnad (18:22) nära riven inre byggnad (23:25).
+    slagB0 = np.ones((n, n), dtype=np.uint8)
+    slagB0[18:22, 26:34] = MARKSLAG_BYGGNAD
+    slagB0[23:25, 26:34] = MARKSLAG_BYGGNAD
+    zB0 = z_base.copy()
+    zB0[18:22, 26:34] = 20.0
+    zB0[23:25, 26:34] = 20.0
+    slagB1 = np.ones((n, n), dtype=np.uint8)
+    slagB1[18:22, 26:34] = MARKSLAG_BYGGNAD
+    zB1 = z_base.copy()
+    zB1[18:22, 26:34] = 20.0
+    _kor_fall("B", slagB0, zB0, slagB1, zB1)
+
+    # Fall C: gränsbyggnad 15:20 förlängd över ring in i W till 15:22 (med andel_ledning).
+    slagC0 = np.ones((n, n), dtype=np.uint8)
+    slagC0[15:20, 26:34] = MARKSLAG_BYGGNAD
+    zC0 = z_base.copy()
+    zC0[15:20, 26:34] = 20.0
+    slagC1 = np.ones((n, n), dtype=np.uint8)
+    slagC1[15:22, 26:34] = MARKSLAG_BYGGNAD
+    zC1 = z_base.copy()
+    zC1[15:22, 26:34] = 20.0
+    _kor_fall("C", slagC0, zC0, slagC1, zC1, andel_ledning=0.25)

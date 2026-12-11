@@ -111,12 +111,24 @@ class _Uppstroms:
         self.sk: Any = None
         self.noter: list[str] = []
 
-    def kontrollera(self, *, regn_m: float, takvatten: bool, avtappning: bool, px: float) -> None:
+    def kontrollera(
+        self,
+        *,
+        regn_m: float,
+        takvatten: bool,
+        avtappning: bool,
+        px: float,
+        takvatten_andel_ledning: float | None = None,
+    ) -> None:
         from sankgraf.uppstroms import UppstromsFel
 
         try:
             self.noter = self.f.kontrollera(
-                regn_m=regn_m, takvatten=takvatten, avtappning=avtappning, cellstorlek_m=px
+                regn_m=regn_m,
+                takvatten=takvatten,
+                avtappning=avtappning,
+                cellstorlek_m=px,
+                takvatten_andel_ledning=takvatten_andel_ledning,
             )
         except UppstromsFel as exc:
             raise LosarFel(f"{self.namn}: {exc}") from exc
@@ -379,9 +391,12 @@ class StatiskFyllning(Analyslosare):
         extra_kw: dict[str, Any] = {}
         if upp is not None:
             upp.kontrollera(
-                regn_m=regn_mm / 1000.0, takvatten=graf.takvatten is not None,
-                avtappning=avt_raster is not None, px=float(geo.pixelstorlek_x),
-            )  # fmt: skip
+                regn_m=regn_mm / 1000.0,
+                takvatten=graf.takvatten is not None,
+                avtappning=avt_raster is not None,
+                px=float(geo.pixelstorlek_x),
+                takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
+            )
             regn_in = upp.sk.regn_raster(regn_mm / 1000.0)
             extra_kw["extra_lov_m3"] = upp.sk.extra_lov_m3
         res = statisk_fyllning(
@@ -626,9 +641,12 @@ class Dynamik(Analyslosare):
             # regnförlopp; överfall från sänkor längre bort kommer in utan fördröjning).
             regn_tot_m = upp.regn_m
             upp.kontrollera(
-                regn_m=regn_tot_m, takvatten=graf.takvatten is not None,
-                avtappning=False, px=float(geo.pixelstorlek_x),
-            )  # fmt: skip
+                regn_m=regn_tot_m,
+                takvatten=graf.takvatten is not None,
+                avtappning=False,
+                px=float(geo.pixelstorlek_x),
+                takvatten_andel_ledning=float(p["takvatten_andel_ledning"]),
+            )
             graf = upp.sk.dynamik_graf(graf, regn_tot_m)
             upp_matt = upp.matvarden(None, 0.0)
         # Avtappningen i dynamiken behöver ingen varaktighet; den gäller hela förloppet.

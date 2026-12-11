@@ -16,7 +16,7 @@ from karna.korplan import kor_utredning
 from karna.resultatcache import ResultatCache
 from karna.utredning import las_fraga
 from kommuner.konfig import KommunKonfig, tolka_kommun
-from kommuner.projekt import _fokus_for_skyfall, skriv_fragor
+from kommuner.projekt import _fokus_for_skyfall, _rutor, skriv_fragor
 from sankgraf.fyllning import statisk_fyllning
 from sankgraf.hierarki import bygg_sankgraf
 from sankgraf.uppstroms import forbered, k1_kontrollsummor_for_mapp
@@ -182,3 +182,36 @@ def test_skriv_fragor_etapp5_genererar_korbar_skyfallsfraga(tmp_path: Path) -> N
     assert mv["uppstroms"]["yttre_rotsankor"] >= 1
     d, _ = las_geotiff(tmp_path / "ut" / "skyfall" / "bas" / "max_djup.tif")
     assert float(d.max()) > 0.0
+
+    # Avvikande `takvatten_andel_ledning` med `takvatten=True` -> Etapp 5 faller tillbaka.
+    from dataclasses import replace
+
+    kommun_led = replace(
+        kommun,
+        skyfall={**kommun.skyfall, "takvatten": True, "takvatten_andel_ledning": 0.25},
+    )
+    assert (
+        _fokus_for_skyfall(_rutor(k1_mapp), projekt, kommun_led, manifest, geo_rot=geo_rot, spar_p=True)
+        == v_ruta
+    )
+
+
+def test_kartverktyg_byter_till_2d_rensar_uppstroms_parametrar() -> None:
+    """Byte till `skyfall_metod='2d'` efter Etapp 5 rensar uppströmsnycklar före `TvadLokalTroghet`."""
+    from karna.inbyggda import TvadLokalTroghet
+    from webb.kartverktyg import _TVAD_EJ_STODDA_NYCKLAR
+
+    assert "uppstroms_forberakning" in _TVAD_EJ_STODDA_NYCKLAR
+    assert "uppstroms_projektruta" in _TVAD_EJ_STODDA_NYCKLAR
+
+    etapp5_param = {
+        "regn_mm": 60.0,
+        "varaktighet_min": 60.0,
+        "takvatten": True,
+        "uppstroms_forberakning": "/tmp/k52_dummy",
+        "uppstroms_projektruta": [100.0, 200.0, 300.0, 400.0],
+    }
+    for k in _TVAD_EJ_STODDA_NYCKLAR:
+        etapp5_param.pop(k, None)
+    validerad = TvadLokalTroghet().validera_parametrar(etapp5_param)
+    assert validerad["regn_mm"] == 60.0

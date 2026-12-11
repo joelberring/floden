@@ -427,11 +427,18 @@ class Forberakning:
         return max(0, r0 - 1), min(h, r1 + 1), max(0, c0 - 1), min(b, c1 + 1)
 
     def kontrollera(
-        self, *, regn_m: float, takvatten: bool, avtappning: bool, cellstorlek_m: float
+        self,
+        *,
+        regn_m: float,
+        takvatten: bool,
+        avtappning: bool,
+        cellstorlek_m: float,
+        takvatten_andel_ledning: float | None = None,
     ) -> list[str]:
         """Antagandena måste stämma; det som bevisligen ger mer vatten godtas med en notering.
 
-        Fel: annat regn, annan cellstorlek, förberäkning utan takvatten när projektet har det.
+        Fel: annat regn, annan cellstorlek, förberäkning utan takvatten när projektet har det,
+        eller avvikande `takvatten_andel_ledning` när takvatten används.
         Godtas (konservativt): projektet utan takvatten men förberäkningen med (mer vatten utifrån);
         avtappning i projektet (förberäkningen har ingen avtappning utanför rutan: mer vatten).
         """
@@ -451,8 +458,15 @@ class Forberakning:
         if takvatten and not m.get("takvatten", False):
             raise UppstromsFel(
                 "Förberäkningen gjordes utan takvatten men projektet räknar med takvatten: "
-                "vattnet från taken utanför rutan saknas. Gör om förberäkningen med takvatten."
+                "vattnet från taken utanför rutan saknas. Gör om förberberäkningen med takvatten."
             )
+        if takvatten and takvatten_andel_ledning is not None:
+            meta_andel = float(m.get("takvatten_andel_ledning", 0.0))
+            if abs(meta_andel - float(takvatten_andel_ledning)) > 1e-6:
+                raise UppstromsFel(
+                    f"Förberäkningen räknade med takvatten_andel_ledning={meta_andel:g}, "
+                    f"frågan {float(takvatten_andel_ledning):g}. Gör om förberäkningen."
+                )
         if not takvatten and m.get("takvatten", False):
             noter.append(
                 "förberäkningen har takvatten utanför rutan, projektet inte (mer vatten in)"
@@ -680,17 +694,22 @@ class Skarvning:
         """Kopplar på takvatten och deduplicerar kantringens / gränsbyggnaders takvatten.
 
         Byggnader som korsar projektrutans gräns eller ligger i ringen/utanför har redan sitt
-        ring-/yttre bidrag i `extra_lov_m3` via `forbered` (`tak_per_cell.npy`). Metoden ser till
-        att takvattnet på `W`, `ring` och utanför summerar exakt utan dubbelräkning.
+        ring-/yttre bidrag i `extra_lov_m3` via `forbered` (`tak_per_cell.npy`). Metoden spårar
+        exakt per byggnadskluster mot baslinjens `bygg_takvatten` och `tak_per_cell.npy` så att
+        takvattnet på `W`, `ring` och utanför summerar utan dubbelräkning eller volymtapp.
         """
         from scipy import ndimage
+
+        from sankgraf.takvatten import bygg_takvatten
 
         if tv.tom:
             return replace(self, graf=replace(self.graf, takvatten=tv))
 
         h, b = self.graf.mark_z.shape
+        n_celler = h * b
         eff_z = np.asarray(self.graf.mark_z, dtype=np.float32)
         eff_slag = np.asarray(self.graf.markslag, dtype=np.uint8)
+        eff_slag_f = eff_slag.ravel()
         tak_proj = eff_slag == MARKSLAG_BYGGNAD
         Wf = self.W.ravel()
         ring = ~self.W
@@ -698,123 +717,327 @@ class Skarvning:
         ct = np.asarray(self.graf.cell_till_nod, dtype=np.int64).ravel()
         extra = dict(self.extra_lov_m3)
         regn_f = float(regn_m)
+        cell_area = float(tv.cell_area_m2)
+        kvar_ledn = 1.0 - float(tv.andel_ledning)
+        har_yttre_geokant = any(self._har_ut_kant)
 
         tak_bas = (
             self._tak_bas_bbox if self._tak_bas_bbox is not None else np.zeros((h, b), dtype=bool)
         )
         z_bas = self._z_bas_bbox if self._z_bas_bbox is not None else eff_z
-        f_tak_area = (
-            self._f_tak_bbox_area_m2
+        har_f_tak = self._f_tak_bbox_area_m2 is not None
+        f_tak_m3 = (
+            self._f_tak_bbox_area_m2 * regn_f
             if self._f_tak_bbox_area_m2 is not None
             else np.zeros((h, b), dtype=np.float64)
         )
-        f_tak_m3 = f_tak_area * regn_f
+        f_tak_m3_f = f_tak_m3.ravel()
 
-        # Klassificera byggnader i tv: inre vs gränsbyggnad, och om den är oförändrad mot basen.
+        # 1. Analysera scenariots byggnader (inre vs gräns, oförändrad vs ändrad).
         n_g = tv.antal_byggnader
         ar_grans = np.zeros(n_g, dtype=bool)
-        oforandrad = np.zeros(n_g, dtype=bool)
-        inre_ofor_g = np.zeros(n_g, dtype=bool)
+        oforandrad_g = np.zeros(n_g, dtype=bool)
+        k_W_g = np.zeros(n_g, dtype=np.int64)
+        k_ring_g = np.zeros(n_g, dtype=np.int64)
         struct3 = np.ones((3, 3), dtype=bool)
-        dyna_skala: dict[int, float] = {}
-        k_W_list = np.zeros(n_g, dtype=np.int64)
-        k_tot_list = np.zeros(n_g, dtype=np.int64)
+        g_taks: list[NDArray[np.bool_]] = []
+        g_mal_cs: list[NDArray[np.int64]] = []
+        g_sels: list[NDArray[np.bool_]] = []
 
         for g in range(n_g):
-            g_tak = tv.tak_grupp == g
-            k_W = int(np.count_nonzero(g_tak & self.W))
-            k_ring = int(np.count_nonzero(g_tak & ring))
-            k_W_list[g] = k_W
-            k_tot_list[g] = k_W + k_ring
+            gt = tv.tak_grupp == g
+            g_taks.append(gt)
+            kw = int(np.count_nonzero(gt & self.W))
+            kr = int(np.count_nonzero(gt & ring))
+            k_W_g[g] = kw
+            k_ring_g[g] = kr
             sel_m = tv.mal_grupp == g
+            g_sels.append(sel_m)
             mal_c = tv.mal_cell[sel_m]
+            g_mal_cs.append(mal_c)
             mal_i_ring = bool(np.any(ring_f[mal_c])) if mal_c.size else False
             har_ut = float(tv.ut_vikt[g]) > 0.0
-            grans = (k_ring > 0) or mal_i_ring or har_ut
-            ar_grans[g] = grans
+            ar_grans[g] = (kr > 0) or mal_i_ring or har_ut
 
-            halo = ndimage.binary_dilation(g_tak, structure=struct3) & self.W
+            halo = ndimage.binary_dilation(gt, structure=struct3) & self.W
             tak_samma = bool(np.array_equal(tak_proj[halo], tak_bas[halo]))
             z_samma = bool(np.array_equal(eff_z[halo], z_bas[halo]))
             if mal_c.size:
+                tak_samma = tak_samma and bool(
+                    np.array_equal(tak_proj.ravel()[mal_c], tak_bas.ravel()[mal_c])
+                )
                 z_samma = z_samma and bool(
                     np.array_equal(eff_z.ravel()[mal_c], z_bas.ravel()[mal_c])
                 )
-            ofor = tak_samma and z_samma
-            oforandrad[g] = ofor
-            inre_ofor_g[g] = (not grans) and ofor
+            oforandrad_g[g] = tak_samma and z_samma
 
-        # Beräkna exakt bidrag på W från oförändrade inre byggnader.
-        cell_area = float(tv.cell_area_m2)
-        if np.any(inre_ofor_g) and regn_f > 0.0:
-            inre_tak = np.zeros((h, b), dtype=np.float64)
-            for g in np.flatnonzero(inre_ofor_g):
-                inre_tak[tv.tak_grupp == g] = cell_area * regn_f
-            inre_till_mark, _, _ = tv.fordela(inre_tak)
-        else:
-            inre_till_mark = np.zeros((h, b), dtype=np.float64)
+        # 2. Spåra baslinjens byggnadskomponenter och deras andel av f_tak_m3 (om f_tak finns).
+        n_bas = 0
+        b_taks: list[NDArray[np.bool_]] = []
+        k_W_b = np.zeros(0, dtype=np.int64)
+        ar_grans_b = np.zeros(0, dtype=bool)
+        oforandrad_b = np.zeros(0, dtype=bool)
+        f_tak_per_b_W: list[NDArray[np.float64]] = []
+        pure_outside_W = np.zeros(n_celler, dtype=np.float64)
 
-        # Basens takvatten på W från byggnader vid ringen/utsidan (ej rivna byggnader inuti W).
-        unchanged_border_tak = np.zeros((h, b), dtype=bool)
-        for g in np.flatnonzero(ar_grans & oforandrad):
-            unchanged_border_tak |= tv.tak_grupp == g
-        bas_rord = tak_bas & ~tak_proj
-        grans_zon = ndimage.binary_dilation(ring | unchanged_border_tak, iterations=3) & self.W
-        if np.any(bas_rord):
-            grans_zon &= ~ndimage.binary_dilation(bas_rord, iterations=3)
+        if har_f_tak and np.any(tak_bas):
+            slag_bas = np.where(
+                tak_bas,
+                MARKSLAG_BYGGNAD,
+                np.where(eff_slag == MARKSLAG_BYGGNAD, 1, eff_slag),
+            ).astype(np.uint8)
+            tv_bas = bygg_takvatten(
+                z_bas, slag_bas, self.graf.geo, andel_ledning=tv.andel_ledning
+            )
+            n_bas = tv_bas.antal_byggnader
+            k_W_b = np.zeros(n_bas, dtype=np.int64)
+            ar_grans_b = np.zeros(n_bas, dtype=bool)
+            oforandrad_b = np.zeros(n_bas, dtype=bool)
+            tot_in_bbox_mark = np.zeros(n_celler, dtype=np.float64)
+            tot_ut_bbox_mark = np.zeros(n_celler, dtype=np.float64)
+            b_weights: list[tuple[bool, NDArray[np.int64], NDArray[np.float64]]] = []
+            for b_idx in range(n_bas):
+                bt = tv_bas.tak_grupp == b_idx
+                b_taks.append(bt)
+                kwb = int(np.count_nonzero(bt & self.W))
+                krb = int(np.count_nonzero(bt & ring))
+                k_W_b[b_idx] = kwb
+                sel_mb = tv_bas.mal_grupp == b_idx
+                mc_b = tv_bas.mal_cell[sel_mb]
+                mal_r_b = bool(np.any(ring_f[mc_b])) if mc_b.size else False
+                har_ut_b = float(tv_bas.ut_vikt[b_idx]) > 0.0
+                ar_grans_b[b_idx] = (krb > 0) or mal_r_b or har_ut_b
+                halo_b = ndimage.binary_dilation(bt, structure=struct3) & self.W
+                ofor_b = bool(
+                    np.array_equal(tak_proj[halo_b], tak_bas[halo_b])
+                    and np.array_equal(eff_z[halo_b], z_bas[halo_b])
+                )
+                if mc_b.size and ofor_b:
+                    ofor_b = bool(
+                        np.array_equal(tak_proj.ravel()[mc_b], tak_bas.ravel()[mc_b])
+                        and np.array_equal(eff_z.ravel()[mc_b], z_bas.ravel()[mc_b])
+                    )
+                oforandrad_b[b_idx] = ofor_b
 
-        diff_W = np.where(
-            grans_zon & (eff_slag != MARKSLAG_BYGGNAD),
-            np.maximum(0.0, f_tak_m3 - inre_till_mark),
-            0.0,
-        )
-        diff_W_f = diff_W.ravel()
-        till_nod_W = np.flatnonzero(Wf & (diff_W_f > 0.0) & (ct >= 0))
-        if till_nod_W.size:
-            per = np.bincount(ct[till_nod_W], weights=diff_W_f[till_nod_W])
-            for nid in np.flatnonzero(per > 0.0):
-                extra[int(nid)] = extra.get(int(nid), 0.0) + float(per[nid])
-        diff_W_hav_m3 = float(np.sum(diff_W_f[Wf & (diff_W_f > 0.0) & (ct == HAV_NOD_ID)]))
+                b_vol = float(kwb + krb) * cell_area * regn_f * kvar_ledn
+                w_arr = b_vol * tv_bas.mal_vikt[sel_mb]
+                b_weights.append((har_ut_b, mc_b, w_arr))
+                if mc_b.size:
+                    if har_ut_b:
+                        np.add.at(tot_ut_bbox_mark, mc_b, w_arr)
+                    else:
+                        np.add.at(tot_in_bbox_mark, mc_b, w_arr)
 
-        # Bygg deduplicerad TakvattenFordelning för W + eventuella ändrade byggnader.
-        ny_mal_vikt = tv.mal_vikt.copy()
-        ny_ut_vikt = tv.ut_vikt.copy()
-        kvar_ledn = 1.0 - float(tv.andel_ledning)
-        har_yttre_geokant = any(self._har_ut_kant)
+            # Inre basbyggnader (`ut_vikt == 0`) har hela sin takyta inom `bbox`, så deras
+            # verkliga andel av `f_tak_m3` är exakt känd; återstoden tillhör bara gränsbyggnader
+            # som sträcker sig utanför `bbox` (`ut_vikt > 0`) samt rena ytterbyggnader.
+            f_tak_rest = np.maximum(0.0, f_tak_m3_f - tot_in_bbox_mark)
+            for har_ut_b, mc_b, w_arr in b_weights:
+                fb = np.zeros(n_celler, dtype=np.float64)
+                if mc_b.size:
+                    if not har_ut_b:
+                        den_in = tot_in_bbox_mark[mc_b]
+                        skala_in = np.where(
+                            den_in > f_tak_m3_f[mc_b],
+                            f_tak_m3_f[mc_b] / np.maximum(den_in, 1e-30),
+                            1.0,
+                        )
+                        np.add.at(fb, mc_b, w_arr * skala_in)
+                    else:
+                        den_ut = tot_ut_bbox_mark[mc_b]
+                        andel_ut = np.where(den_ut > 0.0, w_arr / np.maximum(den_ut, 1e-30), 0.0)
+                        np.add.at(fb, mc_b, f_tak_rest[mc_b] * andel_ut)
+                f_tak_per_b_W.append(np.where(Wf, fb, 0.0))
+
+            har_bas_kalla = (tot_in_bbox_mark > 0.0) | (tot_ut_bbox_mark > 0.0)
+            pure_outside_W = np.where(Wf & ~har_bas_kalla, f_tak_m3_f, 0.0)
+        elif har_f_tak:
+            pure_outside_W = np.where(Wf, f_tak_m3_f, 0.0)
+
+        # 3. Klustra överlappande scenario- och baslinjebyggnader (1-1 eller sammanslagna).
+        n_tot_k = n_g + n_bas
+        uf = list(range(n_tot_k))
+
+        def _hitta(x: int) -> int:
+            while uf[x] != x:
+                uf[x] = uf[uf[x]]
+                x = uf[x]
+            return x
+
+        def _foga(x: int, y: int) -> None:
+            rx, ry = _hitta(x), _hitta(y)
+            if rx != ry:
+                uf[ry] = rx
 
         for g in range(n_g):
-            sel_m = tv.mal_grupp == g
-            if ar_grans[g] and oforandrad[g] and self._f_tak_bbox_area_m2 is not None:
-                # Oförändrad gränsbyggnad: dess W-bidrag ligger i `diff_W`, ring/yttre i `f.vol`.
-                ny_mal_vikt[sel_m] = 0.0
-                ny_ut_vikt[g] = 0.0
-            elif ar_grans[g]:
-                # Ändrad/ny byggnad nära kanten (eller ingen `tak_per_cell`):
-                # målceller i ringen får inte dubbelräkna basens ring-takvatten, men nya tillägg
-                # på ringceller läggs in på mottagande yttre lövnod.
-                mal_c = tv.mal_cell[sel_m]
-                i_ring = ring_f[mal_c]
-                if np.any(i_ring) and k_W_list[g] > 0 and kvar_ledn > 0.0:
-                    w_ring = ny_mal_vikt[sel_m][i_ring]
-                    c_ring = mal_c[i_ring]
-                    vol_g_W = float(k_W_list[g]) * cell_area * regn_f * kvar_ledn
-                    for cc, ww in zip(c_ring.tolist(), w_ring.tolist(), strict=True):
-                        nid_r = int(ct[cc])
-                        if nid_r >= 0:
-                            extra[nid_r] = extra.get(nid_r, 0.0) + vol_g_W * float(ww)
-                    ny_mal_vikt[sel_m] = np.where(i_ring, 0.0, ny_mal_vikt[sel_m])
-                if not har_yttre_geokant:
-                    ny_ut_vikt[g] = 0.0
-                if k_tot_list[g] > 0 and k_W_list[g] < k_tot_list[g]:
-                    dyna_skala[g] = float(k_W_list[g]) / float(k_tot_list[g])
+            gt = g_taks[g]
+            for b_idx in range(n_bas):
+                if bool(np.any(gt & b_taks[b_idx])):
+                    _foga(g, n_g + b_idx)
 
-        # Om oförändrade gränsbyggnader även träffade HAV-celler i W, skicka det via `ut_vikt`
-        # så total ut-volym och in-volym stämmer mot full geografi.
-        if diff_W_hav_m3 > 0.0 and kvar_ledn > 0.0 and regn_f > 0.0:
-            for g in np.flatnonzero(ar_grans & oforandrad):
-                if k_W_list[g] > 0:
-                    ny_ut_vikt[g] = diff_W_hav_m3 / (
-                        float(k_W_list[g]) * cell_area * regn_f * kvar_ledn
+        kluster: dict[int, tuple[list[int], list[int]]] = {}
+        for g in range(n_g):
+            r = _hitta(g)
+            kluster.setdefault(r, ([], []))[0].append(g)
+        for b_idx in range(n_bas):
+            r = _hitta(n_g + b_idx)
+            kluster.setdefault(r, ([], []))[1].append(b_idx)
+
+        ny_mal_vikt = tv.mal_vikt.copy()
+        ny_ut_vikt = tv.ut_vikt.copy()
+        dyna_skala: dict[int, float] = {}
+        hav_tillagg_m3 = 0.0
+
+        def _placera_volym_i_nod_eller_hav(cell_idx: int, vol_m3: float) -> None:
+            nonlocal hav_tillagg_m3
+            if vol_m3 <= 0.0:
+                return
+            nid_c = int(ct[cell_idx])
+            if nid_c >= 0:
+                extra[nid_c] = extra.get(nid_c, 0.0) + vol_m3
+            elif nid_c == HAV_NOD_ID:
+                hav_tillagg_m3 += vol_m3
+
+        def _yttre_grann_nod(g: int) -> int | None:
+            """Hittar ansluten yttre lövnod intill byggnad `g`:s yttre ring/kant."""
+            if har_yttre_geokant:
+                return None
+            # Närmaste aktiva ring- eller granncell utanför `g` med ct >= 0.
+            gt = g_taks[g]
+            grann = ndimage.binary_dilation(gt, structure=struct3) & ~gt & ring
+            for c_idx in np.flatnonzero(grann.ravel()).tolist():
+                nid_c = int(ct[c_idx])
+                if nid_c >= 0:
+                    return nid_c
+            return None
+
+        # 4. Fördela takvatten exakt per kluster (Fall A, B, C och blandade fall).
+        for g_lista, b_lista in kluster.values():
+            if not g_lista:
+                # Helt riven baslinjebyggnad: inget takvatten i W.
+                continue
+
+            ar_oforandrad = (
+                har_f_tak
+                and all(bool(oforandrad_g[g]) for g in g_lista)
+                and all(bool(oforandrad_b[b_idx]) for b_idx in b_lista)
+            )
+            har_grans = any(bool(ar_grans[g]) for g in g_lista) or any(
+                bool(ar_grans_b[b_idx]) for b_idx in b_lista
+            )
+
+            if not har_grans:
+                # Strikt inre byggnad (oförändrad, ändrad eller ny): tv hanterar allt på W.
+                continue
+
+            if ar_oforandrad:
+                # Oförändrad gränsbyggnad:
+                # - Utanför bbox (ut_vikt > 0): hämta exakt basandel `f_tak_per_b_W` på W.
+                # - Helt inom bbox (ut_vikt == 0): skala W-vikten med (k_W + k_ring) / k_W.
+                behov_utifrån = any(float(tv.ut_vikt[g]) > 0.0 for g in g_lista)
+                if not behov_utifrån:
+                    for g in g_lista:
+                        sel_m = g_sels[g]
+                        mal_c = g_mal_cs[g]
+                        i_W = Wf[mal_c]
+                        i_ring = ~i_W
+                        kw = int(k_W_g[g])
+                        ktot = int(kw + k_ring_g[g])
+                        if kw > 0:
+                            ny_mal_vikt[sel_m] = np.where(
+                                i_W, ny_mal_vikt[sel_m] * (float(ktot) / float(kw)), 0.0
+                            )
+                        else:
+                            for cc, ww in zip(
+                                mal_c[i_W].tolist(), ny_mal_vikt[sel_m][i_W].tolist(), strict=True
+                            ):
+                                _placera_volym_i_nod_eller_hav(
+                                    int(cc),
+                                    float(ktot) * cell_area * regn_f * kvar_ledn * float(ww),
+                                )
+                            ny_mal_vikt[sel_m] = 0.0
+                        ny_ut_vikt[g] = 0.0
+                        if ktot > 0 and kw < ktot:
+                            dyna_skala[g] = float(kw) / float(ktot)
+                else:
+                    for g in g_lista:
+                        ny_mal_vikt[g_sels[g]] = 0.0
+                        ny_ut_vikt[g] = 0.0
+                    sum_fb = np.zeros(n_celler, dtype=np.float64)
+                    for b_idx in b_lista:
+                        sum_fb += f_tak_per_b_W[b_idx]
+                    for c_idx in np.flatnonzero(sum_fb > 0.0).tolist():
+                        if eff_slag_f[c_idx] != MARKSLAG_BYGGNAD:
+                            _placera_volym_i_nod_eller_hav(int(c_idx), float(sum_fb[c_idx]))
+                continue
+
+            # Ändrad eller ny gränsbyggnad (Fall A: terräng ändrad vid gränsbyggnad;
+            # Fall C: gränsbyggnad utvidgad in i W; eller ny byggnad vid ring).
+            v_bas_W_c = float(sum(float(np.sum(f_tak_per_b_W[b_idx])) for b_idx in b_lista))
+            k_W_bas_c = int(sum(int(k_W_b[b_idx]) for b_idx in b_lista))
+            k_W_ny_c = int(sum(int(k_W_g[g]) for g in g_lista))
+            v_target_c = (
+                v_bas_W_c + float(k_W_ny_c - k_W_bas_c) * cell_area * regn_f * kvar_ledn
+                if har_f_tak
+                else float(k_W_ny_c) * cell_area * regn_f * kvar_ledn
+            )
+            v_tv_c = float(k_W_ny_c) * cell_area * regn_f * kvar_ledn
+            skala_c = (v_target_c / v_tv_c) if (v_tv_c > 0.0 and v_target_c >= 0.0) else 0.0
+
+            for g in g_lista:
+                sel_m = g_sels[g]
+                mal_c = g_mal_cs[g]
+                i_ring = ring_f[mal_c]
+                kw = int(k_W_g[g])
+                ktot = int(kw + k_ring_g[g])
+                vol_g_ny = float(kw) * cell_area * regn_f * kvar_ledn * skala_c
+
+                if vol_g_ny > 0.0:
+                    if np.any(i_ring):
+                        w_ring = ny_mal_vikt[sel_m][i_ring]
+                        for cc, ww in zip(mal_c[i_ring].tolist(), w_ring.tolist(), strict=True):
+                            _placera_volym_i_nod_eller_hav(int(cc), vol_g_ny * float(ww))
+                    ny_mal_vikt[sel_m] = np.where(i_ring, 0.0, ny_mal_vikt[sel_m] * skala_c)
+
+                    ut_v = float(ny_ut_vikt[g]) * skala_c
+                    if ut_v > 0.0:
+                        yttre_nid = _yttre_grann_nod(g)
+                        if yttre_nid is not None:
+                            extra[yttre_nid] = extra.get(yttre_nid, 0.0) + vol_g_ny * float(
+                                tv.ut_vikt[g]
+                            )
+                            ny_ut_vikt[g] = 0.0
+                        else:
+                            ny_ut_vikt[g] = ut_v
+                else:
+                    ny_mal_vikt[sel_m] = 0.0
+                    ny_ut_vikt[g] = 0.0
+
+                if ktot > 0 and kw < ktot:
+                    dyna_skala[g] = float(kw) / float(ktot)
+
+            if v_tv_c == 0.0 and v_target_c > 0.0:
+                # Byggnaden ligger helt i ringen men W-målen fick ny terräng / utökning:
+                # fördela v_target_c jämnt över g:s W-målceller.
+                mal_w_alla = np.concatenate(
+                    [g_mal_cs[g][Wf[g_mal_cs[g]]] for g in g_lista]
+                )
+                if mal_w_alla.size:
+                    per_c = v_target_c / float(mal_w_alla.size)
+                    for cc in mal_w_alla.tolist():
+                        _placera_volym_i_nod_eller_hav(int(cc), per_c)
+
+        # 5. Rena ytterbyggnader utanför bbox vars vatten faller direkt på aktiva celler i W.
+        for c_idx in np.flatnonzero(pure_outside_W > 0.0).tolist():
+            if eff_slag_f[c_idx] != MARKSLAG_BYGGNAD:
+                _placera_volym_i_nod_eller_hav(int(c_idx), float(pure_outside_W[c_idx]))
+
+        # Om extra takvatten från yttre byggnader föll på HAV-celler i W, skicka via `ut_vikt`.
+        if hav_tillagg_m3 > 0.0 and kvar_ledn > 0.0 and regn_f > 0.0:
+            for g in range(n_g):
+                if k_W_g[g] > 0:
+                    ny_ut_vikt[g] = float(ny_ut_vikt[g]) + hav_tillagg_m3 / (
+                        float(k_W_g[g]) * cell_area * regn_f * kvar_ledn
                     )
                     break
 
@@ -1742,6 +1965,7 @@ def forbered_geografi_eller_koa(
     takvatten_andel_ledning: float = 0.0,
     anvand_rust: bool | None = None,
     jobbko: Any | None = None,
+    lagring: Any | None = None,
     arbetare_aktiv: bool | None = None,
     org_id: str = "system",
     konto_id: str = "system",
@@ -1758,7 +1982,8 @@ def forbered_geografi_eller_koa(
 
     Över `STANDARD_MAX_GEOGRAFI_CELLER` (`12_000_000`):
     - Om `arbetare_aktiv` (`FLODEN_ARBETARE_AKTIV=1`) och `jobbko` är angivet samt
-      `dataklass == 'oppet'`: köar jobbet (`typ='batch'`, `uppdrag='uppstroms_forberakning'`).
+      `dataklass == 'oppet'`: laddar upp K1-bunten om `lagring` anges och köar jobbet
+      (`typ='batch'`, `uppdrag='uppstroms_forberakning'`).
     - Annars höjs `UppstromsFel` med tydlig svensk förklaring (aldrig tyst utlämning).
     """
     k1_path = Path(k1_rot)
@@ -1789,18 +2014,31 @@ def forbered_geografi_eller_koa(
                 f"beräkningsarbetare eftersom dataklassen är {dataklass!r} (kräver 'oppet')."
             )
         gid = geografi_id or k1_path.parent.name or "geografi"
+        in_nyckel = indata_nyckel or f"geografier/{gid}/{geografi_version}/k1.tar.gz"
+        ut_nyckel = resultat_nyckel or f"geografier/{gid}/{geografi_version}/uppstroms.tar.gz"
         nyttolast = skapa_uppstroms_arbetarnyttolast(
             geografi_id=gid,
             geografi_version=geografi_version,
             regn_m=regn_m,
             takvatten=takvatten,
             takvatten_andel_ledning=takvatten_andel_ledning,
-            indata_nyckel=indata_nyckel or f"geografier/{gid}/{geografi_version}/k1.tar.gz",
-            resultat_nyckel=(
-                resultat_nyckel or f"geografier/{gid}/{geografi_version}/uppstroms.tar.gz"
-            ),
+            indata_nyckel=in_nyckel,
+            resultat_nyckel=ut_nyckel,
             dataklass=dataklass,
         )
+        if anvand_rust is not None:
+            nyttolast["anvand_rust"] = bool(anvand_rust)
+        if lagring is not None:
+            import tempfile
+
+            from drift.arbetare import skapa_deterministisk_tar_gz
+
+            with tempfile.TemporaryDirectory(prefix="floden_upp_k1_") as tmp_str:
+                arkiv = Path(tmp_str) / "k1.tar.gz"
+                in_sha, in_bytes = skapa_deterministisk_tar_gz(k1_path, arkiv)
+                lagring.ladda_upp_fil(arkiv, in_nyckel)
+                nyttolast["indata_sha256"] = in_sha
+                nyttolast["indata_storlek_byte"] = in_bytes
         post = jobbko.lagg_till(
             org_id=org_id,
             konto_id=konto_id,
@@ -1825,10 +2063,14 @@ def forbered_geografi_eller_koa(
     rutor_z_osak_slag: list[
         tuple[GeoTransformInfo, NDArray[np.float32], NDArray[np.float32], NDArray[np.uint8]]
     ] = []
-    rec_rutor: list[tuple[GeoTransformInfo, NDArray[np.bool_]]] = []
+    rec_lista: list[NDArray[np.bool_] | None] = []
+    har_recipient = False
     bryt_alla: list[BrytlinjePost] = []
     opp_alla: list[OppningPost] = []
     tak_alla: list[TakPolygon] = []
+    sedda_bryt: set[Any] = set()
+    sedda_opp: set[Any] = set()
+    sedda_tak: set[str] = set()
     ruta_ider: list[str] = []
     for child in sorted(k1_path.iterdir()):
         if not child.is_dir() or not (child / "mark.tif").is_file():
@@ -1848,14 +2090,35 @@ def forbered_geografi_eller_koa(
         )
         rec_f = child / "recipient.tif"
         if rec_f.is_file():
-            rr, rg = las_geotiff(rec_f)
-            rec_rutor.append((rg, np.asarray((rr > 0) & (rr != 255), dtype=bool)))
+            rr, _ = las_geotiff(rec_f)
+            rec_lista.append(np.asarray((rr > 0) & (rr != 255), dtype=bool))
+            har_recipient = True
+        else:
+            rec_lista.append(None)
         if (child / "brytlinjer.gpkg").is_file():
-            bryt_alla.extend(las_brytlinjer_fran_gpkg(child / "brytlinjer.gpkg"))
+            for b in las_brytlinjer_fran_gpkg(child / "brytlinjer.gpkg"):
+                nyckel_b = (
+                    b.typ,
+                    b.hojd_m,
+                    tuple(b.koordinater),
+                    b.z_kron_rh2000,
+                    b.z_botten_rh2000,
+                    b.tvarfall,
+                )
+                if nyckel_b not in sedda_bryt:
+                    sedda_bryt.add(nyckel_b)
+                    bryt_alla.append(b)
         if (child / "oppningar.gpkg").is_file():
-            opp_alla.extend(las_oppningar_fran_gpkg(child / "oppningar.gpkg"))
+            for o in las_oppningar_fran_gpkg(child / "oppningar.gpkg"):
+                nyckel_o = (o.typ, o.bredd_m, o.botten_rh2000, tuple(o.koordinater))
+                if nyckel_o not in sedda_opp:
+                    sedda_opp.add(nyckel_o)
+                    opp_alla.append(o)
         if takvatten and (child / "byggnader.gpkg").is_file():
-            tak_alla.extend(las_takpolygoner(child / "byggnader.gpkg"))
+            for tp in las_takpolygoner(child / "byggnader.gpkg"):
+                if tp.byggnad_id not in sedda_tak:
+                    sedda_tak.add(tp.byggnad_id)
+                    tak_alla.append(tp)
 
     ov_varden: list[float] = []
     for rid in ruta_ider:
@@ -1869,18 +2132,29 @@ def forbered_geografi_eller_koa(
                 pass
     if len(rutor_z_osak_slag) == 1:
         mos_geo, mos_z, mos_osak, mos_slag = rutor_z_osak_slag[0]
+        mos_rec: NDArray[np.bool_] | None = rec_lista[0] if har_recipient else None
     else:
         ov_m = ov_varden[0] if ov_varden and all(x == ov_varden[0] for x in ov_varden) else 25.0
         mos_geo, mos_z, mos_osak, mos_slag = sammanfoga_rutor(
             rutor_z_osak_slag, overlapp_m=ov_m
         )
-    mos_rec: NDArray[np.bool_] | None = None
-    if rec_rutor:
-        mos_rec = np.zeros((mos_geo.hojd, mos_geo.bredd), dtype=bool)
-        for rg, rm in rec_rutor:
-            rr0 = int(round((mos_geo.y_max - rg.y_max) / mos_geo.pixelstorlek_y))
-            cc0 = int(round((rg.x_min - mos_geo.x_min) / mos_geo.pixelstorlek_x))
-            mos_rec[rr0 : rr0 + rm.shape[0], cc0 : cc0 + rm.shape[1]] |= rm
+        mos_rec = None
+        if har_recipient:
+            rec_data = [
+                (
+                    g,
+                    np.zeros_like(mz, dtype=np.float32),
+                    np.zeros_like(oz, dtype=np.float32),
+                    (
+                        rm.astype(np.uint8)
+                        if rm is not None
+                        else np.zeros(mz.shape, dtype=np.uint8)
+                    ),
+                )
+                for (g, mz, oz, _), rm in zip(rutor_z_osak_slag, rec_lista, strict=True)
+            ]
+            _, _, _, mos_rec_u8 = sammanfoga_rutor(rec_data, overlapp_m=ov_m)
+            mos_rec = np.asarray(mos_rec_u8 > 0, dtype=bool)
 
     graf = bygg_sankgraf(
         mos_z,
@@ -1893,12 +2167,17 @@ def forbered_geografi_eller_koa(
         anvand_rust=anvand_rust,
     )
     if takvatten:
+        oppning_mask = np.asarray(
+            (mos_slag == MARKSLAG_BYGGNAD) & (graf.markslag != MARKSLAG_BYGGNAD),
+            dtype=np.bool_,
+        )
         tv = bygg_takvatten(
             graf.mark_z,
             graf.markslag,
             graf.geo,
             byggnader=tak_alla,
             andel_ledning=takvatten_andel_ledning,
+            oppning_mask=oppning_mask if np.any(oppning_mask) else None,
         )
         graf = replace(graf, takvatten=tv)
     res = statisk_fyllning(graf, float(regn_m))
@@ -1915,3 +2194,107 @@ def forbered_geografi_eller_koa(
         anvand_rust=anvand_rust,
     )
     return {"status": "klar", "mapp": str(ut_path), "meta": meta, "antal_celler": antal_celler}
+
+
+def installera_uppstroms_resultat(
+    *,
+    mal_mapp: str | Path,
+    resultat_arkiv: str | Path | None = None,
+    resultat_nyckel: str | None = None,
+    lagring: Any | None = None,
+    forvantad_sha256: str | None = None,
+    manifest_fil: str | Path | None = None,
+    geomapp: str | Path | None = None,
+    geografi_id: str | None = None,
+    geografi_version: str | None = None,
+) -> dict[str, Any]:
+    """Hämtar och packar upp K52-resultatbunt säkert och uppdaterar ev. K46-manifestet."""
+    import secrets
+    import shutil
+    import tempfile
+
+    from drift.arbetare import packa_upp_tar_gz_sakert
+    from gemensamt.hash import sha256_fil
+
+    mal_path = Path(mal_mapp).resolve()
+    with tempfile.TemporaryDirectory(prefix="floden_upp_inst_") as tmp_str:
+        tmp_rot = Path(tmp_str)
+        if resultat_arkiv is not None:
+            arkiv = Path(resultat_arkiv)
+        else:
+            if not resultat_nyckel or lagring is None:
+                raise UppstromsFel(
+                    "installera_uppstroms_resultat kräver `resultat_arkiv` eller "
+                    "`resultat_nyckel` + `lagring`."
+                )
+            arkiv = tmp_rot / "uppstroms.tar.gz"
+            lagring.ladda_ner_fil(str(resultat_nyckel), arkiv)
+
+        staging = tmp_rot / "staging"
+        packa_upp_tar_gz_sakert(arkiv, staging, forvantad_sha256=forvantad_sha256)
+
+        kalla: Path | None = None
+        for kand in (staging, staging / "uppstroms", staging / "resultat"):
+            if (kand / "meta.json").is_file():
+                kalla = kand
+                break
+        if kalla is None:
+            raise UppstromsFel("Resultatbunten saknar K52-filen meta.json.")
+
+        forb = Forberakning.las(kalla)
+        mal_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_mal = mal_path.parent / f".{mal_path.name}.tmp_{secrets.token_hex(4)}"
+        if tmp_mal.exists():
+            shutil.rmtree(tmp_mal)
+        shutil.copytree(kalla, tmp_mal)
+        gammal = mal_path.parent / f".{mal_path.name}.old_{secrets.token_hex(4)}"
+        if mal_path.exists():
+            os.replace(mal_path, gammal)
+        try:
+            os.replace(tmp_mal, mal_path)
+        except BaseException:
+            if gammal.exists() and not mal_path.exists():
+                os.replace(gammal, mal_path)
+            shutil.rmtree(tmp_mal, ignore_errors=True)
+            raise
+        if gammal.exists():
+            shutil.rmtree(gammal, ignore_errors=True)
+
+    meta_sha = sha256_fil(mal_path / "meta.json")
+    eff_manifest: Path | None = Path(manifest_fil) if manifest_fil is not None else None
+    if eff_manifest is None and geomapp is not None and geografi_id and geografi_version:
+        from geografi.modell import versionsmapp
+
+        eff_manifest = versionsmapp(Path(geomapp), geografi_id, geografi_version) / "manifest.json"
+
+    if eff_manifest is not None:
+        if not eff_manifest.is_file():
+            raise UppstromsFel(f"K46-manifest saknas för uppdatering: {eff_manifest}")
+        m_data = json.loads(eff_manifest.read_text(encoding="utf-8"))
+        forb_dict = dict(m_data.get("forberakningar") or {})
+        ver_rot = eff_manifest.resolve().parent
+        mapp_varde = (
+            mal_path.relative_to(ver_rot).as_posix()
+            if mal_path.is_relative_to(ver_rot)
+            else str(mal_path)
+        )
+        forb_dict["uppstroms"] = {
+            "kontrakt": FORMAT,
+            "mapp": mapp_varde,
+            "regn_m": float(forb.meta["regn_m"]),
+            "px": float(forb.px),
+            "takvatten": bool(forb.meta.get("takvatten", False)),
+            "sha256_meta": meta_sha,
+        }
+        m_data["forberakningar"] = forb_dict
+        eff_manifest.write_text(
+            json.dumps(m_data, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+    return {
+        "mapp": str(mal_path),
+        "meta": forb.meta,
+        "sha256_meta": meta_sha,
+        "manifest": str(eff_manifest) if eff_manifest is not None else None,
+    }

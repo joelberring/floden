@@ -12,7 +12,7 @@
   "andel_ratt_djupklass": 0.9698,
   "punkter_mer_an_en_klass_for_lag": 0,
   "medianfel_m": 0.0,
-  "max_fel_m": 0.9998,
+  "max_fel_m": 1.105,
   "min_fel_m": -0.1726,
   "mottagare_andring_over_5cm": 3,
   "mottagare_ratt_tecken_antal": 3,
@@ -33,9 +33,9 @@
       "facit_fore_m": 3.0174,
       "facit_efter_m": 3.0167,
       "facit_diff_m": -0.0007,
-      "upp_fore_m": 4.0167,
-      "upp_efter_m": 4.001,
-      "upp_diff_m": -0.0158,
+      "upp_fore_m": 4.1219,
+      "upp_efter_m": 4.1066,
+      "upp_diff_m": -0.0153,
       "ratt_tecken": true
     },
     {
@@ -109,6 +109,6 @@
     ],
     "takvatten_deduplicerad": true
   },
-  "tid_s": 20.41,
+  "tid_s": 10.85,
   "godkand_2026_12_04": true
 }

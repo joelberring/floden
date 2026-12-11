@@ -563,21 +563,90 @@ def sparr_orsak_indata_for_arbetare(
                     if fel := _kontrollera_k46_manifest(mfil, oppenhet, geomapp=geomapp):
                         return fel
 
-    # Kontrollera ev. explicit geografi i nyttolasten.
-    if (
-        isinstance(nyttolast.get("geografi"), str)
-        and nyttolast["geografi"].strip()
-        and geomapp is not None
-    ):
-        from geografi.modell import GeografiFel, tolka_ref, versionsmapp
+    for n_namn in ("indata_nyckel", "resultat_nyckel"):
+        if n_namn in nyttolast and nyttolast[n_namn] is not None:
+            n_val = nyttolast[n_namn]
+            if not isinstance(n_val, str) or not n_val.strip():
+                return f"ogiltig {n_namn}: får inte vara tom"
+            if n_val.strip().startswith("/"):
+                return f"ogiltig {n_namn}: får inte börja med '/'"
+            try:
+                _normalisera_nyckel(n_val)
+            except ObjektLagringFel:
+                return f"ogiltig {n_namn}: otillåten objektnyckel"
 
-        try:
-            gid, gver = tolka_ref(str(nyttolast["geografi"]).strip())
-            mfil = versionsmapp(geomapp, gid, gver) / "manifest.json"
-        except GeografiFel:
-            return "nyttolastens geografireferens är ogiltig"
-        if fel := _kontrollera_k46_manifest(mfil, oppenhet, geomapp=geomapp):
-            return fel
+    # Kontrollera ev. explicit geografi i nyttolasten.
+    har_uppstroms_verifiering = False
+    verifierad_k46_ref: tuple[str, str] | None = None
+    geo_raw = nyttolast.get("geografi")
+    if isinstance(geo_raw, str) and geo_raw.strip():
+        if geomapp is None:
+            if nyttolast.get("uppdrag") == "uppstroms_forberakning":
+                return "uppstroms_forberakning med geografi kräver geomapp för K46-verifiering"
+        else:
+            from geografi.modell import GeografiFel, tolka_ref, versionsmapp
+
+            try:
+                gid, gver = tolka_ref(geo_raw.strip())
+                mfil = versionsmapp(geomapp, gid, gver) / "manifest.json"
+            except GeografiFel:
+                return "nyttolastens geografireferens är ogiltig"
+            if fel := _kontrollera_k46_manifest(mfil, oppenhet, geomapp=geomapp):
+                return fel
+            har_uppstroms_verifiering = True
+            verifierad_k46_ref = (gid, gver)
+
+    if nyttolast.get("uppdrag") == "uppstroms_forberakning":
+        gid_raw = nyttolast.get("geografi_id")
+        if isinstance(gid_raw, str) and gid_raw.strip():
+            if geomapp is None:
+                return "uppstroms_forberakning med geografi_id kräver geomapp för K46-verifiering"
+            if verifierad_k46_ref is None:
+                gver_raw = str(nyttolast.get("geografi_version") or "v1").strip()
+                from geografi.modell import GeografiFel, tolka_ref, versionsmapp
+
+                try:
+                    gid, gver = tolka_ref(f"{gid_raw.strip()}@{gver_raw}")
+                    mfil = versionsmapp(geomapp, gid, gver) / "manifest.json"
+                except GeografiFel:
+                    return "uppstroms_forberakning har ogiltig geografi_id/geografi_version"
+                if fel := _kontrollera_k46_manifest(mfil, oppenhet, geomapp=geomapp):
+                    return fel
+                har_uppstroms_verifiering = True
+                verifierad_k46_ref = (gid, gver)
+        k1_raw = nyttolast.get("k1_mapp")
+        if isinstance(k1_raw, str) and k1_raw.strip():
+            har_uppstroms_verifiering = True
+        for m_nyckel in ("manifest", "geografi_manifest"):
+            if m_nyckel in nyttolast and nyttolast[m_nyckel] is not None:
+                m_val = nyttolast[m_nyckel]
+                if not isinstance(m_val, str) or not m_val.strip():
+                    return f"uppstroms_forberakning: {m_nyckel} får inte vara tom"
+                har_uppstroms_verifiering = True
+        if not har_uppstroms_verifiering:
+            return "uppstroms_forberakning saknar verifierat öppet K46-manifest eller k1_mapp"
+        in_nyckel_raw = nyttolast.get("indata_nyckel")
+        har_fraga = isinstance(nyttolast.get("fraga_fil"), str) and bool(
+            str(nyttolast["fraga_fil"]).strip()
+        )
+        if isinstance(in_nyckel_raw, str) and in_nyckel_raw.strip() and not har_fraga:
+            if verifierad_k46_ref is None:
+                return (
+                    "uppstroms_forberakning med indata_nyckel kräver verifierat öppet "
+                    "K46-manifest i geomapp (geografi_id + geografi_version)"
+                )
+            norm_in = _normalisera_nyckel(in_nyckel_raw)
+            gid_v, gver_v = verifierad_k46_ref
+            tillatna_prefix = (
+                f"geografier/{gid_v}/{gver_v}/",
+                f"geografi/{gid_v}/{gver_v}/",
+                f"uppstroms/{gid_v}/{gver_v}/",
+            )
+            if not norm_in.startswith(tillatna_prefix):
+                return (
+                    "uppstroms_forberakning: indata_nyckel tillhör inte den verifierade "
+                    f"K46-geografin ({gid_v}@{gver_v})"
+                )
 
     # Rekursiv genomgång av sökvägar i nyttolasten.
     def _inspektera(obj: Any, nyckel: str = "") -> str | None:
@@ -965,9 +1034,12 @@ def _sanera_nyttolast_for_arbetare(
         "korning_id",
         "uppdrag",
         "geografi",
+        "geografi_id",
         "geografi_version",
         "regn_m",
         "takvatten",
+        "takvatten_andel_ledning",
+        "anvand_rust",
         "uppskattad_tid_s",
         "precision",
         "subgrid_faktor",
@@ -1188,9 +1260,11 @@ def _handle_lease(
 
     raw_nyckel = jobb.nyttolast.get("indata_nyckel")
     if isinstance(raw_nyckel, str) and raw_nyckel.strip():
-        eff_indata_nyckel = _normalisera_nyckel(raw_nyckel.strip())
-        sha_val = str(jobb.nyttolast.get("indata_sha256", "")).strip()
+        if raw_nyckel.strip().startswith("/"):
+            raise FlodenWebbFel("Ogiltig indata_nyckel i jobbnyttolast.", status_kod=400)
         try:
+            eff_indata_nyckel = _normalisera_nyckel(raw_nyckel.strip())
+            sha_val = str(jobb.nyttolast.get("indata_sha256", "")).strip()
             storlek = lagring.objekt_storlek(eff_indata_nyckel)
             get_url = lagring.presigned_url(eff_indata_nyckel, giltig_s=INDATA_PRESIGNED_GILTIG_S)
         except ObjektLagringFel as exc:

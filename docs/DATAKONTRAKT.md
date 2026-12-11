@@ -1370,21 +1370,21 @@ En förberäknad K52-katalog innehåller hela geografins tillrinningsunderlag s�
 
 | Fil | Typ | Innehåll |
 | --- | --- | --- |
-| `meta.json` | JSON | Metadata, parametrar och SHA-256-kontrollsummor: `kontrakt = "floden-uppstroms-forberakning/v1"`, `geo`, `regn_m`, `takvatten`, `takvatten_andel_ledning`, `antal_noder`, `har_recipient`, `brytlinjer`, `k1_kontrollsummor`, `sha256_ct`, `sha256_z`, `sha256_aktiv`, `sha256_vol`, `sha256_noder`, valfria `sha256_recipient`, `sha256_brytlinjer`, `sha256_tak_per_cell` |
+| `meta.json` | JSON | Metadata, parametrar och SHA-256-kontrollsummor: `kontrakt = "floden-uppstroms-forberakning/v1"`, `format`, `x_min`, `y_max`, `px`, `form`, `epsg`, `regn_m`, `takvatten`, `takvatten_andel_ledning`, `avtappning_mm_h`, `forluster`, `noder`, `lov`, `rotsankor`, `overforingar`, `kvar_i_sankor_m3`, `har_recipient`, `brytlinjer`, `k1_kontrollsummor`, `sha256_ct`, `sha256_z`, `sha256_mark_z`, `sha256_aktiv`, `sha256_vol`, `sha256_noder`, `sha256_markslag`, valfria `sha256_recipient`, `sha256_brytlinjer`, `sha256_tak_per_cell` |
 | `ct.npy` | `int32 [H, B]` | Lövcell → sänknod-id (EPSG:3011, `HAV_NOD_ID = -1` för öppna recipienter/yttre utlopp, `BYGGNAD_NOD_ID = -2` för byggnadsceller) |
 | `z.npy` | `float32 [H, B]` | Geografins markhöjd inklusive brytlinjer/byggnader i RH 2000 |
 | `aktiv.npy` | `bool [H, B]` | Aktiva markceller |
-| `vol.npy` | `float64 [antal_noder]` | Totalt avrunnen volym uppströms respektive sänknod vid referensregnet `regn_m` (m³) |
-| `noder.npz` | NumPy `.npz` | Nodernas egenskaper: `id`, `overfall_z`, `utlopp_r`, `utlopp_c`, `utlopp_till`, `trappvol`, `max_lov_z`, `slutsanka`, `hinder_z`, `utlopp_till_rec` |
+| `vol.npy` | `float32 [H, B]` | `cellvolym` (m³ vatten per cell i geografin vid referensregnet `regn_m`) |
+| `noder.npz` | NumPy `.npz` | Nodernas egenskaper: `forald`, `ut_lov`, `overfall`, `niva`, `ar_lov`, `barn`, `lov_in`, `rot`, `mott_rot`, `overforingar`, `overfall_cell`, `ut_till_rec` |
 | `recipient.npy` *(valfri)* | `bool [H, B]` | Öppna recipienter (`recipient.tif` i geografin) där `ct == HAV_NOD_ID` |
 | `brytlinjer.json` *(valfri)* | JSON | Geografins brytlinjer (lista av `BrytlinjePost`-objekt i EPSG:3011) så kantbarriärer bevaras även utanför `projektrutan` |
 | `tak_per_cell.npy` *(valfri)* | `float32 [H, B]` | Geografins takvattenfördelning per markcell (m³ vid `regn_m`), så takvatten från byggnader som sträcker sig över den 1-cellsbreda gränsringen runt `projektrutan` inte dubbelräknas |
 
 **Ogiltigförklaringsregel (strikt SHA-256- och gränsringkontroll, körs alltid i `skarva` / `skarva_med_utokning`):**
 En K52-förberäkning är giltig för en körning bara om samtliga fyra villkor uppfylls (annars höjs `UppstromsFel`):
-1. **Regn och rutnät:** `regn_m` matchar exakt (`<= 1e-6 m` skillnad), cellstorleken (`dx_m`, `dy_m`) matchar exakt och `projektruta` ligger inom geografins rutnät (med 1-cellsbred ring).
-2. **Konservativ takvattenregel:** `takvatten=True` i projektet kräver `meta["takvatten"] is True` (och att `takvatten_andel_ledning` stämmer). Om projektet har `takvatten=False` accepteras även en förberäkning med `takvatten=False`.
+1. **Regn och rutnät:** `regn_m` matchar exakt (`<= 1e-6 m` skillnad), cellstorleken (`px`) matchar exakt och `projektruta` ligger inom geografins rutnät (med 1-cellsbred ring).
+2. **Konservativ takvattenregel:** `takvatten=True` i projektet kräver `meta["takvatten"] is True` (och att `meta["takvatten_andel_ledning"]` stämmer mot frågans `takvatten_andel_ledning`). Om projektet har `takvatten=False` accepteras även en förberäkning med `takvatten=True`.
 3. **K1-rutor (`k1_kontrollsummor`):** Alla K1-rutor i `k1_kontrollsummor` måste finnas i projektets underlag. Rutor som *inte* överlappar `projektrutan` måste ha identisk SHA-256 för `mark.tif` samt alla närvarande av `markslag.tif`, `brytlinjer.gpkg`, `oppningar.gpkg` och `recipient.tif`. (Bakåtkompatibel form med enbart sträng-hash för `mark.tif` kontrolleras på samma sätt mot `mark.tif`.)
-4. **Överlappande K1-rutor (1-cellsring):** För rutor som överlappar `projektrutan` får projektet ändra mark, markslag, byggnader, brytlinjer, öppningar och recipienter *inne i* `projektrutan`, men den 1-cellsbreda gränsringen direkt utanför `projektrutan` kontrolleras cell för cell mot `z.npy`, basmarkslag samt ev. `recipient.npy` (annars fel).
+4. **Överlappande K1-rutor (1-cellsring):** För rutor som överlappar `projektrutan` får projektet ändra mark, markslag, byggnader, brytlinjer, öppningar och recipienter *inne i* `projektrutan`, men den 1-cellsbreda gränsringen direkt utanför `projektrutan` kontrolleras cell för cell mot `aktiv.npy`, `z.npy` (`eff_z[ring & aktiv]` mot `z[ring & aF]`) samt `recipient.npy` (`rec_bbox[ring & aktiv]` mot `recipient[ring & aF]`, annars fel).
 
 **K21-resultatcache:** När en K21-körning använder `uppstroms_forberakning` ingår `sha256` av K52-katalogens `meta.json` i jobbets cache-nyckel (`nyckel_objekt`), så regenerering på samma sökväg alltid ogiltigförklarar `ResultatCache`.
