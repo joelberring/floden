@@ -50,13 +50,18 @@ export interface DagsljusGpuResultat {
   /** Summan av buffertarna som skapades (beräknad, inte uppmätt VRAM). */
   gpu_buffrar_mb: number;
   berakningsplats: typeof BERAKNINGSPLATS_WEBGPU;
+  fonster: DagsljusFonster;
 }
+
+export type DagsljusFonster = readonly [number, number, number, number];
 
 export interface DagsljusKorAlternativ {
   /** Högsta antal strålsteg per pass (övre gräns, utan tidig avbrytning). */
   maxStegPerPass?: number;
   /** Körningen avbryts mellan två pass när den tagit längre tid än så här. */
   tidsgransMs?: number;
+  /** Resultatfönster `[r0, r1, c0, c1]` i mosaiken (resten är horisontomgivning, default `[0, ny, 0, nx]`). */
+  fonster?: DagsljusFonster;
 }
 
 /** Övre gräns för strålsteg i ett pass (utan tidig avbrytning, som i praktiken tar bort en stor del).
@@ -112,15 +117,40 @@ export function solbuffert(solbanor: readonly SolPunktGpu[]): Float32Array {
   return ut;
 }
 
-/** Högsta höjden i fältet (för skuggarens tidiga avbrytning). */
+/** Högsta höjden i fältet (för skuggarens tidiga avbrytning). Hoppar över icke-ändliga celler (NaN/Inf). */
 export function hogstaHojd(z: Float32Array): number {
   let m = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < z.length; i += 1) {
     const v = z[i] as number;
-    if (v > m) m = v;
+    if (Number.isFinite(v) && v > m) m = v;
   }
   if (!Number.isFinite(m)) throw new Error("Höjdfältet saknar ändliga värden.");
   return m;
+}
+
+/** Validerar och normaliserar resultatfönster `[r0, r1, c0, c1]` (default `[0, ny, 0, nx]`). */
+export function normaliseraFonster(
+  nx: number,
+  ny: number,
+  fonster?: DagsljusFonster,
+): [number, number, number, number] {
+  if (!fonster) return [0, ny, 0, nx];
+  const [r0, r1, c0, c1] = fonster;
+  if (
+    !Number.isInteger(r0) ||
+    !Number.isInteger(r1) ||
+    !Number.isInteger(c0) ||
+    !Number.isInteger(c1) ||
+    r0 < 0 ||
+    c0 < 0 ||
+    r1 > ny ||
+    c1 > nx ||
+    r0 >= r1 ||
+    c0 >= c1
+  ) {
+    throw new Error(`Ogiltigt fönster [${r0}, ${r1}, ${c0}, ${c1}] för rutnät ${ny}×${nx}.`);
+  }
+  return [r0, r1, c0, c1];
 }
 
 /** Den 48 byte stora uniform-bufferten som matchar `struct Params` i `dagsljus_horisont.wgsl`. */
@@ -129,7 +159,9 @@ export function packaDagsljusParams(
   z_max: number,
   rad_start = 0,
   rad_antal = indata.ny,
+  fonster?: DagsljusFonster,
 ): ArrayBuffer {
+  const [, , c0, c1] = normaliseraFonster(indata.nx, indata.ny, fonster);
   const buf = new ArrayBuffer(PARAMS_BYTE);
   const u32 = new Uint32Array(buf);
   const f32 = new Float32Array(buf);
@@ -143,6 +175,8 @@ export function packaDagsljusParams(
   f32[7] = z_max;
   u32[8] = rad_start >>> 0;
   u32[9] = rad_antal >>> 0;
+  u32[10] = c0 >>> 0;
+  u32[11] = c1 >>> 0;
   return buf;
 }
 
@@ -151,7 +185,7 @@ export function stralarPerCell(indata: DagsljusGpuIndata): number {
   return indata.n_riktningar + indata.solbanor.filter((s) => s.hojd_rad > 0).length;
 }
 
-/** Block av rader `[rad_start, rad_antal]` så att inget pass överstiger `maxSteg` strålsteg.
+/** Block av rader `[rad_start, rad_antal]` inom `fonster` så att inget pass överstiger `maxSteg` strålsteg.
  * Radantalet är en multipel av arbetsgruppens höjd när det går, så att inga trådar står tomma. */
 export function planeraPass(
   nx: number,
@@ -159,12 +193,15 @@ export function planeraPass(
   stralar: number,
   rmax_celler: number,
   maxSteg = STANDARD_MAX_STEG_PER_PASS,
+  fonster?: DagsljusFonster,
 ): Array<[number, number]> {
-  const stegPerRad = nx * Math.max(1, stralar) * (2 * rmax_celler + 4);
+  const [r0, r1, c0, c1] = normaliseraFonster(nx, ny, fonster);
+  const kolAntal = c1 - c0;
+  const stegPerRad = kolAntal * Math.max(1, stralar) * (2 * rmax_celler + 4);
   let rader = Math.max(1, Math.floor(maxSteg / stegPerRad));
   if (rader >= ARBETSGRUPP_Y) rader -= rader % ARBETSGRUPP_Y;
   const ut: Array<[number, number]> = [];
-  for (let r = 0; r < ny; r += rader) ut.push([r, Math.min(rader, ny - r)]);
+  for (let r = r0; r < r1; r += rader) ut.push([r, Math.min(rader, r1 - r)]);
   return ut;
 }
 
@@ -238,6 +275,8 @@ async function korPass(
 ): Promise<DagsljusGpuResultat> {
   const t0 = performance.now();
   const tidsgrans = alt.tidsgransMs ?? STANDARD_TIDSGRANS_MS;
+  const fonster = normaliseraFonster(indata.nx, indata.ny, alt.fonster);
+  const kolAntal = fonster[3] - fonster[2];
   const zMax = hogstaHojd(indata.z_m);
   const rikt = riktningsbuffert(indata.n_riktningar);
   const sol = solbuffert(indata.solbanor);
@@ -247,6 +286,7 @@ async function korPass(
     stralarPerCell(indata),
     indata.rmax_celler,
     alt.maxStegPerPass ?? STANDARD_MAX_STEG_PER_PASS,
+    fonster,
   );
   const skapade: GpuBufferLike[] = [];
   const buffert = (size: number, usage: number): GpuBufferLike => {
@@ -279,12 +319,12 @@ async function korPass(
     });
     for (let i = 0; i < pass.length; i += 1) {
       const [start, antal] = pass[i] as [number, number];
-      device.queue.writeBuffer(paramsBuf, 0, new Uint8Array(packaDagsljusParams(indata, zMax, start, antal)));
+      device.queue.writeBuffer(paramsBuf, 0, new Uint8Array(packaDagsljusParams(indata, zMax, start, antal, fonster)));
       const enc = device.createCommandEncoder();
       const p = enc.beginComputePass();
       p.setPipeline(pipeline);
       p.setBindGroup(0, bindGroup);
-      p.dispatchWorkgroups(Math.ceil(indata.nx / ARBETSGRUPP_X), Math.ceil(antal / ARBETSGRUPP_Y), 1);
+      p.dispatchWorkgroups(Math.ceil(kolAntal / ARBETSGRUPP_X), Math.ceil(antal / ARBETSGRUPP_Y), 1);
       p.end();
       device.queue.submit([enc.finish()]);
       if (device.queue.onSubmittedWorkDone) {
@@ -328,6 +368,7 @@ async function korPass(
       antal_pass: pass.length,
       gpu_buffrar_mb: bytes / (1024 * 1024),
       berakningsplats: BERAKNINGSPLATS_WEBGPU,
+      fonster,
     };
   } finally {
     for (const b of skapade) b.destroy();
@@ -357,6 +398,7 @@ export function horisontLutningReferens(
   eyIn: number,
 ): number {
   const z0 = z[r0 * nx + c0] as number;
+  if (!Number.isFinite(z0)) return Number.NaN;
   const ex = Math.abs(exIn) < AXEL_NOLL_SKUGGARE ? 0 : exIn;
   const ey = Math.abs(eyIn) < AXEL_NOLL_SKUGGARE ? 0 : eyIn;
   const aex = Math.abs(ex);
@@ -392,7 +434,9 @@ export function horisontLutningReferens(
       iy += 1;
     }
     if (cj < 0 || cj >= nx || ci < 0 || ci >= ny) break;
-    const dz = (z[ci * nx + cj] as number) - z0;
+    const zHinder = z[ci * nx + cj] as number;
+    if (!Number.isFinite(zHinder)) continue;
+    const dz = zHinder - z0;
     if (dz > 0) maxLutning = Math.max(maxLutning, dz / nam);
   }
   return maxLutning;
@@ -419,6 +463,12 @@ export function dagsljusReferens(
   const svf = new Float64Array(celler.length);
   const timmar = new Float64Array(celler.length);
   celler.forEach((idx, i) => {
+    const z0 = z[idx] as number;
+    if (!Number.isFinite(z0)) {
+      svf[i] = Number.NaN;
+      timmar[i] = Number.NaN;
+      return;
+    }
     const r0 = Math.floor(idx / nx);
     const c0 = idx % nx;
     let s = 0;

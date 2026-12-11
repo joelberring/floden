@@ -18,10 +18,10 @@ struct Params {
     rmax_celler: f32,
     steg_h: f32,
     z_max: f32,        // högsta höjden i fältet: strålen avbryts när inget hinder kan höja horisonten
-    rad_start: u32,    // första raden i det här passet
-    rad_antal: u32,    // antal rader i passet
-    _pad0: u32,
-    _pad1: u32,
+    rad_start: u32,    // första raden i det här passet (>= fonster_r0)
+    rad_antal: u32,    // antal rader i passet (inom [fonster_r0, fonster_r1))
+    _pad0: u32,        // valfri kolumnstart fonster_c0 (0 = 0)
+    _pad1: u32,        // valfri kolumnslut fonster_c1 (0 = nx)
 };
 
 struct SolPunkt {
@@ -100,6 +100,9 @@ fn horisont_lutning(r0: i32, c0: i32, z0: f32, ex_in: f32, ey_in: f32) -> f32 {
             break;
         }
         let z_hinder = z_m[u32(ci) * params.nx + u32(cj)];
+        if (z_hinder != z_hinder || (bitcast<u32>(z_hinder) & 0x7f800000u) == 0x7f800000u) {
+            continue;
+        }
         let dz = z_hinder - z0;
         if (dz > 0.0) {
             let lutning = dz / namnare;
@@ -113,13 +116,22 @@ fn horisont_lutning(r0: i32, c0: i32, z0: f32, ex_in: f32, ey_in: f32) -> f32 {
 @compute @workgroup_size(16, 4, 1)
 fn berakna_svf_och_soltimmar(@builtin(global_invocation_id) gid: vec3<u32>) {
     let rad = gid.y + params.rad_start;
-    if (gid.x >= params.nx || gid.y >= params.rad_antal || rad >= params.ny) {
+    let kol_start = params._pad0;
+    let kol_slut = select(min(params._pad1, params.nx), params.nx, params._pad1 == 0u);
+    let kol = gid.x + kol_start;
+    if (kol >= kol_slut || gid.y >= params.rad_antal || rad >= params.ny) {
         return;
     }
-    let idx = rad * params.nx + gid.x;
+    let idx = rad * params.nx + kol;
     let z0 = z_m[idx];
+    if (z0 != z0 || (bitcast<u32>(z0) & 0x7f800000u) == 0x7f800000u) {
+        let nan_v = bitcast<f32>(0x7fc00000u);
+        svf_ut[idx] = nan_v;
+        soltimmar_ut[idx] = nan_v;
+        return;
+    }
     let r0 = i32(rad);
-    let c0 = i32(gid.x);
+    let c0 = i32(kol);
 
     // 1. SVF = (1/K) * sum(cos^2(h_k)), cos^2(h) = 1 / (1 + tan^2(h))
     var svf_sum: f32 = 0.0;

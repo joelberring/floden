@@ -1328,13 +1328,20 @@ def _projektinstallning_krav(verb: str, sokvag: str) -> tuple[str, str] | None:
 
 
 def _ar_cad_eller_buller_projekt_sokvag(sokvag: str) -> bool:
-    """True för `/api/projekt/<id>/cad/*` och `/api/kartverktyg/<id>/buller/*.png`."""
+    """True för `/api/projekt/<id>/cad/*`, `/api/kartverktyg/<id>/buller/*.png` och snabbskiss."""
     delar = [urllib.parse.unquote(d) for d in sokvag.split("/") if d]
     if (
         len(delar) == 5
         and delar[:2] == ["api", "projekt"]
         and delar[3] == "cad"
         and delar[4] in ("importera", "exportera")
+    ):
+        return True
+    if (
+        len(delar) == 5
+        and delar[:2] == ["api", "kartverktyg"]
+        and delar[2] != "wms"
+        and delar[3:] == ["snabbskiss", "dagsljus"]
     ):
         return True
     return (

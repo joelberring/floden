@@ -8,8 +8,11 @@ import {
   PARAMS_BYTE,
   STANDARD_MAX_STEG_PER_PASS,
   dagsljusReferens,
+  enhetensMaxBuffert,
+  hogstaHojd,
   horisontLutningReferens,
   korDagsljusPaEnhet,
+  normaliseraFonster,
   packaDagsljusParams,
   planeraPass,
   riktningsbuffert,
@@ -193,7 +196,9 @@ function lasasEnhet(opts: { limits?: Record<string, number>; minnesfel?: boolean
           const f = new Float32Array(senasteParams.buffer.slice(0));
           const [nx, ny, nr, ns] = [u[0], u[1], u[2], u[3]] as number[];
           const [cell, rmax, stegH, zMax] = [f[4], f[5], f[6], f[7]] as number[];
-          const [start, antal] = [u[8], u[9]] as number[];
+          const [start, antal, c0Raw, c1Raw] = [u[8], u[9], u[10], u[11]] as number[];
+          const c0 = c0Raw ?? 0;
+          const c1 = (c1Raw ?? 0) === 0 ? (nx as number) : Math.min(c1Raw as number, nx as number);
           params.push([start as number, antal as number]);
           const z = new Float32Array((bunden[1] as Buf).data.buffer);
           const sol = new Float32Array((bunden[2] as Buf).data.buffer);
@@ -201,20 +206,27 @@ function lasasEnhet(opts: { limits?: Record<string, number>; minnesfel?: boolean
           const tim = new Float32Array((bunden[4] as Buf).data.buffer);
           const rikt = new Float32Array((bunden[5] as Buf).data.buffer);
           for (let r = start as number; r < Math.min(ny as number, (start as number) + (antal as number)); r += 1) {
-            for (let c = 0; c < (nx as number); c += 1) {
+            for (let c = c0; c < c1; c += 1) {
+              const idx = r * (nx as number) + c;
+              const z0 = z[idx] as number;
+              if (!Number.isFinite(z0)) {
+                svf[idx] = Number.NaN;
+                tim[idx] = Number.NaN;
+                continue;
+              }
               let s = 0;
               for (let k = 0; k < (nr as number); k += 1) {
                 const m = horisontLutningReferens(z, nx as number, ny as number, cell as number, rmax as number, zMax as number, r, c, rikt[2 * k] as number, rikt[2 * k + 1] as number);
                 s += 1 / (1 + m * m);
               }
-              svf[r * (nx as number) + c] = s / (nr as number);
+              svf[idx] = s / (nr as number);
               let n = 0;
               for (let i = 0; i < (ns as number); i += 1) {
                 if ((sol[4 * i] as number) <= 0) continue;
                 const m = horisontLutningReferens(z, nx as number, ny as number, cell as number, rmax as number, zMax as number, r, c, sol[4 * i + 1] as number, sol[4 * i + 2] as number);
                 if ((sol[4 * i + 3] as number) > m) n += 1;
               }
-              tim[r * (nx as number) + c] = n * (stegH as number);
+              tim[idx] = n * (stegH as number);
             }
           }
         },
@@ -306,4 +318,80 @@ test("förlorad enhet, tidsgräns och slut på grafikminne ger svenska fel och f
   const d = lasasEnhet({ minnesfel: true });
   await assert.rejects(korDagsljusPaEnhet(d.device, PIPE, ind, { forlorad: null }), /minne räckte inte/);
   assert.ok(d.skapade.every((x) => x.forstord));
+});
+
+test("fönsteroptimering (fonster) beräknar exakt fönster och färre arbetsgrupper", async () => {
+  const ind = falt();
+  const fonster = [8, 20, 6, 24] as const;
+  const norm = normaliseraFonster(ind.nx, ind.ny, fonster);
+  assert.deepEqual(norm, [...fonster]);
+
+  // Planeringen begränsar rader och kolumner till fönstret.
+  const stralar = stralarPerCell(ind);
+  const fullPass = planeraPass(ind.nx, ind.ny, stralar, ind.rmax_celler);
+  const fonsterPass = planeraPass(ind.nx, ind.ny, stralar, ind.rmax_celler, STANDARD_MAX_STEG_PER_PASS, fonster);
+  assert.equal(fonsterPass[0]?.[0], fonster[0]);
+  assert.equal(fonsterPass.reduce((s, [, antal]) => s + antal, 0), fonster[1] - fonster[0]);
+  const fullWg = fullPass.reduce((s, [, antal]) => s + Math.ceil(ind.nx / ARBETSGRUPP_X) * Math.ceil(antal / ARBETSGRUPP_Y), 0);
+  const kolAntal = fonster[3] - fonster[2];
+  const fonsterWg = fonsterPass.reduce((s, [, antal]) => s + Math.ceil(kolAntal / ARBETSGRUPP_X) * Math.ceil(antal / ARBETSGRUPP_Y), 0);
+  assert.ok(fonsterWg < fullWg, `fönster bör ge färre arbetsgrupper (${fonsterWg} < ${fullWg})`);
+
+  // Skuggarens fönster-skydd i WGSL läser _pad0/_pad1 och hoppar över celler utanför fönstret.
+  assert.match(WGSL, /params\._pad0/);
+  assert.match(WGSL, /params\._pad1/);
+  assert.match(WGSL, /c0|c_sl/);
+
+  const { device } = lasasEnhet();
+  const fullRes = await korDagsljusPaEnhet(device, PIPE, ind, { forlorad: null });
+  const winRes = await korDagsljusPaEnhet(device, PIPE, ind, { forlorad: null }, { fonster });
+  assert.deepEqual(winRes.fonster, [...fonster]);
+
+  for (let r = 0; r < ind.ny; r += 1) {
+    for (let c = 0; c < ind.nx; c += 1) {
+      const i = r * ind.nx + c;
+      const inuti = r >= fonster[0] && r < fonster[1] && c >= fonster[2] && c < fonster[3];
+      if (inuti) {
+        assert.ok(Math.abs((winRes.svf[i] as number) - (fullRes.svf[i] as number)) < 1e-6);
+        assert.equal(winRes.soltimmar_h[i], fullRes.soltimmar_h[i]);
+      } else {
+        assert.equal(winRes.svf[i], 0);
+        assert.equal(winRes.soltimmar_h[i], 0);
+      }
+    }
+  }
+});
+
+test("NaN-skydd hoppar över icke-ändliga celler utan att förgifta grannar eller hogstaHojd", async () => {
+  const ind = falt();
+  const z = new Float32Array(ind.z_m);
+  const nanIdx = 15 * ind.nx + 15;
+  const infIdx = 15 * ind.nx + 16;
+  z[nanIdx] = Number.NaN;
+  z[infIdx] = Number.POSITIVE_INFINITY;
+  const medNan: DagsljusGpuIndata = { ...ind, z_m: z };
+
+  assert.equal(hogstaHojd(medNan.z_m), 20);
+  assert.match(WGSL, /z0 != z0/);
+  assert.match(WGSL, /0x7fc00000u/);
+
+  const { device } = lasasEnhet();
+  const res = await korDagsljusPaEnhet(device, PIPE, medNan, { forlorad: null });
+  assert.ok(Number.isNaN(res.svf[nanIdx] as number));
+  assert.ok(Number.isNaN(res.soltimmar_h[nanIdx] as number));
+  assert.ok(Number.isNaN(res.svf[infIdx] as number));
+  assert.ok(Number.isNaN(res.soltimmar_h[infIdx] as number));
+
+  // Granncell förblir ändlig och rimlig.
+  const granne = 15 * ind.nx + 14;
+  assert.ok(Number.isFinite(res.svf[granne] as number));
+  assert.ok(Number.isFinite(res.soltimmar_h[granne] as number));
+
+  const ref = dagsljusReferens(medNan, [nanIdx, infIdx, granne]);
+  assert.ok(Number.isNaN(ref.svf[0] as number));
+  assert.ok(Number.isNaN(ref.svf[1] as number));
+  assert.ok(Math.abs((ref.svf[2] as number) - (res.svf[granne] as number)) < 1e-6);
+
+  // Buffertgränsen exponeras via enhetensMaxBuffert.
+  assert.equal(enhetensMaxBuffert({ limits: { maxStorageBufferBindingSize: 64_000_000, maxBufferSize: 128_000_000 } }), 64_000_000);
 });

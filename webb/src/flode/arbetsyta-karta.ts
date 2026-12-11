@@ -79,6 +79,12 @@ import {
 import type { ArbetsytaUiLage, FlodeTillstand } from "./tillstand.ts";
 import { arTroskelAktiv } from "./troskelval.ts";
 import { korAnalys } from "./analysvantan.ts";
+import {
+  snabbskissPunktAvlasning,
+  snabbskissRasterLager,
+  snabbskissTeckenHtml,
+  synligSnabbskissForArbetslage,
+} from "./snabbskiss.ts";
 
 export interface KartaDeps {
   TOM_RITVY: RitVy;
@@ -224,6 +230,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
   let avlTimer: number | null = null;
   let hojdText: string | null = null;
   let senasteAvl: AvlasningSvar | null = null;
+  let senastePunkt: { e: number; n: number } | null = null;
   let centrumAktiv = false;
   let centrumEtikett: string | null = null;
   let luftSkissSeq = 0;
@@ -402,9 +409,10 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     const regnRad = ctx.korningRegnRad();
     const aktivtVarmelager = ctx.hamtaAktivtVarmelager();
     const aktivtBullerlager = ctx.hamtaAktivtBullerlager();
+    const snabbskissRes = synligSnabbskissForArbetslage(projekt, amne, lage);
     const harVarmelager = Boolean(amne === "mikroklimat" && aktivtVarmelager && lage !== "3d" && lage !== "redigera");
     const harBullerlager = Boolean(amne === "buller" && aktivtBullerlager && lage !== "3d" && lage !== "redigera");
-    const tom = (!tl || !vy) && !fasadTand && !harVarmelager && !harBullerlager && vektorHtml.length === 0;
+    const tom = (!tl || !vy) && !fasadTand && !harVarmelager && !harBullerlager && !snabbskissRes && vektorHtml.length === 0;
     tecken.hidden = tom;
     if (tom) return;
 
@@ -415,7 +423,9 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     }
 
     let html = "";
-    if (harBullerlager && aktivtBullerlager) {
+    if (snabbskissRes) {
+      html += snabbskissTeckenHtml(snabbskissRes);
+    } else if (harBullerlager && aktivtBullerlager) {
       html += bullerLagerTeckenHtml(aktivtBullerlager);
     } else if (harVarmelager && aktivtVarmelager) {
       html += varmelagerTeckenHtml(aktivtVarmelager);
@@ -488,20 +498,26 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     el("ar-centrum-sikte").hidden = !centrumAktiv || lage === "3d";
     const avlEl = el("ar-avl");
     const vyNu = ctx.hamtaVy();
+    const amneNu = ctx.hamtaAmne();
+    const skissRes = synligSnabbskissForArbetslage(projekt, amneNu, lage);
+    const snabbskissAvl =
+      skissRes && senastePunkt ? snabbskissPunktAvlasning(skissRes, senastePunkt.e, senastePunkt.n) : null;
     renderaAvlasningElement(avlEl, {
       senasteAvl,
       vy: vyNu,
       lage,
-      amne: ctx.hamtaAmne(),
+      amne: amneNu,
       visaTak: ctx.hamtaVisaTak(),
       treDText: ctx.hamtaTreDText(),
       hojdText,
       punktEtikett: centrumAktiv ? centrumEtikett : null,
       tomText: centrumAktiv ? "Inget beräknat kartvärde i denna punkt" : null,
+      snabbskissAvl,
     });
   };
 
   const planeraAvlasning = (e: number | null, n: number | null, kallaLage: "pekare" | "centrum" = "pekare"): void => {
+    senastePunkt = e !== null && n !== null ? { e, n } : null;
     if (kallaLage === "pekare") {
       if (e !== null && n !== null) {
         centrumAktiv = false;
@@ -820,10 +836,13 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     }
     const bullerVisad = amne === "buller" ? ctx.hamtaAktivtBullerlager() : null;
     const varmeVisad = amne === "mikroklimat" ? ctx.hamtaAktivtVarmelager() : null;
+    const snabbskissVisad = synligSnabbskissForArbetslage(projekt, amne, lage);
     const ovan: RasterLager[] =
       lage === "3d"
         ? []
-        : bullerVisad && lage !== "redigera"
+        : snabbskissVisad
+          ? [snabbskissRasterLager(snabbskissVisad)]
+          : bullerVisad && lage !== "redigera"
           ? [
               {
                 id: "res:visad",
@@ -976,6 +995,7 @@ export function skapaKartaKontroller(ctx: KartaKontext): KartaKontroller {
     synkaTrafikKarta();
     synkaEkologiSkrivbordKarta();
     ritaTecken();
+    ritaAvlasning();
     ctx.ritaVaxel();
     ctx.ritaRegnOchKor();
     troskel.ritaPanel();

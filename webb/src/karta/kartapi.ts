@@ -617,3 +617,55 @@ export async function hamtaBildMedUtbredning(url: string): Promise<{ url: string
   const blob = await svar.blob();
   return { url: URL.createObjectURL(blob), utbredning: { x_min: x_min as number, y_min: y_min as number, x_max: x_max as number, y_max: y_max as number } };
 }
+
+/** K37-matris med little-endian base64-kodade flyttal. */
+export interface K37Matris {
+  dtyp: "float32" | string;
+  form: readonly number[];
+  base64: string;
+}
+
+/** Svar från `GET /api/kartverktyg/<projekt>/snabbskiss/dagsljus` (K51, `floden-snabbskiss-dagsljus/v1`). */
+export interface SnabbskissDagsljusSvar {
+  format: "floden-snabbskiss-dagsljus/v1" | string;
+  projekt: string;
+  scenario: string;
+  analys: string;
+  markning: string;
+  berakningsplats: "klient_webgpu_f32" | string;
+  verifierad_f64: boolean;
+  dataklass: "oppet" | "internt" | "skyddat" | string;
+  kodversion: string;
+  cell_m: number;
+  nx: number;
+  ny: number;
+  vast_m: number;
+  nord_m: number;
+  fonster: readonly [number, number, number, number];
+  rmax_celler: number;
+  n_riktningar: number;
+  steg_h: number;
+  datum: readonly string[];
+  z_m: K37Matris;
+  terrang_m?: K37Matris | null;
+  sol_hojd_rad: K37Matris;
+  sol_azimut_rad: K37Matris;
+}
+
+/** Bygger URL till K51-ändpunkten `GET /api/kartverktyg/<projekt>/snabbskiss/dagsljus`. */
+export function snabbskissDagsljusUrl(
+  projekt: string,
+  val: { scenario?: string | null; analys?: string | null } = {},
+): string {
+  const qs = new URLSearchParams();
+  if (val.scenario) qs.set("scenario", val.scenario);
+  if (val.analys) qs.set("analys", val.analys);
+  const query = qs.toString();
+  return `${BAS}/${encodeURIComponent(projekt)}/snabbskiss/dagsljus${query ? `?${query}` : ""}`;
+}
+
+/** Hämtar K51-mosaik och solbanor för klientens snabbskiss av dagsljus/sol. */
+export const hamtaSnabbskissDagsljus = (
+  projekt: string,
+  val: { scenario?: string | null; analys?: string | null } = {},
+): Promise<SnabbskissDagsljusSvar> => lasJson<SnabbskissDagsljusSvar>(snabbskissDagsljusUrl(projekt, val));

@@ -66,6 +66,9 @@ from webb import (
 from webb import (
     api_simulering as _api_simulering,
 )
+from webb import (
+    api_snabbskiss as _api_snabbskiss,
+)
 from webb.api_gemensamt import (
     _ENSEMBLE_FAKTORER as _ENSEMBLE_FAKTORER,
 )
@@ -861,6 +864,7 @@ class FlodenApiApp:
 
     hantera_forfragan = _api_http.hantera_forfragan
     hantera_http = _api_http.hantera_http
+    snabbskiss_dagsljus = _api_snabbskiss.snabbskiss_dagsljus
     _hantera_arbetare_http = _api_arbetare.hantera_arbetare_http
     _statisk = _api_http._statisk
 

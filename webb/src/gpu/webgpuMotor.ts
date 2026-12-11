@@ -13,8 +13,9 @@
 import dagsljusShaderKod from "./shaders/dagsljus_horisont.wgsl?raw";
 import { medFelkontroll } from "./gpuGemensam";
 import type { GpuDeviceLike, GpuNavigatorLike } from "./gpuGemensam";
-import { enhetensMaxBuffert, korDagsljusPaEnhet, packaDagsljusParams } from "./dagsljusLayout";
+import { enhetensMaxBuffert, korDagsljusPaEnhet, normaliseraFonster, packaDagsljusParams } from "./dagsljusLayout";
 import type {
+  DagsljusFonster,
   DagsljusGpuIndata,
   DagsljusGpuResultat,
   DagsljusKorAlternativ,
@@ -33,8 +34,8 @@ export {
   medFelkontroll,
 } from "./gpuGemensam";
 export type { GpuBufferLike, GpuDeviceLike, GpuNavigatorLike } from "./gpuGemensam";
-export { packaDagsljusParams };
-export type { DagsljusGpuIndata, DagsljusGpuResultat, DagsljusKorAlternativ, SolPunktGpu };
+export { normaliseraFonster, packaDagsljusParams };
+export type { DagsljusFonster, DagsljusGpuIndata, DagsljusGpuResultat, DagsljusKorAlternativ, SolPunktGpu };
 
 /** True om webbläsaren exponerar WebGPU (`navigator.gpu`). */
 export function harWebGpu(): boolean {
