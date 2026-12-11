@@ -8,6 +8,7 @@ import { KOMMANDON, tangentEtikett, type Kommando, type Tangentkarta } from "../
 import { ARBETSLAGEN, type ArbetsLage } from "../kartforklaring.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
+import { arLasare, LASARE_TEXT } from "./arbetsyta-hjalp.ts";
 import { AVBRYT_NOT } from "./vantan.ts";
 import { analysVantarHtml } from "./analysvantan.ts";
 import { GRANSER, gransPos, type LagerVal, type VektorSlag } from "./analyslager.ts";
@@ -271,6 +272,8 @@ export function luftUtanVyHtml(indata: {
   luftEmissionsVal: EmissionsKallaVal;
   luftSkissSvar: LuftSkissAnalysSvar | null;
   antalValda: number;
+  trafikSaknas?: string | null;
+  lasare?: boolean;
   luftSkissLaddar: boolean;
   luftSkissFel: string | null;
   luftSkissVantText?: string | null;
@@ -286,6 +289,8 @@ export function luftUtanVyHtml(indata: {
       emissionsVal: indata.luftEmissionsVal,
       skissResultat: indata.luftSkissSvar,
       antalVaglankar: indata.antalValda,
+      trafikSaknas: indata.trafikSaknas ?? null,
+      lasare: indata.lasare,
       laddar: indata.luftSkissLaddar,
       fel: indata.luftSkissFel,
       vantText: indata.luftSkissVantText ?? null,
@@ -317,6 +322,8 @@ export function luftMedVyHtml(indata: {
   luftEmissionsVal: EmissionsKallaVal;
   luftSkissSvar: LuftSkissAnalysSvar | null;
   antalValda: number;
+  trafikSaknas?: string | null;
+  lasare?: boolean;
   luftSkissLaddar: boolean;
   luftSkissFel: string | null;
   luftSkissVantText?: string | null;
@@ -330,6 +337,8 @@ export function luftMedVyHtml(indata: {
           emissionsVal: indata.luftEmissionsVal,
           skissResultat: indata.luftSkissSvar,
           antalVaglankar: indata.antalValda,
+          trafikSaknas: indata.trafikSaknas ?? null,
+      lasare: indata.lasare,
           laddar: indata.luftSkissLaddar,
           fel: indata.luftSkissFel,
           vantText: indata.luftSkissVantText ?? null,
@@ -344,6 +353,21 @@ export function luftMedVyHtml(indata: {
     las: indata.las,
     lageIdag: indata.lageIdag,
   })}${steg2Extra}`;
+}
+
+/**
+ * Felet från `/api/analys/ekologi` i ekologipanelen. När nätverket ger fler habitatfläckar än serverns
+ * tidsgräns räcker till (åtgärdsplan 3.2, W6) visas lösarens besked som en förklaring, med det
+ * användaren kan göra här: välja ett annat habitatnätverk i listan ovanför (räknas om direkt).
+ */
+export function ekologiFelHtml(fel: string, kanBytaNatverk: boolean): string {
+  if (!/habitatfläckar|tidsgräns/.test(fel)) {
+    return `<p class="flode-liten flode-fel" role="alert">Ekologikonnektivitet kunde inte hämtas: ${esc(fel)}</p>`;
+  }
+  const rad = kanBytaNatverk
+    ? `<p class="flode-liten" id="ar-eko-rad">Välj ett annat habitatnätverk i listan ovan, så räknas ekologin om.</p>`
+    : "";
+  return `<p class="flode-ruta varning flode-liten" role="alert" id="ar-eko-for-manga">Ekologin går inte att räkna för det valda nätverket i det här området: ${esc(fel)}</p>${rad}`;
 }
 
 export function ekologiUtanVyHtml(indata: {
@@ -396,7 +420,7 @@ export function ekologiUtanVyHtml(indata: {
   }
   if (indata.ekologiFel) {
     return `${natverkValDirekt}<h1 class="flode-h" id="ar-rubrik">Ekologi &amp; GYF</h1>
-            <p class="flode-liten flode-fel" role="alert">Ekologikonnektivitet kunde inte hämtas: ${esc(indata.ekologiFel)}</p>
+            ${ekologiFelHtml(indata.ekologiFel, indata.natverkLista.length > 1)}
             <p class="flode-liten flode-dampad">Du kan ändå använda Skrivbordskontroll och Grönytefaktor (GYF) nedan.</p>`;
   }
   if (indata.ekologiLaddar) {
@@ -541,8 +565,17 @@ export function korKnapparBlockHtml(indata: {
   kanKoraAktivt: boolean;
   kanKoraAlla: boolean;
   etiketter: { arFlerAmnen: boolean; nulage: string; raknaOmNulage: string; forslag: string; allaNulage: string; allaForslag: string };
+  /** Rollen läsare (W12): knapparna stängs av och en rad säger varför. */
+  lasare?: boolean;
 }): { knappar: string; allaKnapp: string } {
   const { arEkologiUtanNmd, lage, harRitatForslag, harAktuellt, pagar, korningLage, kanKoraAktivt, kanKoraAlla, etiketter } = indata;
+  if (indata.lasare) {
+    const av = ` disabled title="${esc(LASARE_TEXT)}"`;
+    const knappar = (harAktuellt && !harRitatForslag ? `<button type="button" class="flode-knapp" id="ar-rita-forslag"${av}>Rita förslag</button>` : "")
+      + `<button type="button" class="flode-knapp" id="ar-kor-nulage"${av}>${esc(harAktuellt ? etiketter.raknaOmNulage : etiketter.nulage)}</button>`
+      + `<p class="flode-liten flode-dampad" id="ar-lasare">${esc(LASARE_TEXT)}</p>`;
+    return { knappar, allaKnapp: "" };
+  }
   let knappar = "";
   let allaMal: "nulage" | "forslag" = "nulage";
   if (arEkologiUtanNmd && lage !== "redigera") {
@@ -568,6 +601,24 @@ export function korKnapparBlockHtml(indata: {
       ? `<button type="button" class="flode-knapp diskret ar-kor-alla" id="ar-kor-alla" data-kor-alla="${allaMal}"${kanKoraAlla ? "" : " disabled"}>${esc(allaMal === "forslag" ? etiketter.allaForslag : etiketter.allaNulage)}</button>`
       : "";
   return { knappar, allaKnapp };
+}
+
+/**
+ * Kör-knapparna utifrån projektrollen (W12): för läsare kan ingen körning startas, och knapparna är
+ * avstängda med förklaring. `kanStartaAktivt`/`kanStartaAlla` är vad valen i övrigt tillåter.
+ */
+export function korKnapparForRoll(
+  indata: Omit<Parameters<typeof korKnapparBlockHtml>[0], "kanKoraAktivt" | "kanKoraAlla" | "lasare"> & {
+    roll: string | null | undefined;
+    kanStartaAktivt: boolean;
+    kanStartaAlla: boolean;
+  },
+): { knappar: string; allaKnapp: string; kanKoraAktivt: boolean } {
+  const { roll, kanStartaAktivt, kanStartaAlla, ...rest } = indata;
+  const lasare = arLasare(roll);
+  const kanKoraAktivt = !lasare && !rest.pagar && kanStartaAktivt;
+  const kanKoraAlla = !lasare && !rest.pagar && kanStartaAlla;
+  return { ...korKnapparBlockHtml({ ...rest, kanKoraAktivt, kanKoraAlla, lasare }), kanKoraAktivt };
 }
 
 /**

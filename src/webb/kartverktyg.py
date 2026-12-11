@@ -2656,14 +2656,19 @@ class KartverktygTjanst:
             )
         return ut
 
-    def _forhandsgranska_poster(self, poster: Sequence[Mapping[str, Any]]) -> None:
-        """Kör deterministisk A9-förhandsgranskning på alla frågor innan något läggs i körkön."""
+    def _forhandsgranska_poster(self, poster: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
+        """Kör deterministisk A9-förhandsgranskning på alla frågor innan något läggs i körkön.
+        Returnerar förhandsgranskningens varningar per fråga (ref), så att de följer med i
+        startsvaret (etapp 4, granskningen av #274)."""
+        varningar: dict[str, list[str]] = {}
         for p in poster:
             granskning = self.fragor.forhandsgranska_fraga(
                 str(p["ref"]), tillat_isolerad_2d_nan=True
             )
             if not granskning.godkand:
                 raise ForhandsgranskningWebbFel(granskning)
+            varningar[str(p["ref"])] = list(granskning.varningar)
+        return varningar
 
     def kor(
         self,
@@ -2697,12 +2702,15 @@ class KartverktygTjanst:
             forlust_profil=profil,
             infiltration=inf_val,
         )
-        self._forhandsgranska_poster(poster)
+        fg_varningar = self._forhandsgranska_poster(poster)
         d = self._las(projekt, namn_slug)
         korningar: dict[str, Any] = dict(d.get("korningar", {}))
         ut: list[dict[str, Any]] = []
         for p in poster:
             svar = self.fragor.starta_korning(p["ref"], projekt)
+            if fg_varningar.get(str(p["ref"])):
+                # Additivt (etapp 4): användaren ska veta i förväg om körningen kan avbrytas.
+                svar = {**svar, "forhandsgranskning_varningar": fg_varningar[str(p["ref"])]}
             post_k: dict[str, Any] = {
                 "korning_id": svar["korning_id"],
                 "ref": p["ref"],
@@ -2948,7 +2956,7 @@ class KartverktygTjanst:
             profil,
             inf_val,
         )
-        self._forhandsgranska_poster(poster)
+        fg_varningar = self._forhandsgranska_poster(poster)
         d = self._las_lage(projekt)
         korningar: dict[str, Any] = dict(d.get("korningar", {}))
         senast_klara: dict[str, Any] = (
@@ -2962,6 +2970,9 @@ class KartverktygTjanst:
             if isinstance(tidigare, dict) and self._ar_klar(tidigare.get("korning_id")):
                 senast_klara[p["mall"]] = tidigare
             svar = self.fragor.starta_korning(p["ref"], projekt)
+            if fg_varningar.get(str(p["ref"])):
+                # Additivt (etapp 4): användaren ska veta i förväg om körningen kan avbrytas.
+                svar = {**svar, "forhandsgranskning_varningar": fg_varningar[str(p["ref"])]}
             post_k: dict[str, Any] = {
                 "korning_id": svar["korning_id"],
                 "ref": p["ref"],

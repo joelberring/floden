@@ -4,7 +4,8 @@
 
 Startar servern som `deploy/start.sh` gör i avbildningen (`floden webb --ingen-bygg --server asgi
 --host 0.0.0.0 ... --konfig config.toml`) med miljön ur `docker-compose.prod.yml` (tjänsten `floden`:
-exekutor `process`, minnesgräns per jobb 2 200 MB, körtidsgräns 300 s, högst 2 samtidiga beräkningar)
+exekutor `process`, minnesgräns per jobb ur minnesbudgeten (utan containergräns 2 200 MB),
+körtidsgräns 300 s, högst 2 samtidiga beräkningar)
 och kör huvudflödet för demokvarteret via HTTP:
 
   (a) läget idag (skyfall, sol, ekologi),
@@ -80,7 +81,6 @@ TILLAGG_LOKALT: Mapping[str, str] = {"FLODEN_TILLAT_UTAN_INLOGGNING": "1"}
 
 DRIFTENS_KARNVARDEN: Mapping[str, str] = {
     "FLODEN_EXEKUTOR": "process",
-    "FLODEN_JOBB_MAX_RAM_MB": "2200",
     "FLODEN_JOBB_MAX_TID_S": "300",
 }
 """Värden som röktestet förutsätter. Ändras de i compose-filen säger skriptet till (inte tyst)."""
@@ -98,33 +98,15 @@ class Forvantat:
     felbild: str
 
 
-T1_TEXT = "Jämförelse stöder bara GeoTIFF, 'skuggmask' är skuggmask.npy."
-"""Det verkliga beskedet för T1 (`src/karna/jamfor.py`), uppmätt i röktestet 2026-12-03 och 2026-12-04."""
 T6_KROCK_TEXT = "T6-krock: anrop {nr} gav HTTP 500 med FileNotFoundError för spec-filen (.subproc_spec_"
 """Skriptets eget besked när krocken i T6 har setts (bara när serverns svar innehåller både
 `FileNotFoundError` och `.subproc_spec_`); felbilden matchar bara den här meningen."""
 T6B_TEXT = "T6b: /api/halsa visade pagaende=0 under hela ekologianropet"
 """Skriptets eget besked när ett synkront ekologianrop inte syns i kön."""
 
-FORVANTADE_FEL: Mapping[str, Forvantat] = {
-    "forslag-sol-klockslag": Forvantat(
-        "T1",
-        "Sol vid klockslag på ritat förslag: jämförelsen vägrar skuggmask.npy (L1, etapp 3.1)",
-        r"JamforFel: Jämförelse stöder bara GeoTIFF, 'skuggmask' är skuggmask\.npy\.",
-    ),
-    "ekologi-samtidigt": Forvantat(
-        "T6",
-        "Två samtidiga POST /api/analys/ekologi med samma kropp krockar: FileNotFoundError på "
-        "spec-filen (etapp 2.1)",
-        r"T6-krock: anrop \d gav HTTP 500 med FileNotFoundError för spec-filen \(\.subproc_spec_",
-    ),
-    "ekologi-i-kon": Forvantat(
-        "T6b",
-        "Synkrona POST /api/analys/ekologi syns inte som pågående i /api/halsa (del av T6, etapp 2.1)",
-        r"T6b: /api/halsa visade pagaende=0 under hela ekologianropet",
-    ),
-}
-"""Steg-id -> känt fel. Krymp listan när ett fel är rättat (skriptet varnar när ett går igenom)."""
+FORVANTADE_FEL: Mapping[str, Forvantat] = {}
+"""Steg-id -> känt fel. Krymp listan när ett fel är rättat (skriptet varnar när ett går igenom).
+Tom sedan åtgärdsplan 3.1 (T1, skuggmaskens jämförelse, rättad)."""
 
 
 GODKANT = "GODKÄNT"

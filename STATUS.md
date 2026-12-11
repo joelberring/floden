@@ -2,6 +2,27 @@
 
 Senaste posten överst. Format i `AGENTS.md`.
 
+## 2026-12-11 – Etapp 4-svansen (Fas 1) – 2-termsmodell för dagsljus, luftkalibrering och vatten.dynamik på servern
+Gjort:
+- `src/karna/korplan.py`: 2-termsmodell för `dagsljus.horisontpass` (och speglad tid i `dagsljus.solsynlighet`): `tid_bas_s=2.0`, `tid_s_per_mcell=0.1`, `tid_per_enhet_s=2.2e-9`, `enhet="cellsteg (+ målcell × riktning)"`; `_dagsljus_skattning` och `sol_alternativ` skickar `mal * len(riktningar) * pass_faktor` som tredje argument till `_tid_s`.
+- `src/karna/korplan.py`: `KALIBRERING["luft"]` uppdaterad mot `bench/forhandsgranskning/matning_luft-server.json` (`dx=16/12/8 m`) till `tid_bas_s=2.0`, `tid_per_enhet_s=2.9e-7`, `matt_max_celler=57_879` med bibehållen `kalibrerad=False` (fortsatt omätt i full projektstorlek).
+- `bench/forhandsgranskning/matning.py`, `matning.json`, `matning-server.json`, `traffbild.json`, `traffbild-server.json`, `README.md`: lagt till `dynamik` (`vatten.dynamik`, Stockholms 100-årsregn, `500 / 1 000 / 1 874 m`) i `STANDARD_FALL` och `_skriv_extra_fragor`; mätt lokalt och i CX23-container (`--cpus 1 --memory 3g`, `ghcr.io/joelberring/floden:main`); höjt `KALIBRERING["vatten.dynamik"].marginal_ram` till `1.06` efter att `1 000 m` på servern mätte `405,3 MB` mot `405,0 MB` (`kvot_ram = 1,00`) och `1 874 m` lokalt mätte `812,0 MB` mot `769,2 MB`.
+- `tests/karna/test_e4_forhandsgranskning.py`: uppdaterat `_tid_s`-anropet för 2-termsmodellen samt lagt till regressionstester för `SVF 1 000 m < 300,0 s`, `KALIBRERING["luft"]` mot `matning_luft-server.json` (`dx=16/12/8 m`) och `vatten.dynamik` (`500 / 1 000 / 1 874 m`) lokalt och på servern.
+Mätt:
+- `SVF 1 000 m`: `292,6 s < 300,0 s` (`ra = 231,3 s >= 181,4 s` CPU, server `169,3 s` väggtid). `1 874 m sol`: `647,0 s` (`ra = 511,5 s >= 508,9 s`). Alla 23 punkter i `_SOL_FALL` (inkl. `_ra`) och `test_e3_korplan_a9_a10.py` passerar.
+- `KALIBRERING["luft"]` (`dx=16/12/8 m`, 500 m, 1 riktning, `genomstromningar=2.0`): skattat `34,6 / 73,2 / 315,4 s` mot serverns `33,5 / 48,65 / 132,38 s` (alla `< 900 s`), `test_luft_lbm_pa_en_kvadratkilometer_nekas` passerar.
+- `vatten.dynamik` på CX23 (`500 / 1 000 / 1 874 m`): väggtid `4,0 / 8,0 / 23,3 s` (`3,5 / 7,6 / 21,7 s` CPU), RSS `283,9 / 405,3 / 743,1 MB` → skattat `3,2 / 9,2 / 29,5 s` och `314,0 / 429,3 / 815,4 MB` (`kvot_tid` `1,27` vid `1 874 m`, `kvot_ram` `1,11 / 1,06 / 1,10`). Lokalt (macOS): `1,4 / 3,1 / 10,3 s` CPU och `241,2 / 392,6 / 812,0 MB`.
+- Träffbild (`analys.py`): samtliga 23 serverfall har `kvot_ram >= 1,00` och samtliga serverfall `>= 10 s` har `kvot_tid >= 1,16`; samtliga 29 lokala fall har `kvot_tid >= 1,26` och `kvot_ram >= 1,00`.
+- Verktyg och tester: `ruff`, `mypy src`, `test_e4_forhandsgranskning.py`, `test_e3_korplan_a9_a10.py`, `test_sg2_korplan_nan_tillatet.py`, `test_e2_2_minnesbudget.py` gröna.
+Öppet: Luft är fortsatt omätt i full projektstorlek (`kalibrerad=False`). PR/CI-merge, deploy av ny `main`-avbildning till CX23 och liveverifiering av Göteborgsprojekten på `floden.berring.se` utförs av samordnaren.
+Nästa: Öppna PR för `feat/e4-dagsljus-2term-och-dynamik`, invänta grön CI, squash-merga till `main`, deploya till CX23 och verifiera Göteborgsprojekten live.
+
+## 2026-12-08 – Åtgärdsplanen 4: serverns faktor (agent, grenen e4-server-kalibrering)
+Gjort: Serverns provkörningar (2026-12-08, image 4c4778e, en kärna, 3 GB) lagda i `bench/forhandsgranskning/` (`matning-server.json`, `matning_luft-server.json`, `traffbild-server.json`). `src/karna/korplan.py`: `TIDSFAKTOR_SERVER` = 1,0 (nu mätt; avviker från README:s regel "största kvoten ca 1,9", motiverat i docstring och README), `SAKERHETSMARGINAL_TID` 1,25 → 1,1, `vatten.statisk_fyllning.marginal_tid` 1,1 → 1,2, `ekologi.konnektivitet.marginal_ram` 1,0 → 1,02. `vatten.dynamik` och luft orörda. Serverns 20 fall i tabellerna i `tests/karna/test_e4_forhandsgranskning.py` (källa "servern"; full skattning mot väggtid för fall ≥ 10 s, minne för alla).
+Mätt: väggtid server / CPU mätmaskin: sol 1,16 (500 m), 0,95 (1 000 m); sol 2 m 1,49 (500 m), 0,95 (1 000 m), 1,02 (1 874 m); SVF 1,04 (500 m), 0,93 (1 000 m); sol 10–14 0,89 (1 874 m); VSC (vsc_fasad) 2,42 / 1,59 / 1,15 (500 / 1 000 / 1 874 m); förberäknad horisont (sol_varm) 2,00 (500 m) och 1,77 (1 000 m); skyfall statisk 2,40 / 1,84 / 1,61; ekologi 2,33 / 1,92 / 1,14; sol 1 874 m saknar mätmaskinvärde (ingen kvot). Motivering för 1,0: full skattning (med marginaler) ligger på eller över serverns väggtid för alla fall på 10 s eller mer; kvoterna över 1 gäller antingen små fall (fast start, 2,4–2,8 s) eller lösare vars egen `marginal_tid` redan täcker dem. Mätkörningen hade gränserna 2 200 MB och 3 000 s, driften ca 1 928 MB och 300 s. Efter ändringen är skattad tid ≥ uppmätt väggtid för alla serverfall ≥ 10 s (lägst 1,16) och skattat minne ≥ uppmätt för alla (lägst 1,00, ekologi 1 874 m var 0,98). Fall under 10 s har kvot 0,72–0,95 (serverns fasta start 2,4–2,8 s mot modellens 1–2 s; räknas en gång per körning, bedöms inte under 10 s). Gamla fall ligger under 3,5 ×. ruff, mypy och `test_e4_forhandsgranskning.py` gröna; övriga korplan-tester gröna utom två e2e-tester i `test_e2e_dagsljus_fasad.py` som även faller på `main`.
+Öppet: SVF 1 000 m (169 s på servern) nekas fortfarande (skattat 306 s): dagsljusmodellen överskattar stora områden på servern ca 2 ×, ny anpassning är ett eget paket. Luften är omätt: serverns LBM-tider 33,5/48,7/132,4 s (dx 16/12/8) mot modellens 11,7/23,0/94,0 s, alltså underskattning 1,4–2,9 ×; minnet överskattas. Dynamikens (vatten.dynamik) serverfaktor är inte mätt.
+Nästa: eget paket för dagsljusmodellens form på servern; mät luften och dynamiken på servern.
+
 ## 2026-12-05 – P1c slutgranskning – storleksspärr (agent, grenen `p1c-uppstroms-metod`, PR #270)
 Gjort: Slutgranskningen (`anteckningar/granskning-270c.md`) godkände som avstängd funktion. Tillagt: spärr före inläsningen (`kontrollera_storlek`, förval 12 M celler, `FLODEN_MAX_UPPSTROMS_GEOGRAFI_CELLER`) med tydligt fel om att geografin är för stor och att flödesvägarna behöver förberäknas eller jobbet köras på arbetaren; test. Dokumentets "Återstår" har granskarens lista. Genererade data i `bench/tillrinning/data/` borttagna (diskutrymme).
 Mätt: inget nytt utöver granskningens (projekt ca 600 MB + 90 byte/cell). Testerna gröna.
@@ -26,11 +47,327 @@ Mätt (påhittade fall, 116 kontrollpunkter, statisk): i dag 90,5–98,3 % inom 
 Öppet: bara påhittade fall; förberedningen ryms inte säkert på basservern; nya parametrar och lagrat format kräver beslut (dokumentets "Beslut som behövs"); E inte rättat.
 Nästa: Joel beslutar (dokumentet); därefter en verklig sluttning med facit på arbetaren.
 
+## 2026-12-05 – Etapp 4 (4.1–4.2) – Förhandsgranskningen kalibrerad, varnar vid osäkerhet, råd som går att följa (K5, T2, L6, G7)
+Gjort (gren `e4-forhandsgranskning`, PR #274):
+- **4.1:** konstanterna samlade på ett ställe (`KALIBRERING`, `TIDSFAKTOR_SERVER`, `OSAKERHET_*` i
+  `src/karna/korplan.py`). Dagsljus skattas ur horisontpassets cellsteg (målcell × solens riktningar ×
+  strålsteg inom mosaiken, ur mosaikens geometri och lösarens eget riktningsurval), minnet ur kuben
+  (4 byte × riktningar × målceller; med förberäknad horisont 5 byte × alla riktningar). VSC, skyfall,
+  ekologi (fläckpar) och luft (3D-celler × LBM-steg × riktningar, L6) har egna former. Celltaken
+  (`FLODEN_MAX_SANKGRAF_CELLER`, `FLODEN_MAX_DAGSLJUS_CELLER`) ger säkert hinder. Nekande bara när även
+  skattning / 1,5 (tid) eller / 1,15 (minne) är över gränsen (gränsen per jobb ur minnesbudgeten, 2.2), och
+  för osäkra skattningar (inte mätta, eller utanför det uppmätta området) / 3; annars en varning. Nytt
+  additivt fält per jobb: `skattning_osaker`.
+- **4.2:** råden beror på orsaken (tid, minne, celltak) och nämner bara inställningar som finns (webben eller
+  frågan). Borttaget: bakgrundsarbetare, fokusområde, azimutriktningar. Sol: förhandsgranskningen prövar
+  tidsfönster och föreslår det första som ryms, med skattning. Lista och prövning i
+  `bench/forhandsgranskning/README.md`.
+- Mätskript och mätdata i `bench/forhandsgranskning/` (matning, matning_luft, matning_demovarld, analys).
+Mätt (molnmaskin 2 kärnor, Python 3.13, delad, belastning 2–8; tid = barnprocessens CPU-tid):
+- Träffbild skattat/uppmätt i 21 fall (0,25–3,5 M celler): tid 1,07–1,94, minne 1,02–1,29 (inget under 1);
+  `bench/tillrinning` (3,5–23,8 M): skyfall tid 1,01–1,27, minne 1,01–1,13. Före: sol 1 000 m 3,3 gånger
+  för högt, VSC 1 874 m 56 gånger, skyfallets minne 0,66 och ekologins 0,10.
+- Sol 1 874 m: 545 s skattat / 509 s uppmätt, nekad (ryms inte i 300 s); rådet 10–14 skattat 219 s,
+  uppmätt 157 s CPU. Ett datum mot två: samma tid (dagjämningarna ger samma 91 riktningar).
+- Förberäknad horisont: 9–21 gånger snabbare men mer minne (1 000 m: 1 119 mot 635 MB), eftersom alla 180
+  riktningar läses in; för en ruta på 3,5 M målceller ca 3,5 GB (räknat).
+- 515 s här mot 135 s i genomlysningen: inte förklarat av värld (demovärlden 1 000 m: 86 mot 90 s CPU),
+  datum eller förberäknad horisont; kvar är maskinens hastighet per kärna. Avgörs av servermätningen.
+- Tester: `tests/karna/test_e4_forhandsgranskning.py` 16 (de 15 första föll på gamla koden); gröna även
+  `tests/karna/test_e3_korplan_a9_a10.py`, `test_sg2_korplan_nan_tillatet.py`, `test_vatten_fokus_beskarning.py`,
+  `tests/webb/test_e2_2_minnesbudget.py`, `test_k3_k6_utkast_och_forhandsgranska.py`, `test_kartverktyg.py`,
+  `test_fragor.py`, `tests/floden_mcp/test_mcp.py`. ruff och mypy rena.
+Ändrat test: `test_forhandsgranska_dagsljus_skiljer_mosaikbuffert_fran_malfonster_och_horisont` låste sol
+och SVF till exakt 75,0 s (gamla formeln). Nu: sol 30–75 s och SVF = sol × 180/91, enligt cellstegsmodellen.
+Öppet:
+- Servermätningen (kommandon i `bench/forhandsgranskning/README.md`) och därefter `TIDSFAKTOR_SERVER`.
+- Varningar vid godkänd körning syns bara i plan-svaret (`forhandsgranskning.varningar`), inte i 202-svaret.
+- Förslag (lösarens kod, inte gjort): läs bara solens riktningar ur förberäknad horisont (minnet).
+- Systemet väljer inte själv grövre celler för dagsljus (G7): det ändrar resultatet och kräver beslut.
+Rättat efter CI (#274): summan över jobb räknade barnprocessens fasta starttid (1–2 s) en gång per jobb
+och nekade två små jobb vid tidsgränsen 1 s, så att testerna av tidsgränsvakten
+(`test_timeout_dodar_hangande_barnprocess_och_frigor_koplats`, `test_e2e_timeout_kill_…`) aldrig nådde
+barnprocessen. Den fasta delen räknas nu en gång per körning; testerna är oförändrade.
+Rättat efter granskningen av #274 (underkänd på 20413d5):
+- Tid och minne bedöms var för sig (omätt minne gav förut också tiden den vida gråzonen: sammanhängande sol
+  3,5 M godkändes). Kalibrerade lösare nekas över gränsen och varnas i bandet 0,8–1 × gränsen; den vida
+  gråzonen (/3) gäller bara omätt tid eller minne. Marginal per lösare ur dess egen spridning (sol 1,15,
+  VSC 1,6) och `SAKERHETSMARGINAL_TID` 1,25 tills servern är mätt (granskarens maskin gav 24 % längre CPU-tid).
+  Inget mätt fall (mitt, granskarens, demovärlden, `bench/verklig_storlek`, `bench/tillrinning`) ligger nu
+  under skattningen; test med numeriska gränser för alla kalibrerade lösare (halverade konstanter fångas).
+- Sol (en ruta): godkänd till ca 1 120 m sida, varning ca 1 130–1 240 m, nekad från ca 1 250 m.
+- Solfasad omätt (granskaren: VSC-formen 2,9 gånger för låg). Sammanhängande sol och skuggmask mätta (500 och
+  1 000 m) och minnet kalibrerat (skuggmasken skattades förut 5 346 MB vid 3,5 M).
+- Råd om tidsfönster och grövre celler bara när förhandsgranskningen själv skattar att de ryms; sänkgrafens
+  cellantal räknas som lösaren (pixeljusterad beskärning).
+- Summan över jobb ger bara varning (varje jobb ryms; klara jobb sparas). Under 10 s tidsgräns bedöms bara
+  jobbets egen tid.
+- Varningarna följer med i startsvaret: nytt additivt fält `forhandsgranskning_varningar` i
+  `POST /api/fragor/<ref>/kor` (202), i kartverktygets `kor`/`lage-idag/kor` (per fråga, under `korning`) och
+  i MCP:s `kor` (per körning); webben visar dem som besked under körningen. Kontraktsrad för ägaren (ej gjord):
+  `docs/DATAKONTRAKT.md`, avsnittet U5a, kan nämna att `fragor[].korning` kan ha `forhandsgranskning_varningar`
+  (lista av text) i svaret på `.../lage-idag/kor` och `.../scenarier/<slug>/kor`.
+- Kvar omätt: luft i projektstorlek, solfasad, 2D, buller; 3 × 3 rutor överskattas ca 2,8 gånger (tidigt avbrott
+  i horisontpasset räknas inte), vilket bara ger varning på summan.
+Nästa: servermätningen; granskning enligt A12.
+
+## 2026-12-05 – Etapp 3, paket 3.4 – Kartkontrollen jämför signerad data, diskstädaren skyddar rapporternas körningar (R1, R2, K10)
+Gjort (gren `e3-4-rapportkontroll`, PR #275, rättad efter granskning 2026-12-05):
+- **R1 (kartkontrollen):** varje ny rapportkarta får när den ritas ett dataavtryck i `meta.kartdata`
+  (`src/rapport/kartdata.py`): sha256 för rastrets värden, takmask, osäker data, lagrets id/roll/enhet/
+  utbredning/cellstorlek, byggnaderna som ritas, `markslag.tif`/`recipient.tif` som vatten- och
+  recipientmasken läses ur (R12) och kartans parametrar; VSC på fasad: punktfilerna; UTCI, GYF,
+  luftskiss: projektets sparade analys. Avtrycket **signeras** (`meta.kartdata.signatur`, HMAC-SHA256)
+  med en nyckel härledd ur serverns hemlighet: `HMAC(FLODEN_NYCKELHEMLIGHET, "floden-kartdata-v1")`.
+  Signaturen binder rapport-id, kart-id, körning, lager, typ, analys, scenario, bildens sha256 och
+  avtrycket, så den kan inte flyttas till en annan karta eller rapport. Hemligheten loggas inte och
+  hamnar inte i rapporten (test). Kommaseparerad hemlighet som i `konto.nycklar`: den första signerar,
+  alla prövas.
+  Kontrollen "Spåra tal och figurer": med giltig signatur och oförändrad bildfil jämförs bara datan
+  (ingen omritning); ändrad data stoppar med besked om vad som ändrats. **Utan giltig signatur** (äldre
+  kartor, borttaget eller ändrat avtryck, ingen eller annan hemlighet) är kontrollen exakt som på main:
+  kartan ritas om och ska ge samma bild. Granskningen visade att första versionen var svagare än main
+  (bild + båda hasharna omskrivna, eller avtrycket borttaget, passerade); den lättnaden
+  (`_aldre_karta_datafel`) är borttagen.
+- **R2/K10 (diskstädaren):** `samla_skyddade_korningar` läser rapporter (`<rapportmapp>/*/rapport.json`)
+  och rapportjobb (`<rapportmapp>/jobb/*.json`) i `rapport_rot` (`[webb] rapportmapp`,
+  `FLODEN_LOKAL_DISK_RAPPORT_ROT`, `--rapport-rot`) och alltid i `projekt_rot/rapporter` (på servern
+  `data/lokal/rapporter`). Alla fält som slutar på `korning_id` och listor `korningar`/`korning_ids`
+  räknas, och varje fil söks dessutom som text efter befintliga körnings-id. Konservativt: oläsbar
+  rapportfil eller rapportmapp (eller symlänk) skyddar alla körningar och varnar; trasig JSON skyddar
+  körningar vars id står i texten; referens till en körning som saknas ger "trasig referens". Hittas
+  ingen rapportmapp alls varnar städaren; i den automatiska städningen raderas då inga körningar.
+  Rättighetsfel var som helst i läsningen av rapportmappen eller projektroten (även `lage-idag.json`,
+  `scenarier`) kastas aldrig vidare: alla körningar skyddas och en varning ges (CI fångade att en
+  oläsbar rapportmapp under `data/lokal` gav PermissionError i `_samla_projekt_json_filer`; testet
+  hoppades över som root lokalt och simulerar nu rättighetsfelet med monkeypatch).
+  Städarens resultat (`som_dict`, som MCP och webben lämnar ut) har inga absoluta sökvägar: varningen
+  om saknad rapportmapp säger bara var den letat i ord, och CLI:t skriver ut sökvägarna separat
+  (CI fångade det i `tests/e2e/test_v10_server_stabilitet.py`; nytt test för alla varningsfall).
+  Skyddet byggs före planeringen och prövas igen omedelbart före varje radering av en körning.
+  `DiskStadaResultat.planerade` (exakt vad som raderas eller vid torrkörning skulle raderas) och
+  `skyddade_av_rapport`; `floden lagring stada --alla --torrkor` skriver ut båda. Den automatiska
+  städningen loggar antalet rapportskyddade körningar och varje varningstext. `docs/DRIFT.md`: en
+  mening om skyddet och torrkörningen.
+- Kontrollerat i koden och med prov (punkt 4 i granskningen): städarens K22-spår (`karna/jobb`,
+  `karna/scenarier` under `data/cache`) är samma mappar som serverns cache (`[webb] cachemapp` =
+  `data/cache/karna`); körningarna kopierar jobbens utdata till sin egen mapp, och masker och byggnader
+  materialiseras ur recepten igen när K22-posten är borta (`FragaTjanst._scenariorutor`).
+  `tests/rapport/test_e3_4_serverlayout.py` bygger serverns layout, städar skarpt med 30 dygn gamla filer
+  och liten budget (K22-poster och den oskyddade körningen tas bort, rapportens körning blir kvar) och
+  kontrollerar och exporterar rapporten i en ny tjänst, med och utan hemlighet: godkänd.
+- Tester: `tests/rapport/test_e3_4_kartdata.py` (13), `tests/rapport/test_e3_4_serverlayout.py` (2),
+  `tests/gemensamt/test_e3_4_rapportskydd.py` (24, inga hoppas över).
+Mätt (lokalt, delad maskin):
+- Före rättningen: R1-testet föll på main med "ritas inte likadant ur körningen i dag" när bara
+  ritningen ändrats; tio diskstädartester föll på main (en 30 dygn gammal körning som en rapport pekade
+  på raderades); de tre nya testerna för logg och saknad rapportmapp föll före sin rättning.
+- Mutationsprov på kartkontrollen: signaturprövningen struken ger 6 fallerande test (båda
+  granskarattackerna, ändrad/flyttad signatur, annan rapport, fel hemlighet, utan hemlighet);
+  datajämförelsen struken ger 2 (ändrat raster, ändrade byggnader).
+- De nya testfilerna (kartdata, serverlayout, rapportskydd) 5 varv: 28 godkända, 1 hoppad, varje varv
+  (76–87 s). `test_skissrapport.py` + `test_lokal_diskstadare.py` + `test_arbetare_och_autostadare.py`: 50/50.
+- ruff och mypy rena.
+Känd följd: rapporter som skapats före den här ändringen, eller utan `FLODEN_NYCKELHEMLIGHET`, är
+bildpunktskänsliga som förut. Ändras ritningen efter en uppdatering stoppas de ("ritas inte likadant");
+rapporten får då göras om. Byts hemligheten utan att den gamla ligger kvar efter komma
+(`docs/DRIFT.md`, "Byta hemlighet") faller alla signerade kartor tillbaka på omritningen, vilket är
+säkert men gör dem bildpunktskänsliga igen.
+Öppet:
+- `docs/DATAKONTRAKT.md` är orört. K33-tabellens `kartor[].meta` behöver fältet
+  `kartdata {version, sha256, delar {…}, png_sha256, signatur (valfri, HMAC-SHA256 hex)}` (additivt).
+  Samordnaren bör föra in det.
+- Att hemligheten verkligen är satt på servern är inte kontrollerat härifrån: `docker-compose.prod.yml`
+  skickar `FLODEN_NYCKELHEMLIGHET` från `.env` till tjänsten `floden` (inte till `floden-arbetare`,
+  som inte skapar rapporter); `deploy/prod.env.example` har den tom. Inget i `deploy/` är ändrat.
+- Tiden för att läsa maskernas källfiler i stora projekt är inte mätt på servern (granskaren: 0,05–0,09
+  s per karta vid 1 874 × 1 874 celler).
+- Inget verktyg för att rita om en rapports kartor och ingen markering av inaktuell kontroll efter en
+  deploy (nya funktioner). K10:s del om CLI-processer hör till K1.
+Nästa – ägaren på servern, efter sammanslagning och när den nya avbildningen körs:
+1. `cd /srv/floden`
+2. Kontrollera att hemligheten finns i containern (skriver inte ut den):
+   `docker compose -f docker-compose.prod.yml exec floden sh -c 'test -n "$FLODEN_NYCKELHEMLIGHET" && echo satt || echo saknas'`.
+   Saknas den: följ `docs/DRIFT.md`, avsnittet "Nyckelhemligheten", innan nya rapporter skapas.
+3. Torrkörning, ingenting raderas:
+   `docker compose -f docker-compose.prod.yml exec -T floden floden lagring stada --alla --torrkor --json > stada-torrkorning.json`
+   och i läsbar form `docker compose -f docker-compose.prod.yml exec floden floden lagring stada --alla --torrkor`.
+4. Läs listan: `planerade` är exakt vad som skulle tas bort, `skyddade_av_rapport` de körningar som
+   rapporterna skyddar, `varningar` oläsbara filer, trasiga referenser och "Ingen rapportmapp hittades":
+   `python3 -c "import json; d=json.load(open('stada-torrkorning.json')); print(len(d['planerade']), len(d['skyddade_av_rapport'])); print(*d['varningar'], sep='\n')"`.
+5. Först när listan ser rätt ut: ta bort raden `FLODEN_AUTO_STADA_DISK=0` ur `.env` (eller sätt den till
+   `1`) och kör `docker compose -f docker-compose.prod.yml up -d`. Följ sedan loggen efter första
+   svepet: `docker compose -f docker-compose.prod.yml logs floden | grep "diskstädning"`.
+- Granskarens två sista noteringar (2026-12-06): kartavtryckets hemlighet (och varje del i en kommaseparerad) måste vara minst `konto.nycklar.MIN_LANGD` tecken, annars signeras inget och kontrollen ritar om som utan hemlighet; städarens varning om oläsbar projektmapp nämner inte längre mappnamnet (testet kontrollerar det).
+
 ## 2026-12-05 – P1b – Mätning: förenklad tillrinning utanför projektrutan (agent, grenen `p1b-randinflode`)
 Gjort: Bara mätning, inga lösare, kontrakt eller beslut ändrade. Nya skript `bench/tillrinning/forenklat_*.py` på P1:s påhittade fall (indata och P1:s facit återanvända; dagens körning gav exakt P1:s djup). Statisk fyllning i 1 m med randinflödets volym som extra regn (fri kant, stängda ingångar, stängd sida), förberäknat inflöde (`tid_area_manning`, magasin ur statisk fyllning i 1 m och 4 m), 2D-lösaren med randinflöde i en nedskalad värld (8 m, eftersom 2D i 1 m inte hinner 1 800 s av regnet på 10 min), test med ett nytt hus, nedströms med en påhittad vall och 2D:s nivårandvillkor. Avsnitt 6 i `bench/tillrinning/README.md`, resultat i `bench/tillrinning/forenklat.json`.
 Mätt (116 kontrollpunkter, facit = 1 500 m uppströms; 2 kärnor, delad maskin, last 1,5–4,9): statiskt i dag 93,1 % inom ±0,10 m, volym −11,5 %, felet ligger inom 300 m från uppströmskanten (0–100 m: −79 % av vattnet). Inflödesvolym i punkt utan stängd kant: ingen förbättring (93,1 %, −11,4 %); med stängd kant för mycket vatten (`tid_area_manning` +44 till +53 %, magasin +14 till +19 %). `tid_area_manning` släpper in 125 457 m³ (33,7 % av regnet på 4,41 km², resten klipps vid regnets slut) mot 39 240 m³ (statisk med magasin) och 22 203 m³ (`grov_2d`). 2D 8 m: i dag 92,2 %, −9,0 %; `tid_area_manning` 88,8 %, +20,8 %; `grov_2d` (faktor 8/4/2) 93,1 %, +1,5 %, största underskattning −0,75 m; förberäknat `grov_2d` lika. Hus i rutan: `tid_area_manning`-inflödet identiskt; med sparat `grov_2d`-inflöde högst 3 mm skillnad mot omräknat. Nedströms vall: fri kant −0,59 m i en sänka (statisk), 2D:s nivårandvillkor tog bort det felet med känd nivå men tar bara en nivå per körning. Förberäkning `tid_area_manning` 48 s/2 159 MB; statiska projektkörningar 15–18 s/725–824 MB.
 Öppet: fallet är påhittat och dess omgivning magasinerar mycket (gynnar metoder med magasin); 2D bara i 8 m; tilläggsfallen vall uppströms och flack terräng inte gjorda; kärnans `_extrahera_uppstroms_for_k21` lämnar enligt koden ett tomt band (126 m här) där projektets egna rutor går utanför `fokus` (inte kört); tider på delad maskin.
 Nästa: Joel väljer riktning (README avsnitt 6, "Beslut för Joel"): större riktig omgivning (P1) eller vidareutveckling av randinflöde med magasin; därefter gärna en verklig sluttning.
+
+## 2026-12-04 – Etapp 2, paket 2.1–2.2 – En kö och en minnesbudget (W5, L8, T6, K8, K3)
+Gjort (två commits, en PR, gren `e2-1-ko`):
+- **2.1 (W5, L8, T6, K8):** `FragaTjanst.platser` (`TungaPlatser`, FIFO) delas av körkön, de synkrona
+  körningarna (`kor_synkront`/`kor_fil_synkront`: ekologi i webben, kartverktyget, rapportens luftsteg) och
+  analyserna som räknas i anropet: `intervall`, `svf-intervall`, GYF och UTCI (GET och POST), buller, och
+  MCP:s `analys_gyf`/`analys_utci`. Antalet platser är `FLODEN_MAX_SAMTIDIGA_BERAKNINGAR` (2.2 sänker det
+  efter budgeten). Synkrona anrop räknas i `ko` (`/api/halsa`): `koade` medan de väntar, `pagaende` när de
+  räknar. Svarsformen är oförändrad: anropet väntar på sin tur högst 60 s (högst jobbets tidsgräns) och får
+  annars 503 med `Retry-After: 10`. 60 s + 300 s ryms i webbklientens tidsgräns för ett analysanrop (7 min,
+  `analysvantan.ts` i #263), och Caddy/uvicorn har ingen svarstidsgräns, så inget anrop behövde byta form
+  till 202 (Joels beslut om formbyte är inte använt; `docs/DATAKONTRAKT.md` och `docs/BESLUT.md` orörda).
+  T6: lås per körnings-id i den synkrona vägen; ett likadant anrop väntar och får det förstas resultat
+  (`ateranvand`). Mappen töms först efter ägarlåset och utom låsfilen, så en annan process körning raderas
+  aldrig (409 som förut). Spec-filen hade redan unikt namn (`mkstemp`); krocken var `rmtree` av mappen.
+  Under arbetet hittades en kapplöpning i `karna.analyslosare._upptack_losare`: två samtidiga första anrop
+  gav "Okänd lösare … Registrerade: (inga)"; upptäckten sker nu under ett lås.
+- **2.2 (K3):** budget = cgroup-gränsen − huvudprocessens RSS − 256 MB. Platserna sänks vid start till vad
+  budgeten räcker till (gränsen per jobb, eller 2 200 MB när den härleds), minst en: CX23 med 3g och 888 MB
+  ger ett tungt jobb i taget. Utan `FLODEN_JOBB_MAX_RAM_MB` räknas gränsen per jobb om före varje jobb
+  (budgeten nu delat på platserna; ca 1 928 MB på CX23). Uttryckliga värden gäller; går de inte ihop loggas
+  `Minnesbudget: …` vid start och de står i `/api/halsa` under det nya fältet `minnesbudget.varningar`
+  (`ko` oförändrat). Utan känd containergräns är allt som förut. `docker-compose.prod.yml`:
+  `FLODEN_JOBB_MAX_RAM_MB` tom som förval. `_BAS_RAM_MB` 24 → 260 MB. Vektorlagrens barnprocess får samma
+  gräns per jobb. `docs/DRIFT.md`: avsnittet "Minnesbudget", profil A/B och fälten i hälsan.
+Mätt (lokalt, Linux 2 kärnor, Python 3.13, delad maskin, `FLODEN_TIDSFAKTOR=4`):
+- `intervall`/`svf-intervall` på mätfallet i verklig storlek (3 511 876 celler), i barnprocess under vakten
+  2 200 MB/300 s (`bench/verklig_storlek/matning_analys.py`, `matning_analys.json`): `intervall` 20,5 s
+  totalt (inläsning av markmodellen 14,5 s, analysen 4,3 s), toppminne 686 MB (679 MB efter inläsningen).
+  `svf-intervall` 59,5 s (inläsning 12,2 s, analysen 45,7 s), toppminne **2 158 MB**: ca 1 500 MB utöver
+  markmodellen, i servern i huvudprocessen. RSS efter importer 202–203 MB. En mätning per analys, utan förslag.
+- Barnprocessens baslinje: 204–206 MB efter importerna (`webb.subproc_kor`, `karna.korplan`,
+  `karna.inbyggda`, `vatten.losare`, `dagsljus.floden_losare`), toppminne 225 MB för `vatten_a1_uppfyllnad`; i CI (Python 3.12) 282 MB efter
+  importerna. `_BAS_RAM_MB` = 260 MB; testet kräver minst 85 % av det uppmätta (först 225 MB, som föll i CI).
+- Före rättningen (på `2c9b1e1`): `test_e2_1_en_ko.py` 9/9 föll (bl.a. T6 återskapad: "FileNotFoundError …
+  raderad av en annan körning"; `pagaende` 0 under en synkron körning; största samtidighet 2 med taket 1;
+  GYF/UTCI/buller med `pagaende` 0); lösartestet föll med "Registrerade: (inga)". `test_e2_2_minnesbudget.py`
+  föll (ingen budget; `_BAS_RAM_MB` 24 mot uppmätt 205 MB). Efter: 10/10 och 7/7.
+- Röktestet (`tools/roktest.py`, ren `data/demo`) efter 2.1: 17 godkända, 0 underkända, förväntat fel T1,
+  felkod 0, 256,8 s, toppminne 657 MB; `ekologi-samtidigt` båda 200 (det andra väntade och fick det förstas
+  resultat), `ekologi-i-kon` största `pagaende` ≥ 1. Efter 2.2: 17 godkända, 0 underkända, T1, felkod 0,
+  93,5 s (varm cache), 596 MB. T6 och T6b är borttagna ur `FORVANTADE_FEL`.
+- `ruff check src tests tools testsvit` och `mypy src` (452 filer) rena. `tests/webb` efter 2.1: 896 passed,
+  2 skipped (33 min). Efter 2.2: 904 passed, 2 skipped (25 min). `tests/geografi` 132 passed; `tests/rapport` 320 passed; `tests/e2e` 194 passed,
+  9 skipped, 12 failed: samma 11 faller på `main` @ `2c9b1e1` här (Rust-`buller_karna` och `webb/dist`/`node_modules`
+  saknas) plus `test_e2e_timeout_kill_processgrupp_och_zombiefri_stang` (PID 1, känt från etapp 1);
+  `test_goteborg_exempel_cli_help_och_isolerad_omkorning` avbröts (4 GB, kör hela Göteborgsexemplet). Övriga mappar: se PR.
+- Ändrade äldre tester (följd av 2.2, inte sidostädning): compose-förvalet i `test_paketering`,
+  `test_subproc_stabilitet`, `test_roktest`, texten i `test_arbetare_och_autostadare`; RSS-vaktstesterna i
+  `test_subproc_stabilitet` och `tests/e2e/test_v10_server_stabilitet.py` har gränsen 300 MB (64 MB nekas nu
+  av förhandsgranskningen) och allokerar 450 MB; två RAM-gränser i `test_e3_korplan_a9_a10` räknas utöver
+  baslinjen.
+Öppet:
+- `svf-intervall` (≈ 1,5 GB) och övriga analyser i anropet räknas fortfarande i huvudprocessen, utan
+  barnprocessens RSS-/tidsvakt (L8). Platsen hindrar att något annat tungt körs samtidigt, men huvudprocessen
+  växer: 888 + 1 500 MB ryms i 3g bara när inget annat körs. Att flytta dem till barnprocess är nästa steg.
+- Platserna bestäms vid start med huvudprocessens RSS då (lägre än 888 MB); varningen i hälsan räknas om
+  vid varje anrop men platserna ändras inte under drift. Marginalen 256 MB är vald, inte uppmätt på servern.
+- Baslinjen är mätt med Python 3.13 här, servern kör 3.12; kan skilja några tiotal MB.
+- Vektorlagren (`sankor`/`flodesvagar`) har egen semafor och tar ingen tung plats. Rapportjobbens övriga steg
+  och MCP-verktyget `analys_luft_skiss` tar ingen plats.
+- Ett synkront anrop kan vänta 60 s i kön och sedan räkna upp till 300 s; webben försöker igen vid 503 (#263).
+Nästa: Joel tar bort `FLODEN_JOBB_MAX_RAM_MB=2200` ur `/srv/floden/.env` om raden finns och kontrollerar
+`minnesbudget` i `/api/halsa` (`platser: 1`, tom `varningar`), se `docs/DRIFT.md` "Minnesbudget". Oberoende
+granskning (A12). Paket 2.3 (webben) görs i #263.
+
+Rättat efter granskning (2026-12-05, PR #268 underkänd; ny författare, samma gren). Varje punkt har ett
+test som föll före rättningen och går igenom nu.
+- **1 (blockerande) Väntande anrop tog hälsans trådar.** Högst två anrop (HTTP och MCP) väntar samtidigt
+  på en plats (`STANDARD_MAX_VANTANDE_ANROP`); fler får 503 med `Retry-After: 30` direkt. Det gäller också
+  väntan på ett likadant anrop (samma körnings-id). Analyserna i anropet tar platsen först när indata är
+  validerade och inläsningen börjar (`fore_tung_berakning()` i `_ladda_analys_omrade` och
+  `_ladda_projekt_geometri`), så ett ogiltigt anrop får 400 direkt. Test med riktig uvicorn-server: en plats
+  upptagen och asyncio-poolens storlek + 2 väntande `GET /api/analys/gyf`: `/api/halsa` svarar inom 1 s
+  (före: timeout efter 10 s); ogiltiga GYF-, UTCI-, `intervall`- och `svf-intervall`-anrop får 400 inom 1 s
+  (före: 503 efter väntan).
+- **2 Platsen lånas ut mellan jobben, en kö (ägarens beslut 2026-12-05).** (a) En körning lämnar platsen
+  mellan två jobb när någon väntar på den, så att ett väntande anrop kommer in emellan (FIFO). Första
+  versionen gjorde det med en barnprocess per jobb; den var för långsam och är ersatt (se "Rättat efter
+  omgranskningen" nedan). (b) GYF och UTCI mättes i verklig storlek (nedan). En första version
+  av rättningen gav dem en egen lätt plats med 460 MB reserv i budgeten; **Joels beslut 2026-12-05: "GYF
+  kan få vänta"**, så den togs bort igen (commit ovanpå): alla analyser i anropet (GYF, UTCI, ekologi,
+  buller, `intervall`, `svf-intervall`, även via MCP) delar plats med kön, en kö, och ingen reserv dras av.
+  (c) Ett anrop väntar högst jobbets tidsgräns + 20 s (320 s) på en plats.
+- **3 Rapportjobbets luftsteg** anropar `kor_synkront(..., bakgrund=True)`: väntar upp till 4 × jobbets
+  tidsgräns och räknas inte mot gränsen för väntande anrop (före: `KoFullFel` efter 60 s, jobbet `fel`).
+- **4 För lite minne.** Härledd gräns per jobb under `MIN_JOBB_RAM_MB` (300 MB) ger "Serverns minne räcker
+  inte … huvudprocessen använder X MB av Y MB …" (HTTP 500) i förhandsgranskningen och körningen, i
+  `minnesbudget.varningar` och i loggen vid start (före: gränsen 1,0 MB och "överstiger gränsen 1.0 MB").
+  När gränsen är härledd säger förhandsgranskningens RAM-hinder och minnesvaktens fel det. Sänkt antal
+  platser loggas vid start (info; ingen varning i hälsan, det är väntat på CX23).
+- **5 Testluckor:** MCP-omslagen (`analys_gyf`/`analys_utci`), `GET` GYF/värmestress, köad körning som väntar
+  på upptagen plats (`ta(None)` → `ta(0.0)`), andra anropet räknar själv när det första med samma id faller,
+  negativ budget. Strykprov (omslagen på `GET` GYF och värmestress, `ta(0.0)`, villkoret `status == "klar"`
+  vid återanvändning, MCP-omslaget för GYF): varje strykning gav ett fallande test.
+- **6** Låset `synkron:<id>` räknar sina användare och tas bort ur `_korningslas` vid 0 (även när anropet
+  får 503).
+- **7 MCP vid upptagen server:** 503 blir felkoden `upptagen` med "Servern är upptagen, försök igen om N s.
+  (…)" (N = `Retry-After`), inte `http_503`. `analys_gyf` och `analys_utci` kan få det (de fick aldrig 503
+  förut); `analys_luft_skiss` tar ingen plats och får ingen ny 503.
+Mätt (2026-12-05, samma slags maskin, 2 kärnor, Python 3.13, delad med andra agenter):
+- GYF och UTCI i verklig storlek (3 511 876 celler, hela rutan utan projektform, barnprocess under vakten,
+  `matning_analys.py --analyser gyf utci gyf_fore_efter utci_k180_fore_efter`): GYF 2,0 s / topp 510 MB,
+  GYF före/efter 2,1 s / 606 MB, UTCI 2,0 s / 403 MB, UTCI 180 riktningar före/efter 11,9 s / 517 MB; RSS efter
+  importerna 204 MB. En mätning per fall. Mätningen står kvar som underlag; GYF och UTCI delar ändå plats
+  med körningarna (Joels beslut). CX23: gränsen per jobb är som i första omgången 3 072 − 888 − 256 ≈ 1 928 MB.
+- Klient och server: webbklienten (`analysvantan.ts`) ger ett analysanrop 7 min totalt, högst 6 försök, och
+  väntar `max(2, 4, 8, 16, 20 s; Retry-After)` mellan dem. Normalfallet, ett jobb på upp till 300 s pågår: anropet
+  får platsen när jobbet är klart, i första försöket (väntan högst 320 s), och har minst 100 s kvar för själva
+  analysen (`svf-intervall` 60 s, `intervall` 20 s i verklig storlek). GYF bakom ett jobb på 300 s: högst
+  320 s väntan + högst 2,1 s (UTCI 11,9 s) räkning, inom 420 s i ett försök. Klienten är oförändrad.
+- `test_e2_1_en_ko.py` och `test_e2_2_minnesbudget.py` med `FLODEN_TIDSFAKTOR=4`: 10 varv, 40 godkända varje
+  gång (ca 42 s). `tests/floden_mcp` 145, `tests/rapport` 320, `tests/drift` + `test_e3_korplan_a9_a10` 76 (1
+  överhoppat). `ruff` och `mypy src` (452 filer) rena.
+- Röktestet med nybyggd `data/demo`: 17 godkända, 0 underkända, förväntat fel bara T1, felkod 0, 385 s,
+  toppminne 592 MB (`ekologi-samtidigt` 3 försök utan krock).
+- `tests/webb` i sin helhet (`test_k3_k6_utkast_och_forhandsgranska.py` sist, efter röktestet): 926 godkända,
+  2 överhoppade, 1 fel, 26 min: `test_cad_buller_api.py::test_buller_skiss_tat_kvartersstad_under_20s_och_600mb`
+  tog 25,09 s mot gränsen 25 s med belastningen ca 3 på 2 kärnor (andra agenter); ensam efteråt (belastning 0)
+  godkänt, 2 av 2. Buller väntar inte på något här; rättningen ändrar inte analysen.
+Ändrade tester från första omgången (följder av rättningen): räkningen av barnprocesser i två tester (en per
+jobb nu) och falska GYF/UTCI/buller-funktioner anropar `fore_tung_berakning()` som de riktiga. Efter Joels
+beslut: testerna för den lätta platsen är ersatta av ett test att GYF/UTCI väntar på en upptagen plats och
+syns som köade i hälsan; negativ budget prövas med gränsen 1 100 MB.
+Öppet:
+- Uppdateringstimern (`deploy/floden-auto-uppdatera.sh`) väntar högst 900 s på pågående körningar
+  (oförändrat). En körning som lånar ut platsen mellan jobben tar längre total tid än sin räknetid, så en lång
+  flerjobbskörning kan avbrytas av en uppdatering; de klara jobben ligger kvar i cachen.
+- **Känd kvarstående risk (L8):** `svf-intervall` (uppmätt topp 2 158 MB i verklig storlek, ca 1 500 MB utöver
+  markmodellen) räknas i huvudprocessen under en tung plats men utanför gränsen per jobb och barnprocessens
+  vakt. På CX23 (budget ca 1 928 MB) kan den spränga containerns minne. Den nekas inte i förhandsgranskningen.
+- Gränsen två väntande anrop är vald efter asyncio-poolen på 2 vCPU (6 trådar) så att hälsan alltid får en
+  tråd; vektorlagrens egen semafor (2) och andra tunga POST (2) tar också trådar ur samma pool, som förut.
+
+Rättat efter omgranskningen (2026-12-05, `granskning-268b`):
+- **Prestanda.** En barnprocess per jobb gjorde flerjobbskörningar 2–4 gånger långsammare (import och
+  planering per jobb, barnets cache delades inte). Nu: **ett barn per körning** som behåller sitt minne. Väntar
+  någon på platsen och ryms barnets vilominne lägger föräldern ut en flagga; barnet skriver status `paus` efter
+  nästa nyräknade jobb (när fler återstår) och väntar på klartecken. Föräldern släpper platsen, ställer körningen
+  sist i kön (biljett, FIFO) och övervakar barnet under tiden (minnesvakten gäller). Väntan räknas inte som
+  körtid: tidsgränsen gäller körningens räknetid som på `4bbe08f`; den mjuka gränsen (A10) räknas i barnet på
+  räknetiden. Utan väntande blir det ingen paus. I trådläget pausar `kor_utredning` bara när någon väntar.
+- **Vilominne.** Uppmätt RSS hos ett vilande barn: 239–364 MB i demokvarterets dagsljus (35 pauser), 318 MB i
+  verklig storlek (skyfall + VSC, 3,5 M celler; skyfallsjobbets topp 793 MB). Medan platsen är utlånad dras
+  barnets RSS av budgeten (den som lånar får en så mycket lägre härledd gräns), och platsen lånas bara ut om
+  budgeten minus vilominnet räcker till `MIN_JOBB_RAM_MB` per plats (uttrycklig gräns: platser × gränsen).
+- **Falskt fel från en annan process.** `_tid_overskriden` räknar från senaste framsteget (`framsteg.json`,
+  som barnet skriver vid varje jobb och föräldern förnyar var 5:e s under paus), inte från starten. En pausad
+  körning visar `ko_plats`, så webbens väntan (status, framsteg, köplats) ser en ändring vid paus och fortsättning:
+  längsta tid utan ändring blir ett jobb eller en utlåning (högst ca 300 s) mot webbens 7 min.
+- Mätt (samma maskin, samma belastning, tom cache, `exekutor=process`): demokvarterets dagsljus (54 jobb)
+  4bbe08f 24,9 s, 54f72ef 108,5 s, nu 25,0 s.
+  Röktestet med kall cache och nybyggd `data/demo`, efter varandra på samma maskin: nu 142,0 s totalt
+  (`forslag-sol-datum` 14,9 s, `-sammanhangande` 15,9 s, `-vsc` 3,9 s, `-klockslag` 6,8 s) mot `4bbe08f`
+  143,4 s (13,9 / 15,9 / 3,7 / 6,8 s); båda 17 godkända, förväntat fel bara T1, felkod 0. Granskarens 170 s och
+  16 / 19 / 8 s på `4bbe08f` mättes under annan belastning; jämförelsen ovan är gjord under samma.
+- E2-filerna 10 varv: 41 av 41 varje gång. `tests/webb/test_e1_*.py` och `test_subproc_stabilitet` 22,
+  `tests/drift` + `test_e3_korplan_a9_a10` 76 (1 överhoppat), `tests/floden_mcp` 145 (MCP-testet för
+  "upptagen" sätter nu en plats; med fyra platser fyllde testets plats inte kön efter "en kö"-ändringen).
+  `ruff` och `mypy src` rena.
+- Tester som föll före och går igenom nu: ett barn för hela körningen i `test_platsen_slapps_mellan_jobben`
+  (före: 2 barn), `test_annan_process_dommer_inte_en_korning_som_vantar_mellan_jobben` (före: `fel`),
+  `test_pausad_korning_visar_platsen_i_kon` (före: ingen `ko_plats`); nytt test för vilominnet i budgeten.
 
 ## 2026-12-04 – Snabbskiss i webbläsaren, etapp 1 – Riktningar som buffert, pass, provet i verklig storlek
 Gjort (gren `wgpu-etapp1`, bara `webb/src/gpu`, `webb/src/prov`, skuggartesterna i Python och dokumentation):
@@ -106,6 +443,60 @@ Mätt (`PYTHONPATH=src python bench/webgpu_svf/kanslighet.py`, provfallet `dagsl
 Öppet: K51-beslutet; höjddata för stängda projekt når redan webbläsaren via 3D-vyn och kartans byggnader (planens
 punkt 3); åtgärden för SVF (riktningar som buffert) är föreslagen, inte gjord.
 Nästa: etapp 1 i planen (bara `webb/src/gpu` och provsidan) kan göras utan beslut; etapp 2–3 efter K51.
+
+## 2026-12-04 – S5k – Arbetare vid behov: start/radering hos Hetzner med månadstak (kod klar, ej inkopplad)
+Gjort (gren `s5k-arbetare`):
+- `src/drift/arbetarserver.py`: tunn klient mot Hetzner Cloud API v1 (standardbiblioteket; `GET /pricing`,
+  `GET/POST /servers`, `DELETE /servers/{id}`) bakom gränssnittet `MolnKlient`; token bara ur
+  `FLODEN_HETZNER_TOKEN`, hålls privat, tvättas ur alla fel. Ren planering (`planera`) och utförande (`utfor`):
+  bokför påbörjade timmar, larm 50/80/100 %, radering vid tomgång (10 min), högsta livslängd (3 h), 100 %,
+  avstängt läge och föräldralösa servrar (etikett `floden-roll=arbetare`, ingen levande registerrad); start
+  när arbetarjobb väntar, högst en per klass (unikt index i registret + fillås), högst 3 starter/timme.
+- Budget fail-closed: tak `FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD` (förval 10 €); pris ur leverantörens svar
+  (brutto, servertyp + IPv4); start nekas vid okänt pris eller om bokfört + värsta fall (livslängd + 1 h) > tak.
+  Uppskattning (`uppskatta_korning`) och godkännande (`godkann_korning`, förval krävs) som funktioner.
+- Dataklass-spärr: bara jobb där alla `dataklass` i nyttolasten är `oppet`/`oppen` (saknad = stängd,
+  `stangd_baskarta` spärrar). `JobbKo.hamta_nasta(urval=...)` och `kor_arbetare` med `FLODEN_MOLNARBETARE=1`
+  leasar bara sådana jobb. Cloud-init utan S3-nyckel och token.
+- `jobbko.py` schema v2 (bara tillägg): `serverkostnad` (mikro-euro per påbörjad enhet, idempotent),
+  `arbetarserver`, `arbetarlarm`, `arbetargodkannande`.
+- CLI `floden drift arbetarserver status|planera|kor-en-gang [--torrkor] [--json]` (`--godkann` på kor-en-gang).
+  Compose-tjänst `floden-arbetarserver` (profil, bara den får tokenen), förslag `deploy/floden-arbetarserver.
+  service/.timer` (inte aktiverade), `docs/DRIFT.md` *Arbetare vid behov*, rad i `docs/BESLUT.md`.
+Mätt (lokalt, inga anrop mot riktig molntjänst): `tests/drift/test_arbetarserver.py` 54 godkända i 10 varv av
+10 efter omgranskningen (falsk leverantör och falsk HTTP-nivå); `tests/drift` 119 godkända, 1 överhoppad (efter
+sammanslagning med origin/main `d8a250a`); `ruff check src tests tools` 0 fel;
+`mypy src` 0 fel. Uppstartstid och kostnad per körning är **inte mätta**.
+Öppet: kön över HTTPS med presignerade URL:er (arbetaren läser i dag bara lokal SQLite), inkoppling i serverns
+kö efter etapp 2.1, arbetarens avbildning, daglig avstämning mot Hetzner. Jobbköns nyttolastfält (`klass`,
+`dataklass`, `uppskattad_tid_s`) och HTTPS-köns protokoll står inte i `docs/DATAKONTRAKT.md`.
+Nästa: HTTPS-kön och resultatvägen; därefter skarpt prov med Joels token och `--godkann`.
+Rättat efter oberoende granskning (samma dag, PR #262 underkänd i första versionen); varje punkt har ett test som
+föll på `c09da8b` och går igenom nu (`tests/drift/test_arbetarserver.py`, `test_p1`–`test_p6`, 18 föll före):
+1. Ingen start så länge någon märkt server finns i listan, även en föräldralös vars radering misslyckats (tidigare
+   gav en misslyckad radering plus start två levande servrar); raderingen försöks igen varje varv och loggas som
+   händelse `radering_misslyckad`; `utfor` hoppar dessutom över `skapa` efter fel i samma varv.
+2. Taket gäller alla arbetare tillsammans (summan över alla klasser; larm under nyckeln `alla`).
+3. Cloud-init kör `shutdown -h` efter högsta livslängd + 15 min. Hetzner debiterar avstängda servrar tills de
+   raderas, så det stoppar arbetet, inte kostnaden; `docs/DRIFT.md` beskriver läckan (högst serverns månadspris
+   om basservern är nere) och Hetzners kostnadslarm (Console → *Usage*) som yttre skydd.
+4. Klientsidig kontroll av alla tre etiketterna före bokföring och radering; priset i etiketten tolkas bara som
+   ASCII-siffror (`"²"` kraschade tidigare varvet i `int()`).
+5. En server som inte hämtat något jobb på 15 min (`FLODEN_ARBETARE_FORSTA_JOBB_MIN`) raderas och sätter en spärr
+   mot nya starter tills `floden drift arbetarserver aterstall-sparr` körs. Simulering 3 h med jobb som väntar:
+   1 start och 0,10 euro (tidigare enligt granskaren 33 starter och 9,9 euro).
+6. `FLODEN_MOLNARBETARE` tolkas robust (`true`, `ja`, `on` …); okänt värde ger fel. **Spärren måste flyttas till
+   basservern, per arbetartoken, när kön över HTTPS byggs.**
+7. `docs/DRIFT.md`: alla tre etiketterna, SSH-nyckel för att slippa mejlat rotlösenord, rollback efter schema v2.
+Omgranskning (samma dag): spärren "inget jobb hämtat" kunde sättas utan fel (en lokal arbetare tog jobbet och
+timern låg nere 15 min gav `sparr` och stoppade alla starter). Rättat med tester som föll på `8c12e00`
+(`test_p7a`–`test_p7d`): (a) spärren sätts bara om arbetarjobb fortfarande väntar, annars raderar tomgångsregeln
+servern utan spärr; (b) spärren släpper själv efter `FLODEN_ARBETARE_SPARR_TIMMAR` (förval 24 h) och `status` visar
+när; `aterstall-sparr` finns kvar; (c) beslutat och testat: lokal arbetare med långt jobb, fler jobb väntar och
+molnservern hämtar inget på 15 min ger spärr (trasig kö eller för långsam start; höj
+`FLODEN_ARBETARE_FORSTA_JOBB_MIN` om uppstarten tar längre); (d) en server som just raderats men syns i Hetzners
+lista ett varv till raderas inte igen och ger inget falskt `radering_misslyckad` (10 min), och 404 på DELETE
+räknas som redan raderad. `test_arbetarserver.py` 54 godkända i 10 varv av 10.
 ## 2026-12-04 – Etapp 2, paket 2.3 – Webben: ett ekologianrop åt gången, nya försök vid 503, tidsgräns och Avbryt för analysanropen (W5, W8)
 Gjort: bara klienten (`webb/src`). Ny modul `flode/analysvantan.ts` som återanvänder reglerna i `flode/vantan.ts`
 (`efterFel`: växande väntetid 2 s, dubblas, högst 20 s, 6 försök; tidsgränsen 7 min = `STANDARD_STILLA_GRANS_MS`).
@@ -1799,3 +2190,44 @@ Gjort: Bara mätning, inga lösare, kontrakt eller beslut ändrade. Nytt mätfal
 Mätt (2 kärnor, 8 GB, delad maskin med last 2,5–5,8, inte servern; syntetiskt fall): `0` statisk 15 s/827 MB, dynamik 23 s/724 MB. `upp100`/`runt100` ryms (3,9/4,3 M celler, ≤ 38 s, ≤ 965 MB). Alla varianter från 500 m stoppas av celltaket 4,5 M; utan gräns: `upp500` 25 s/1 231 MB (statisk), `runt1500` 118 s/4 263 MB (statisk) och 205 s/3 288 MB (dynamik). Ingen nådde 300 s. Resultat i området mot `0` (statisk = dynamik, cell för cell): +100 m ger volym +4,4–5,7 %, maxdjup +0,13 m; +500 m volym +13,0–14,3 %, maxdjup +0,25 m, upp till +1,0 m i enstaka celler nära uppströmskanten; 1 500 m ger här inget utöver 500 m (44 m³). Geografins egen tillrinningsfunktion ger `krav_buffert_m` 1 626 m och `nar_kanten` för fallet. `ruff check bench/tillrinning` och `mypy bench/tillrinning` rena (`ruff check src tests tools bench` har ett gammalt fel i `bench/buller/helkedja.py`, inte rört). Inga tester finns för bench.
 Öppet: att effekten planar ut efter 500 m beror på den påhittade omgivningens magasin och gäller inte allmänt; tider är inte mätta på servern och bara en–två gånger per fall; korplanens förhandsgranskning räknar inte med celltaket (godkände fall som sedan stoppades) och skattar tiden 4–6 gånger för högt.
 Nästa: Joel beslutar hur långt uppströms (README avsnitt 5); därefter mäta om på servern och gärna på en verklig sluttning (Masthugget/Guldheden).
+
+## 2026-12-05 – Åtgärdsplanen paket 3.3 – MCP: scenarioexempel, vanta, feltext, rapport_hamta, körningar i rätt projekt (agent, grenen `e3-3-mcp`, PR #272, rättad efter granskning)
+Gjort: Bara `src/floden_mcp/server.py`, ny testfil `tests/floden_mcp/test_e3_3_mcp.py`, en rad i fixturen i `tests/floden_mcp/test_mcp_rapport.py` och två tabellrader i `docs/MCP.md`. Inga parametrar eller fält borttagna eller omdöpta. (R3) Scenarioexemplet i `bestallning_skapa` är `{'fore': 'fore', 'efter': ['ritat']}`; demons `bas/hojd/nytt_hus` står som andra exempel. (R16, del) `vanta` tar `korning_id` som alias. **Schemaändring:** `korning_ids` är inte längre obligatorisk (typ lista eller null); minst ett av fälten krävs fortfarande (noterat i MCP.md). (R8) Ett oväntat undantag ger klienten bara typnamnet, en fast mening och en felreferens (`[floden]ovantat_fel`); undantagets text loggas bara på servern med stackspår. Förväntade fel (FlodenFel m.fl.) är oförändrade. (R4) Med auto-påståenden i demokvarteret läggs mottagaren `garden` till som i webbens jobb. Alla påståenden räknas fram och frågor och mottagare prövas innan något läggs till. Faller det ändå säger felet OFULLSTÄNDIG, rapport-id, hur många som lades till och vilka frågor som saknar påstående. (R10) `rapport_skapa` kräver, som webben, att `projekt_for_korning(k) == projekt` innan något sparas: demokörningar går bara i demokvarteret och körningar utan projekt nekas. Fixturen `multi-sky-eko` i `test_mcp_rapport.py` fick därför `projekt_id = demokvarteret`. (R7) `rapport_hamta` delar ett svar över 60 000 JSON-tecken. Listor visar första sidan. Fält som inte ryms blir `{"_kortad": true, "hamta_med": {"avsnitt": …}}`, och för `kontroll` följer `godkand` och `tid` alltid med. `avsnitt` tar en sökväg (`katalog.fragor`, `resonemang.kapitel`), och objekt delas per delfält. När gränsen inte går att hålla står `over_grans` i `sidindelning`. Nya valfria parametrar: `avsnitt`, `fraga_id`, `sida`, `per_sida` (de två sista kräver `avsnitt`). Inga värden ändras. Resursen `floden://rapport/{id}` ger hela rapporten.
+Mätt: Alla nya tester föll på koden före respektive rättning. R3 gav "har ingen jämförelse av hojd, nytt_hus mot bas … ritat mot fore". R4 gav "Mottagaren 'garden' finns inte" och saknade märkningen OFULLSTÄNDIG. R8 släppte sökväg, token och projekt-id (OSError, RuntimeError, KeyError). R10 godtog en körning utan projekt och en demokörning i ett annat projekt. R7 gav tomma värden i stället för markör och kunde inte dela objekt. `test_e3_3_mcp.py` (13 tester) gick 5 varv: 13/13 varje gång. Hela `tests/floden_mcp` i fyra delar efter sammanslagning med main: 160 godkända, 0 fel. En halv rapport stoppas av exportkontrollen (`export_stoppad`, provat för förkontrollfel och för fel vid tredje påståendet). `ruff check src tests tools` och `mypy src` är rena.
+Öppet: Om auto-påståendena faller på ett extra påstående för en fråga som redan har ett, ser exportkontrollen inte rapporten som ofullständig. Felet säger det då uttryckligen, men exporten stoppas inte. Att stoppa den kräver en ändring i rapportkontrollen (paket 3.4:s område). Gränsen 60 000 tecken är vald, inte mätt mot en klient. R10 är provad med en ersatt `projekt_for_korning`, inte med två riktiga konton. R6 och övriga punkter i R16 ingår inte.
+Nästa: ny granskning av PR:en; samordnaren uppdaterar PLAN.md.
+
+## 2026-12-05 – åtgärdsplanen paket 3.5 – webben: Räkna alla, serverns råd, läsare, tomt förslag, luftskissens skäl (W7, W12, W13, L7) (agent, grenen `e3-5-webb`)
+Gjort: (W7) "Räkna alla" startar varje ämne för sig (`korning.ts`, `perAmne`); ett ämne som nekas (422) eller faller vid start stoppar inte de andra, och slutbeskedet redovisar per ämne vad som blev klart, nekat eller fel. `ApiFel` behåller serverns `atgarder`, och `felMedRad` lägger till rådet där felet visas om det inte redan står i texten. Ett enskilt ämne startas som förut (ett anrop). (W12) Arbetsytan läser rollen ur `GET /api/projekt` (fältet `roll`); för läsare är kör-knapparna, Rita förslag och läget Redigera avstängda, med förklaringen "Du har läsrätt i projektet. Att rita och räkna kräver rollen utredare." Okänd roll (inloggning av, projektet saknas i listan) spärrar ingenting. (W13) "Räkna före och efter" med ett tomt förslag räknas inte ("Förslaget har inga ändringar. Rita en ändring, eller räkna nuläget."), och `sparaNu` svarar falskt för ett tomt förslag i stället för att peka på det senast sparade. (L7) Luftskissen i webben visar varför trafikdata saknas: serverns varning ur trafiksvaret (t.ex. att geografin saknar trafiklager), eller att ingen av N länkar har ÅDT. MCP `analys_luft_skiss` tar med samma varning i felet ("Skäl: …"). Ingen ändring i serverns körväg, kontrakt eller beslut.
+Mätt: nya `webb/src/flode/rakna-alla-roll.test.ts` 15 tester (de första nio föll alla på koden före ändringen), `tests/floden_mcp/test_l7_luft_skiss_skal.py` 2 tester (det ena föll före). Efter granskningen: mutanterna som förut gav gröna tester (läsarargumentet borttaget, `lasare` alltid falskt i knappfunktionen, `!lasare` borttaget, tomt förslag som `false`, `e.message` i stället för `felMedRad` i förslagsvägen) och spärrarna för luftskiss, buller och Avbryt-beskedet ger nu varsitt rött test; `npm test` 649 av 649, typkontroll och `npm run build` rena; ruff och mypy rena; `test_m4_analys_verktyg.py` + det nya testet 7 godkända.
+Efter granskningen: läsarspärren även på luftskissens Kör, bullerns Beräkna och Spara trafikuppgifter samt importen av ekologins fältlager (samma förklaring, ny `webb/src/flode/roll.ts`); GYF och UTCI gör GET och spärras inte. Knappar och roll går genom rena funktioner (`korKnapparForRoll`, `hamtaProjektRoll`, `lageTillatetForRoll`), tomt förslag genom `stoppaTomtForslag` i `korning.ts`. Ämnen som inte startade nämns också efter Avbryt, tidsgräns och när servern slutar svara.
+Öppet: inget prov i webbläsare mot server. Att arbetsytan faktiskt lägger rollen i sitt tillstånd och skickar den till panelerna prövas inte (arbetsytan kan inte monteras i Node utan DOM). Ej startade ämnen ligger bara i minnet och försvinner vid omladdning. Uppskattning av tid och minne vid knappen (`…/plan`) är inte gjord: ny funktion. Den gamla frågesidan (`fragor.ts`) är orörd.
+Nästa: granskning; Joel provar Räkna alla på ett projekt där ett ämne nekas, och en läsarroll.
+
+## 2026-12-05 – åtgärdsplan 3.6 (R6, serverläsningen punkt 3) – rapportjobb som inte blir klara (agent, grenen `e3-6-rapportjobb`)
+Gjort: Bara webbens rapportjobb (`src/webb/rapportjobb.py`) och en spärr i `RapportTjanst.exportera`; MCP (3.3, etapp 7) och kontrollen inför export (3.4) är orörda. Inga kontrakt eller beslut ändrade. (1) Ägarlås per jobb (`flock` på `<rapportmapp>/jobb/<jobb_id>.las`, samma mönster som körningarnas `.agare.las` i 1.1): jobb som står `ko`/`kor` utan levande ägare blir `fel` när tjänsten startar och när någon frågar efter dem. (2) Tidsgräns per steg (`STEG_MAX_S`: i kö 3 600 s, skapar 1 800 s, påståenden 900 s, AI-anropen 1 800 s plus 600 s för kontrollen av texten, kontroll 1 200 s, export 1 800 s): en vakt (timer) gör jobbet `fel` när gränsen passeras, också om ingen frågar och om tråden hänger kvar. AI-steget får en frist som kortar varje anrops tidsgräns och stoppar nya anrop. (3) Efter domen skriver jobbets tråd varken i jobbet eller i rapporten: rapportens sparningar från jobbtråden går under samma lås som domen och vägras när jobbet är `fel`. `rapport_id` sparas i jobbet när rapporten sparas första gången; sparas rapporten först efter domen knyts och märks den ändå. (4) Döms ett jobb medan tråden hänger ersätts arbetaren av en ny tråd, så kön går vidare; dömda jobb räknas inte som pågående. (5) Märkningen: en underkänd kontrollpunkt `rapportjobb` först i `kontroll` och händelsen `jobb_avbrutet`. `exportera` vägrar bara rapporter med den märkningen; rapporter från jobb som äldre kod skrev märks inte och exporteras efter den vanliga kontrollen som förut. (6) Gränser (409 med besked): inget nytt jobb för samma projekt och ämne medan ett pågår, högst 6 per timme (`FLODEN_RAPPORT_MAX_PER_TIMME`) och högst 3 med AI-text per dygn (`FLODEN_RAPPORT_AI_MAX_PER_DYGN`), räknat ur jobbfilerna; AI-tokenen räknas också per projekt och dygn ur jobbfilerna (ett AI-steg som inte blev klart räknas som rapportens hela tak).
+Kontraktsvärden som behöver in i `docs/DATAKONTRAKT.md` (inte ändrat här; för samordnaren och Joel): K33 `handelser[].handelse` = `jobb_avbrutet` (`av` = `webb`, `detalj` = jobbets felbesked); K33 `kontroll.punkter[]` med `id` = `rapportjobb`, `rubrik` "Rapportjobbet blev inte klart", `godkand` false, `granskat` 1, `fel` [beskedet], och regeln att en rapport med någon av dem inte exporteras; K48 `POST .../rapporter` ger 409 också när ett jobb för samma projekt och ämne pågår eller gränsen per timme eller för AI-text per dygn är nådd; K48 jobbet kan bli `fel` av tidsgränsen per steg och i kö (texten i `fel`); filen `<rapportmapp>/jobb/<jobb_id>.las` (ägarlås, inget innehåll).
+Mätt: `tests/webb/test_e3_6_rapportjobb.py` 10 tester, 3 varv gröna (se PR). Mot förra versionen av koden föll testerna för äldre rapporter och för tidsgränsen i "skapar"; testerna för hängande tråd och kötid hänger på förra versionen (kön står still). Övriga rapporttester gröna, se PR. ruff och mypy rena.
+Öppet: de nio rapporterna på servern är inte utredda här (samordnaren). Uppdateringsskriptet väntar inte på rapportjobb (`/api/halsa` visar dem inte). En ersatt tråd som hänger kvar kör vidare i bakgrunden tills steget blir klart; den skriver inget, men två trådar använder samma `RapportTjanst` under tiden (kartritning och kontroll av olika rapporter samtidigt, inte prövat för delade cacher). En MCP-anropad `rapport_kontrollera` kan skriva över den märkta kontrollen; händelsen står kvar och exporten vägras ändå. Gränsvärdena är val, inte mätta.
+Nästa: samordnaren utreder de nio rapporterna och lägger kontraktsvärdena inför Joel; etapp 7 flyttar AI-taket till kontodatabasen och in i MCP.
+## 2026-12-05 – Åtgärdsplan 3.2 – ekologins fläckgräns följer området (L2, G6, W6, T3) (agent, grenen `e3-2-ekologi`)
+Gjort: (1) Lösaren (`src/karna/ekologi_losare.py`): med förvalet `max_flackar` (120, även uttryckligt 120 som webben skickar) nekas inte längre fler fläckar. En kostnadsmodell (`skattad_ekologikostnad`, `ekologi_flackgrans`) kalibrerad på mätfallet avgör: ryms fläckarna i markunderlaget inom halva serverns tidsgräns (150 av 300 s) räknas det vid samma cellstorlek; annars, för nätverk utan `cellstorlek_m`, väljs den minsta grövre multipeln av underlagets cell (högst så grov att nätverkets minsta fläck täcker en cell) där fläckarna ryms; annars ett fel med besked och råd (annat nätverk, mindre område, ta bort `cellstorlek_m`). Valet görs på markunderlaget utan hus, så före och efter får samma cellstorlek; efter husen kontrolleras de verkliga fläckarna mot 80 % av gränsen. Budgeten är serverns standard per jobb, fast i koden (samma fråga ger samma val på alla maskiner). (2) Förhandsgranskningen (`korplan._ekologi_detaljer`, en avgränsad ändring) nekar inte längre på 120 när lösaren väljer själv; uttryckligt annat `max_flackar` nekas som förut. (3) Webben (W6): `/api/analys/ekologi` ger lösarens besked utan körnings-id; ekologipanelen visar det som förklaring och pekar på nätverkslistan (som räknar om); dPC-tabellen kortas inte. (4) `bench/verklig_storlek/matning_ekologi.py` (svep över cellstorlek och dPC-steget för 150–450 fläckar) och ny ekologirad.
+Mätt: mätfallet (35 344 celler, 150 fläckar) gick före rättningen inte (`LosarFel`, 150 > 120); nu ok vid 10 m: CPU 16,2 s, väggklocka 44,7 s på hårt belastad maskin (5,5–6,8), toppminne 449 MB; förhandsgranskningen godkänner. Svep (CPU, `ru_maxrss`): 4 m 220 900 celler/146 fläckar 76,9 s/457 MB, 5 m 48,8 s, 10 m 16,6 s, 20 m 6,7 s, 40 m 2,0 s; minnet 448–457 MB i alla. dPC-steget: 150/300/450 fläckar 6,1/65/352 s. Gränsen blir cirka 290 fläckar vid 35 000 celler och 220 vid 250 000. Tester: `tests/ekologi/test_flackgrans_omradet.py` (6, faller på main), webb `src/flode/ekologi-flackgrans.test.ts` (2); `test_losare_k21`, `test_natverk`, `test_geografi_losare`, `test_nmd_rivning_och_dpc`, `test_facit_g`, ekologidelarna av `test_e3_korplan_a9_a10`, `test_indata_hardening`, `test_ekologi_kanslighet_celf`, `test_p0_geografi_webb -k ekolog` gröna; `npm test` 636/636, typkontroll ren; ruff och mypy rena. Fall med högst 120 fläckar och uttryckliga gränser går inte genom den nya vägen (test), och ett fall över 120 som ryms ger byte för byte samma ekologi.json och raster som med höjd gräns, utöver en varning (test).
+Öppet: modellen är kalibrerad på en delad maskin, inte servern (CX23); marginalen är halva tidsgränsen. Den härledda gränsen per jobb (2.2) läses inte (minnet begränsar inte här). Kan ett scenario hamna på 120 eller färre fläckar medan markunderlaget kräver grövre celler, räknas före och efter med olika celler och jämförelsen faller med "olika georeferens" (begripligt fel, inte tyst); inte sett i proven. Webben visar inte i förväg vilka nätverk som är för stora (W6:s förslag; vore ny funktion). Skattningarna i `korplan` (tid för ekologi) är etapp 4.
+Nästa: granskning; etapp 4 kan använda `skattad_ekologikostnad` i förhandsgranskningens tidsskattning.
+
+## 2026-12-05 – Åtgärdsplan 3.2, rättat efter granskningen av #276 (agent, grenen `e3-2-ekologi`)
+Gjort: (1) Beskedet om automatiskt vald cellstorlek visar gränsen som valet faktiskt prövades mot (målet i markunderlaget), inte den hårda; förut kunde det stå "324 … ryms inte (högst 337)". (2) Tidsgränsen 300 s gäller hela körningen (räknetid utan väntan mellan jobben, `webb.subproc_kor`), och före och efter räknas i samma körning: budgeten delas nu på `EKOLOGI_JOBB_PER_KORNING = 2`, och den hårda kontrollen efter husen är 60 % (var 80 % per jobb). Gränsen blir cirka 240 fläckar vid 35 000 celler (var 290) och 118 vid 250 000 (var 220); mätfallet (150 fläckar, 10 m) räknas oförändrat. När ekologin ändå når tidsgränsen får `/api/analys/ekologi` ett råd (annat nätverk, mindre område, grövre `cellstorlek_m`) och panelen visar det med nätverksvalet. (3) Nya tester som faller för val på scenariots egna fläckar i stället för markunderlaget (huset tar bort en fläck, 144 -> 143, gränsen 143), för borttaget skydd för uttrycklig `cellstorlek_m`, för budgeten för hela körningen, och för texten utan körnings-id samt rådet vid tidsgränsen (`tests/webb/test_ekologi_besked_e32.py`). De två första mutationerna prövade: båda faller nu. (4) Varningen säger vad bytet betyder i tal ("144 fläckar vid 10 m blev 36 vid 20 m"); den står i `ekologi.json` (varningar), i webbens varningar och i rapportens underlag (`rapport/ekologibelagg.py` tar med varningarna). (5) Budgetens konstanter står på ett ställe i `karna/ekologi_losare.py`. **Modellen följer inte med om `FLODEN_JOBB_MAX_TID_S` eller `FLODEN_JOBB_MAX_RAM_MB` ändras i driften** (fast i koden för att samma fråga ska ge samma val). `bench/verklig_storlek/matning.json` ändrar nu bara ekologiposten.
+Mätt: ruff och mypy rena; `tests/ekologi/test_flackgrans_omradet.py` 9, `test_losare_k21`, `test_nmd_rivning_och_dpc`, `test_natverk`, `test_geografi_losare`, `test_facit_g`, `test_e3_korplan_a9_a10`, `test_ekologi_kanslighet_celf`, `test_ekologi_besked_e32` gröna; `npm test` 652/652, typkontroll ren (efter sammanslagning med main, #273).
+Öppet: modellen är fortfarande inte kalibrerad på servern; läget idag (ett jobb) räknas lika försiktigt som före och efter. Rådet vid tidsgränsen gäller bara ekologipanelens anrop, inte "Räkna alla".
+## 2026-12-05 – Åtgärdsplan 3.1 – skuggmaskens jämförelse och kontroll av jämförelser vid inläsning (L1, W2, K7, T1) (agent, gren `e3-1-skuggmask`)
+Gjort: (a) `src/karna/jamfor.py` jämför nu skuggmasken vid klockslag (`skuggmask.npy`, uint8 klockslag × rad × kolumn, rutnätet ur `skuggmask.json`) som antalet valda klockslag med sol per cell (NaN där höjddata saknas). Differensen är efter − före i antal klockslag; med ett klockslag (webbens ögonblicksskugga) blir den −1, 0 eller 1, och tröskeln 0,5 ger ytan där solläget ändrats. Gäller före och efter olika datum eller klockslag ger jämförelsen `JamforFel` i stället för en tyst felaktig skillnad. GeoTIFF-vägen är oförändrad. (b) `src/karna/utredning.py` kontrollerar varje `[[jamforelser]]` när frågan läses: `utdata` ska stå i lösarens `utdataroller` men inte i `karna.jamfor.ICKE_RASTER_UTDATA` (csv/json/geojson/npy/npz-roller), eller i `karna.jamfor.VALFRIA_RASTER_UTDATA`, valfria GeoTIFF som lösaren skriver ibland och som förut gick att jämföra (`slutsanka` för vatten.statisk_fyllning, `osaker_data` för de sju dagsljuslösarna; lösarmodulerna genomgångna, enda andra valfria utdata är vatten.2d:s `rannsten_flode.geojson`, som inte är raster). Allt annat ger `FragaFel` direkt, med en lista över de jämförbara utdata för lösaren. Ett test läser lösarmodulernas `filer["x"] = …` och kräver att varje sådan roll är deklarerad, i tabellen eller känd icke-raster. Fel ger `FragaFel` direkt (webben planerar före köning, så felet kommer innan något räknas); en okänd lösare lämnas åt `planera`. (c) Webben (W2): `webb/felforklaring.py` har klarspråk för `JamforFel`; kartverktygets fråga för ritat förslag med klockslag är oförändrad och går nu igenom. Röktestet: T1 borttagen ur `FORVANTADE_FEL` (listan är tom), `tests/verktyg/test_roktest.py` provar mekanismen med ett påhittat känt fel.
+Mätt: nytt `tests/karna/test_e3_1_skuggmask_jamforelse.py` (10 tester; de som rör skuggmasken och nekandet föll på `main` med just `JamforFel: … 'skuggmask' är skuggmask.npy.` respektive utan `FragaFel`). Testerna kontrollerar också var skuggan hamnar (−1-cellerna norr om det höjda huset och inom dess bredd), att nodata (255) blir NaN och inte räknas, och att olika klockslag före och efter ger fel; mutationerna vända rader, borttagen nodata-maskning och borttagen klockslagskontroll fäller var sin test och `tests/webb/test_e3_1_skuggmask_webb.py` (8 tester). Hela körningen på ett 3 × 3-kvarter: högre hus ger `max_minskning` 1,0, `yta_okning_m2` 0 och `yta_minskning_m2` lika med antalet celler −1 i differensrastren. Röktestet (`python tools/roktest.py`, lokalt): 18 godkända, 0 underkända, 0 förväntade fel, 393,6 s, toppminne 650 MB; efter granskningsrättningarna igen 18/0/0, 220,5 s, toppminne 649 MB, `forslag-sol-klockslag` klar på 10,9 s med 5 lager och 1 jämförelse. Första körningen: `forslag-sol-klockslag` klar på 21,0 s med jämförelsen `skuggmask` (max ökning 1,0, max minskning 1,0, 280 m² mer sol, 751 m² mindre sol, 9 rutor; påhittat demokvarter). Riktade testfiler gröna: tests/karna/test_utredning.py, test_v4_jamfor_bifurkation.py, test_luft_losare.py, test_dynamik_ankomsttid.py, tests/kommuner/test_skapa.py, test_v2_luft_projekt.py, tests/dagsljus/test_v3_dagsljus_p1.py, tests/floden_mcp/test_e2_mcp_a21_f15.py, test_mcp.py, tests/webb/test_fragor.py, test_e1_2_fragan_last.py, test_sol_parametrar.py, test_kartverktyg.py, test_projekt.py, test_sol_skuggmask_api.py, tests/buller/test_buller_k21.py, tests/verktyg/test_roktest.py. ruff och mypy rena.
+Öppet: tabellen över roller som inte är raster står i `jamfor.py` och måste hållas i takt med lösarna (ett test kontrollerar att varje post finns i lösarens `utdataroller`, men inte att övriga roller verkligen är GeoTIFF). Ögonblicksskuggans eget lager (före respektive efter) visas fortfarande inte i webben (lagerlistan hoppar över roller som inte är `.tif`; klienten väntar sig `skuggmask.tif`), men skillnadslagret för ritat förslag finns nu som kartlager (granskaren såg 5 lager, varav ett skillnadslager). Andra efterarbetsfel fäller fortfarande hela körningen (K7:s allmänna del).
+Nästa: samordnaren bedömer om ögonblicksskuggans kartlager hör till en senare etapp.
+
+## 2026-12-08 – Åtgärdsplanen: etapp 3 och 4 klara (samordnaren)
+Gjort: etapp 3 (`#271–#273`, `#275–#277`) och etapp 4 (`#274`) sammanslagna efter oberoende granskning och grön CI; det ostadiga testet från 3.6 rättat i `#278` (gränsen per steg återställs före det andra jobbet). Servern kör `4c4778e` (Joel kontrollerade 2026-12-08). PLAN.md uppdaterad.
+Mätt: CI på `main@4c4778e` grön (16 godkända, 2 hoppade över); röktestet lokalt 18 godkända, 0 förväntade fel.
+Öppet: serverns tidsfaktor för förhandsgranskningen är inte mätt (`TIDSFAKTOR_SERVER` 1,0, säkerhetsmarginal 1,25); städningen av disken är avstängd på servern tills torrkörningen är läst; dygnstak för AI via MCP saknas; rapportjobb går utanför kön; fyra additiva kontraktsanteckningar väntar på Joel.
+Nästa: Joel kör torrkörningen och mätningen; etapp 5 och spår P efter hans beslut.

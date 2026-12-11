@@ -47,6 +47,12 @@ ANALYS_SKRIVVERKTYG: frozenset[str] = frozenset(
 
 
 def _webbfel_till_flodenfel(exc: FlodenWebbFel) -> FlodenFel:
+    if exc.status_kod == 503:
+        # Alla platser upptagna (åtgärdsplan 2.1): GYF och UTCI kan nu få 503, vilket de aldrig
+        # fick förut. Säg det begripligt och när man kan försöka igen, inte ett rått HTTP-fel.
+        sekunder = getattr(exc, "retry_after_s", None)
+        nar = f"försök igen om {int(sekunder)} s" if sekunder else "försök igen om en stund"
+        return FlodenFel(f"Servern är upptagen, {nar}. ({exc})", "upptagen")
     kod = {
         400: "fel_indata",
         403: "behorighet",
@@ -156,11 +162,16 @@ def _bygg_vagsegment_fran_projekt_trafik(
         "bortfiltrerade_saknar_geometri": saknar_geometri,
     }
     if not valda:
+        # Serverns skäl (t.ex. att geografin saknar trafiklager) följer med felet (L7).
+        varningar = " ".join(
+            str(v).strip() for v in (trafik.get("varningar") or []) if str(v).strip()
+        )
         raise FlodenFel(
             "Projektets klippta trafiklager saknar kompletta väglänkar med ÅDT, hastighet och "
             f"tung andel (i utsnitt: {len(features)} länkar; saknar ÅDT: {saknar_adt}, "
             f"hastighet: {saknar_hastighet}, tung andel: {saknar_andel_tung}). "
-            "Ange 'vagsegment' uttryckligen eller komplettera trafikuppgifterna i projektet.",
+            + (f"Skäl: {varningar} " if varningar else "")
+            + "Ange 'vagsegment' uttryckligen eller komplettera trafikuppgifterna i projektet.",
             "fel_indata",
         )
     return valda, urval
@@ -214,13 +225,15 @@ def registrera_analysverktyg(
         if tillagg is not None:
             payload["tillagg"] = tillagg
         try:
-            svar = kor_gyf_analys(
-                tjanst.app.kartverktyg,
-                tjanst.app.projekt,
-                payload,
-                spara=bool(spara),
-                projekt_mapp=pm,
-            )
+            # En av serverns platser för tunga beräkningar, som i webben (åtgärdsplan 2.1).
+            with tjanst.app.fragor.plats_efter_validering("GYF-analysen"):
+                svar = kor_gyf_analys(
+                    tjanst.app.kartverktyg,
+                    tjanst.app.projekt,
+                    payload,
+                    spara=bool(spara),
+                    projekt_mapp=pm,
+                )
         except FlodenWebbFel as exc:
             raise _webbfel_till_flodenfel(exc) from exc
         return {**svar, "sparad": bool(spara and pm is not None)}
@@ -283,14 +296,15 @@ def registrera_analysverktyg(
             if v is not None:
                 payload[k] = v
         try:
-            svar = kor_varmestress_analys(
-                tjanst.app.kartverktyg,
-                tjanst.app.projekt,
-                payload,
-                lager_cache=tjanst.app._varmestress_lager,  # noqa: SLF001
-                spara=bool(spara),
-                projekt_mapp=pm,
-            )
+            with tjanst.app.fragor.plats_efter_validering("värmestressanalysen"):
+                svar = kor_varmestress_analys(
+                    tjanst.app.kartverktyg,
+                    tjanst.app.projekt,
+                    payload,
+                    lager_cache=tjanst.app._varmestress_lager,  # noqa: SLF001
+                    spara=bool(spara),
+                    projekt_mapp=pm,
+                )
         except FlodenWebbFel as exc:
             raise _webbfel_till_flodenfel(exc) from exc
         return {**svar, "sparad": bool(spara and pm is not None)}

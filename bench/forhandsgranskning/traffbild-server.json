@@ -1,0 +1,679 @@
+{
+  "uppmatt_tid": "vagg",
+  "fall": [
+    {
+      "sida_m": 500.0,
+      "fall": "skyfall",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 2.838,
+        "ram_mb": 305.0,
+        "celler": 250000,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 3.2,
+        "vagg_s": 3.6,
+        "ram_mb": 284.6
+      },
+      "kvot_tid": 0.79,
+      "kvot_ram": 1.07
+    },
+    {
+      "sida_m": 500.0,
+      "fall": "dynamik",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 3.176,
+        "ram_mb": 314.03,
+        "celler": 250000,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 3.5,
+        "vagg_s": 4.0,
+        "ram_mb": 283.9
+      },
+      "kvot_tid": 0.79,
+      "kvot_ram": 1.11
+    },
+    {
+      "sida_m": 500.0,
+      "fall": "vsc",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 4.092,
+        "ram_mb": 317.69,
+        "celler": 250000,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 250000,
+          "mosaik_celler": 250000,
+          "riktningar": 64,
+          "cellsteg": 0,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 2.5,
+        "vagg_s": 2.9,
+        "ram_mb": 263.1
+      },
+      "kvot_tid": 1.41,
+      "kvot_ram": 1.21
+    },
+    {
+      "sida_m": 500.0,
+      "fall": "ekologi",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 2.137,
+        "ram_mb": 281.77,
+        "celler": 2500,
+        "ekologi_flackar": 5,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 2.5,
+        "vagg_s": 2.8,
+        "ram_mb": 265.1
+      },
+      "kvot_tid": 0.76,
+      "kvot_ram": 1.06
+    },
+    {
+      "sida_m": 500.0,
+      "fall": "sol",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 24.383,
+        "ram_mb": 383.81,
+        "celler": 250000,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 250000,
+          "mosaik_celler": 250000,
+          "riktningar": 91,
+          "cellsteg": 6818082812,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 17.1,
+        "vagg_s": 18.6,
+        "ram_mb": 353.2
+      },
+      "kvot_tid": 1.31,
+      "kvot_ram": 1.09
+    },
+    {
+      "sida_m": 500.0,
+      "fall": "sol_2m",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 5.617,
+        "ram_mb": 305.62,
+        "celler": 62500,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 62500,
+          "mosaik_celler": 62500,
+          "riktningar": 91,
+          "cellsteg": 850837610,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 5.1,
+        "vagg_s": 5.5,
+        "ram_mb": 274.0
+      },
+      "kvot_tid": 1.02,
+      "kvot_ram": 1.12
+    },
+    {
+      "sida_m": 500.0,
+      "fall": "svf",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 45.825,
+        "ram_mb": 472.93,
+        "celler": 250000,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 250000,
+          "mosaik_celler": 250000,
+          "riktningar": 180,
+          "cellsteg": 13511415624,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 31.5,
+        "vagg_s": 34.0,
+        "ram_mb": 431.9
+      },
+      "kvot_tid": 1.35,
+      "kvot_ram": 1.09
+    },
+    {
+      "sida_m": 500.0,
+      "fall": "sol_varm",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 3.237,
+        "ram_mb": 493.33,
+        "celler": 250000,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 250000,
+          "mosaik_celler": 250000,
+          "riktningar": 91,
+          "cellsteg": 6818082812,
+          "forberaknad": true,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 3.6,
+        "vagg_s": 3.6,
+        "ram_mb": 470.2
+      },
+      "kvot_tid": 0.9,
+      "kvot_ram": 1.05
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "skyfall",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 7.392,
+        "ram_mb": 440.0,
+        "celler": 1000000,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 6.6,
+        "vagg_s": 6.8,
+        "ram_mb": 414.9
+      },
+      "kvot_tid": 1.09,
+      "kvot_ram": 1.06
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "dynamik",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 9.24,
+        "ram_mb": 429.3,
+        "celler": 1000000,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 7.6,
+        "vagg_s": 8.0,
+        "ram_mb": 405.3
+      },
+      "kvot_tid": 1.16,
+      "kvot_ram": 1.06
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "vsc",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 8.448,
+        "ram_mb": 373.75,
+        "celler": 1000000,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 1000000,
+          "mosaik_celler": 1000000,
+          "riktningar": 64,
+          "cellsteg": 0,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 4.2,
+        "vagg_s": 4.3,
+        "ram_mb": 336.4
+      },
+      "kvot_tid": 1.96,
+      "kvot_ram": 1.11
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "ekologi",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 3.606,
+        "ram_mb": 331.5,
+        "celler": 10000,
+        "ekologi_flackar": 25,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 4.5,
+        "vagg_s": 5.0,
+        "ram_mb": 317.4
+      },
+      "kvot_tid": 0.72,
+      "kvot_ram": 1.04
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "sol",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 148.93,
+        "ram_mb": 716.24,
+        "celler": 1000000,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 1000000,
+          "mosaik_celler": 1000000,
+          "riktningar": 91,
+          "cellsteg": 48468685036,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 83.5,
+        "vagg_s": 85.8,
+        "ram_mb": 670.7
+      },
+      "kvot_tid": 1.74,
+      "kvot_ram": 1.07
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "sol_2m",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 22.258,
+        "ram_mb": 403.5,
+        "celler": 250000,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 250000,
+          "mosaik_celler": 250000,
+          "riktningar": 91,
+          "cellsteg": 6054657136,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 14.2,
+        "vagg_s": 14.8,
+        "ram_mb": 354.6
+      },
+      "kvot_tid": 1.5,
+      "kvot_ram": 1.14
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "svf",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [
+          "svf/bas/mm_150000_6575000: körningen kan komma att avbrytas av tidsgränsen: uppskattad körtid 292.6 s (1000000 celler) mot gränsen 300.0 s. Skattningen har marginal; servern är uppmätt."
+        ],
+        "atgarder": [],
+        "tid_s": 292.57,
+        "ram_mb": 1072.73,
+        "celler": 1000000,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 1000000,
+          "mosaik_celler": 1000000,
+          "riktningar": 180,
+          "cellsteg": 96036652072,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 164.0,
+        "vagg_s": 169.3,
+        "ram_mb": 989.9
+      },
+      "kvot_tid": 1.73,
+      "kvot_ram": 1.08
+    },
+    {
+      "sida_m": 1000.0,
+      "fall": "sol_varm",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 5.687,
+        "ram_mb": 1193.31,
+        "celler": 1000000,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 1000000,
+          "mosaik_celler": 1000000,
+          "riktningar": 91,
+          "cellsteg": 48468685036,
+          "forberaknad": true,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 7.2,
+        "vagg_s": 7.6,
+        "ram_mb": 1138.7
+      },
+      "kvot_tid": 0.75,
+      "kvot_ram": 1.05
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "skyfall",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 22.644,
+        "ram_mb": 892.14,
+        "celler": 3511876,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 18.2,
+        "vagg_s": 19.5,
+        "ram_mb": 884.0
+      },
+      "kvot_tid": 1.16,
+      "kvot_ram": 1.01
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "dynamik",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 29.549,
+        "ram_mb": 815.38,
+        "celler": 3511876,
+        "ekologi_flackar": null,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 21.7,
+        "vagg_s": 23.3,
+        "ram_mb": 743.1
+      },
+      "kvot_tid": 1.27,
+      "kvot_ram": 1.1
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "vsc",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 23.037,
+        "ram_mb": 561.51,
+        "celler": 3511876,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 3511876,
+          "mosaik_celler": 3511876,
+          "riktningar": 64,
+          "cellsteg": 0,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 9.6,
+        "vagg_s": 10.2,
+        "ram_mb": 396.9
+      },
+      "kvot_tid": 2.26,
+      "kvot_ram": 1.41
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "ekologi",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 27.699,
+        "ram_mb": 498.04,
+        "celler": 35344,
+        "ekologi_flackar": 150,
+        "skattning_osaker": []
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 16.5,
+        "vagg_s": 17.8,
+        "ram_mb": 496.6
+      },
+      "kvot_tid": 1.56,
+      "kvot_ram": 1.0
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "sol",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": false,
+        "hinder": [
+          "sol/bas/mm_150000_6575000: uppskattad körtid 647.0 s (3511876 celler) överstiger gränsen 300.0 s."
+        ],
+        "varningar": [
+          "sol/bas/mm_150000_6575000: körningen kan komma att avbrytas av minnesvakten: uppskattad topp-RAM 1829.6 MB (3511876 celler) mot gränsen 2200.0 MB. Skattningen har marginal."
+        ],
+        "atgarder": [
+          "Välj ett kortare tidsfönster för solen, så räknas färre solriktningar: med 10–14 skattas 260 s och 1070 MB, och soltimmarna räknas då bara inom fönstret (webben: solinställningarnas start- och sluttimme; i frågan: start_timme och slut_timme). Ett datum i stället för två hjälper inte när datumen är vår- och höstdagjämning (solen passerar samma riktningar). Eller: Räkna i en egen fråga (K20, MCP:s fraga_skapa) med cellstorlek_m = 2: skattas 88 s och 731 MB. Cellstorleken går inte att ändra i webben."
+        ],
+        "tid_s": 647.029,
+        "ram_mb": 1829.62,
+        "celler": 3511876,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 3511876,
+          "mosaik_celler": 3511876,
+          "riktningar": 91,
+          "cellsteg": 217057793694,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 338.0,
+        "vagg_s": 348.7,
+        "ram_mb": 1732.3
+      },
+      "kvot_tid": 1.86,
+      "kvot_ram": 1.06
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "sol_2m",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [],
+        "atgarder": [],
+        "tid_s": 88.126,
+        "ram_mb": 731.29,
+        "celler": 877969,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 877969,
+          "mosaik_celler": 877969,
+          "riktningar": 91,
+          "cellsteg": 27125105509,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 51.5,
+        "vagg_s": 55.4,
+        "ram_mb": 617.8
+      },
+      "kvot_tid": 1.59,
+      "kvot_ram": 1.18
+    },
+    {
+      "sida_m": 1874.0,
+      "fall": "sol_10_14",
+      "kalla": "bench/forhandsgranskning",
+      "skattat": {
+        "godkand": true,
+        "hinder": [],
+        "varningar": [
+          "sol/bas/mm_150000_6575000: körningen kan komma att avbrytas av tidsgränsen: uppskattad körtid 260.5 s (3511876 celler) mot gränsen 300.0 s. Skattningen har marginal; servern är uppmätt."
+        ],
+        "atgarder": [],
+        "tid_s": 260.537,
+        "ram_mb": 1070.02,
+        "celler": 3511876,
+        "ekologi_flackar": null,
+        "skattning_osaker": [],
+        "arbete": {
+          "mal_celler": 3511876,
+          "mosaik_celler": 3511876,
+          "riktningar": 37,
+          "cellsteg": 86801800516,
+          "forberaknad": false,
+          "tva_pass": false
+        }
+      },
+      "uppmatt": {
+        "utfall": "ok",
+        "cpu_s": 135.9,
+        "vagg_s": 140.0,
+        "ram_mb": 1005.2
+      },
+      "kvot_tid": 1.86,
+      "kvot_ram": 1.06
+    }
+  ]
+}

@@ -14,6 +14,7 @@ import importlib
 import importlib.util
 import pkgutil
 import re
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -145,6 +146,10 @@ def _validera_klass(losare: Analyslosare) -> None:
 
 _REGISTER: dict[str, Analyslosare] = {}
 _UPPTACKT = False
+_UPPTACKER = False
+_UPPTACKT_LAS = threading.RLock()
+"""Två samtidiga första anrop (t.ex. två synkrona analysanrop direkt efter start) får inte se ett
+halvfyllt register (åtgärdsplan 2.1)."""
 
 
 def registrera_losare(losare: Analyslosare, *, ersatt: bool = False) -> None:
@@ -158,11 +163,21 @@ def registrera_losare(losare: Analyslosare, *, ersatt: bool = False) -> None:
 
 def _upptack_losare() -> None:
     """Importerar `<paket>.floden_losare` för alla paket bredvid `karna` och registrerar."""
-    global _UPPTACKT
+    global _UPPTACKT, _UPPTACKER
     if _UPPTACKT:
         return
-    _UPPTACKT = True
+    with _UPPTACKT_LAS:
+        if _UPPTACKT or _UPPTACKER:  # klart, eller samma tråd mitt i upptäckten
+            return
+        _UPPTACKER = True
+        try:
+            _registrera_upptackta()
+            _UPPTACKT = True
+        finally:
+            _UPPTACKER = False
 
+
+def _registrera_upptackta() -> None:
     from karna import inbyggda
 
     for losare in inbyggda.LOSARE:

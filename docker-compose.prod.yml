@@ -28,8 +28,11 @@ services:
       FLODEN_SERVER: ${FLODEN_SERVER:-asgi}
       # S-O1 CX23-förval: isolerade barnprocesser med aktiv RSS-/tidsvakt, samtidighets- och diskvakt.
       FLODEN_EXEKUTOR: ${FLODEN_EXEKUTOR:-process}
+      # Tunga jobb åt gången: högst detta, men aldrig fler än minnesbudgeten räcker till (2.2).
       FLODEN_MAX_SAMTIDIGA_BERAKNINGAR: ${FLODEN_MAX_SAMTIDIGA_BERAKNINGAR:-2}
-      FLODEN_JOBB_MAX_RAM_MB: ${FLODEN_JOBB_MAX_RAM_MB:-2200}
+      # Tom = gränsen per jobb härleds: containerns gräns − huvudprocessen − 256 MB, delat på
+      # platserna (docs/DRIFT.md, "Minnesbudget"). 2200 rymdes inte bredvid huvudprocessen i 3g.
+      FLODEN_JOBB_MAX_RAM_MB: ${FLODEN_JOBB_MAX_RAM_MB:-}
       FLODEN_JOBB_MAX_TID_S: ${FLODEN_JOBB_MAX_TID_S:-300}
       FLODEN_MIN_LEDIG_DISK_MB: ${FLODEN_MIN_LEDIG_DISK_MB:-500}
       # Automatisk in-container lokal diskstädning (fungerar även utan systemd-timer och utan S3).
@@ -125,6 +128,38 @@ services:
     volumes:
       - ./config.local.toml:/app/config.local.toml:ro
       - ./data/cache:/app/data/cache
+      - ./data/lokal:/app/data/lokal
+
+  floden-arbetarserver:
+    # S5k, arbetare vid behov (docs/DRIFT.md): ett styrvarv som startar och raderar en beräkningsserver hos
+    # Hetzner inom månadstaket. Opt-in via profilen `arbetarserver`; startas inte av `docker compose up`.
+    # Bara den här containern får FLODEN_HETZNER_TOKEN; webbservern ser den aldrig.
+    # Ett varv: `docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm floden-arbetarserver`
+    profiles: ["arbetarserver"]
+    logging: *logging
+    image: ${FLODEN_IMAGE:-ghcr.io/joelberring/floden}:${FLODEN_TAG:-main}
+    restart: "no"
+    entrypoint: []
+    command: ["floden", "drift", "arbetarserver", "kor-en-gang"]
+    healthcheck:
+      disable: true
+    mem_limit: 256m
+    environment:
+      FLODEN_JOBBKO_ROT: ${FLODEN_JOBBKO_ROT:-/app/data/lokal/drift}
+      FLODEN_HETZNER_TOKEN: ${FLODEN_HETZNER_TOKEN:-}
+      FLODEN_ARBETARE_AKTIV: ${FLODEN_ARBETARE_AKTIV:-0}
+      FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD: ${FLODEN_ARBETARE_BUDGET_EUR_PER_MANAD:-10}
+      FLODEN_ARBETARE_KRAV_GODKANNANDE: ${FLODEN_ARBETARE_KRAV_GODKANNANDE:-1}
+      FLODEN_ARBETARE_SERVERTYP: ${FLODEN_ARBETARE_SERVERTYP:-cx43}
+      FLODEN_ARBETARE_PLATS: ${FLODEN_ARBETARE_PLATS:-nbg1}
+      FLODEN_ARBETARE_TOMGANG_MIN: ${FLODEN_ARBETARE_TOMGANG_MIN:-10}
+      FLODEN_ARBETARE_MAX_TIMMAR: ${FLODEN_ARBETARE_MAX_TIMMAR:-3}
+      FLODEN_ARBETARE_FORSTA_JOBB_MIN: ${FLODEN_ARBETARE_FORSTA_JOBB_MIN:-15}
+      FLODEN_ARBETARE_SPARR_TIMMAR: ${FLODEN_ARBETARE_SPARR_TIMMAR:-24}
+      FLODEN_ARBETARE_SSH_NYCKEL: ${FLODEN_ARBETARE_SSH_NYCKEL:-}
+      FLODEN_IMAGE: ${FLODEN_IMAGE:-ghcr.io/joelberring/floden}
+      FLODEN_TAG: ${FLODEN_TAG:-main}
+    volumes:
       - ./data/lokal:/app/data/lokal
 
   caddy:

@@ -1,0 +1,12 @@
+[Unit]
+Description=Floden: ett styrvarv för arbetare vid behov (S5k, Hetzner, månadstak)
+After=docker.service
+Requires=docker.service
+
+# Förslag, avstängt som förval. Slå på först enligt docs/DRIFT.md, avsnittet "Arbetare vid behov".
+# Tokenen ligger i /srv/floden/.env och når bara containern floden-arbetarserver.
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/floden
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --profile arbetarserver run --rm -T floden-arbetarserver
+TimeoutStartSec=300

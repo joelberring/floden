@@ -1,0 +1,93 @@
+{
+  "paket": "4.1 (åtgärdsplanen 2026-12-03): kalibrering av luftens skattning (L6)",
+  "datum": "2026-12-08T19:52:43+00:00",
+  "maskin": {
+    "fel": "[Errno 2] No such file or directory: 'git'"
+  },
+  "omrade": {
+    "sida_m": 500.0,
+    "celler": 250000,
+    "antal_hus": 15,
+    "hushojd_m": {
+      "min": 6.0,
+      "max": 30.0
+    }
+  },
+  "fall": [
+    {
+      "dx_m": 16.0,
+      "riktningar": 1,
+      "genomstromningar": 2.0,
+      "hojd_doman_m": 96.0,
+      "logg": [
+        "Vindriktning 270°: rutnät (47, 40, 6), 11267 luftceller",
+        "LBM-LES 47×40×6 (11267 luftceller), dx=16.0 m, dt=0.0652 s, u_lattice=0.02038, tau0=0.500000, steg: 4614 upprampning + 4614 medel, väggmodell=ingen (0 celler), backend=numpy",
+        "steg 950/9228 (10 %), 252.5 steg/s, max Mach 0.068",
+        "steg 1850/9228 (20 %), 264.8 steg/s, max Mach 0.073",
+        "steg 2800/9228 (30 %), 262.3 steg/s, max Mach 0.076",
+        "steg 3700/9228 (40 %), 268.7 steg/s, max Mach 0.076",
+        "steg 4650/9228 (50 %), 264.4 steg/s, max Mach 0.077",
+        "steg 5550/9228 (60 %), 282.1 steg/s, max Mach 0.078",
+        "steg 6500/9228 (70 %), 287.7 steg/s, max Mach 0.079",
+        "steg 7400/9228 (80 %), 287.2 steg/s, max Mach 0.080",
+        "steg 8350/9228 (90 %), 280.4 steg/s, max Mach 0.080",
+        "steg 9228/9228 (100 %), 278.3 steg/s, max Mach 0.080",
+        "klar: 9228 steg på 33.2 s (278.3 steg/s, 3.14 MLUPS)"
+      ],
+      "tid_geometri_s": 0.33,
+      "kortid_s": 33.5,
+      "cpu_s": 32.03,
+      "maxrss_mb": 150.1
+    },
+    {
+      "dx_m": 12.0,
+      "riktningar": 1,
+      "genomstromningar": 2.0,
+      "hojd_doman_m": 72.0,
+      "logg": [
+        "Vindriktning 270°: rutnät (62, 53, 6), 19675 luftceller",
+        "LBM-LES 62×53×6 (19675 luftceller), dx=12.0 m, dt=0.05176 s, u_lattice=0.02157, tau0=0.500000, steg: 5750 upprampning + 5750 medel, väggmodell=ingen (0 celler), backend=numpy",
+        "steg 1150/11500 (10 %), 319.6 steg/s, max Mach 0.076",
+        "steg 2300/11500 (20 %), 332.2 steg/s, max Mach 0.078",
+        "steg 3500/11500 (30 %), 353.6 steg/s, max Mach 0.079",
+        "steg 4600/11500 (40 %), 347.6 steg/s, max Mach 0.082",
+        "steg 5750/11500 (50 %), 282.1 steg/s, max Mach 0.082",
+        "steg 6900/11500 (60 %), 265.6 steg/s, max Mach 0.084",
+        "steg 8050/11500 (70 %), 250.7 steg/s, max Mach 0.084",
+        "steg 9200/11500 (80 %), 233.4 steg/s, max Mach 0.084",
+        "steg 10350/11500 (90 %), 230.6 steg/s, max Mach 0.084",
+        "steg 11500/11500 (100 %), 238.0 steg/s, max Mach 0.086",
+        "klar: 11500 steg på 48.3 s (238.0 steg/s, 4.69 MLUPS)"
+      ],
+      "tid_geometri_s": 0.32,
+      "kortid_s": 48.65,
+      "cpu_s": 46.47,
+      "maxrss_mb": 150.1
+    },
+    {
+      "dx_m": 8.0,
+      "riktningar": 1,
+      "genomstromningar": 2.0,
+      "hojd_doman_m": 64.0,
+      "logg": [
+        "Vindriktning 270°: rutnät (93, 78, 8), 57879 luftceller",
+        "LBM-LES 93×78×8 (57879 luftceller), dx=8.0 m, dt=0.03519 s, u_lattice=0.02199, tau0=0.500000, steg: 8458 upprampning + 8458 medel, väggmodell=ingen (0 celler), backend=numpy",
+        "steg 1700/16916 (10 %), 176.9 steg/s, max Mach 0.075",
+        "steg 3400/16916 (20 %), 174.5 steg/s, max Mach 0.075",
+        "steg 5100/16916 (30 %), 173.4 steg/s, max Mach 0.078",
+        "steg 6800/16916 (40 %), 175.7 steg/s, max Mach 0.078",
+        "steg 8500/16916 (50 %), 178.2 steg/s, max Mach 0.077",
+        "steg 10150/16916 (60 %), 154.7 steg/s, max Mach 0.078",
+        "steg 11850/16916 (70 %), 153.9 steg/s, max Mach 0.078",
+        "steg 13550/16916 (80 %), 142.8 steg/s, max Mach 0.078",
+        "steg 15250/16916 (90 %), 137.2 steg/s, max Mach 0.079",
+        "steg 16916/16916 (100 %), 128.2 steg/s, max Mach 0.078",
+        "klar: 16916 steg på 132.0 s (128.2 steg/s, 7.44 MLUPS)"
+      ],
+      "tid_geometri_s": 0.36,
+      "kortid_s": 132.38,
+      "cpu_s": 129.67,
+      "maxrss_mb": 158.4
+    }
+  ]
+}

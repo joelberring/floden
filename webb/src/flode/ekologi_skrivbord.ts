@@ -9,6 +9,7 @@
  * - 0 PII: fältlageruppladdning validerar format/storlek och informerar om att bara geometri,
  *   objekttyp, NVI-klass, biotop/trädslag och stamomkrets sparas.
  */
+import { lasarRad, lasarSparr } from "./roll.ts";
 import { esc } from "../sidor.ts";
 import { formatera, formateraHogst } from "../tal.ts";
 
@@ -115,6 +116,8 @@ export interface EkologiSkrivbordIndata {
   laddar?: boolean;
   felmeddelande?: string | null;
   projektNamn?: string;
+  /** Rollen läsare (W12): importen av fältlager är avstängd med förklaring. */
+  lasare?: boolean;
 }
 
 export interface EkologiSkrivbordKallaRad {
@@ -476,7 +479,7 @@ export function ekologiSkrivbordPanelHtml(indata: EkologiSkrivbordIndata): strin
         <label class="flode-liten" for="ar-ekologi-faltlager-input">
           <strong>Importera eget fältlager (NVI / skyddsvärda träd)</strong>
         </label>
-        <input id="ar-ekologi-faltlager-input" type="file" accept=".gpkg,.geojson,.json" data-ekologi-faltlager-fil />
+        <input id="ar-ekologi-faltlager-input" type="file" accept=".gpkg,.geojson,.json" data-ekologi-faltlager-fil${lasarSparr(indata.lasare)} />${lasarRad(indata.lasare)}
         <p class="flode-liten flode-dampad">GeoPackage eller GeoJSON i känd CRS, max 10 MB. Endast geometri, objekttyp, NVI-klass, biotop/trädslag och stamomkrets sparas (0 PII).</p>
       </div>
     </section>`;
