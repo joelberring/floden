@@ -64,7 +64,7 @@ COPY src ./src
 COPY data/regn ./data/regn
 COPY data/kommuner ./data/kommuner
 COPY data/lagerprofiler ./data/lagerprofiler
-RUN pip install -e ".[s3]"
+RUN pip install ".[s3]"
 COPY --from=rust /src/tools/lasclip/target/release/lasclip /usr/local/bin/lasclip
 COPY --from=rust /src/rust/tvad_karna/target/release/tvad_karna /usr/local/bin/tvad_karna
 COPY --from=rust /src/rust/sankgraf_karna/target/release/sankgraf_karna /usr/local/bin/sankgraf_karna

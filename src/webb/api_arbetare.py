@@ -271,25 +271,37 @@ def _kontrollera_k46_manifest(
         return f"geografimanifestet är ogiltigt: {manifest_fil.name}"
     if manifest.get("oppen_for_mcp") is False:
         return "geografin är markerad som stängd (oppen_for_mcp=false)"
+    dk = manifest.get("dataklass")
+    if dk is not None and dk != "oppet":
+        return f"geografimanifestet har spärrad dataklass ({dk!r})"
 
+    oppen_for_mcp_true = manifest.get("oppen_for_mcp") is True
     kallor = manifest.get("kallor")
-    if kallor is not None:
-        if not isinstance(kallor, Mapping):
-            return "geografimanifestets 'kallor' är ogiltigt"
+    if kallor is not None and not isinstance(kallor, Mapping):
+        return "geografimanifestets 'kallor' är ogiltigt"
+    if isinstance(kallor, Mapping) and kallor:
         for k_namn, k_post in kallor.items():
             if not isinstance(k_post, Mapping):
-                continue
+                return f"källa '{k_namn}' i geografimanifestet är ogiltig"
             if k_post.get("stangd") is True or k_post.get("oppen") is False:
                 return f"källa '{k_namn}' i geografimanifestet är stängd"
             if str(k_post.get("kalla", "")).strip().lower() == "lokal_fil":
                 return f"källa '{k_namn}' är en stängd lokal fil"
             licens = k_post.get("licens")
-            if (
+            har_oppen_licens = (
                 isinstance(licens, str)
-                and licens.strip()
-                and licens.strip() not in KANDA_OPPNA_LICENSER
-            ):
+                and bool(licens.strip())
+                and licens.strip() in KANDA_OPPNA_LICENSER
+            )
+            if isinstance(licens, str) and licens.strip() and not har_oppen_licens:
                 return f"källa '{k_namn}' saknar godkänd öppen licens ({licens!r})"
+            if not oppen_for_mcp_true and not har_oppen_licens:
+                return (
+                    f"källa '{k_namn}' saknar verifierad öppen licens och "
+                    "oppen_for_mcp är inte true"
+                )
+    elif not oppen_for_mcp_true:
+        return "geografimanifestet saknar både oppen_for_mcp=true och öppna källor"
 
     lager = manifest.get("lager")
     if lager is not None:
@@ -330,27 +342,59 @@ def _kontrollera_k46_manifest(
     return None
 
 
+def _kontrollera_katalog_rekursivt(
+    mapp: Path,
+    oppenhet: Oppenhet,
+    *,
+    kv_rot: Path | None = None,
+    tillat_kv_skrivmapp: bool = False,
+) -> str | None:
+    if fel := _kontrollera_sokvag_oppen(
+        mapp, oppenhet, kv_rot=kv_rot, tillat_kv_skrivmapp=tillat_kv_skrivmapp
+    ):
+        return fel
+    if not mapp.is_dir():
+        return None
+    for dirpath, dirnames, filenames in os.walk(mapp, followlinks=False):
+        rot_p = Path(dirpath)
+        dirnames.sort()
+        filenames.sort()
+        for d_namn in dirnames:
+            d_p = rot_p / d_namn
+            if d_p.is_symlink():
+                return f"symlänk i indatakatalog avvisad: {d_namn}"
+            if fel := _kontrollera_sokvag_oppen(
+                d_p, oppenhet, kv_rot=kv_rot, tillat_kv_skrivmapp=tillat_kv_skrivmapp
+            ):
+                return fel
+        for f_namn in filenames:
+            f_p = rot_p / f_namn
+            if f_p.is_symlink():
+                return f"symlänk i indatakatalog avvisad: {f_namn}"
+            if fel := _kontrollera_sokvag_oppen(
+                f_p, oppenhet, kv_rot=kv_rot, tillat_kv_skrivmapp=tillat_kv_skrivmapp
+            ):
+                return fel
+    return None
+
+
 def _kontrollera_k1_mapp(
     bas_p: Path,
     oppenhet: Oppenhet,
     *,
     geomapp: Path | None = None,
 ) -> str | None:
-    if fel := _kontrollera_sokvag_oppen(bas_p, oppenhet):
-        return fel
+    if not bas_p.exists():
+        return f"underlag saknas: {bas_p.name}"
+    if bas_p.is_symlink():
+        return f"symlänk avvisas i öppna underlag: {bas_p.name}"
     if not bas_p.is_dir():
         return f"K1-basen är inte en katalog: {bas_p.name}"
     if (bas_p / "manifest.json").is_file() and (
         fel := _kontrollera_k46_manifest(bas_p / "manifest.json", oppenhet, geomapp=geomapp)
     ):
         return fel
-    # Kontrollera ev. lokala oppenhet.toml i undermappar (K1-rutor).
-    for child in sorted(bas_p.iterdir()):
-        if child.is_symlink():
-            return f"symlänk i K1-bas avvisad: {child.name}"
-        if child.is_dir() and (fel := _kontrollera_sokvag_oppen(child, oppenhet)):
-            return fel
-    return None
+    return _kontrollera_katalog_rekursivt(bas_p, oppenhet)
 
 
 def _kontrollera_k20_fraga(
@@ -400,8 +444,9 @@ def _kontrollera_k20_fraga(
         for item in k9_list:
             if not isinstance(item, str) or not item.strip():
                 return f"ogiltig k9-sökväg i scenario '{sid}'"
-            if fel := _kontrollera_sokvag_oppen(
-                _res(item.strip()), oppenhet, kv_rot=kv_rot, tillat_kv_skrivmapp=True
+            k9_p = _res(item.strip())
+            if fel := _kontrollera_katalog_rekursivt(
+                k9_p, oppenhet, kv_rot=kv_rot, tillat_kv_skrivmapp=True
             ):
                 return fel
 
@@ -448,7 +493,7 @@ def _kontrollera_k20_fraga(
             if roll == "geografi" or ip.name == "manifest.json":
                 if fel := _kontrollera_k46_manifest(ip, oppenhet, geomapp=geomapp):
                     return fel
-            elif fel := _kontrollera_sokvag_oppen(ip, oppenhet):
+            elif fel := _kontrollera_katalog_rekursivt(ip, oppenhet):
                 return fel
         param = a.get("parametrar", {})
         if isinstance(param, Mapping):
@@ -456,7 +501,7 @@ def _kontrollera_k20_fraga(
             if up_raw is not None:
                 if not isinstance(up_raw, str) or not up_raw.strip():
                     return "ogiltig uppstroms_forberakning i parametrar"
-                if fel := _kontrollera_sokvag_oppen(_res(up_raw.strip()), oppenhet):
+                if fel := _kontrollera_katalog_rekursivt(_res(up_raw.strip()), oppenhet):
                     return fel
 
     return None
@@ -566,7 +611,7 @@ def sparr_orsak_indata_for_arbetare(
             res = p if p.is_absolute() else (rot / p)
             if res.name == "manifest.json":
                 return _kontrollera_k46_manifest(res, oppenhet, geomapp=geomapp)
-            return _kontrollera_sokvag_oppen(
+            return _kontrollera_katalog_rekursivt(
                 res,
                 oppenhet,
                 kv_rot=kv_rot,
@@ -855,22 +900,33 @@ def kan_koa_till_arbetare(
             f"Månadens arbetarbudget ({konfig.budget_eur_per_manad:.2f} EUR) är nådd.",
         )
 
+    if uppskattad_tid_s > konfig.max_livslangd_s:
+        return (
+            False,
+            f"Uppskattad körtid ({uppskattad_tid_s:.0f} s) överstiger arbetarens maxlivslängd.",
+        )
+
     eff_pris = pris_mikroeur_per_enhet
     if eff_pris is None:
-        # Använd senast kända timpris i registret om det finns som konservativ kontroll.
+        # Använd senast kända timpris för klassen, eller konservativt högsta kända/golvpris
+        # (så delat månadstak över olika klasser alltid blockerar nära gränsen).
         rader = register.lista(klass=eff_klass)
         for r in reversed(rader):
-            if r.pris_mikroeur_per_enhet is not None:
+            if r.pris_mikroeur_per_enhet is not None and r.pris_mikroeur_per_enhet > 0:
                 eff_pris = r.pris_mikroeur_per_enhet
                 break
-    if eff_pris is not None and eff_pris > 0:
+    if eff_pris is None:
+        eff_pris = max(
+            (
+                r.pris_mikroeur_per_enhet
+                for r in register.lista()
+                if r.pris_mikroeur_per_enhet is not None and r.pris_mikroeur_per_enhet > 0
+            ),
+            default=60_000,
+        )
+    if eff_pris > 0:
         enhet_s = 3600
         varsta_enheter = max(1, -(-int(konfig.max_livslangd_s) // enhet_s)) + 1
-        if uppskattad_tid_s > konfig.max_livslangd_s:
-            return (
-                False,
-                f"Uppskattad körtid ({uppskattad_tid_s:.0f} s) överstiger arbetarens maxlivslängd.",
-            )
         if bokfort + varsta_enheter * eff_pris > konfig.budget_mikroeur:
             return (
                 False,
@@ -1367,12 +1423,14 @@ def _handle_slutfor(
         ):
             ut_mal = Path(str(jobb.nyttolast["ut_mapp"]).strip())
 
+        tmp_ut_mal: Path | None = None
         if ut_mal is not None:
             res_kalla = staging / "resultat" if (staging / "resultat").is_dir() else staging
-            _installera_katalog_atomiskt(res_kalla, ut_mal)
-
-        if (staging / "cache").is_dir():
-            _sammanfoga_resultatcache(staging / "cache", app.fragor.cache().rot)
+            ut_mal.parent.mkdir(parents=True, exist_ok=True)
+            tmp_ut_mal = ut_mal.parent / f".{ut_mal.name}.tmp_{secrets.token_hex(4)}"
+            if tmp_ut_mal.exists():
+                shutil.rmtree(tmp_ut_mal)
+            shutil.copytree(res_kalla, tmp_ut_mal)
 
         try:
             post = ko.slutfor(
@@ -1382,11 +1440,36 @@ def _handle_slutfor(
                 resultat_meta=dict(meta_raw) if meta_raw is not None else None,
             )
         except PiiForbjudetFel as exc:
+            if tmp_ut_mal is not None:
+                shutil.rmtree(tmp_ut_mal, ignore_errors=True)
             raise FlodenWebbFel(str(exc), status_kod=422) from exc
         except LeaseOgiltigFel as exc:
+            if tmp_ut_mal is not None:
+                shutil.rmtree(tmp_ut_mal, ignore_errors=True)
             raise FlodenWebbFel(str(exc), status_kod=409) from exc
         except JobbKoFel as exc:
+            if tmp_ut_mal is not None:
+                shutil.rmtree(tmp_ut_mal, ignore_errors=True)
             raise FlodenWebbFel(str(exc), status_kod=400) from exc
+
+        if ut_mal is not None and tmp_ut_mal is not None:
+            gammal: Path | None = None
+            try:
+                if ut_mal.exists():
+                    gammal = ut_mal.parent / f".{ut_mal.name}.old_{secrets.token_hex(4)}"
+                    os.replace(ut_mal, gammal)
+                os.replace(tmp_ut_mal, ut_mal)
+            except BaseException:
+                if gammal is not None and gammal.exists() and not ut_mal.exists():
+                    with contextlib.suppress(OSError):
+                        os.replace(gammal, ut_mal)
+                shutil.rmtree(tmp_ut_mal, ignore_errors=True)
+                raise
+            if gammal is not None and gammal.exists():
+                shutil.rmtree(gammal, ignore_errors=True)
+
+        if (staging / "cache").is_dir():
+            _sammanfoga_resultatcache(staging / "cache", app.fragor.cache().rot)
 
         if isinstance(korning_id, str):
             _uppdatera_korning_json(app, korning_id, status="klar")

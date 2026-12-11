@@ -120,7 +120,9 @@ def _validera_relativ_arkivsokvag(namn: str) -> PurePosixPath:
         raise BuntFel(f"Absolut sökväg avvisad i arkiv: {namn!r}.")
     if len(namn) >= 2 and namn[1] == ":" and namn[0].isalpha():
         raise BuntFel(f"Enhetssökväg avvisad i arkiv: {namn!r}.")
-    ren = namn.lstrip("./") if namn.startswith("./") else namn
+    ren = namn
+    while ren.startswith("./"):
+        ren = ren[2:]
     if ren == "" or ren == ".":
         return PurePosixPath(".")
     delar = [d for d in ren.split("/") if d != ""]

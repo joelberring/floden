@@ -12,8 +12,8 @@ Mätt:
 - `.venv/bin/ruff check src tests`: grönt (`All checks passed!`).
 - `.venv/bin/mypy --platform linux src`: grönt (`Success: no issues found in 457 source files`).
 - `PYTHONPATH=src .venv/bin/pytest -q tests/webb/test_fragor_arbetare.py tests/webb/test_api_arbetare.py tests/webb/test_fragor.py tests/webb/test_kartverktyg.py tests/webb/test_k3_k6_utkast_och_forhandsgranska.py tests/webb/test_e6_modulgranser.py`: `97 passed` (85,50 s; inklusive `5 passed` i `test_fragor_arbetare.py` och `7 passed` i `test_api_arbetare.py`).
-Öppet: Hetzner-serverlivscykel/provisionering (Fas 3).
-Nästa: Gå vidare med Spår C Fas 3 (serverprovisionering och avstämning).
+Öppet: Hetzner-serverlivscykel/provisionering (Fas 3; `avstam_mot_hetzner` och systemd-enheter för avstämning är klara).
+Nästa: Gå vidare med Spår C Fas 3 (serverprovisionering mot Hetzner).
 
 ## 2026-12-11 – Etapp 4-svansen (Fas 1) – 2-termsmodell för dagsljus, luftkalibrering och vatten.dynamik på servern
 Gjort:
