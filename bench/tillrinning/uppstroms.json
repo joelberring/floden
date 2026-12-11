@@ -1204,7 +1204,7 @@
     ],
     "yttre_mosaik_celler": 9000000,
     "celler_i_egna_rutor_utanfor_fokus": 488124,
-    "varav_utan_hojd_nan": 488124,
+    "varav_utan_hojd_nan": 0,
     "bandets_bredd_m": {
       "norr": 126.0,
       "oster": 126.0,

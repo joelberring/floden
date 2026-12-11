@@ -1359,3 +1359,32 @@ Ett **ritlager** är en samling objekt av samma geometrityp och **roll i beräkn
 **API (additivt).** `GET /api/kartverktyg/<projekt>` får `ritlager: {kontrakt, lager, roller}` (förvalda lager och vad varje roll blir). `POST .../validera` och `POST .../scenarier[/<slug>]` tar `ritlager` (objekten översätts och läggs till `andringar`, som är de fria ändringarna) och svarar med `andringar` (hela K9) och `ritlager` (normaliserat). Förslagsfilen (`floden-kartverktyg/v1`, oförändrad version) får fältet `ritlager`; `andringar` i filen är hela K9, så äldre läsare och körvägen fungerar som förut. `GET .../scenarier/<slug>` ger `ritlager` (förvalda lager om filen saknar det) och `fria_andringar` (K9 som inte kommer ur objekt). Samma objekt ger samma K9 och samma nyckel som en handskriven ändring. MCP `projekt_info` får `ritlager` (stängda lager utan innehåll) och `roller`.
 
 **R3 (byggt, 2026-11-24, additivt).** Klienten ritar linjer och ytor i alla roller (se `docs/design/RITVERKTYG.md`). `GET /api/kartverktyg/<projekt>/info` (projektinfo) får `brytlinjer` (basens brytlinjer som `{typ, hojd_m, koordinater}`, högst 20 000) och `brytlinjer_trunkerade`; klienten fäster mot dem och visar dem. K50-objekt av rollerna mark, hårdgjort, vegetation, vatten (`Polygon`) och brytlinje, öppning (`LineString`) sparas som förut; z på enskilda punkter sparas inte i geometrin: en lutande yta anges i egenskapen `lutning` (K9 `markhojd`), som klienten kan bygga ur hörnens höjder (`lutning.punkter`).
+
+*(K51 är reserverad för Spår B – `floden-snabbskiss-dagsljus/v1`.)*
+
+## K52 – Förberäkning uppströms `floden-uppstroms-forberakning/v1` (v1)
+
+Tillagt 2026-12-11 (Spår P, ersätter `floden-uppstroms-forberakning/prototyp-3`; K46-manifestet kan peka ut mappen via additiva `forberakningar.uppstroms`). Kod: `sankgraf.uppstroms`.
+
+En förberäknad K52-katalog innehåller hela geografins tillrinningsunderlag så att enskilda projektkörningar bara behöver räkna om sin `projektruta` och skarva den mot geografins yttre flödesvägar:
+
+| Fil | Typ | Innehåll |
+| --- | --- | --- |
+| `meta.json` | JSON | Metadata, parametrar och SHA-256-kontrollsummor: `kontrakt = "floden-uppstroms-forberakning/v1"`, `format`, `x_min`, `y_max`, `px`, `form`, `epsg`, `regn_m`, `takvatten`, `takvatten_andel_ledning`, `avtappning_mm_h`, `forluster`, `noder`, `lov`, `rotsankor`, `overforingar`, `kvar_i_sankor_m3`, `har_recipient`, `brytlinjer`, `k1_kontrollsummor`, `sha256_ct`, `sha256_z`, `sha256_mark_z`, `sha256_aktiv`, `sha256_vol`, `sha256_noder`, `sha256_markslag`, valfria `sha256_recipient`, `sha256_brytlinjer`, `sha256_tak_per_cell` |
+| `ct.npy` | `int32 [H, B]` | Lövcell → sänknod-id (EPSG:3011, `HAV_NOD_ID = -1` för öppna recipienter/yttre utlopp, `BYGGNAD_NOD_ID = -2` för byggnadsceller) |
+| `z.npy` | `float32 [H, B]` | Geografins markhöjd inklusive brytlinjer/byggnader i RH 2000 |
+| `aktiv.npy` | `bool [H, B]` | Aktiva markceller |
+| `vol.npy` | `float32 [H, B]` | `cellvolym` (m³ vatten per cell i geografin vid referensregnet `regn_m`) |
+| `noder.npz` | NumPy `.npz` | Nodernas egenskaper: `forald`, `ut_lov`, `overfall`, `niva`, `ar_lov`, `barn`, `lov_in`, `rot`, `mott_rot`, `overforingar`, `overfall_cell`, `ut_till_rec` |
+| `recipient.npy` *(valfri)* | `bool [H, B]` | Öppna recipienter (`recipient.tif` i geografin) där `ct == HAV_NOD_ID` |
+| `brytlinjer.json` *(valfri)* | JSON | Geografins brytlinjer (lista av `BrytlinjePost`-objekt i EPSG:3011) så kantbarriärer bevaras även utanför `projektrutan` |
+| `tak_per_cell.npy` *(valfri)* | `float32 [H, B]` | Geografins takvattenfördelning per markcell (m³ vid `regn_m`), så takvatten från byggnader som sträcker sig över den 1-cellsbreda gränsringen runt `projektrutan` inte dubbelräknas |
+
+**Ogiltigförklaringsregel (strikt SHA-256- och gränsringkontroll, körs alltid i `skarva` / `skarva_med_utokning`):**
+En K52-förberäkning är giltig för en körning bara om samtliga fyra villkor uppfylls (annars höjs `UppstromsFel`):
+1. **Regn och rutnät:** `regn_m` matchar exakt (`<= 1e-6 m` skillnad), cellstorleken (`px`) matchar exakt och `projektruta` ligger inom geografins rutnät (med 1-cellsbred ring).
+2. **Konservativ takvattenregel:** `takvatten=True` i projektet kräver `meta["takvatten"] is True` (och att `meta["takvatten_andel_ledning"]` stämmer mot frågans `takvatten_andel_ledning`). Om projektet har `takvatten=False` accepteras även en förberäkning med `takvatten=True`.
+3. **K1-rutor (`k1_kontrollsummor`):** Alla K1-rutor i `k1_kontrollsummor` måste finnas i projektets underlag. Rutor som *inte* överlappar `projektrutan` måste ha identisk SHA-256 för `mark.tif` samt alla närvarande av `markslag.tif`, `brytlinjer.gpkg`, `oppningar.gpkg` och `recipient.tif`. (Bakåtkompatibel form med enbart sträng-hash för `mark.tif` kontrolleras på samma sätt mot `mark.tif`.)
+4. **Överlappande K1-rutor (1-cellsring):** För rutor som överlappar `projektrutan` får projektet ändra mark, markslag, byggnader, brytlinjer, öppningar och recipienter *inne i* `projektrutan`, men den 1-cellsbreda gränsringen direkt utanför `projektrutan` kontrolleras cell för cell mot `aktiv.npy`, `z.npy` (`eff_z[ring & aktiv]` mot `z[ring & aF]`) samt `recipient.npy` (`rec_bbox[ring & aktiv]` mot `recipient[ring & aF]`, annars fel).
+
+**K21-resultatcache:** När en K21-körning använder `uppstroms_forberakning` ingår `sha256` av K52-katalogens `meta.json` i jobbets cache-nyckel (`nyckel_objekt`), så regenerering på samma sökväg alltid ogiltigförklarar `ResultatCache`.

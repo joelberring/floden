@@ -443,8 +443,115 @@ def _kor_2d_k1_jobb(jobb: JobbPost, kontext: JobbKontext) -> JobbKorUtfall:
     )
 
 
+def _kor_uppstroms_forberakning_batch_jobb(
+    jobb: JobbPost, kontext: JobbKontext
+) -> JobbKorUtfall:
+    """Kör K52-uppströmsförberäkning (>12M celler) via batch-arbetaren."""
+    from drift.arbetare import packa_upp_tar_gz_sakert, skapa_deterministisk_tar_gz
+    from karna.batch import kontrollera_dataskydd
+    from sankgraf.uppstroms import UppstromsFel, forbered_geografi_eller_koa
+
+    nyttolast = jobb.nyttolast
+    dataklass_raw = str(nyttolast.get("dataklass", "")).strip()
+    if dataklass_raw != "oppet":
+        raise ArbetareJobbFel(
+            "uppstroms_forberakning tillåts bara för öppna data (dataklass='oppet'), "
+            f"fick {dataklass_raw!r}."
+        )
+    kontrollera_dataskydd("oppen")
+
+    regn_raw = nyttolast.get("regn_m")
+    if isinstance(regn_raw, bool) or not isinstance(regn_raw, int | float):
+        raise ArbetareJobbFel("uppstroms_forberakning kräver giltigt numeriskt fält 'regn_m'.")
+    regn_m = float(regn_raw)
+    if not math.isfinite(regn_m) or regn_m <= 0.0:
+        raise ArbetareJobbFel(f"uppstroms_forberakning: regn_m måste vara > 0, fick {regn_m}.")
+
+    takvatten = bool(nyttolast.get("takvatten", True))
+    andel_ledning = float(nyttolast.get("takvatten_andel_ledning", 0.0))
+    anvand_rust = (
+        bool(nyttolast["anvand_rust"]) if nyttolast.get("anvand_rust") is not None else None
+    )
+
+    k1_raw = nyttolast.get("k1_mapp")
+    if isinstance(k1_raw, str) and k1_raw.strip():
+        k1_mapp = Path(k1_raw.strip())
+        if not k1_mapp.is_dir():
+            raise ArbetareJobbFel(f"Angiven k1_mapp saknas: {k1_mapp}")
+    else:
+        in_nyckel_raw = nyttolast.get("indata_nyckel")
+        if not isinstance(in_nyckel_raw, str) or not in_nyckel_raw.strip():
+            raise ArbetareJobbFel(
+                "uppstroms_forberakning kräver 'k1_mapp' eller 'indata_nyckel' i nyttolast."
+            )
+        in_nyckel = in_nyckel_raw.strip()
+        dl_arkiv = kontext.arbetsrot / "uppstroms_indata.tar.gz"
+        k1_staging = kontext.arbetsrot / "uppstroms_k1"
+        try:
+            kontext.lagring.ladda_ner_fil(in_nyckel, dl_arkiv)
+            sha_raw = nyttolast.get("indata_sha256")
+            sha = str(sha_raw).strip() if isinstance(sha_raw, str) and sha_raw.strip() else None
+            packa_upp_tar_gz_sakert(dl_arkiv, k1_staging, forvantad_sha256=sha)
+        except (ObjektLagringFel, Exception) as exc:
+            raise ArbetareJobbFel(f"Kunde inte hämta K1-indata '{in_nyckel}': {exc}") from exc
+        k1_mapp = (
+            k1_staging / "k1"
+            if (k1_staging / "k1").is_dir() and any((k1_staging / "k1").glob("*/mark.tif"))
+            else k1_staging
+        )
+
+    if kontext.stopp_event.is_set():
+        raise ArbetareAvbrutenFel("Avbröts före uppströmsförberäkning.")
+
+    ut_raw = nyttolast.get("ut_mapp")
+    ut_mapp = (
+        Path(ut_raw.strip())
+        if isinstance(ut_raw, str) and ut_raw.strip()
+        else kontext.arbetsrot / "uppstroms_ut"
+    )
+    try:
+        lokal = forbered_geografi_eller_koa(
+            k1_mapp,
+            ut_mapp,
+            regn_m=regn_m,
+            takvatten=takvatten,
+            takvatten_andel_ledning=andel_ledning,
+            anvand_rust=anvand_rust,
+            max_celler=10**12,
+        )
+    except UppstromsFel as exc:
+        raise ArbetareJobbFel(f"Uppströmsförberäkning misslyckades: {exc}") from exc
+
+    res_nyckel_raw = nyttolast.get("resultat_nyckel")
+    res_nyckel = (
+        res_nyckel_raw.strip()
+        if isinstance(res_nyckel_raw, str) and res_nyckel_raw.strip()
+        else f"arbetare/resultat/{jobb.jobb_id}/uppstroms.tar.gz"
+    )
+    res_arkiv = kontext.arbetsrot / "uppstroms_resultat.tar.gz"
+    res_sha, res_bytes = skapa_deterministisk_tar_gz(ut_mapp, res_arkiv)
+    kontext.lagring.ladda_upp_fil(res_arkiv, res_nyckel)
+
+    return JobbKorUtfall(
+        faktisk_kostnad_sek=0.0,
+        resultat_meta={
+            "typ": "batch",
+            "uppdrag": "uppstroms_forberakning",
+            "enhet": kontext.enhet,
+            "resultat_nyckel": res_nyckel,
+            "resultat_sha256": res_sha,
+            "resultat_storlek_byte": res_bytes,
+            "antal_celler": int(lokal["antal_celler"]),
+            "meta": lokal["meta"],
+        },
+    )
+
+
 def _kor_batch_jobb(jobb: JobbPost, kontext: JobbKontext) -> JobbKorUtfall:
-    """Kör rutvis förberäkning (`karna.batch`) med vald beräkningsenhet och lagring."""
+    """Kör rutvis förberäkning (`karna.batch`) eller K52 (`uppstroms_forberakning`)."""
+    if jobb.nyttolast.get("uppdrag") == "uppstroms_forberakning":
+        return _kor_uppstroms_forberakning_batch_jobb(jobb, kontext)
+
     from karna.batch import (
         BatchKonfig,
         generera_rutor_for_omrade,
