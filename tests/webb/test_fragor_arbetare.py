@@ -14,7 +14,6 @@ from typing import Any
 import numpy as np
 import pytest
 import rasterio
-from botocore.exceptions import ClientError
 
 from drift.arbetare import (
     HttpsJobbKlient,
@@ -45,6 +44,19 @@ from webb.fragor import (
 
 REPO = Path(__file__).resolve().parents[2]
 E0, N0 = 150_000.0, 6_580_000.0
+
+
+class _MockClientError(Exception):
+    """Lättviktig ersättning för `botocore.exceptions.ClientError` utan S3-beroende."""
+
+    def __init__(self, error_response: dict[str, Any], operation_name: str) -> None:
+        self.response = error_response
+        self.operation_name = operation_name
+        err = error_response.get("Error", {})
+        super().__init__(
+            f"An error occurred ({err.get('Code', 'Unknown')}) when calling the "
+            f"{operation_name} operation: {err.get('Message', '')}"
+        )
 
 
 class _FilMockS3Klient:
@@ -81,19 +93,19 @@ class _FilMockS3Klient:
     def download_file(self, bucket: str, key: str, filename: str) -> None:
         p = self._sokvag(bucket, key)
         if not p.is_file():
-            raise ClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "GetObject")
+            raise _MockClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "GetObject")
         Path(filename).write_bytes(p.read_bytes())
 
     def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
         p = self._sokvag(Bucket, Key)
         if not p.is_file():
-            raise ClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "GetObject")
+            raise _MockClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "GetObject")
         return {"Body": io.BytesIO(p.read_bytes())}
 
     def head_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
         p = self._sokvag(Bucket, Key)
         if not p.is_file():
-            raise ClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "HeadObject")
+            raise _MockClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "HeadObject")
         return {
             "ContentLength": p.stat().st_size,
             "Metadata": self.meta.get(f"{Bucket}/{Key}", {}),
@@ -268,6 +280,7 @@ def _skapa_stack(
         kartverktygsmapp=tmp_path / "kartverktyg",
     )
     if s3_lagring is not None:
+        app._forberaknad_lager_inlast = True
         app._arbetare_lagring = s3_lagring  # type: ignore[attr-defined]
         app.fragor.arbetare_lagring = s3_lagring
         app.kartverktyg.lagring = s3_lagring
