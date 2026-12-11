@@ -1,6 +1,6 @@
 # Väntar på Joel (`A19`)
 
-**Senast uppdaterad:** 2026-12-11 (avstämd mot `main` @ `737ab25` efter Fas 0–3, Spår B PR `#286` och Paket 0.6 A13-uppdatering)
+**Senast uppdaterad:** 2026-12-11 (avstämd mot `main` efter Fas 0–4 inkl. Spår B PR `#286` och Paket 0.6 A13-uppdatering)
 
 Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskningar som bara en människa (Joel) kan göra**. Tanken är ett kort veckovist beslutspass (`A19`) där poster bockas av och flyttas till `docs/BESLUT.md` eller utförs på servern.
 
@@ -67,7 +67,8 @@ Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskninga
     ```
 - [x] **`S5k` / `A11` – Beräkningsarbetare vid behov (Spår C del 1 PR `#262` & Spår C del 2 PR `#283`) sammanslagen på `main`:**
   - Pull-API över HTTPS (`/api/arbetare/*`), hård fail-closed dataklass-spärr (`dataklass == "oppet"` via `Oppenhet.bedom`), kortlivade presignerade S3-URL:er, `10 €/mån`-budgettak, `Dockerfile` `arbetare`-target och daglig Hetzner-avstämning (`avstam_mot_hetzner`) finns nu på `main` med `FLODEN_ARBETARE_AKTIV=0` som förval.
-- [ ] **`A16` & `A11` – CX23-diskläge (`4,53 GB` ledigt vid inventering 2026-11-29) och eventuell aktivering av arbetaren:**
+- [ ] **`A16` & `A11` – CX23-diskläge (`4,53 GB` ledigt vid inventering `057ac76`, 2026-11-29) och eventuell aktivering av arbetaren:**
+  - **Historiskt live-fynd på `floden.berring.se` (`057ac76`, 2026-11-29):** `disk_ledig_gb` sjönk från `6,90 GB` (`116ccf7`) → `5,71 GB` (`1cb9393`) → **`4,53 GB`** (`057ac76`), under `8,0 GB`-varningsgränsen i `A16`, orsakat av orenade gamla Docker-avbildningar vid auto-deploy i `deploy/floden-auto-uppdatera.sh` (`docker image prune -f` efter frisk deploy infördes i Våg 4) samt **`6,31 GB` fördelat på 17 geografiversioner** på servern.
   - Kontrollera aktuellt `disk_ledig_gb` och `disk_fordelning_mb` via `utv_drift_halsa`, rensa vid behov otaggade Docker-avbildningar (`docker image prune -f`) och gallra arkiverade geografiversioner som inte längre binds av aktiva projekt.
   - Avgör när `FLODEN_ARBETARE_AKTIV=1` ska slås på på CX23 samt verifiera skarpa `>12 M`-cellers uppströmsförberäkningar mot live-arbetare hos Hetzner.
 
@@ -96,9 +97,9 @@ Den här filen samlar **alla öppna beslut, driftsåtgärder och fackgranskninga
 - [ ] **E2-regeln och öppna beslut i `docs/BESLUT.md`:**
   - Bekräfta E2-regeln om organisationsroller och delning per projekt (`organisation_synlig`, `docs/BESLUT.md` rad 30 / `PLAN.md`) samt se över listan *Öppna beslut (Joel)* nederst i `docs/BESLUT.md` (bl.a. `prov1.gpkg`, K7-trösklar med räddningstjänsten, prioritetsordning för markslag, preliminära tabeller i `data/markklasser.toml`, samt ev. mejl till Kunskapscentrum om buller och Referenslaboratoriet).
 - [x] **Spår P – Uppströms tillrinning & Etapp 5 (PR `#270` + `#285`):** Sammanslagen på `main` (`737ab25`) med kontrakt K52, rättad bugg `E`, stöd för öppna recipienter/yttre brytlinjer/takvatten/K1-integritetskontroll, >12M-arbetarväg och godkänt Göteborgsprov (`96,98 %` inom `±0,10 m`, `godkand_2026_12_04: true`).
+- [x] **Spår B – Snabbskiss i webbläsaren (PR `#286`, `feat/spar-b-snabbskiss`):** K51 (`floden-snabbskiss-dagsljus/v1`) och WebGPU-snabbskiss (`< 10 s`, Steg 3-isolerad) enligt Joels beslut 2026-12-11 är sammanslagen på `main`.
 - [x] **PR #211 (`rapport/ai-resonemang`):** Joel beslutade 2026-11-29 att slå ihop den. AI-skriven löptext är valfri per rapport och kräver egen nyckel för Anthropic.
 - [ ] **Öppna PR:er som väntar på CI/merge eller granskning:**
-  - **PR `#286` (`feat/spar-b-snabbskiss`, Spår B):** Implementerar K51 och WebGPU-snabbskiss i webbläsaren (`< 10 s`, Steg 3-isolerad) enligt Joels beslut 2026-12-11 — öppen för CI/merge.
   - **PR `#284` (`feat/buller-skiss-vaxel`, Buller Spår A):** 3-bands 2.5D-skiss + riskväxel inom Nord2000-familjen (`nord2000_konform = False` orörd) — öppen för CI/merge.
 - [ ] **Första riktiga körningen av AI-skriven löptext:**
   - Koppla en organisation i Claude Console till planen, skapa en API-nyckel och spara den under Konto (leverantör Anthropic).
