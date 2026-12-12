@@ -20,9 +20,9 @@ flyttas till `docs/arkiv/` om den behöver sparas.
   Skissrapporter för buller och luft är öppna med tvingande brasklapp (`docs/BESLUT.md` 2026-12-04).
 - **Det som håller Floden kvar i skiss är extern granskning, inte kod:** granskare ("person X", `B3`), ny
   Radiance-körning, SMHI 10 m-jämförelse och två datafynd i Göteborgsgeografin (se *Nu* nedan).
-- **Frysningen av bredden** (`AGENTS.md`, `docs/BESLUT.md` 2026-12-04) gällde "tills etapp 0–3 och spår P är klara".
-  Det villkoret är nu uppfyllt. Om frysningen ska hävas, förlängas eller ersättas är Joels beslut
-  (`docs/VANTAR-PA-JOEL.md`); tills dess gäller den.
+- **Frysningen av bredden är hävd** (Joel 2026-12-12, `docs/BESLUT.md`). Målet "förfina, inte bredda" och gränserna
+  från 2026-12-04 gäller fortfarande. Parkerade uppdrag nedan tas upp i den ordning Joel väljer.
+- **Fjärrgrenarna:** Joel godkände 2026-12-12 att de 205 grenarna i `docs/GRENSTADNING.md` tas bort.
 - **Servern** `floden.berring.se`: driftpunkterna i `docs/VANTAR-PA-JOEL.md` avsnitt 2 (token, utvecklingsläge,
   backup, disk) är inte bekräftade som utförda. Att `020a872` är driftsatt är inte kontrollerat härifrån.
 
@@ -45,7 +45,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 | `S6` mätning | Tid, minne och disk per ruta för `goteborg-test` på servern | redo |
 | `S7`, `S8` | Hägersten-Älvsjö med Skärholmen, sedan hela Stockholm; väntar på `B2` (bisyssla och stängd baskarta) | väntar |
 
-## Parkerat (rörs inte utan Joels klartecken; i dag också under frysningen)
+## Parkerat (rörs inte utan Joels klartecken)
 
 | Uppdrag | Innehåll | Status |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 | `S6d`, `S9`, `S10` | Demoläge, GPU-klass, kvoter per konto | väntar |
 | `M7` | Ledningsnät i 1D (SWMM) och radarnederbörd | senare |
 | OAuth för Claude-appen | Flödet stannar efter godkännandet; personlig MCP-token fungerar (`docs/KOM-IGANG.md`) | parkerat 2026-11-23 |
-| Surrogatmodulen | `src/surrogat/` kopplas inte in (`docs/BESLUT.md` 2026-12-04) | parkerat |
+| Surrogatmodulen | `src/surrogat/` är inte inkopplad; frysningen som höll den utanför är hävd | parkerat |
 
 ## Klart
 
@@ -84,7 +84,7 @@ Kort sammandrag; beskrivningar, mätvärden och PR-listor står i arkivet och i 
 
 ## Hur en agent väljer arbete
 
-1. Läs `AGENTS.md` (regler, frysning, stoppvillkor) och den här filen.
+1. Läs `AGENTS.md` (regler och stoppvillkor) och den här filen.
 2. Ta en rad med status `redo` ovan. Är det oklart om den rör en öppen punkt i `docs/VANTAR-PA-JOEL.md`: fråga först.
 3. Uppdragsbeskrivningar finns i `tasks/` och, för äldre uppdrag, i arkivet.
 4. Avsluta med en post i `STATUS.md` och uppdatera raden här.
