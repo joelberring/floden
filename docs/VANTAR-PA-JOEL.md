@@ -28,8 +28,13 @@ inloggning på servern) och 5.
 - [ ] **Beslut om första flytt `skiss → rapport`** i `data/mcp/metodstatus.toml`: alla **18 av 18** metoder är
   `skiss`. Flytt sker bara efter extern granskning och Joels beslut.
 
-*Agentarbete som inte väntar på Joel (står i `PLAN.md`, Nu): ny Radiance `rtrace`-körning mot `max ≤ 3,0`, NMD-grönytor
-i Göteborgs `markslag.tif` och Lindholmens vattenmask.*
+- [ ] **Göteborgs sex inaktuella skyfallsjämförelser** (`konservativ` och `smhi_lik` för Haga, Lindholmen och Guldheden):
+  kör på datorn där de ombyggda Göteborgsrutorna med NMD finns (förmodligen `data/lokal/geo`):
+  `PYTHONPATH=src:. python tools/kor_om_goteborg_e4.py --geografi-rot data/lokal/geo --geografi haga=<id@ver> lindholmen=<id@ver> guldheden=<id@ver>`.
+  Börja med `--kontrollera`; skriptet stoppar om rutorna är de gamla. Före/efter hamnar i `utdata/e4_omkorning/jamforelse.md`.
+  Rättningen i koden är klar sedan 2026-12-03; Göteborgs öppna källor och NMD nås inte från agenternas molnmiljö.
+- [ ] **Radiance `rtrace` på Haga** (`max ≤ 3,0`): behöver samma lokala Haga-rutor (`goteborg-test`, 3×3) och Radiance eller
+  Docker; kommandot står i granskningspaketets README avsnitt 5.
 
 ## 2. Säkerhet, drift och backup på `floden.berring.se` (`A14`, `A15`, `A16`, `A11`)
 

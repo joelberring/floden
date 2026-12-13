@@ -3,6 +3,12 @@
 Senaste posten överst. Format i `AGENTS.md`.
 Loggen är historik. Aktuell lägesbild står i `PLAN.md`, öppna punkter för Joel i `docs/VANTAR-PA-JOEL.md`.
 
+## 2026-12-13 – Göteborgsgeografin (PLAN Nu punkt 4) – läget utrett, omkörningsskript
+Gjort: Utrett punkt 4. Rättningarna (NMD-grönytor i `markslag.tif` via `floden geografi mappa`, härdad vattenmask i `src/kommuner/vattenytor.py`, flyttad kontrollpunkt i Guldheden) finns på `main` sedan 2026-12-03, och de tre `mike21_matchad`-filerna i granskningspaketet är omkörda på ombyggda rutor (`SKYFALL-A13-UPPDATERING.md`). De sex filerna för `konservativ` och `smhi_lik` är inte omkörda: de har `kodversion` `057ac76`, `0,0 m³` infiltration och `36,93 %` vatten i Lindholmens kärna. Nytt `tools/kor_om_goteborg_e4.py` kör om dem med samma 2×2-kärnor och inställningar, stoppar om rutorna saknar grönytor och skriver före/efter-tabell; test i `tests/verktyg/test_kor_om_goteborg_e4.py`. Granskningspaketets README, `PLAN.md` och `docs/VANTAR-PA-JOEL.md` säger nu vad som är kvar.
+Mätt: `floden testsvit` 18/18; `tests/e2e/test_goteborg_exempel.py` 4 passed, 4 skipped (resultat/ saknas i ren utcheckning); `tests/kommuner`, NMD-/recipienttesterna i `tests/geografi`, `tests/verktyg/test_jamfor_smhi_skyfall.py` och `tests/validering/test_e4_radiance_och_lika_mot_lika.py`: 147 passed; nya testet 4 passed. Göteborgsexemplens K1-rutor har redan grönytor (Haga 4/5/6 = 29,6 %, Guldheden 48,9 %).
+Öppet: Omkörningen kräver Göteborgs höjdmodell, baskarta och läns-NMD; `opengeodata.goteborg.se` och `geodata.naturvardsverket.se` nås inte från molnmiljön (proxyn nekar). Radiance på Haga kräver samma lokala rutor. SMHI 10 m-rastret saknas fortfarande. Om serverns Göteborgsgeografier är ommappade är inte kontrollerat.
+Nästa: Joel kör `tools/kor_om_goteborg_e4.py` (först `--kontrollera`) där rutorna finns, eller lägger rutorna där en agent når dem.
+
 ## 2026-12-12 – Styrdokument – Frysningen av bredden hävd, grenradering godkänd (A18)
 Gjort: Joels beslut 2026-12-12 att häva frysningen av bredden är infört i `docs/BESLUT.md`, `AGENTS.md` (avsnittet heter nu *Bredd och prioritering*), `PLAN.md`, `docs/VANTAR-PA-JOEL.md` och hjälpen (`data/hjalp/begransningar.toml`, regenererad med `tools/generera_hjalp.py`). Joel godkände att de 205 grenarna i `docs/GRENSTADNING.md` tas bort; alla 205 hade samma spets som vid inventeringen. Agentens åtkomst kunde inte radera dem (GitHub-API:t nekade skrivning, `git push --delete` stoppades), så de finns kvar.
 Mätt: 205 av 205 grenar oförändrade mot inventeringen; 0 raderade.
