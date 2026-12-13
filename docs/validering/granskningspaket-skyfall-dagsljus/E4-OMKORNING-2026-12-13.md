@@ -23,7 +23,7 @@ Metodstatus och siffrorna i `README.md` är inte ändrade.
 
 Värden ur K37-filerna före (filen i granskningspaketet) och efter omkörningen, oförändrade.
 
-### haga/ `konservativ`
+### haga / `konservativ`
 
 Före: `057ac76b33ee-smutsig` 2026-11-29T14:28:39Z · Efter: `30f963c7a849` 2026-12-13T22:52:52Z
 
