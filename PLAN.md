@@ -33,7 +33,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 | 1 | `B3` Utse extern granskare och skicka granskningspaketet (`docs/validering/granskningspaket-skyfall-dagsljus/`) | Joel | väntar |
 | 2 | Ny Radiance `rtrace`-körning på Haga mot gränsen `max ≤ 3,0` procentenheter (fryst körning hade `6,45`) — del av `J1`/Uppdrag 8 | agent, maskin med Radiance | redo |
 | 3 | SMHI 2026 10 m: hämta referensrastret lokalt och kör `tools/jamfor_smhi_skyfall.py --profil smhi_lik` (`T09b`) | Joel hämtar data, agent kör | väntar |
-| 4 | Göteborgsgeografin: NMD-grönytor (`4/5/7`) saknas i K1 `markslag.tif`; Lindholmens vattenmask överklassar varvsmark (`markslag=8`); kontrollpunkterna i `data/referens/goteborg_checkpoints.json` | agent | redo |
+| 4 | Göteborgsgeografin: rättningarna av NMD-grönytor, Lindholmens vattenmask och kontrollpunkterna finns i koden sedan 2026-12-03, och `mike21_matchad` är omkörd. Kvar: kör om `konservativ` och `smhi_lik` (sex K37-filer) med `tools/kor_om_goteborg_e4.py` på en maskin med de ombyggda rutorna (källorna nås inte från molnmiljön), och mappa om Göteborgsgeografierna på servern | Joel kör skriptet (eller ger agent data) | väntar |
 | 5 | Mänskliga stickprov (`A12`) och beslut om första `skiss → rapport` (därefter `R3` formell rapport, `R5` export och arkiv) | Joel | väntar på 1–4 |
 
 ## Sedan: drift och skarp körning
