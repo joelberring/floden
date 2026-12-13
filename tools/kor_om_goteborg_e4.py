@@ -20,7 +20,8 @@ skriptet där de ombyggda rutorna finns (din dator), på ett av två sätt:
         --k1-mapp haga=/sökväg/haga_k1 lindholmen=/sökväg/lindholmen_k1 guldheden=/sökväg/guldheden_k1
 
 Skriptet stoppar innan något körs om någon kärnruta saknar genomsläpplig mark (markslag 4/5/6/7),
-det vill säga om rutorna är de gamla. `--kontrollera` gör bara den kontrollen. Lägg till
+det vill säga om rutorna är de gamla, eller om någon av kärnans 12 ringrutor (`--uppstroms-inflode`)
+saknas i samma lagermapp. `--kontrollera` gör bara de kontrollerna. Lägg till
 `--profiler mike21_matchad` för att även köra om den profilen (förval: bara de sex inaktuella).
 Ingen siffra i granskningspaketets README ändras av skriptet; före/efter-tabellen skrivs till
 `--ut-md` (förval `utdata/e4_omkorning/jamforelse.md`).
@@ -66,6 +67,7 @@ KARNOR: dict[str, list[str]] = {
 }
 STANDARD_PROFILER = ["konservativ", "smhi_lik"]
 GENOMSLAPPLIGA = (4, 5, 6, 7)
+RUTSTORLEK_M = 500
 
 
 def _par(varden: list[str] | None, flagga: str) -> dict[str, str]:
@@ -117,6 +119,30 @@ def kontrollera_markslag(rutor: list[Path]) -> tuple[bool, dict[str, Any]]:
     andel = {str(k): round(100.0 * c / tot, 2) for k, c in sorted(antal.items())}
     ok = any(antal.get(k, 0) > 0 for k in GENOMSLAPPLIGA)
     return ok, andel
+
+
+def ringrutor(karna: list[str]) -> list[str]:
+    """Namnen på rutorna närmast utanför kärnan (12 stycken för en 2×2-kärna)."""
+    steg = (-RUTSTORLEK_M, 0, RUTSTORLEK_M)
+    ring: set[str] = set()
+    for namn in karna:
+        x, y = (int(v) for v in namn.removeprefix("mm_").split("_"))
+        ring |= {f"mm_{x + dx}_{y + dy}" for dx in steg for dy in steg}
+    return sorted(ring - set(karna))
+
+
+def saknade_ringrutor(rutor: list[Path]) -> list[str]:
+    """Ringrutor utan `mark.tif` eller `markslag.tif` i kärnrutornas lagermapp.
+
+    `jamfor_smhi_skyfall.py --uppstroms-inflode` tar tyst de grannrutor som finns, så en ofullständig
+    ring ger för litet randinflöde utan felmeddelande.
+    """
+    mapp = rutor[0].parent
+    return [
+        namn
+        for namn in ringrutor([r.name for r in rutor])
+        if not all((mapp / namn / fil).is_file() for fil in ("mark.tif", "markslag.tif"))
+    ]
 
 
 def _nyckeltal(fil: Path) -> dict[str, Any] | None:
@@ -191,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     # 1. Kontrollera alla områden innan något körs.
     rutor_per: dict[str, list[Path]] = {}
     fel = False
+    ring_fel = False
     for om in args.omraden:
         rutor, kalla = _rutor_for(om, args)
         for r in rutor:
@@ -201,6 +228,10 @@ def main(argv: list[str] | None = None) -> int:
             f"{om}: {kalla}  markslag (%): {andel}  {'OK' if ok else 'SAKNAR GRÖNYTOR (4/5/6/7)'}"
         )
         fel |= not ok
+        saknas = saknade_ringrutor(rutor)
+        if saknas:
+            print(f"{om}: SAKNAR RINGRUTOR ({len(saknas)} av 12): {', '.join(saknas)}")
+            ring_fel = True
         rutor_per[om] = rutor
     if fel:
         print(
@@ -208,6 +239,13 @@ def main(argv: list[str] | None = None) -> int:
             "(floden geografi mappa, [filpaket.nmd] i data/kommuner/goteborg.toml) och försök igen.",
             file=sys.stderr,
         )
+    if ring_fel:
+        print(
+            "Stopp: minst ett område saknar ringrutor i samma lagermapp; uppströms randinflöde skulle "
+            "bli ofullständigt. Använd en geografi som täcker kärnan och alla 12 grannrutor.",
+            file=sys.stderr,
+        )
+    if fel or ring_fel:
         return 2
     if args.kontrollera:
         return 0
