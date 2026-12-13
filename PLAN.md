@@ -22,7 +22,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
   Radiance-körning, SMHI 10 m-jämförelse och två datafynd i Göteborgsgeografin (se *Nu* nedan).
 - **Frysningen av bredden är hävd** (Joel 2026-12-12, `docs/BESLUT.md`). Målet "förfina, inte bredda" och gränserna
   från 2026-12-04 gäller fortfarande. Parkerade uppdrag nedan tas upp i den ordning Joel väljer.
-- **Fjärrgrenarna:** Joel godkände 2026-12-12 att de 205 grenarna i `docs/GRENSTADNING.md` tas bort.
+- **Fjärrgrenarna:** de 205 grenarna i `docs/GRENSTADNING.md` är raderade (Joel 2026-12-13); bara `main` fanns kvar efteråt.
 - **Servern** `floden.berring.se`: driftpunkterna i `docs/VANTAR-PA-JOEL.md` avsnitt 2 (token, utvecklingsläge,
   backup, disk) är inte bekräftade som utförda. Att `020a872` är driftsatt är inte kontrollerat härifrån.
 
