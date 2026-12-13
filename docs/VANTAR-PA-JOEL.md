@@ -59,15 +59,13 @@ Ingen av punkterna är bekräftad som utförd. Kontrollera först i `GET https:/
 - [ ] **`A11` – Arbetaren:** avgör när `FLODEN_ARBETARE_AKTIV=1` ska slås på och om Spår C fas 3 (provisionering
   hos Hetzner, månadstak 10 euro) ska påbörjas.
 
-## 3. Styrning och juridik (`B2`, frysningen, `A17`, `A18`)
+## 3. Styrning och juridik (`B2`, `A17`, `A18`)
 
-- [ ] **Frysningen av bredden:** villkoret i `AGENTS.md` ("tills etapp 0–3 och spår P är klara") är uppfyllt.
-  Besluta om frysningen ska hävas, förlängas eller ersättas av ett nytt mål, och skriv in det i `docs/BESLUT.md`.
 - [ ] **`B2` – Bisyssla och Stockholms stängda 3D-baskarta på privat Hetzner-server (`F16`):** stäm av med chef och
   informationssäkerhetsansvarig; avgör hur den dolda icke-öppna geografin på `floden.berring.se` ska hanteras;
   granska `README.md`-formuleringen mot publikt repo med licensen `GPL-3.0-or-later AND MIT`. Blockerar `S7`/`S8`.
-- [ ] **`A18` – Godkänn grenlistan** i [`docs/GRENSTADNING.md`](GRENSTADNING.md) (205 fjärrgrenar 2026-12-12,
-  förslaget är att alla utom `main` tas bort). Ingen gren raderas före uttryckligt klartecken.
+- [ ] **`A18` – Radera grenarna:** Joel godkände 2026-12-12 att de 205 grenarna i
+  [`docs/GRENSTADNING.md`](GRENSTADNING.md) tas bort. Raderingen är inte gjord än.
 - [ ] **`A17` – Claude-projektets gamla dokument:** klistra in [`docs/CLAUDE-PROJEKT-PEKARE.md`](CLAUDE-PROJEKT-PEKARE.md)
   i Claude-projektet, ta bort de 8 inaktuella dokumenten och flytta gamla kopior på Drive till `arkiv/`.
 - [ ] **Extern kontakt:** Kunskapscentrum om buller (tolkningsfrågor för Nord2000) och Referenslaboratoriet
@@ -100,6 +98,7 @@ Ingen av punkterna är bekräftad som utförd. Kontrollera först i `GET https:/
 
 ## Avklarat sedan förra versionen (detaljer i arkivet)
 
+- Frysningen av bredden hävd (Joel 2026-12-12, `docs/BESLUT.md`).
 - PR #211 (`rapport/ai-resonemang`, AI-skriven löptext): sammanslagen efter Joels beslut 2026-11-29.
 - A13-gränserna enligt 2026-12-04-beslutet (#287).
 - Spår B snabbskiss (#286) och beslutet 2026-12-11 om höjddata i webbläsaren.

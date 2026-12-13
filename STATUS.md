@@ -3,6 +3,12 @@
 Senaste posten överst. Format i `AGENTS.md`.
 Loggen är historik. Aktuell lägesbild står i `PLAN.md`, öppna punkter för Joel i `docs/VANTAR-PA-JOEL.md`.
 
+## 2026-12-12 – Styrdokument – Frysningen av bredden hävd, grenradering godkänd (A18)
+Gjort: Joels beslut 2026-12-12 att häva frysningen av bredden är infört i `docs/BESLUT.md`, `AGENTS.md` (avsnittet heter nu *Bredd och prioritering*), `PLAN.md`, `docs/VANTAR-PA-JOEL.md` och hjälpen (`data/hjalp/begransningar.toml`, regenererad med `tools/generera_hjalp.py`). Joel godkände att de 205 grenarna i `docs/GRENSTADNING.md` tas bort; alla 205 hade samma spets som vid inventeringen. Agentens åtkomst kunde inte radera dem (GitHub-API:t nekade skrivning, `git push --delete` stoppades), så de finns kvar.
+Mätt: 205 av 205 grenar oförändrade mot inventeringen; 0 raderade.
+Öppet: Radering av grenarna.
+Nästa: `PLAN.md`, Nu punkt 2 och 4.
+
 ## 2026-12-12 – Styrdokument – Kort lägesbild i PLAN.md, VANTAR-PA-JOEL.md avstämd, ny grenlista (A18)
 Gjort: `PLAN.md` omskriven till en kort lägesbild (läge, nu, sedan, parkerat, klart); den gamla planen ligger oförändrad i `docs/arkiv/PLAN-2026-12-11.md`. `docs/VANTAR-PA-JOEL.md` innehåller bara öppna punkter, i beslutsordning; den gamla versionen ligger i `docs/arkiv/VANTAR-PA-JOEL-2026-12-11.md`. Rättat mot verkligheten: spåren B, P, C del 2 och flernivå-buller är sammanslagna (#282–#288), PR #284 är inte öppen, metodregistret har 18 metoder (alla `skiss`), frysningens villkor (etapp 0–3 och spår P klara) är uppfyllt och ligger som beslutspunkt hos Joel. `docs/GRENSTADNING.md` är en ny inventering mot `020a872` (förra, mot `057ac76`, i `docs/arkiv/GRENSTADNING-2026-11-29.md`). Ingen kod ändrad, inga grenar raderade.
 Mätt: 205 fjärrgrenar utöver `main`: 86 med spetsen i `main`, 118 squash-sammanslagna där spetsen är exakt PR:ens sista commit, 1 (`t20-gemensam-karna`) ersatt av `f98e9e6`; 0 öppna PR:er. CI på `020a872` grön. Tester som läser styrdokumenten: se PR-texten.

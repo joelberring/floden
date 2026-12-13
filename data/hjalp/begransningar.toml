@@ -149,7 +149,6 @@ punkter = [
   "En ändring i förslaget räknar om hela scenariot; luft har ingen lokal omräkning.",
   "Värmestress (UTCI och medelstrålningstemperatur) är inte jämförd med SOLWEIG eller UMEP. Modellen utgår från klar himmel om inget annat anges och saknar ytornas värmetröghet.",
   "Platser med mycket svag vind ligger utanför UTCI-formelns giltighet och markeras som osäkra.",
-  "Luft och mikroklimat omfattas av breddfrysningen från 2026-12-04: inga nya funktioner läggs till utöver buggrättningar.",
 ]
 kallor = [
   "docs/LUFT.md",
@@ -335,7 +334,6 @@ punkter = [
   "Därefter beslut om någon metod kan klassas som rapportmetod, och en formell rapport.",
   "Live-aktivering av beräkningsarbetaren hos Hetzner (`FLODEN_ARBETARE_AKTIV=1`) när serverdriften och tokenrotation är på plats.",
   "Senare: ledningsnät och radarnederbörd, GPU för luft, Hägersten-Älvsjö med Skärholmen när Stockholmsfrågan är utredd, och inloggning från Claude-appen.",
-  "Breddfrysning (2026-12-04): ekologi, luft och buller får bara buggrättningar under arbetet med skyfall, dagsljus, snabbskiss (Spår B) och beräkningsarbetare (Spår C).",
 ]
 kallor = [
   "PLAN.md",

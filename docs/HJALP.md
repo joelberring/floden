@@ -751,7 +751,6 @@ Luftdelen räknar vind och spridning i 3D. En beräkning tar lång tid på CPU (
 - En ändring i förslaget räknar om hela scenariot; luft har ingen lokal omräkning.
 - Värmestress (UTCI och medelstrålningstemperatur) är inte jämförd med SOLWEIG eller UMEP. Modellen utgår från klar himmel om inget annat anges och saknar ytornas värmetröghet.
 - Platser med mycket svag vind ligger utanför UTCI-formelns giltighet och markeras som osäkra.
-- Luft och mikroklimat omfattas av breddfrysningen från 2026-12-04: inga nya funktioner läggs till utöver buggrättningar.
 
 Källor: `docs/LUFT.md`, `data/mcp/metodstatus.toml`, `src/karna/korplan.py`, `bench/forhandsgranskning/README.md`, `docs/MIKROKLIMAT.md`, `docs/BESLUT.md`, `webb/src/kartsida3d.ts`, `PLAN.md`
 
@@ -870,6 +869,5 @@ Planen står i `PLAN.md` under Lägesbild. I korthet, utan datum:
 - Därefter beslut om någon metod kan klassas som rapportmetod, och en formell rapport.
 - Live-aktivering av beräkningsarbetaren hos Hetzner (`FLODEN_ARBETARE_AKTIV=1`) när serverdriften och tokenrotation är på plats.
 - Senare: ledningsnät och radarnederbörd, GPU för luft, Hägersten-Älvsjö med Skärholmen när Stockholmsfrågan är utredd, och inloggning från Claude-appen.
-- Breddfrysning (2026-12-04): ekologi, luft och buller får bara buggrättningar under arbetet med skyfall, dagsljus, snabbskiss (Spår B) och beräkningsarbetare (Spår C).
 
 Källor: `PLAN.md`, `docs/VANTAR-PA-JOEL.md`, `docs/BESLUT.md`
