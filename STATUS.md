@@ -3,6 +3,12 @@
 Senaste posten överst. Format i `AGENTS.md`.
 Loggen är historik. Aktuell lägesbild står i `PLAN.md`, öppna punkter för Joel i `docs/VANTAR-PA-JOEL.md`.
 
+## 2026-12-13 – Drift – Inloggning på servern dokumenterad
+Gjort: Nytt avsnitt "Logga in på servern" i `docs/DRIFT.md`: `ssh root@floden.berring.se`, var IP-adressen finns (Hetzners Cloud Console) och att Floden ligger i `/srv/floden`. Joel bekräftade 2026-12-13 att han loggar in som `root` på serverns IP-adress. IP-adressen skrivs inte i dokumentet eftersom repot är publikt.
+Mätt: inget (bara dokumentation).
+Öppet: Att `floden.berring.se` pekar på samma adress är inte kontrollerat härifrån.
+Nästa: oförändrat, `PLAN.md`.
+
 ## 2026-12-12 – Styrdokument – Frysningen av bredden hävd, grenradering godkänd (A18)
 Gjort: Joels beslut 2026-12-12 att häva frysningen av bredden är infört i `docs/BESLUT.md`, `AGENTS.md` (avsnittet heter nu *Bredd och prioritering*), `PLAN.md`, `docs/VANTAR-PA-JOEL.md` och hjälpen (`data/hjalp/begransningar.toml`, regenererad med `tools/generera_hjalp.py`). Joel godkände att de 205 grenarna i `docs/GRENSTADNING.md` tas bort; alla 205 hade samma spets som vid inventeringen. Agentens åtkomst kunde inte radera dem (GitHub-API:t nekade skrivning, `git push --delete` stoppades), så de finns kvar.
 Mätt: 205 av 205 grenar oförändrade mot inventeringen; 0 raderade.

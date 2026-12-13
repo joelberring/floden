@@ -21,6 +21,22 @@ Mönstret är lyft från O-Tid (github.com/joelberring/otid, MIT): `Dockerfile`,
 
 Avbildningen är bara `linux/amd64`, så basservern ska vara en x86-typ (CX23/CX33), inte CAX (ARM).
 
+## Logga in på servern
+
+Basservern nås med SSH som `root` (Joel 2026-12-13):
+
+```bash
+ssh root@floden.berring.se
+```
+
+- Namnet pekar på serverns adress via DNS-posten ovan (avsnittet "Sätta upp servern"). Fungerar inte namnet, använd
+  serverns IP-adress direkt (`ssh root@<IP>`). Adressen står i Hetzners Cloud Console (https://console.hetzner.com, under
+  servern) och skrivs medvetet inte här, eftersom repot är publikt.
+- Inloggningen sker med SSH-nyckeln på Joels dator (`~/.ssh`). Lösenord och nycklar läggs aldrig i repot. Kommer du inte in:
+  öppna konsolen för servern i Hetzners Cloud Console, där rotlösenordet också kan återställas.
+- Floden ligger i `/srv/floden`; driftkommandona i det här dokumentet körs därifrån
+  (`docker compose -f /srv/floden/docker-compose.prod.yml …`).
+
 ## Sätta upp servern
 
 ```bash
