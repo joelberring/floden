@@ -3,6 +3,12 @@
 Senaste posten överst. Format i `AGENTS.md`.
 Loggen är historik. Aktuell lägesbild står i `PLAN.md`, öppna punkter för Joel i `docs/VANTAR-PA-JOEL.md`.
 
+## 2026-12-14 – Göteborgsgeografin – Lindholmen hoppas över, lokal städning
+Gjort: Joel beslutade att hoppa över omkörningen av Lindholmen `konservativ` och `smhi_lik`; filerna står kvar i granskningspaketet märkta som ej omkörda (README 4.1). `PLAN.md` punkt 4 klar utom serverns geografier; punkten borttagen ur `docs/VANTAR-PA-JOEL.md`. På Joels Mac togs oanvända byggen bort (`goteborg-lindholmen@v2`, rester av Guldheden v3, cirka 2,0 GB); Haga v2 och Guldhedens K1-lager `224898ca…` behålls som underlag för filerna på `main`.
+Mätt: inget omkört.
+Öppet: Serverns Göteborgsgeografier är inte ommappade med NMD.
+Nästa: `PLAN.md` Nu punkt 2 (Radiance) och 3 (SMHI-rastret).
+
 ## 2026-12-13 – Drift – Inloggning på servern dokumenterad
 Gjort: Nytt avsnitt "Logga in på servern" i `docs/DRIFT.md`: `ssh root@floden.berring.se`, var IP-adressen finns (Hetzners Cloud Console) och att Floden ligger i `/srv/floden`. Joel bekräftade 2026-12-13 att han loggar in som `root` på serverns IP-adress. IP-adressen skrivs inte i dokumentet eftersom repot är publikt.
 Mätt: inget (bara dokumentation).
