@@ -22,7 +22,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
   Radiance-körning, SMHI 10 m-jämförelse och två datafynd i Göteborgsgeografin (se *Nu* nedan).
 - **Frysningen av bredden är hävd** (Joel 2026-12-12, `docs/BESLUT.md`). Målet "förfina, inte bredda" och gränserna
   från 2026-12-04 gäller fortfarande. Parkerade uppdrag nedan tas upp i den ordning Joel väljer.
-- **Fjärrgrenarna:** Joel godkände 2026-12-12 att de 205 grenarna i `docs/GRENSTADNING.md` tas bort.
+- **Fjärrgrenarna:** de 205 grenarna i `docs/GRENSTADNING.md` är raderade (Joel 2026-12-13); bara `main` fanns kvar efteråt.
 - **Servern** `floden.berring.se`: driftpunkterna i `docs/VANTAR-PA-JOEL.md` avsnitt 2 (token, utvecklingsläge,
   backup, disk) är inte bekräftade som utförda. Att `020a872` är driftsatt är inte kontrollerat härifrån.
 
@@ -33,7 +33,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 | 1 | `B3` Utse extern granskare och skicka granskningspaketet (`docs/validering/granskningspaket-skyfall-dagsljus/`) | Joel | väntar |
 | 2 | Ny Radiance `rtrace`-körning på Haga mot gränsen `max ≤ 3,0` procentenheter (fryst körning hade `6,45`) — del av `J1`/Uppdrag 8 | agent, maskin med Radiance | redo |
 | 3 | SMHI 2026 10 m: hämta referensrastret lokalt och kör `tools/jamfor_smhi_skyfall.py --profil smhi_lik` (`T09b`) | Joel hämtar data, agent kör | väntar |
-| 4 | Göteborgsgeografin: NMD-grönytor (`4/5/7`) saknas i K1 `markslag.tif`; Lindholmens vattenmask överklassar varvsmark (`markslag=8`); kontrollpunkterna i `data/referens/goteborg_checkpoints.json` | agent | redo |
+| 4 | Göteborgsgeografin: rättningarna (NMD-grönytor, Lindholmens vattenmask, kontrollpunkter) finns i koden sedan 2026-12-03. Haga och Guldheden är omkörda i alla tre profiler (2026-12-13, `E4-OMKORNING-2026-12-13.md`). Kvar: Lindholmen `konservativ` och `smhi_lik` kräver nya rutor som täcker hela ringen (`goteborg-lindholmen@v2` är klippt i norra kanten); serverns Göteborgsgeografier är inte ommappade | agent på Joels Mac efter Joels klartecken | väntar |
 | 5 | Mänskliga stickprov (`A12`) och beslut om första `skiss → rapport` (därefter `R3` formell rapport, `R5` export och arkiv) | Joel | väntar på 1–4 |
 
 ## Sedan: drift och skarp körning

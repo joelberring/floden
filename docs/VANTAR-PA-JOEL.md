@@ -28,8 +28,11 @@ inloggning på servern) och 5.
 - [ ] **Beslut om första flytt `skiss → rapport`** i `data/mcp/metodstatus.toml`: alla **18 av 18** metoder är
   `skiss`. Flytt sker bara efter extern granskning och Joels beslut.
 
-*Agentarbete som inte väntar på Joel (står i `PLAN.md`, Nu): ny Radiance `rtrace`-körning mot `max ≤ 3,0`, NMD-grönytor
-i Göteborgs `markslag.tif` och Lindholmens vattenmask.*
+- [ ] **Lindholmens två inaktuella skyfallsjämförelser** (`konservativ`, `smhi_lik`; Haga och Guldheden omkördes 2026-12-13):
+  klartecken att bygga `goteborg-lindholmen@v3` på Macen med buffert som täcker alla 12 ringrutor (`@v2` är klippt i norra
+  kanten och gav `8,6 %` lägre randinflöde; disken hade `5,8 GB` ledigt). Därefter kör `tools/kor_om_goteborg_e4.py --omraden lindholmen`.
+- [ ] **Radiance `rtrace` på Haga** (`max ≤ 3,0`): behöver samma lokala Haga-rutor (`goteborg-test`, 3×3) och Radiance eller
+  Docker; kommandot står i granskningspaketets README avsnitt 5.
 
 ## 2. Säkerhet, drift och backup på `floden.berring.se` (`A14`, `A15`, `A16`, `A11`)
 
@@ -59,13 +62,11 @@ Ingen av punkterna är bekräftad som utförd. Kontrollera först i `GET https:/
 - [ ] **`A11` – Arbetaren:** avgör när `FLODEN_ARBETARE_AKTIV=1` ska slås på och om Spår C fas 3 (provisionering
   hos Hetzner, månadstak 10 euro) ska påbörjas.
 
-## 3. Styrning och juridik (`B2`, `A17`, `A18`)
+## 3. Styrning och juridik (`B2`, `A17`)
 
 - [ ] **`B2` – Bisyssla och Stockholms stängda 3D-baskarta på privat Hetzner-server (`F16`):** stäm av med chef och
   informationssäkerhetsansvarig; avgör hur den dolda icke-öppna geografin på `floden.berring.se` ska hanteras;
   granska `README.md`-formuleringen mot publikt repo med licensen `GPL-3.0-or-later AND MIT`. Blockerar `S7`/`S8`.
-- [ ] **`A18` – Radera grenarna:** Joel godkände 2026-12-12 att de 205 grenarna i
-  [`docs/GRENSTADNING.md`](GRENSTADNING.md) tas bort. Raderingen är inte gjord än.
 - [ ] **`A17` – Claude-projektets gamla dokument:** klistra in [`docs/CLAUDE-PROJEKT-PEKARE.md`](CLAUDE-PROJEKT-PEKARE.md)
   i Claude-projektet, ta bort de 8 inaktuella dokumenten och flytta gamla kopior på Drive till `arkiv/`.
 - [ ] **Extern kontakt:** Kunskapscentrum om buller (tolkningsfrågor för Nord2000) och Referenslaboratoriet
@@ -99,6 +100,7 @@ Ingen av punkterna är bekräftad som utförd. Kontrollera först i `GET https:/
 ## Avklarat sedan förra versionen (detaljer i arkivet)
 
 - Frysningen av bredden hävd (Joel 2026-12-12, `docs/BESLUT.md`).
+- `A18`: de 205 fjärrgrenarna i [`docs/GRENSTADNING.md`](GRENSTADNING.md) raderade av Joel 2026-12-13.
 - PR #211 (`rapport/ai-resonemang`, AI-skriven löptext): sammanslagen efter Joels beslut 2026-11-29.
 - A13-gränserna enligt 2026-12-04-beslutet (#287).
 - Spår B snabbskiss (#286) och beslutet 2026-12-11 om höjddata i webbläsaren.

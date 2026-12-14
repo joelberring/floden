@@ -2,7 +2,7 @@
 
 **Inventeringsdatum:** 2026-12-12
 **Referens:** `origin/main` @ `020a872` (efter PR #282–#288), fullständig historik hämtad (inte grund klon).
-**Status:** **INGA GRENAR HAR RADERATS.** Det här är ett förslag som väntar på Joels godkännande (`docs/VANTAR-PA-JOEL.md`, avsnitt 3).
+**Status:** Joel godkände listan 2026-12-12 och raderade grenarna 2026-12-13; kontrollerat samma dag att bara `main` fanns kvar på `origin`. Vid inventeringen gällde: **INGA GRENAR HAR RADERATS.** Tabellerna nedan är kvar som förteckning med SHA, så att en gren kan återskapas vid behov.
 Förra inventeringen (2026-11-29, `057ac76`, 144 grenar) ligger oförändrad i [`arkiv/GRENSTADNING-2026-11-29.md`](arkiv/GRENSTADNING-2026-11-29.md).
 
 ## Sammanfattning
