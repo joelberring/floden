@@ -3,6 +3,12 @@
 Senaste posten överst. Format i `AGENTS.md`.
 Loggen är historik. Aktuell lägesbild står i `PLAN.md`, öppna punkter för Joel i `docs/VANTAR-PA-JOEL.md`.
 
+## 2026-12-13 – Drift – Inloggning på servern dokumenterad
+Gjort: Nytt avsnitt "Logga in på servern" i `docs/DRIFT.md`: `ssh root@floden.berring.se`, var IP-adressen finns (Hetzners Cloud Console) och att Floden ligger i `/srv/floden`. Joel bekräftade 2026-12-13 att han loggar in som `root` på serverns IP-adress. IP-adressen skrivs inte i dokumentet eftersom repot är publikt.
+Mätt: inget (bara dokumentation).
+Öppet: Att `floden.berring.se` pekar på samma adress är inte kontrollerat härifrån.
+Nästa: oförändrat, `PLAN.md`.
+
 ## 2026-12-13 – Göteborgsgeografin – Haga och Guldheden omkörda (konservativ, smhi_lik)
 Gjort: Byggt nya rutor på Joels Mac med dagens kod och läns-NMD: `goteborg-test@v2` (Haga) och Guldhedens K1-lager `224898caec4c…` (v3-bygget stoppade i sänkgrafen med `InstangtOmradeFel`, så inget manifest; kärnan och alla 12 ringrutor är kompletta). Kontrollkörning `mike21_matchad` mot filerna från 2026-12-03 gav samma vattenandel, genomsläpplig andel, infiltration, max djup och MIKE 21-träffar; randinflödet skilde `+1,1 %` (Haga, ej förklarat) och `−0,2 %` (Guldheden). De fyra K37-filerna för Haga och Guldheden (`konservativ`, `smhi_lik`) är omkörda; detaljer i `E4-OMKORNING-2026-12-13.md`. Granskningspaketets tabell 4.1 uppdaterad för Haga och Guldheden (alla tre profiler). Omkörningsskriptet stoppar nu om en ringruta saknas.
 Mätt: `smhi_lik` infiltration `0 → 10 224,8 m³` (Haga) och `0 → 33 212,0 m³` (Guldheden); `0` hastighetsspikar; volymfel `≤ 3,14e-14`. Guldhedens nya MIKE 21-träff (cell `1 → 2`) är den flyttade innergårdspunkten, inte bättre djup.
