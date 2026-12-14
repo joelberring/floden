@@ -33,7 +33,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 | 1 | `B3` Utse extern granskare och skicka granskningspaketet (`docs/validering/granskningspaket-skyfall-dagsljus/`) | Joel | väntar |
 | 2 | Ny Radiance `rtrace`-körning på Haga mot gränsen `max ≤ 3,0` procentenheter (fryst körning hade `6,45`) — del av `J1`/Uppdrag 8 | agent, maskin med Radiance | redo |
 | 3 | SMHI 2026 10 m: hämta referensrastret lokalt och kör `tools/jamfor_smhi_skyfall.py --profil smhi_lik` (`T09b`) | Joel hämtar data, agent kör | väntar |
-| 4 | Göteborgsgeografin: rättningarna (NMD-grönytor, Lindholmens vattenmask, kontrollpunkter) finns i koden sedan 2026-12-03. Haga och Guldheden är omkörda i alla tre profiler (2026-12-13, `E4-OMKORNING-2026-12-13.md`). Kvar: Lindholmen `konservativ` och `smhi_lik` kräver nya rutor som täcker hela ringen (`goteborg-lindholmen@v2` är klippt i norra kanten); serverns Göteborgsgeografier är inte ommappade | agent på Joels Mac efter Joels klartecken | väntar |
+| 4 | Göteborgsgeografin: rättningarna (NMD-grönytor, Lindholmens vattenmask, kontrollpunkter) finns i koden sedan 2026-12-03. Haga och Guldheden är omkörda i alla tre profiler (2026-12-13, `E4-OMKORNING-2026-12-13.md`), Lindholmen i `mike21_matchad`. Lindholmen `konservativ` och `smhi_lik` hoppas över (Joel 2026-12-14) och ligger kvar märkta som ej omkörda. Serverns Göteborgsgeografier är inte ommappade | agent | **klar** (utom serverns geografier) |
 | 5 | Mänskliga stickprov (`A12`) och beslut om första `skiss → rapport` (därefter `R3` formell rapport, `R5` export och arkiv) | Joel | väntar på 1–4 |
 
 ## Sedan: drift och skarp körning

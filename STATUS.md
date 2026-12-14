@@ -3,6 +3,12 @@
 Senaste posten överst. Format i `AGENTS.md`.
 Loggen är historik. Aktuell lägesbild står i `PLAN.md`, öppna punkter för Joel i `docs/VANTAR-PA-JOEL.md`.
 
+## 2026-12-14 – Göteborgsgeografin – Lindholmen hoppas över, lokal städning
+Gjort: Joel beslutade att hoppa över omkörningen av Lindholmen `konservativ` och `smhi_lik`; filerna står kvar i granskningspaketet märkta som ej omkörda (README 4.1). `PLAN.md` punkt 4 klar utom serverns geografier; punkten borttagen ur `docs/VANTAR-PA-JOEL.md`. På Joels Mac togs oanvända byggen bort (`goteborg-lindholmen@v2`, rester av Guldheden v3, cirka 2,0 GB); Haga v2 och Guldhedens K1-lager `224898ca…` behålls som underlag för filerna på `main`.
+Mätt: inget omkört.
+Öppet: Serverns Göteborgsgeografier är inte ommappade med NMD.
+Nästa: `PLAN.md` Nu punkt 2 (Radiance) och 3 (SMHI-rastret).
+
 ## 2026-12-13 – Göteborgsgeografin – Haga och Guldheden omkörda (konservativ, smhi_lik)
 Gjort: Byggt nya rutor på Joels Mac med dagens kod och läns-NMD: `goteborg-test@v2` (Haga) och Guldhedens K1-lager `224898caec4c…` (v3-bygget stoppade i sänkgrafen med `InstangtOmradeFel`, så inget manifest; kärnan och alla 12 ringrutor är kompletta). Kontrollkörning `mike21_matchad` mot filerna från 2026-12-03 gav samma vattenandel, genomsläpplig andel, infiltration, max djup och MIKE 21-träffar; randinflödet skilde `+1,1 %` (Haga, ej förklarat) och `−0,2 %` (Guldheden). De fyra K37-filerna för Haga och Guldheden (`konservativ`, `smhi_lik`) är omkörda; detaljer i `E4-OMKORNING-2026-12-13.md`. Granskningspaketets tabell 4.1 uppdaterad för Haga och Guldheden (alla tre profiler). Omkörningsskriptet stoppar nu om en ringruta saknas.
 Mätt: `smhi_lik` infiltration `0 → 10 224,8 m³` (Haga) och `0 → 33 212,0 m³` (Guldheden); `0` hastighetsspikar; volymfel `≤ 3,14e-14`. Guldhedens nya MIKE 21-träff (cell `1 → 2`) är den flyttade innergårdspunkten, inte bättre djup.
