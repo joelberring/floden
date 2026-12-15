@@ -102,7 +102,7 @@ def radiance_tillganglig() -> bool:
         if res.returncode != 0:
             return False
         img = subprocess.run(
-            ["docker", "image", "inspect", "ladybugtools/radiance:latest"],
+            ["docker", "image", "inspect", "floden-radiance:lbnl"],
             capture_output=True,
             text=True,
             timeout=3,

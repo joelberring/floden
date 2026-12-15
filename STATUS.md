@@ -3,6 +3,12 @@
 Senaste posten överst. Format i `AGENTS.md`.
 Loggen är historik. Aktuell lägesbild står i `PLAN.md`, öppna punkter för Joel i `docs/VANTAR-PA-JOEL.md`.
 
+## 2026-12-15 – Dagsljus – Radiance rtrace på Haga omkörd (PLAN Nu punkt 2)
+Gjort: Skarp Radiance-validering på `3×3` Haga i `goteborg-test@v2` med `tools/validera_radiance.py`, körd på Joels Mac via Docker. `ladybugtools/radiance:latest` finns inte på Docker Hub, så Radiance byggs nu från LBNL:s källkod med `tools/radiance/Dockerfile` (tagg `rad6R0P3`) till `floden-radiance:lbnl`, som är ny standardavbildning i verktyget och i e2e-stödet. Resultatet ligger i `docs/validering/radiance-haga/e4_dagsljus_haga_radiance_2026-12-15.json` och granskningspaketets README avsnitt 5.3.
+Mätt: VSC max `6.42292292856186` procentenheter mot gränsen `≤ 3,0` (ej uppfyllt); VSC MAE `0.39526484456536204`, direktsol samlat MAE `0.10499999999999998 h` (uppfyllda). `komplett_a13_uppfylld = false`. Körtid `263.22 s`.
+Öppet: Max-felet är oförändrat mot den frysta körningen; kräver metodändring för snedställda fasadhörn eller beslut om gränsen.
+Nästa: Joels val mellan metodändring och gränsbeslut; `PLAN.md` Nu punkt 3 (SMHI-rastret).
+
 ## 2026-12-14 – Göteborgsgeografin – Lindholmen hoppas över, lokal städning
 Gjort: Joel beslutade att hoppa över omkörningen av Lindholmen `konservativ` och `smhi_lik`; filerna står kvar i granskningspaketet märkta som ej omkörda (README 4.1). `PLAN.md` punkt 4 klar utom serverns geografier; punkten borttagen ur `docs/VANTAR-PA-JOEL.md`. På Joels Mac togs oanvända byggen bort (`goteborg-lindholmen@v2`, rester av Guldheden v3, cirka 2,0 GB); Haga v2 och Guldhedens K1-lager `224898ca…` behålls som underlag för filerna på `main`.
 Mätt: inget omkört.
