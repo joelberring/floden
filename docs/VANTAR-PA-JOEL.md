@@ -35,7 +35,8 @@ inloggning på servern) och 5.
 Kontrollerat 2026-12-15 (`STATUS.md`): utvecklingsläget är av (`FLODEN_MCP_UTVECKLINGSLAGE=0`,
 `"mcp_utvecklingslage": false`), `floden-konto-backup.timer` går varje timme och återläsningsprovet
 `floden konto verifiera-backup --s3` är godkänt (`A15`), och disken är utökad till 75 GB
-med `21,5 GB` ledigt (`A16`; förut `4,53 GB`, mätt vid `057ac76` 2026-11-29). Kvar:
+med `21,5 GB` ledigt (`A16`; förut `4,53 GB`, mätt vid `057ac76` 2026-11-29, med gamla avbildningar från
+`deploy/floden-auto-uppdatera.sh` och `6,31 GB` över 17 geografiversioner). Kvar:
 
 - [ ] **`A14` – Rotera agenternas MCP-token till `omfang="utredare"`:** två aktiva tokens har `omfang = superadmin`
   ("Claude-appen" och "Google-Neon"). Skapa en ny och byt den i Claude-appens koppling innan den gamla återkallas,
