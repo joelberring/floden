@@ -75,7 +75,8 @@ A13_DAGSLJUS_GRANSER: dict[str, Any] = {
     "sol_max_mae_h": 0.25,
 }
 
-STANDARD_RADIANCE_DOCKER_IMAGE = "ladybugtools/radiance:latest"
+STANDARD_RADIANCE_DOCKER_IMAGE = "floden-radiance:lbnl"
+"""Byggs lokalt: `docker build -t floden-radiance:lbnl tools/radiance` (ladybugtools/radiance finns inte på Docker Hub)."""
 RADIANCE_SKY_AVSTAND_TROSKEL_M = 1e6
 """I Radiance `rtrace -oL` returnerar strålar mot oändlig himmel/miss ~1e10 m (FHUGE)."""
 
