@@ -3,6 +3,12 @@
 Senaste posten överst. Format i `AGENTS.md`.
 Loggen är historik. Aktuell lägesbild står i `PLAN.md`, öppna punkter för Joel i `docs/VANTAR-PA-JOEL.md`.
 
+## 2026-12-15 – Dagsljus – VSC-punkter nära mark räknas inte; Radiance på Haga uppfylld
+Gjort: Joel beslutade 2026-12-15 att K11-fasadpunkter som ligger under 1 m över marken ska flaggas och inte räknas. `_vsc_pa_falt(min_over_mark_m=…)` ger status `nara_mark` (konstant `VSC_NARA_MARK_M = 1.0`); `dagsljus.vsc_fasad` använder det för K11-punkter, inte för punkter ur en CSV-fil, och varnar med antalet. `tools/validera_radiance.py` redovisar `antal_nara_mark`. Haga omkörd mot Radiance på Joels Mac.
+Mätt: VSC max `0.8627980159296733`, MAE `0.14466898078992163` procentenheter, direktsol samlat MAE `0.10499999999999998 h`; `komplett_a13_uppfylld = true`. `54` av `600` kandidater fick `nara_mark`.
+Öppet: Metodstatus är fortfarande `skiss` (extern granskning, `B3`). K11 räknar fortfarande våningshöjd från byggnadens markhöjd, inte från marken vid fasaden; det påverkar även buller och luft.
+Nästa: `PLAN.md` Nu punkt 3 (SMHI-rastret) och punkt 1 (granskare).
+
 ## 2026-12-15 – Dagsljus – Närfält mot fotavtrycken för VSC
 Gjort: Utrett VSC-maxfelet på Haga per punkt: de fem värsta punkterna låg under `1,1 m` från ett hörn eller en indragning i fotavtrycket, där 1 m-rastret gör snedställda väggar till trappor. Nytt `src/dagsljus/narfalt.py`: byggnader inom `narfalt_radie_m` (standard `50 m`, `0` stänger av) räknas mot fotavtrycken som prismor med platt tak, marken inom radien ur rastret utan byggnader, och rastret bortom radien (`horisont_mipmap(start_avstand_m=…)`). Inkopplat i `dagsljus.vsc_fasad` (ny parameter `narfalt_radie_m`) och i `tools/validera_radiance.py` (`--narfalt-radie-m`). Nytt test `tests/dagsljus/test_narfalt.py` (syntetiskt L-hus mot exakt horisont).
 Mätt: Mot Radiance på `3×3` Haga (`goteborg-test@v2`, Joels Mac): VSC max `6.42292292856186 → 3.0471607379160357`, MAE `0.39526484456536204 → 0.1791414926518975` procentenheter; punkter med fel över 1 procentenhet `27 → 4`. Syntetiskt L-hus vridet 15–45°: max fel `0,685–0,979 → < 1e-6` procentenheter. Närfältets byggnadsdel: cirka `1,5 s` för `64 000` strålar mot `1 500` byggnader.

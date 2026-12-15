@@ -31,7 +31,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 | # | Uppdrag | Vem | Status |
 | --- | --- | --- | --- |
 | 1 | `B3` Utse extern granskare och skicka granskningspaketet (`docs/validering/granskningspaket-skyfall-dagsljus/`) | Joel | väntar |
-| 2 | Radiance `rtrace` på Haga mot gränsen `max ≤ 3,0` procentenheter — del av `J1`/Uppdrag 8. Med närfält mot fotavtrycken (2026-12-15): VSC max `3.0471607379160357`, MAE `0.1791414926518975`; en punkt av 300 över gränsen, en fasadpunkt knappt `0,1 m` över marken i en sluttning (granskningspaketets README 5.4) | agent / Joel | väntar (beslut om punkter nära mark) |
+| 2 | Radiance `rtrace` på Haga mot gränserna från 2026-12-04 — del av `J1`/Uppdrag 8. Med närfält mot fotavtrycken och utan K11-punkter under 1 m över marken (2026-12-15): VSC max `0.8627980159296733`, MAE `0.14466898078992163` procentenheter, `komplett_a13_uppfylld = true` (granskningspaketets README 5.5) | agent | **klar** |
 | 3 | SMHI 2026 10 m: hämta referensrastret lokalt och kör `tools/jamfor_smhi_skyfall.py --profil smhi_lik` (`T09b`) | Joel hämtar data, agent kör | väntar |
 | 4 | Göteborgsgeografin: rättningarna (NMD-grönytor, Lindholmens vattenmask, kontrollpunkter) finns i koden sedan 2026-12-03. Haga och Guldheden är omkörda i alla tre profiler (2026-12-13, `E4-OMKORNING-2026-12-13.md`), Lindholmen i `mike21_matchad`. Lindholmen `konservativ` och `smhi_lik` hoppas över (Joel 2026-12-14) och ligger kvar märkta som ej omkörda. Serverns Göteborgsgeografier är inte ommappade | agent | **klar** (utom serverns geografier) |
 | 5 | Mänskliga stickprov (`A12`) och beslut om första `skiss → rapport` (därefter `R3` formell rapport, `R5` export och arkiv) | Joel | väntar på 1–4 |

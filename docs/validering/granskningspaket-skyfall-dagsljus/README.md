@@ -207,6 +207,21 @@ K37-fil: [`../radiance-haga/e4_dagsljus_haga_radiance_narfalt_2026-12-15.json`](
 
 VSC `p95 0.5600659129836166`, bias `0.002404188366590301` procentenheter. Punkter med absolut fel över 3, 2 och 1 procentenhet: `1`, `1`, `4` (5.3: `6`, `11`, `27`). Den enda punkten över gränsen är `b_7df32ea48ab037fa:0-50-0:1` (Floden `4.2213 %`, Radiance `7.2685 %`). Den ligger `0,58 m` från sin byggnad på `z = 16.4173`, medan marken i cellen ligger på `16.320452`: punkten sitter alltså knappt `0,1 m` över marken i en sluttning, och terrängen uppför backen ger en horisont på `56–61°` i halva halvplanet. Flodens VSC i punkten ändras inte med fler riktningar (`K = 32…512`: `4.2213`–`4.2541 %`) eller större närfältsradie (`50…686 m`), så skillnaden ligger i hur marken närmast punkten modelleras, inte i byggnaderna.
 
+### 5.5 Med närfält och utan punkter nära mark (2026-12-15, `1ab58b7`) — alla delkrav uppfyllda
+
+K37-fil: [`../radiance-haga/e4_dagsljus_haga_radiance_naramark_2026-12-15.json`](../radiance-haga/e4_dagsljus_haga_radiance_naramark_2026-12-15.json). Som 5.4, men K11-fasadpunkter som ligger under `1 m` över marken i sin cell får status `nara_mark` och räknas inte (Joels beslut 2026-12-15; en referenspunkt i marknivå på uppförssidan av ett hus i en slänt är inget fönster). Av `600` kandidater fick `54` status `nara_mark` och `11` `inuti_hinder`; `300` valdes som förut.
+
+| Delkrav | Gräns | Uppmätt | Utfall |
+|---|---|---:|---|
+| `vsc_antal_punkter` | `≥ 200` | `300` | uppfyllt |
+| `vsc_mae_procentenheter` | `≤ 1,0` | `0.14466898078992163` | uppfyllt |
+| `vsc_max_fel_procentenheter` | `≤ 3,0` | `0.8627980159296733` | uppfyllt |
+| `sol_2026-03-20_mae_h` | `≤ 0,25 h` | `0.09400000000000001` | uppfyllt |
+| `sol_2026-06-21_mae_h` | `≤ 0,25 h` | `0.11599999999999999` | uppfyllt |
+| `sol_samlat_mae_h` | `≤ 0,25 h` | `0.10499999999999998` | uppfyllt |
+
+`komplett_a13_uppfylld = true`. VSC `p95 0.43683448948196313`, bias `0.026327729851512136` procentenheter; ingen punkt har fel över 1 procentenhet. Metodstatus förblir `skiss` tills extern granskning och Joels beslut. Obs: urvalet av punkter skiljer sig från 5.3 och 5.4 eftersom punkterna nära mark sorteras bort före urvalet.
+
 ---
 
 ## 6. Kända begränsningar och uppmätta fynd som måste lösas före statusbyte (`skiss → rapport`)

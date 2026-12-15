@@ -129,6 +129,11 @@ Mot Radiance `rtrace` på `3×3` Haga sjönk VSC-felet från max `6.422922928561
 till max `3.0471607379160357` / MAE `0.1791414926518975` procentenheter (`docs/validering/radiance-haga/`).
 Utan `terrang.tif` (K1 v1) används bara rastret.
 
+**Punkter nära mark (2026-12-15):** K11-fasadpunkter som ligger under `VSC_NARA_MARK_M = 1 m` över `terrang.tif` i
+sin cell får status `nara_mark` och ingen VSC (Joels beslut; K11 räknar våningar från byggnadens markhöjd, så i en slänt
+kan bottenvåningens punkt hamna i marknivå). Punkter ur en CSV-fil räknas som de är. Med båda ändringarna klarade
+Haga alla delkrav mot Radiance: VSC max `0.8627980159296733`, MAE `0.14466898078992163` procentenheter.
+
 ## 6. Soltimmar (`matt.SoltimmarAckumulator`)
 
 Solen syns vid tidssteg t om solhöjden (geometrisk, solskivans centrum) > h(phi_sol(t)), där h interpoleras linjärt

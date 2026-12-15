@@ -28,8 +28,7 @@ inloggning på servern) och 5.
 - [ ] **Beslut om första flytt `skiss → rapport`** i `data/mcp/metodstatus.toml`: alla **18 av 18** metoder är
   `skiss`. Flytt sker bara efter extern granskning och Joels beslut.
 
-- [ ] **Radiance `rtrace` på Haga** (`max ≤ 3,0`): behöver samma lokala Haga-rutor (`goteborg-test`, 3×3) och Radiance eller
-  Docker; kommandot står i granskningspaketets README avsnitt 5.
+- [x] **Radiance `rtrace` på Haga** (`max ≤ 3,0`): klar 2026-12-15, alla delkrav uppfyllda (granskningspaketets README 5.5).
 
 ## 2. Säkerhet, drift och backup på `floden.berring.se` (`A14`, `A15`, `A16`, `A11`)
 
