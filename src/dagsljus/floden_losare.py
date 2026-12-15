@@ -52,6 +52,7 @@ from dagsljus.matt import (
     tidsfonster_mask,
     vsc_fran_halvplansprofil,
 )
+from dagsljus.narfalt import STANDARD_NARFALT_RADIE_M, Narfalt, bygg_narfalt
 from dagsljus.ruta import (
     Mosaik,
     NanPolicy,
@@ -2239,6 +2240,24 @@ def _k11_punkter(k: LosarKontext, m: Mosaik) -> list[dict[str, Any]]:
     return ut
 
 
+def _narfalt_byggnader(k: LosarKontext) -> list[Any]:
+    """Byggnadsregistret (K1 v2) för rutan och grannarna, för närfältet. Tomt för K1 v1."""
+    from karna.geometri import GeometriFel
+    from karna.geometri.lasa import alla_byggnader, k1_version
+
+    rutor = list(k.rutor_att_lasa())
+    try:
+        if not rutor or any(k1_version(r.mapp) < 2 for r in rutor):
+            return []
+        return list(alla_byggnader([r.mapp for r in rutor]).values())
+    except GeometriFel:
+        return []
+
+
+VSC_NARA_MARK_M = 1.0
+"""K11-fasadpunkter lägre än så här över marken i sin cell får status `nara_mark`, ingen VSC."""
+
+
 @dataclass(frozen=True)
 class _VscResultat:
     vsc: NDArray[np.float64]
@@ -2254,7 +2273,17 @@ def _vsc_pa_falt(
     az_n: NDArray[np.float64],
     radie: float,
     kf: int,
+    narfalt: Narfalt | None = None,
+    min_over_mark_m: float = 0.0,
 ) -> _VscResultat:
+    """VSC i fasadpunkterna. Med `narfalt` räknas byggnader inom närfältets radie mot
+    fotavtrycken och rastret bara bortom den (se `dagsljus.narfalt`).
+
+    Med `min_over_mark_m > 0` får en punkt som ligger lägre än så över marken (`terrang_z_m` i
+    punktens cell) status `nara_mark` och ingen VSC: en K11-punkt i marknivå, till exempel på
+    uppförssidan av ett hus i en slänt, är inget fönster (Joel 2026-12-15). Punkter som
+    användaren själv anger (CSV) räknas som de är.
+    """
     from dagsljus.horisont import MaxPyramid
 
     n = x0.size
@@ -2267,22 +2296,35 @@ def _vsc_pa_falt(
     inne = (ox >= 0) & (ox < falt.bredd) & (oy >= 0) & (oy < falt.hojd)
     for i in np.nonzero(~inne)[0]:
         status[int(i)] = "utanfor_data"
+    if min_over_mark_m > 0.0 and falt.terrang_z_m is not None:
+        rad = np.clip(np.floor(oy).astype(np.int64), 0, falt.hojd - 1)
+        kol = np.clip(np.floor(ox).astype(np.int64), 0, falt.bredd - 1)
+        over_mark = z0 - np.asarray(falt.terrang_z_m, dtype=np.float64)[rad, kol]
+        nara = inne & (over_mark < min_over_mark_m)
+        for i in np.nonzero(nara)[0]:
+            status[int(i)] = "nara_mark"
+        inne = inne & ~nara
     chunk = max(1, _VSC_CHUNK_STRALAR // kf)
     ids = np.nonzero(inne)[0]
     pyr = MaxPyramid.bygg(falt)
     for a in range(0, ids.size, chunk):
         s = ids[a : a + chunk]
         phi = halvplansriktningar(az_n[s], kf)
+        xs, ys, zs = np.repeat(x0[s], kf), np.repeat(y0[s], kf), np.repeat(z0[s], kf)
         res = horisont_mipmap(
             falt,
-            np.repeat(x0[s], kf),
-            np.repeat(y0[s], kf),
-            np.repeat(z0[s], kf),
+            xs,
+            ys,
+            zs,
             phi.ravel(),
             radie,
             pyramid=pyr,
+            start_avstand_m=0.0 if narfalt is None else min(narfalt.radie_m, radie),
         )
-        h = res.h_rad.reshape(len(s), kf)
+        h_rad = res.h_rad
+        if narfalt is not None:
+            h_rad = np.maximum(h_rad, narfalt.horisont(xs, ys, zs, phi.ravel()))
+        h = h_rad.reshape(len(s), kf)
         v = vsc_fran_halvplansprofil(h)
         inuti = res.inuti_hinder.reshape(len(s), kf)[:, 0]
         tr = res.trunkerad.reshape(len(s), kf).sum(axis=1)
@@ -2313,10 +2355,17 @@ class VscFasad(_DagsljusLosare):
         "vaningshojd_m",
         "hojd_over_golv_m",
         "byggnader",
+        "narfalt_radie_m",
     }
 
     def validera_parametrar(self, parametrar: Mapping[str, Any]) -> dict[str, Any]:
         ut = super().validera_parametrar(parametrar)
+        ut["narfalt_radie_m"] = _tal(parametrar, "narfalt_radie_m", STANDARD_NARFALT_RADIE_M)
+        if ut["narfalt_radie_m"] < 0.0:
+            raise LosarFel(
+                f"Parametern 'narfalt_radie_m' måste vara >= 0 (0 stänger av närfältet), "
+                f"fick {ut['narfalt_radie_m']}."
+            )
         standard_k = max(4, int(ut["azimutriktningar"]) // 2)
         ut["halvplansriktningar"] = _heltal(parametrar, "halvplansriktningar", standard_k, minst=4)
         ut["utanfor_m"] = _tal(parametrar, "utanfor_m", 0.5 * float(ut["cellstorlek_m"]), over=0.0)
@@ -2361,13 +2410,28 @@ class VscFasad(_DagsljusLosare):
         x0 = np.array([p["x"] for p in punkter]) + ut_eff * np.sin(az_n)
         y0 = np.array([p["y"] for p in punkter]) + ut_eff * np.cos(az_n)
         z0 = np.array([p["z"] for p in punkter])
-        res = _vsc_pa_falt(m.falt, x0, y0, z0, az_n, radie, kf)
+        byggnader = _narfalt_byggnader(kontext) if n else []
+        nf_radie = float(kontext.parametrar["narfalt_radie_m"])
+        narfalt = bygg_narfalt(m.falt, byggnader, nf_radie) if byggnader else None
+        min_mark = VSC_NARA_MARK_M if kalla == "k11" else 0.0
+        res = _vsc_pa_falt(m.falt, x0, y0, z0, az_n, radie, kf, narfalt, min_mark)
         vsc, trunk_ant, status = res.vsc, res.trunk_ant, res.status
         # Byggnader med standardhöjd: flagga punkter på dem och punkter vars VSC ändras när
         # byggnaderna tas bort (samma fält utan dem).
         std_flagga = np.array([bool(p["standard"]) for p in punkter], dtype=bool)
         if m.falt_utan_standard is not None and n:
-            utan = _vsc_pa_falt(m.falt_utan_standard, x0, y0, z0, az_n, radie, kf)
+            narfalt_utan = (
+                bygg_narfalt(
+                    m.falt_utan_standard,
+                    [b for b in byggnader if b.byggnad_id not in m.standard_byggnader],
+                    nf_radie,
+                )
+                if byggnader
+                else None
+            )
+            utan = _vsc_pa_falt(
+                m.falt_utan_standard, x0, y0, z0, az_n, radie, kf, narfalt_utan, min_mark
+            )
             std_flagga |= (utan.vsc != vsc) & ~(np.isnan(utan.vsc) & np.isnan(vsc))
             std_flagga |= np.array([a != b for a, b in zip(utan.status, status, strict=True)])
         with (kontext.utmapp / "vsc.csv").open("w", encoding="utf-8", newline="") as fh:
@@ -2401,6 +2465,11 @@ class VscFasad(_DagsljusLosare):
                 "byggnad/under ett tak i DSM); VSC lämnas tom, kontrollera läget",
             ),
             ("utanfor_data", "startpunkten ligger utanför höjdfältet; VSC lämnas tom"),
+            (
+                "nara_mark",
+                f"punkten ligger mindre än {VSC_NARA_MARK_M:g} m över marken (till exempel "
+                "uppför en slänt); VSC lämnas tom",
+            ),
         ):
             antal = status.count(namn)
             if antal:

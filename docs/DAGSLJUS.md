@@ -120,6 +120,20 @@ Testet kontrollerar I(h) mot Gauss–Legendre-kvadratur (fel < 1e-14) och N = 7 
 **Gaturum, fasadfot:** punkt på gatan i höjd 0 vid fasaden, motstående vägg på d: h(psi) = atan(H cos psi / d),
 VSC = (1/N) Int I(atan(H cos psi / d)) cos psi dpsi (ingen sluten form använd; kvadratur i testet).
 
+**Närfält mot fotavtrycken (`narfalt.py`, 2026-12-15):** för VSC på fasadpunkter räknas byggnader inom
+`narfalt_radie_m` (standard 50 m, `0` stänger av) mot fotavtrycken i K1 v2 som lodräta prismor med platt tak på
+`takhojd_rh2000`: h = atan((tak - z0) / d), d = avståndet längs strålen till fotavtrycket. Mark inom radien tas
+ur samma raster med byggnadscellerna satta till `terrang.tif`; bortom radien gäller rastret som förut. Skälet är
+att rastreringen på 1 m gör snedställda väggar till trappor som skymmer för mycket nära hörn och indragningar.
+Mot Radiance `rtrace` på `3×3` Haga sjönk VSC-felet från max `6.42292292856186` / MAE `0.39526484456536204`
+till max `3.0471607379160357` / MAE `0.1791414926518975` procentenheter (`docs/validering/radiance-haga/`).
+Utan `terrang.tif` (K1 v1) används bara rastret.
+
+**Punkter nära mark (2026-12-15):** K11-fasadpunkter som ligger under `VSC_NARA_MARK_M = 1 m` över `terrang.tif` i
+sin cell får status `nara_mark` och ingen VSC (Joels beslut; K11 räknar våningar från byggnadens markhöjd, så i en slänt
+kan bottenvåningens punkt hamna i marknivå). Punkter ur en CSV-fil räknas som de är. Med båda ändringarna klarade
+Haga alla delkrav mot Radiance: VSC max `0.8627980159296733`, MAE `0.14466898078992163` procentenheter.
+
 ## 6. Soltimmar (`matt.SoltimmarAckumulator`)
 
 Solen syns vid tidssteg t om solhöjden (geometrisk, solskivans centrum) > h(phi_sol(t)), där h interpoleras linjärt
@@ -188,7 +202,7 @@ sätts under alla hinder och **redovisas som varning**. Strålar som lämnar fä
 | `dagsljus.horisont` | - | `horisont.npy` (uint16, 0,01 grader, form K x rad x kol), `horisont.json`, `trunkering.tif`, `standardhojd.tif` | - |
 | `dagsljus.soltimmar_mark` | - | `soltimmar.tif` (h/dygn), `trunkering.tif`, `standardhojd.tif` | `datum` (lista, standard `["2026-03-20"]`), `steg_min` (10), `refraktion` (false) |
 | `dagsljus.svf_mark` | - | `svf.tif`, `trunkering.tif`, `standardhojd.tif` | - |
-| `dagsljus.vsc_fasad` | valfri `fasadpunkter` (CSV); utan den används K11 | `vsc.csv` (VSC i procent, status, antal trunkerade riktningar, `standardhojd`, `byggnad_id`) | `halvplansriktningar` (K/2), `utanfor_m` (halv cell), `fasad_steg_m` (3), `vaningshojd_m` (3), `hojd_over_golv_m` (1,5), `byggnader` (urval av `byggnad_id`, standard alla) |
+| `dagsljus.vsc_fasad` | valfri `fasadpunkter` (CSV); utan den används K11 | `vsc.csv` (VSC i procent, status, antal trunkerade riktningar, `standardhojd`, `byggnad_id`) | `halvplansriktningar` (K/2), `utanfor_m` (halv cell), `fasad_steg_m` (3), `vaningshojd_m` (3), `hojd_over_golv_m` (1,5), `byggnader` (urval av `byggnad_id`, standard alla), `narfalt_radie_m` (50; byggnader inom radien mot fotavtrycken, 0 = bara raster) |
 
 Lösarnas `version` är 2 (fas 1b): höjdfältet läses ur K1 v2 och `soltimmar_mark` har ny standard-K, så resultat
 från version 1 återanvänds inte ur cachen.

@@ -178,7 +178,49 @@ PYTHONPATH=src:. python tools/validera_radiance.py \
   --ut-json utdata/e4_dagsljus_haga_radiance_skarp.json
 ```
 
-Verktyget kör automatiskt `oconv` + `rtrace` (lokalt via t.ex. officiell LBNL Radiance-release eller via `ladybugtools/radiance:latest`) och utvärderar mot Joels låsta A13-gränser (`VSC MAE ≤ 1,5`, `p95 ≤ 3,5`, `|bias| ≤ 1,0` procentenheter; `soltimmar MAE ≤ 0,25 h`, `p95 ≤ 0,50 h`) samt kompletterande SVF-kontroll mot homogen himmel. Alternativt kan externt körd `rtrace`-utdata matas tillbaka via `--extern-rtrace-json`.
+Verktyget kör automatiskt `oconv` + `rtrace` (lokalt via t.ex. officiell LBNL Radiance-release eller via Docker-avbildningen `floden-radiance:lbnl`, byggd med `docker build -t floden-radiance:lbnl tools/radiance`) och utvärderar mot Joels låsta A13-gränser (`VSC MAE ≤ 1,5`, `p95 ≤ 3,5`, `|bias| ≤ 1,0` procentenheter; `soltimmar MAE ≤ 0,25 h`, `p95 ≤ 0,50 h`) samt kompletterande SVF-kontroll mot homogen himmel. Alternativt kan externt körd `rtrace`-utdata matas tillbaka via `--extern-rtrace-json`.
+
+### 5.3 Omkörning 2026-12-15 (`goteborg-test@v2`, `2000afb`)
+
+K37-fil: [`../radiance-haga/e4_dagsljus_haga_radiance_2026-12-15.json`](../radiance-haga/e4_dagsljus_haga_radiance_2026-12-15.json) (utanför paketet, eftersom paketet bara innehåller de frysta filerna för granskaren). Samma `3×3` Haga-rutor i `goteborg-test@v2`, `--mark-steg-m 1.0`, `--grann-mark-steg-m 4.0`. Radiance via Docker-avbildningen `floden-radiance:lbnl` (`tools/radiance/Dockerfile`, LBNL-tagg `rad6R0P3`, commit `84f888ec659b`, `RADIANCE 6.1a`), körd på Joels Mac (arm64). Kodversionen i filen är `2000afb772da-smutsig` eftersom Dockerfilen ännu inte var committad. Gränser enligt 2026-12-04-beslutet (`A13_DAGSLJUS_GRANSER` i `tools/validera_radiance.py`).
+
+| Delkrav | Gräns | Uppmätt | Utfall |
+|---|---|---:|---|
+| `vsc_antal_punkter` | `≥ 200` | `300` | uppfyllt |
+| `vsc_mae_procentenheter` | `≤ 1,0` | `0.39526484456536204` | uppfyllt |
+| `vsc_max_fel_procentenheter` | `≤ 3,0` | `6.42292292856186` | **ej uppfyllt** |
+| `sol_2026-03-20_mae_h` | `≤ 0,25 h` | `0.09400000000000001` | uppfyllt |
+| `sol_2026-06-21_mae_h` | `≤ 0,25 h` | `0.11599999999999999` | uppfyllt |
+| `sol_samlat_mae_h` | `≤ 0,25 h` | `0.10499999999999998` | uppfyllt |
+
+`komplett_a13_uppfylld = false`. VSC: `RMSE 0.8553526853068801`, `p95 1.616039877603606`, bias `-0.2082205879505463` procentenheter. Direktsol `p95 0.3333333333333339 h` för båda datumen och samlat (`n = 500`). SVF: `MAE 0.005436895678760848`, `p95 0.013814654032095152`, `max 0.07314888976701278`. Max-felet i VSC är i stort sett detsamma som i den frysta körningen (`6,4474`), så varken den nya geografin eller den nya Radiance-versionen ändrar det; orsaken är sannolikt rastreringen av snedställda fasadhörn (5.2 punkt 3). Att klara `≤ 3,0` kräver en metodändring eller ett beslut om gränsen.
+
+### 5.4 Med närfält mot fotavtrycken (2026-12-15, `3df19cc`)
+
+K37-fil: [`../radiance-haga/e4_dagsljus_haga_radiance_narfalt_2026-12-15.json`](../radiance-haga/e4_dagsljus_haga_radiance_narfalt_2026-12-15.json). Samma körning som 5.3, men VSC räknar byggnader inom `50 m` mot fotavtrycken (`src/dagsljus/narfalt.py`, `--narfalt-radie-m 50`). Radiance-scenen är densamma (`scen_rad_sha256 = 7c8b4f5f25ab…`).
+
+| Delkrav | Gräns | 5.3 (raster) | 5.4 (närfält) | Utfall 5.4 |
+|---|---|---:|---:|---|
+| `vsc_mae_procentenheter` | `≤ 1,0` | `0.39526484456536204` | `0.1791414926518975` | uppfyllt |
+| `vsc_max_fel_procentenheter` | `≤ 3,0` | `6.42292292856186` | `3.0471607379160357` | **ej uppfyllt** |
+| `sol_samlat_mae_h` | `≤ 0,25 h` | `0.10499999999999998` | `0.10499999999999998` | uppfyllt |
+
+VSC `p95 0.5600659129836166`, bias `0.002404188366590301` procentenheter. Punkter med absolut fel över 3, 2 och 1 procentenhet: `1`, `1`, `4` (5.3: `6`, `11`, `27`). Den enda punkten över gränsen är `b_7df32ea48ab037fa:0-50-0:1` (Floden `4.2213 %`, Radiance `7.2685 %`). Den ligger `0,58 m` från sin byggnad på `z = 16.4173`, medan marken i cellen ligger på `16.320452`: punkten sitter alltså knappt `0,1 m` över marken i en sluttning, och terrängen uppför backen ger en horisont på `56–61°` i halva halvplanet. Flodens VSC i punkten ändras inte med fler riktningar (`K = 32…512`: `4.2213`–`4.2541 %`) eller större närfältsradie (`50…686 m`), så skillnaden ligger i hur marken närmast punkten modelleras, inte i byggnaderna.
+
+### 5.5 Med närfält och utan punkter nära mark (2026-12-15, `1ab58b7`) — alla delkrav uppfyllda
+
+K37-fil: [`../radiance-haga/e4_dagsljus_haga_radiance_naramark_2026-12-15.json`](../radiance-haga/e4_dagsljus_haga_radiance_naramark_2026-12-15.json). Som 5.4, men K11-fasadpunkter som ligger under `1 m` över marken i sin cell får status `nara_mark` och räknas inte (Joels beslut 2026-12-15; en referenspunkt i marknivå på uppförssidan av ett hus i en slänt är inget fönster). Av `600` kandidater fick `54` status `nara_mark` och `11` `inuti_hinder`; `300` valdes som förut.
+
+| Delkrav | Gräns | Uppmätt | Utfall |
+|---|---|---:|---|
+| `vsc_antal_punkter` | `≥ 200` | `300` | uppfyllt |
+| `vsc_mae_procentenheter` | `≤ 1,0` | `0.14466898078992163` | uppfyllt |
+| `vsc_max_fel_procentenheter` | `≤ 3,0` | `0.8627980159296733` | uppfyllt |
+| `sol_2026-03-20_mae_h` | `≤ 0,25 h` | `0.09400000000000001` | uppfyllt |
+| `sol_2026-06-21_mae_h` | `≤ 0,25 h` | `0.11599999999999999` | uppfyllt |
+| `sol_samlat_mae_h` | `≤ 0,25 h` | `0.10499999999999998` | uppfyllt |
+
+`komplett_a13_uppfylld = true`. VSC `p95 0.43683448948196313`, bias `0.026327729851512136` procentenheter; ingen punkt har fel över 1 procentenhet. Metodstatus förblir `skiss` tills extern granskning och Joels beslut. Obs: urvalet av punkter skiljer sig från 5.3 och 5.4 eftersom punkterna nära mark sorteras bort före urvalet.
 
 ---
 

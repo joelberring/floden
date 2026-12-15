@@ -31,7 +31,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 | # | Uppdrag | Vem | Status |
 | --- | --- | --- | --- |
 | 1 | `B3` Utse extern granskare och skicka granskningspaketet (`docs/validering/granskningspaket-skyfall-dagsljus/`) | Joel | väntar |
-| 2 | Ny Radiance `rtrace`-körning på Haga mot gränsen `max ≤ 3,0` procentenheter (fryst körning hade `6,45`) — del av `J1`/Uppdrag 8 | agent, maskin med Radiance | redo |
+| 2 | Radiance `rtrace` på Haga mot gränserna från 2026-12-04 — del av `J1`/Uppdrag 8. Med närfält mot fotavtrycken och utan K11-punkter under 1 m över marken (2026-12-15): VSC max `0.8627980159296733`, MAE `0.14466898078992163` procentenheter, `komplett_a13_uppfylld = true` (granskningspaketets README 5.5) | agent | **klar** |
 | 3 | SMHI 2026 10 m: hämta referensrastret lokalt och kör `tools/jamfor_smhi_skyfall.py --profil smhi_lik` (`T09b`) | Joel hämtar data, agent kör | väntar |
 | 4 | Göteborgsgeografin: rättningarna (NMD-grönytor, Lindholmens vattenmask, kontrollpunkter) finns i koden sedan 2026-12-03. Haga och Guldheden är omkörda i alla tre profiler (2026-12-13, `E4-OMKORNING-2026-12-13.md`), Lindholmen i `mike21_matchad`. Lindholmen `konservativ` och `smhi_lik` hoppas över (Joel 2026-12-14) och ligger kvar märkta som ej omkörda. Servern har nya versioner (`goteborg-test@v10`, `goteborg-lindholmen@v4`, `goteborg-guldheden@v6`, 2026-12-15) | agent | **klar** |
 | 5 | Mänskliga stickprov (`A12`) och beslut om första `skiss → rapport` (därefter `R3` formell rapport, `R5` export och arkiv) | Joel | väntar på 1–4 |
@@ -68,6 +68,7 @@ Kort sammandrag; beskrivningar, mätvärden och PR-listor står i arkivet och i 
 | Grund och kärna (M0–M6, M8, M10): markmodell, sänkgraf, dynamik, 2D/hybrid, före/efter, ruttanalys, gemensam kärna K20–K22, dagsljus fas 1–1b | se arkivet | **klar** (syntetiskt; verkligt provområde väntar) |
 | Drift: konton, server, inloggning, backup (`D1`, `S1`–`S4`, `E1`, `E2`), MCP på servern (`R0`–`R2`, `R4a`) | se arkivet | **klar** |
 | Webben, ritverktyget och UX (`U1`–`U7`, `R1`–`R8`, `S5b`, `S5c`) | se arkivet | **klar** |
+| Import av detaljerade 3D-modeller (Rhino `.3dm`, glTF) till byggnader, terräng och träd, via `tools/importera_3d.py` (Joel 2026-12-15; inte i webben än) | se `STATUS.md` 2026-12-15 | **klar** |
 | Uppdrag 3–7, 9–11, 13–21 (marknadsglapp, P0-buggar, UTCI, GYF, CAD/BIM, serveroptimering) | #124–#186 | **klar** |
 | Förbättringsplanen 2026-11-29 (`057ac76`), Etapp 1A–3B och 5 | #213–#219 | **klar** |
 | Förbättringsplanen, Etapp 4 (lika-mot-lika, Radiance, granskningspaket) | #217 | kod klar; skarp jämförelse är *Nu* punkt 2–4 |

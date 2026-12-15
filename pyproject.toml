@@ -62,7 +62,12 @@ server = [
 s3 = [
     "boto3==1.44.12",
 ]
+# Import av Rhino-filer (.3dm) i `lapp.modell3d` / `tools/importera_3d.py` (glTF kräver inget extra).
+rhino = [
+    "rhino3dm==9.2.0",
+]
 dev = [
+    "rhino3dm==9.2.0",
     "python-docx==1.2.0",
     "reportlab==5.0.1",
     "pypdf==6.17.0",

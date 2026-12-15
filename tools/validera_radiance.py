@@ -46,7 +46,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from benchmark.format import maskininfo, skapa_dokument
-from dagsljus.floden_losare import STANDARD_K_SOLTIMMAR, _vsc_pa_falt
+from dagsljus.floden_losare import STANDARD_K_SOLTIMMAR, VSC_NARA_MARK_M, _vsc_pa_falt
 from dagsljus.horisont import horisont_riktning_ruta, riktningar_rad
 from dagsljus.matt import (
     N_HORISONTELL_OSKYMD,
@@ -54,6 +54,7 @@ from dagsljus.matt import (
     SoltimmarAckumulator,
     svf_fran_horisont,
 )
+from dagsljus.narfalt import STANDARD_NARFALT_RADIE_M, bygg_narfalt
 from dagsljus.ruta import bygg_mosaik, fonster_koordinater, mitt_3011
 from dagsljus.solposition import dygnsfonster_utc, lat_lon_fran_3011, solposition
 from gemensamt.hash import sha256_fil
@@ -75,7 +76,8 @@ A13_DAGSLJUS_GRANSER: dict[str, Any] = {
     "sol_max_mae_h": 0.25,
 }
 
-STANDARD_RADIANCE_DOCKER_IMAGE = "ladybugtools/radiance:latest"
+STANDARD_RADIANCE_DOCKER_IMAGE = "floden-radiance:lbnl"
+"""Byggs lokalt: `docker build -t floden-radiance:lbnl tools/radiance` (ladybugtools/radiance finns inte på Docker Hub)."""
 RADIANCE_SKY_AVSTAND_TROSKEL_M = 1e6
 """I Radiance `rtrace -oL` returnerar strålar mot oändlig himmel/miss ~1e10 m (FHUGE)."""
 
@@ -1050,8 +1052,13 @@ def berakna_floden_vsc_och_sensorer(
     hojd_over_golv_m: float = 1.5,
     max_punkter: int = 300,
     kantmarginal_m: float = 20.0,
+    narfalt_radie_m: float = STANDARD_NARFALT_RADIE_M,
 ) -> dict[str, Any]:
-    """Kör Flodens verkliga VSC-beräkning på K11-fasadpunkter och skriver `sensorer_vsc.pts`."""
+    """Kör Flodens verkliga VSC-beräkning på K11-fasadpunkter och skriver `sensorer_vsc.pts`.
+
+    Byggnader inom `narfalt_radie_m` räknas mot fotavtrycken (`dagsljus.narfalt`), som i
+    `dagsljus.vsc_fasad`; `0` ger ren rasterhorisont.
+    """
     radie_m = dagsljus_paverkansradie_m(hojd_max_m, h_min_grader)
     mosaik = bygg_mosaik(
         egen_ruta,
@@ -1110,7 +1117,14 @@ def berakna_floden_vsc_och_sensorer(
     y0 = np.array([p["n_m"] for p in kandidater], dtype=np.float64) + ut_eff * np.cos(az_n)
     z0 = np.array([p["z_rh2000"] for p in kandidater], dtype=np.float64)
 
-    res = _vsc_pa_falt(mosaik.falt, x0, y0, z0, az_n, radie_m, halvplansriktningar)
+    narfalt = bygg_narfalt(
+        mosaik.falt,
+        alla_byggnader([egen_ruta, *grannar]).values(),
+        narfalt_radie_m,
+    )
+    res = _vsc_pa_falt(
+        mosaik.falt, x0, y0, z0, az_n, radie_m, halvplansriktningar, narfalt, VSC_NARA_MARK_M
+    )
 
     giltiga_idx = [
         i
@@ -1154,6 +1168,7 @@ def berakna_floden_vsc_och_sensorer(
         "pts_fil": pts_fil,
         "antal_kandidater": len(kandidater),
         "antal_inuti_hinder": res.status.count("inuti_hinder"),
+        "antal_nara_mark": res.status.count("nara_mark"),
         "antal_utanfor_data": res.status.count("utanfor_data"),
         "antal_giltiga_valda": len(valda),
         "floden_vsc_procent": floden_vsc,
@@ -1514,6 +1529,7 @@ def kor_radiance_validering(
     azimutriktningar: int = STANDARD_K_SOLTIMMAR,
     kantmarginal_vsc_m: float = 20.0,
     kantmarginal_sol_m: float = 40.0,
+    narfalt_radie_m: float = STANDARD_NARFALT_RADIE_M,
     extern_rtrace_json: Path | None = None,
     docker_image: str = STANDARD_RADIANCE_DOCKER_IMAGE,
 ) -> dict[str, Any]:
@@ -1542,6 +1558,7 @@ def kor_radiance_validering(
             fasad_steg_m=fasad_steg_m,
             max_punkter=max_vsc_punkter,
             kantmarginal_m=kantmarginal_vsc_m,
+            narfalt_radie_m=narfalt_radie_m,
         )
         sol_info = berakna_floden_soltimmar_och_sensorer(
             egen_ruta,
@@ -1783,6 +1800,7 @@ def kor_radiance_validering(
             "vsc_floden": {
                 "antal_kandidater": vsc_info["antal_kandidater"],
                 "antal_inuti_hinder": vsc_info["antal_inuti_hinder"],
+                "antal_nara_mark": vsc_info["antal_nara_mark"],
                 "antal_utanfor_data": vsc_info["antal_utanfor_data"],
                 "antal_giltiga_valda": vsc_info["antal_giltiga_valda"],
                 "floden_vsc_min_procent": vsc_info["floden_vsc_min_procent"],
@@ -1827,6 +1845,7 @@ def kor_radiance_validering(
             "mark_steg_m": mark_steg_m,
             "cellstorlek_m": cellstorlek_m,
             "fasad_steg_m": fasad_steg_m,
+            "narfalt_radie_m": narfalt_radie_m,
             "steg_min": steg_min,
             "azimutriktningar": azimutriktningar,
             "jamford_mot_radiance": jamford_mot_radiance,
@@ -1884,7 +1903,7 @@ def formatera_radiance_rapport_md(dok: Mapping[str, Any]) -> str:
         "## Flodens uppmätta dagsljusvärden på samplade punkter",
         "",
         f"- **VSC (CIE mulen himmel):** `{vsc['antal_giltiga_valda']}` giltiga fasadpunkter "
-        f"(av `{vsc['antal_kandidater']}` kandidater; inuti hinder: `{vsc['antal_inuti_hinder']}`) — "
+        f"(av `{vsc['antal_kandidater']}` kandidater; inuti hinder: `{vsc['antal_inuti_hinder']}`; nära mark: `{vsc.get('antal_nara_mark', 0)}`) — "
         f"min `{_fmt(vsc['floden_vsc_min_procent'], 2, ' %')}`, "
         f"median `{_fmt(vsc['floden_vsc_median_procent'], 2, ' %')}`, "
         f"medel `{_fmt(vsc['floden_vsc_medel_procent'], 2, ' %')}`, "
@@ -1991,6 +2010,12 @@ def bygg_parser() -> argparse.ArgumentParser:
         help="Valfritt grövre terrängsteg (m) i yttre grannrutor (vattentätt tensornät; egen ruta ±24 m behåller --mark-steg-m).",
     )
     ap.add_argument("--cellstorlek-m", type=float, default=1.0, help="Flodens dagsljuscellstorlek i meter (förval: 1.0).")
+    ap.add_argument(
+        "--narfalt-radie-m",
+        type=float,
+        default=STANDARD_NARFALT_RADIE_M,
+        help="Byggnader inom radien räknas mot fotavtrycken i VSC (0 = bara raster).",
+    )
     ap.add_argument("--fasad-steg-m", type=float, default=6.0, help="Steglängd mellan K11-fasadpunkter (förval: 6.0 m).")
     ap.add_argument("--max-vsc-punkter", type=int, default=300, help="Max antal VSC-fasadpunkter (förval: 300, krav >= 200).")
     ap.add_argument("--max-sol-punkter", type=int, default=250, help="Max antal markpunkter för direktsol (förval: 250).")
@@ -2055,6 +2080,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_sol_punkter=int(args.max_sol_punkter),
             kantmarginal_vsc_m=float(args.kantmarginal_vsc_m),
             kantmarginal_sol_m=float(args.kantmarginal_sol_m),
+            narfalt_radie_m=float(args.narfalt_radie_m),
             steg_min=float(args.steg_min),
             azimutriktningar=int(args.azimutriktningar),
             extern_rtrace_json=args.extern_rtrace_json,
