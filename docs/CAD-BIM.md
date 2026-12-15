@@ -25,7 +25,44 @@ Modulen använder enbart Flodens befintliga kärnberoenden (`stdlib`, `numpy`, `
 | **DXF ASCII (`.dxf` R12–2018)** | `importera_dxf_till_k50` | `exportera_k50_till_dxf` | Ren Python-parser/skrivare för `LWPOLYLINE` (inkl. sluten flagga, elevation `38` och thickness `39`), `POLYLINE`/`VERTEX` (2D & 3D), `LINE` (3D), `3DFACE` (triangel/fyrhörning) och `POINT`. Bevarar lagernamn och Z-höjder, skalar `$INSUNITS` till meter och ignorerar `BLOCKS`-definitioner. |
 | **LandXML 1.2 (`.xml`)** | [`las_landxml_tin`](../src/lapp/landxml.py) | `exportera_landxml_tin` | Standard LandXML 1.2 med `<Units><Metric/>`, `<CoordinateSystem epsgCode="3011"/>`, `<Surfaces><Surface><Definition surfType="TIN"><Pnts>` + `<Faces>` (2 moturs trianglar per giltig cellkvadrat, hoppar över `NaN`-celler explicit) samt valfria `<Breaklines><Breakline><PntList3D>`. Direkt kompatibel med Flodens `las_landxml_tin`, Civil 3D och SCALGO. |
 | **IFC STEP-SPF (`.ifc` ISO 10303-21)** | `importera_ifc_byggnader` | – | Ren Python STEP-parser: `IFCSIUNIT` (mm/cm/m → meter) och `IFCCONVERSIONBASEDUNIT`, rekursiv `IFCSITE`/`IFCBUILDING`/`IFCLOCALPLACEMENT` + `IFCAXIS2PLACEMENT3D` (3D-translation och rotation enligt `IfcBuildAxes`), `IFCEXTRUDEDAREASOLID` med `IFCRECTANGLEPROFILEDEF`, `IFCARBITRARYCLOSEDPROFILEDEF`, `IFCARBITRARYPROFILEDEFWITHVOIDS` och `IFCPOLYLINE`/`IFCCARTESIANPOINT`. |
-| **3D-mesh (`.obj`, `.glb` glTF 2.0)** | – | `exportera_3d_obj`, `exportera_3d_glb` | Terräng-TIN + vattentätt extruderade byggnadsvolymer (inkl. konkava polygoner och slutna kvartersgårdar med hål). Centreras i `float64` kring `(ursprung_e_m, ursprung_n_m, ursprung_z_m)` före export för att helt undvika `float32`-koordinatjitter i Revit, Rhino och Blender. |
+| **3D-mesh (`.obj`, `.glb` glTF 2.0)** | `.glb`/`.gltf` och Rhino `.3dm`: `lapp.modell3d.importera_3d` (se nedan) | `exportera_3d_obj`, `exportera_3d_glb` | Terräng-TIN + vattentätt extruderade byggnadsvolymer (inkl. konkava polygoner och slutna kvartersgårdar med hål). Centreras i `float64` kring `(ursprung_e_m, ursprung_n_m, ursprung_z_m)` före export för att helt undvika `float32`-koordinatjitter i Revit, Rhino och Blender. |
+
+---
+
+## Detaljerade 3D-modeller (Rhino `.3dm`, glTF `.glb`/`.gltf`)
+
+Modulen [`src/lapp/modell3d.py`](../src/lapp/modell3d.py) och verktyget
+[`tools/importera_3d.py`](../tools/importera_3d.py) läser in en detaljerad 3D-modell (volymer, fasader, fönster,
+trädkronor som mesh) och översätter den till Flodens 2,5D-geometri. Fönster, balkonger och andra detaljer har ingen
+motsvarighet i beräkningen och tas bara med om man ger dem en roll. Resultatet är en `K50Modell` (byggnader och träd)
+plus ett terrängraster; verktyget skriver en GeoPackage som läses in som andra CAD-filer (webben: *CAD / BIM*, import
+till ritlager) och en GeoTIFF med terrängen.
+
+| Steg | Vad som händer |
+| --- | --- |
+| Läsning | Varje mesh blir en del med lager, grupp och trianglar. Rhino: lagrets fullständiga namn (`Förälder::Barn`), block (`InstanceReference`) med sina transformer, enheten skalas till meter; Extrusion och Brep bara om filen har sparade renderingsmesh. glTF: lagret är scenens rotnod, gruppen noden under den; Y upp vänds till Z upp med `(x, y, z) = (x, -z, y)` (samma som Flodens export och Rhinos glTF-export). Draco- och meshopt-komprimering avvisas. Det som inte är mesh (kurvor, punkter) räknas i rapporten. |
+| Lagerroller | Obligatoriska: `byggnad`, `terrang`, `trad` eller `ignorera`, som glob-mönster mot lagernamnet eller någon av dess nivåer; första träffen gäller. Lager utan roll läses inte och redovisas. `--lista-lager` visar lagren med förslag utifrån namnet; förslagen används aldrig av sig själva. |
+| Georeferens | Modellens origo `(E, N, Z)` i EPSG:3011 och RH 2000 anges med `--ursprung`, eller läses ur filen (Flodens glTF-export, `asset.extras`). Rotation stöds inte. Saknas den kan `--kontrollpunkter fil.gpkg[:lager] --z0 Z` skatta den horisontella förskjutningen genom att para modellens träd med inmätta punkter (närmaste granne, iterativt med median); avvikelserna står i rapporten. |
+| Byggnader | Trianglarnas horisontella projektion slås ihop till fotavtryck (exakt, utan raster). Har ett hus bara väggar används ytan som väggarnas kanter sluter. Grupper vars fotavtryck överlappar till mer än hälften av det mindre (väggar och tak som separata mesh) blir ett hus; hus som bara delar vägg hålls isär. Takhöjden är högsta punkten (`--takhojd max`, förval) eller det ytviktade medlet av uppåtvända ytor (`medel`); basen är meshens lägsta punkt. Taket blir platt i Floden. |
+| Terräng | Trianglarna interpoleras linjärt i cellmitt till ett raster (`--upplosning`, förval 0,5 m); celler utan triangel blir NaN och räknas. Överlappande trianglar ger den högsta ytan. |
+| Träd | Krona och stam på samma plats blir ett träd (position i kronans mitt, krondiameter ur kronans utbredning, höjd från marken till toppen). Ett mesh bredare än 40 m (t.ex. alla stammar i ett) delas i sammanhängande delar som kopplas till kronan de står under. Marken tas ur terrängrastret om en terräng gavs, annars är den trädets lägsta punkt. |
+
+Exempel (Joels modell Svärdsliljan, 2026-12-15):
+
+```bash
+PYTHONPATH=src python tools/importera_3d.py Svardsliljan_v5.3dm --lista-lager
+PYTHONPATH=src python tools/importera_3d.py Svardsliljan_v5.3dm \
+  --roll "01 Terräng=terrang" --roll "02 Byggnader=byggnad" --roll "23 Takytor=byggnad" \
+  --roll "16 Ericsson volymer=byggnad" --roll "17 Ericsson tak=byggnad" \
+  --roll "08 *kronor=trad" --roll "09 Stammar*=trad" \
+  --kontrollpunkter Tradtyper_v4.gpkg --z0 0 --ut ut/svardsliljan.gpkg --terrang-ut ut/terrang.tif
+```
+
+`.3dm` kräver `pip install -e '.[rhino]'` (paketet `rhino3dm`); glTF läses med ren Python och numpy.
+
+**Begränsningar.** Ingen rotation i georeferensen och ingen höjdskattning ur kontrollpunkter. Tak blir platta
+(lutande tak, takkupor och balkonger syns inte i beräkningen). Markytor (asfalt, gräs) och vägar har ännu ingen roll.
+Importen finns inte i webben än; webbens CAD-import tar filer upp till 25 MB.
 
 ---
 
