@@ -215,3 +215,49 @@ def test_byggnader_ur_lantmateriet_ej_aktiv_produkt_namnger_produkten(lm: FalskL
     assert "Byggnad Nedladdning, vektor" in text and "403" in text and "ibland dagar" in text
     assert "Geotorget" in text
     assert HEMLIGHET_FALSK not in text
+
+
+def test_hojden_klipps_mot_500m_rutnatet_aven_nar_paketen_inte_tacker_det(lm: FalskLm, tmp_path: Path) -> None:  # noqa: F811
+    """Paket som täcker området men inte hela 500 m-rutnätet (kommungränsen): klipp ändå mot rutnätet.
+
+    Förut klipptes höjden då mot det osnäppta området, och K1-rutornas yttre remsor blev NaN även där
+    paketen hade data (Guldheden 2026-12-15: InstangtOmradeFel i sänkgrafen).
+    """
+    from pyproj import Transformer
+
+    v = varld(lm, tmp_path / "a")
+    mappa(v, nycklar_fran=inga_nycklar, filhamtare=v["fh"])
+    d, _ = las_manifest(v["rot"] / "geo", "goteborg-test@v1")
+    e0, n0, e1, n1 = d["gransen_3011"]
+
+    # Ett nytt paket som bara täcker området (+ 10 m), inte rutnätet runt det.
+    t = Transformer.from_crs(3011, 3007, always_xy=True)
+    xs, ys = t.transform([e0, e1, e0, e1], [n0, n0, n1, n1])
+    x0, y0, x1, y1 = min(xs) - 10.0, min(ys) - 10.0, max(xs) + 10.0, max(ys) + 10.0
+    b = tmp_path / "b"
+    b.mkdir()
+    filer = paket(b)
+    cell = 2.5
+    bredd, hojd = int((x1 - x0) / cell) + 1, int((y1 - y0) / cell) + 1
+    tif = b / "liten.tif"
+    with rasterio.open(
+        tif, "w", driver="GTiff", height=hojd, width=bredd, count=1, dtype="float32", crs="EPSG:3007",
+        transform=from_origin(x0, y0 + hojd * cell, cell, cell), nodata=-9999.0,
+    ) as ds:  # fmt: skip
+        ds.write(np.full((hojd, bredd), 10.0, dtype=np.float32), 1)
+    zh = b / "liten.zip"
+    with zipfile.ZipFile(zh, "w") as f:
+        f.write(tif, "h/1.tif")
+    filer[HOJD_URL] = zh.read_bytes()
+
+    w = varld(lm, tmp_path / "c")
+    w["fh"] = FalskFilhamtare(filer)
+    mappa(w, nycklar_fran=inga_nycklar, filhamtare=w["fh"])
+    d2, _ = las_manifest(w["rot"] / "geo", "goteborg-test@v1")
+    radata = w["rot"] / "geo" / "_lager" / d2["lager"]["radata"]["sha256"]
+    with rasterio.open(radata / "hojd" / "hojdmodell_klippt.tif") as r:
+        kb = r.bounds
+    f0, g0, _, _ = d2["gransen_3011"]
+    assert kb.left == pytest.approx(np.floor(f0 / 500.0) * 500.0 - 5.0)
+    assert kb.bottom == pytest.approx(np.floor(g0 / 500.0) * 500.0 - 5.0)
+

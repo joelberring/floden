@@ -714,7 +714,9 @@ def mappa_geografi(
                         hamtare=filhamtare, hamta_bytes=hamta_bytes, skriv=skriv,
                     )  # fmt: skip
                 except KommunKallaFel:
-                    klipp_extent = extent
+                    # Paketen täcker inte hela 500 m-rutnätet (t.ex. vid kommungränsen). Hämta mot
+                    # `extent`, men klipp ändå mot rutnätet: annars får K1-rutornas yttre remsor NaN
+                    # även där höjdmodellen har data (InstangtOmradeFel i sänkgrafen, Guldheden 2026-12-15).
                     hoj, hpaket = hamta_hojdmodell(
                         kommun, cache, extent, extra_urlar=hojdmodell_urlar, extra_filer=hojdmodell_filer,
                         hamtare=filhamtare, hamta_bytes=hamta_bytes, skriv=skriv,

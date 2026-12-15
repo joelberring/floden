@@ -1,6 +1,6 @@
 # Väntar på Joel (`A19`)
 
-**Senast uppdaterad:** 2026-12-12 (avstämd mot `main` @ `020a872`, inga öppna PR:er)
+**Senast uppdaterad:** 2026-12-15 (avsnitt 2 avstämt mot servern)
 
 Här står bara det som är **öppet** och som bara Joel kan göra: beslut, kontakter, driftsåtgärder på servern och
 fackgranskning. Avklarade punkter stryks härifrån; beslut skrivs in i `docs/BESLUT.md` av Joel. Den tidigare,
@@ -31,31 +31,25 @@ inloggning på servern) och 5.
 - [ ] **Radiance `rtrace` på Haga** (`max ≤ 3,0`): behöver samma lokala Haga-rutor (`goteborg-test`, 3×3) och Radiance eller
   Docker; kommandot står i granskningspaketets README avsnitt 5.
 
-## 2. Säkerhet, drift och backup på `floden.berring.se` (`A14`, `A15`, `A16`, `A11`)
+## 2. Säkerhet, drift och backup på `floden.berring.se` (`A14`, `A11`)
 
-Ingen av punkterna är bekräftad som utförd. Kontrollera först i `GET https://floden.berring.se/api/halsa`.
+Kontrollerat 2026-12-15 (`STATUS.md`): utvecklingsläget är av (`FLODEN_MCP_UTVECKLINGSLAGE=0`,
+`"mcp_utvecklingslage": false`), `floden-konto-backup.timer` går varje timme och återläsningsprovet
+`floden konto verifiera-backup --s3` är godkänt (`A15`), och disken är utökad till 75 GB
+med `21,5 GB` ledigt (`A16`). Kvar:
 
-- [ ] **`A14` – Rotera agenternas MCP-token till `omfang="utredare"`:**
+- [ ] **`A14` – Rotera agenternas MCP-token till `omfang="utredare"`:** två aktiva tokens har `omfang = superadmin`
+  ("Claude-appen" och "Google-Neon"). Skapa en ny och byt den i Claude-appens koppling innan den gamla återkallas,
+  annars slutar kopplingen fungera:
   ```bash
   docker compose -f /srv/floden/docker-compose.prod.yml exec floden \
     floden konto mcp-token skapa --konto <konto-id> --namn "Agent" --omfang utredare
   ```
-  Byt token hos anslutna agenter och återkalla den gamla superadmin-tokenen (`floden konto mcp-token aterkalla ...`).
-- [ ] **`A14` – Stäng av utvecklingsläget före stängd data:** sätt `FLODEN_MCP_UTVECKLINGSLAGE=0` i
-  `/srv/floden/.env`, kör `docker compose -f /srv/floden/docker-compose.prod.yml up -d --force-recreate floden` och
-  kontrollera `"mcp_utvecklingslage": false` i `/api/halsa`.
-- [ ] **Automatisk driftsättning:** behåll eller stäng av `floden-auto-uppdatera.timer`
+  Återkalla sedan den gamla (`floden konto mcp-token aterkalla ...`).
+- [ ] **Automatisk driftsättning:** `floden-auto-uppdatera.timer` är på. Behåll eller stäng av
   (`sudo systemctl disable --now floden-auto-uppdatera.timer` om du vill uppdatera för hand).
-- [ ] **`A15` – Backup:** kontrollera att `floden-konto-backup.timer` och `floden-cache-stada.timer` är aktiva
-  (`systemctl list-timers floden-*`) och kör återläsningsprovet mot S3:
-  ```bash
-  docker compose -f /srv/floden/docker-compose.prod.yml exec floden \
-    floden konto verifiera-backup --s3
-  ```
-- [ ] **`A16` – Disk på CX23:** senast mätt **`4,53 GB`** ledigt (`057ac76`, 2026-11-29), under varningsgränsen
-  `8,0 GB`. Orsaker: gamla Docker-avbildningar från `deploy/floden-auto-uppdatera.sh` (rensas nu med
-  `docker image prune -f` efter varje deploy) och **`6,31 GB`** fördelat på 17 geografiversioner. Läs aktuellt
-  `disk_ledig_gb` och `disk_fordelning_mb`, gallra arkiverade geografiversioner som inga projekt använder.
+- [ ] **Göteborgsgeografierna för MCP:** `goteborg-test@v10`, `goteborg-lindholmen@v4` och `goteborg-guldheden@v6` är
+  byggda men stängda för MCP tills villkoren är intygade (`--villkor-kontrollerade`); de äldre versionerna var öppna.
 - [ ] **`A11` – Arbetaren:** avgör när `FLODEN_ARBETARE_AKTIV=1` ska slås på och om Spår C fas 3 (provisionering
   hos Hetzner, månadstak 10 euro) ska påbörjas.
 

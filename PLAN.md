@@ -23,8 +23,8 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 - **Frysningen av bredden är hävd** (Joel 2026-12-12, `docs/BESLUT.md`). Målet "förfina, inte bredda" och gränserna
   från 2026-12-04 gäller fortfarande. Parkerade uppdrag nedan tas upp i den ordning Joel väljer.
 - **Fjärrgrenarna:** de 205 grenarna i `docs/GRENSTADNING.md` är raderade (Joel 2026-12-13); bara `main` fanns kvar efteråt.
-- **Servern** `floden.berring.se`: driftpunkterna i `docs/VANTAR-PA-JOEL.md` avsnitt 2 (token, utvecklingsläge,
-  backup, disk) är inte bekräftade som utförda. Att `020a872` är driftsatt är inte kontrollerat härifrån.
+- **Servern** `floden.berring.se` kör `2000afb` (kontrollerat 2026-12-15). Utvecklingsläget är av, backup-provet mot S3
+  är godkänt och disken är utökad; kvar för Joel är tokenbytet (`A14`) och valet om auto-uppdateringen.
 
 ## Nu: vägen från skiss till rapport (skyfall och dagsljus först)
 
@@ -33,14 +33,14 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 | 1 | `B3` Utse extern granskare och skicka granskningspaketet (`docs/validering/granskningspaket-skyfall-dagsljus/`) | Joel | väntar |
 | 2 | Ny Radiance `rtrace`-körning på Haga mot gränsen `max ≤ 3,0` procentenheter (fryst körning hade `6,45`) — del av `J1`/Uppdrag 8 | agent, maskin med Radiance | redo |
 | 3 | SMHI 2026 10 m: hämta referensrastret lokalt och kör `tools/jamfor_smhi_skyfall.py --profil smhi_lik` (`T09b`) | Joel hämtar data, agent kör | väntar |
-| 4 | Göteborgsgeografin: rättningarna (NMD-grönytor, Lindholmens vattenmask, kontrollpunkter) finns i koden sedan 2026-12-03. Haga och Guldheden är omkörda i alla tre profiler (2026-12-13, `E4-OMKORNING-2026-12-13.md`), Lindholmen i `mike21_matchad`. Lindholmen `konservativ` och `smhi_lik` hoppas över (Joel 2026-12-14) och ligger kvar märkta som ej omkörda. Serverns Göteborgsgeografier är inte ommappade | agent | **klar** (utom serverns geografier) |
+| 4 | Göteborgsgeografin: rättningarna (NMD-grönytor, Lindholmens vattenmask, kontrollpunkter) finns i koden sedan 2026-12-03. Haga och Guldheden är omkörda i alla tre profiler (2026-12-13, `E4-OMKORNING-2026-12-13.md`), Lindholmen i `mike21_matchad`. Lindholmen `konservativ` och `smhi_lik` hoppas över (Joel 2026-12-14) och ligger kvar märkta som ej omkörda. Servern har nya versioner (`goteborg-test@v10`, `goteborg-lindholmen@v4`, `goteborg-guldheden@v6`, 2026-12-15) | agent | **klar** |
 | 5 | Mänskliga stickprov (`A12`) och beslut om första `skiss → rapport` (därefter `R3` formell rapport, `R5` export och arkiv) | Joel | väntar på 1–4 |
 
 ## Sedan: drift och skarp körning
 
 | Uppdrag | Innehåll | Status |
 | --- | --- | --- |
-| Driftpunkter på servern | `A14` token och utvecklingsläge, `A15` backup-prov mot S3, `A16` disk, auto-uppdatering (`docs/VANTAR-PA-JOEL.md` avsnitt 2) | väntar (Joel) |
+| Driftpunkter på servern | Kvar: `A14` tokenbytet (superadmin-tokens) och val om auto-uppdateringen. Utvecklingsläget av, backup-provet mot S3 godkänt och disken utökad (kontrollerat 2026-12-15, `STATUS.md`) | väntar (Joel) |
 | `S5k` arbetare, fas 3 | Provisionering hos Hetzner och skarp `>12 M`-cellers uppströmsförberäkning mot live-arbetare (API, budgettak och avstämning finns på `main`, `FLODEN_ARBETARE_AKTIV=0`) | redo efter Joels klartecken |
 | `S6` mätning | Tid, minne och disk per ruta för `goteborg-test` på servern | redo |
 | `S7`, `S8` | Hägersten-Älvsjö med Skärholmen, sedan hela Stockholm; väntar på `B2` (bisyssla och stängd baskarta) | väntar |
