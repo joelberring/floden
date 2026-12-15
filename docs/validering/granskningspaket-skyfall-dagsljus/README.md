@@ -195,6 +195,18 @@ K37-fil: [`../radiance-haga/e4_dagsljus_haga_radiance_2026-12-15.json`](../radia
 
 `komplett_a13_uppfylld = false`. VSC: `RMSE 0.8553526853068801`, `p95 1.616039877603606`, bias `-0.2082205879505463` procentenheter. Direktsol `p95 0.3333333333333339 h` för båda datumen och samlat (`n = 500`). SVF: `MAE 0.005436895678760848`, `p95 0.013814654032095152`, `max 0.07314888976701278`. Max-felet i VSC är i stort sett detsamma som i den frysta körningen (`6,4474`), så varken den nya geografin eller den nya Radiance-versionen ändrar det; orsaken är sannolikt rastreringen av snedställda fasadhörn (5.2 punkt 3). Att klara `≤ 3,0` kräver en metodändring eller ett beslut om gränsen.
 
+### 5.4 Med närfält mot fotavtrycken (2026-12-15, `3df19cc`)
+
+K37-fil: [`../radiance-haga/e4_dagsljus_haga_radiance_narfalt_2026-12-15.json`](../radiance-haga/e4_dagsljus_haga_radiance_narfalt_2026-12-15.json). Samma körning som 5.3, men VSC räknar byggnader inom `50 m` mot fotavtrycken (`src/dagsljus/narfalt.py`, `--narfalt-radie-m 50`). Radiance-scenen är densamma (`scen_rad_sha256 = 7c8b4f5f25ab…`).
+
+| Delkrav | Gräns | 5.3 (raster) | 5.4 (närfält) | Utfall 5.4 |
+|---|---|---:|---:|---|
+| `vsc_mae_procentenheter` | `≤ 1,0` | `0.39526484456536204` | `0.1791414926518975` | uppfyllt |
+| `vsc_max_fel_procentenheter` | `≤ 3,0` | `6.42292292856186` | `3.0471607379160357` | **ej uppfyllt** |
+| `sol_samlat_mae_h` | `≤ 0,25 h` | `0.10499999999999998` | `0.10499999999999998` | uppfyllt |
+
+VSC `p95 0.5600659129836166`, bias `0.002404188366590301` procentenheter. Punkter med absolut fel över 3, 2 och 1 procentenhet: `1`, `1`, `4` (5.3: `6`, `11`, `27`). Den enda punkten över gränsen är `b_7df32ea48ab037fa:0-50-0:1` (Floden `4.2213 %`, Radiance `7.2685 %`). Den ligger `0,58 m` från sin byggnad på `z = 16.4173`, medan marken i cellen ligger på `16.320452`: punkten sitter alltså knappt `0,1 m` över marken i en sluttning, och terrängen uppför backen ger en horisont på `56–61°` i halva halvplanet. Flodens VSC i punkten ändras inte med fler riktningar (`K = 32…512`: `4.2213`–`4.2541 %`) eller större närfältsradie (`50…686 m`), så skillnaden ligger i hur marken närmast punkten modelleras, inte i byggnaderna.
+
 ---
 
 ## 6. Kända begränsningar och uppmätta fynd som måste lösas före statusbyte (`skiss → rapport`)

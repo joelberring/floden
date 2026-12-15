@@ -3,6 +3,12 @@
 Senaste posten överst. Format i `AGENTS.md`.
 Loggen är historik. Aktuell lägesbild står i `PLAN.md`, öppna punkter för Joel i `docs/VANTAR-PA-JOEL.md`.
 
+## 2026-12-15 – Dagsljus – Närfält mot fotavtrycken för VSC
+Gjort: Utrett VSC-maxfelet på Haga per punkt: de fem värsta punkterna låg under `1,1 m` från ett hörn eller en indragning i fotavtrycket, där 1 m-rastret gör snedställda väggar till trappor. Nytt `src/dagsljus/narfalt.py`: byggnader inom `narfalt_radie_m` (standard `50 m`, `0` stänger av) räknas mot fotavtrycken som prismor med platt tak, marken inom radien ur rastret utan byggnader, och rastret bortom radien (`horisont_mipmap(start_avstand_m=…)`). Inkopplat i `dagsljus.vsc_fasad` (ny parameter `narfalt_radie_m`) och i `tools/validera_radiance.py` (`--narfalt-radie-m`). Nytt test `tests/dagsljus/test_narfalt.py` (syntetiskt L-hus mot exakt horisont).
+Mätt: Mot Radiance på `3×3` Haga (`goteborg-test@v2`, Joels Mac): VSC max `6.42292292856186 → 3.0471607379160357`, MAE `0.39526484456536204 → 0.1791414926518975` procentenheter; punkter med fel över 1 procentenhet `27 → 4`. Syntetiskt L-hus vridet 15–45°: max fel `0,685–0,979 → < 1e-6` procentenheter. Närfältets byggnadsdel: cirka `1,5 s` för `64 000` strålar mot `1 500` byggnader.
+Öppet: En punkt (`b_7df32ea48ab037fa:0-50-0:1`) ligger kvar över `3,0`; den sitter knappt `0,1 m` över marken i en sluttning och felet beror på marken närmast punkten, inte på byggnaderna eller vinkelupplösningen.
+Nästa: Joels beslut om hur fasadpunkter nära eller under mark ska hanteras.
+
 ## 2026-12-15 – Dagsljus – Radiance rtrace på Haga omkörd (PLAN Nu punkt 2)
 Gjort: Skarp Radiance-validering på `3×3` Haga i `goteborg-test@v2` med `tools/validera_radiance.py`, körd på Joels Mac via Docker. `ladybugtools/radiance:latest` finns inte på Docker Hub, så Radiance byggs nu från LBNL:s källkod med `tools/radiance/Dockerfile` (tagg `rad6R0P3`) till `floden-radiance:lbnl`, som är ny standardavbildning i verktyget och i e2e-stödet. Resultatet ligger i `docs/validering/radiance-haga/e4_dagsljus_haga_radiance_2026-12-15.json` och granskningspaketets README avsnitt 5.3.
 Mätt: VSC max `6.42292292856186` procentenheter mot gränsen `≤ 3,0` (ej uppfyllt); VSC MAE `0.39526484456536204`, direktsol samlat MAE `0.10499999999999998 h` (uppfyllda). `komplett_a13_uppfylld = false`. Körtid `263.22 s`.
