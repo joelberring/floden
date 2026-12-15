@@ -2254,6 +2254,10 @@ def _narfalt_byggnader(k: LosarKontext) -> list[Any]:
         return []
 
 
+VSC_NARA_MARK_M = 1.0
+"""K11-fasadpunkter lägre än så här över marken i sin cell får status `nara_mark`, ingen VSC."""
+
+
 @dataclass(frozen=True)
 class _VscResultat:
     vsc: NDArray[np.float64]
@@ -2270,9 +2274,16 @@ def _vsc_pa_falt(
     radie: float,
     kf: int,
     narfalt: Narfalt | None = None,
+    min_over_mark_m: float = 0.0,
 ) -> _VscResultat:
     """VSC i fasadpunkterna. Med `narfalt` räknas byggnader inom närfältets radie mot
-    fotavtrycken och rastret bara bortom den (se `dagsljus.narfalt`)."""
+    fotavtrycken och rastret bara bortom den (se `dagsljus.narfalt`).
+
+    Med `min_over_mark_m > 0` får en punkt som ligger lägre än så över marken (`terrang_z_m` i
+    punktens cell) status `nara_mark` och ingen VSC: en K11-punkt i marknivå, till exempel på
+    uppförssidan av ett hus i en slänt, är inget fönster (Joel 2026-12-15). Punkter som
+    användaren själv anger (CSV) räknas som de är.
+    """
     from dagsljus.horisont import MaxPyramid
 
     n = x0.size
@@ -2285,6 +2296,14 @@ def _vsc_pa_falt(
     inne = (ox >= 0) & (ox < falt.bredd) & (oy >= 0) & (oy < falt.hojd)
     for i in np.nonzero(~inne)[0]:
         status[int(i)] = "utanfor_data"
+    if min_over_mark_m > 0.0 and falt.terrang_z_m is not None:
+        rad = np.clip(np.floor(oy).astype(np.int64), 0, falt.hojd - 1)
+        kol = np.clip(np.floor(ox).astype(np.int64), 0, falt.bredd - 1)
+        over_mark = z0 - np.asarray(falt.terrang_z_m, dtype=np.float64)[rad, kol]
+        nara = inne & (over_mark < min_over_mark_m)
+        for i in np.nonzero(nara)[0]:
+            status[int(i)] = "nara_mark"
+        inne = inne & ~nara
     chunk = max(1, _VSC_CHUNK_STRALAR // kf)
     ids = np.nonzero(inne)[0]
     pyr = MaxPyramid.bygg(falt)
@@ -2394,7 +2413,8 @@ class VscFasad(_DagsljusLosare):
         byggnader = _narfalt_byggnader(kontext) if n else []
         nf_radie = float(kontext.parametrar["narfalt_radie_m"])
         narfalt = bygg_narfalt(m.falt, byggnader, nf_radie) if byggnader else None
-        res = _vsc_pa_falt(m.falt, x0, y0, z0, az_n, radie, kf, narfalt)
+        min_mark = VSC_NARA_MARK_M if kalla == "k11" else 0.0
+        res = _vsc_pa_falt(m.falt, x0, y0, z0, az_n, radie, kf, narfalt, min_mark)
         vsc, trunk_ant, status = res.vsc, res.trunk_ant, res.status
         # Byggnader med standardhöjd: flagga punkter på dem och punkter vars VSC ändras när
         # byggnaderna tas bort (samma fält utan dem).
@@ -2410,7 +2430,7 @@ class VscFasad(_DagsljusLosare):
                 else None
             )
             utan = _vsc_pa_falt(
-                m.falt_utan_standard, x0, y0, z0, az_n, radie, kf, narfalt_utan
+                m.falt_utan_standard, x0, y0, z0, az_n, radie, kf, narfalt_utan, min_mark
             )
             std_flagga |= (utan.vsc != vsc) & ~(np.isnan(utan.vsc) & np.isnan(vsc))
             std_flagga |= np.array([a != b for a, b in zip(utan.status, status, strict=True)])
@@ -2445,6 +2465,11 @@ class VscFasad(_DagsljusLosare):
                 "byggnad/under ett tak i DSM); VSC lämnas tom, kontrollera läget",
             ),
             ("utanfor_data", "startpunkten ligger utanför höjdfältet; VSC lämnas tom"),
+            (
+                "nara_mark",
+                f"punkten ligger mindre än {VSC_NARA_MARK_M:g} m över marken (till exempel "
+                "uppför en slänt); VSC lämnas tom",
+            ),
         ):
             antal = status.count(namn)
             if antal:

@@ -46,7 +46,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from benchmark.format import maskininfo, skapa_dokument
-from dagsljus.floden_losare import STANDARD_K_SOLTIMMAR, _vsc_pa_falt
+from dagsljus.floden_losare import STANDARD_K_SOLTIMMAR, VSC_NARA_MARK_M, _vsc_pa_falt
 from dagsljus.horisont import horisont_riktning_ruta, riktningar_rad
 from dagsljus.matt import (
     N_HORISONTELL_OSKYMD,
@@ -1122,7 +1122,9 @@ def berakna_floden_vsc_och_sensorer(
         alla_byggnader([egen_ruta, *grannar]).values(),
         narfalt_radie_m,
     )
-    res = _vsc_pa_falt(mosaik.falt, x0, y0, z0, az_n, radie_m, halvplansriktningar, narfalt)
+    res = _vsc_pa_falt(
+        mosaik.falt, x0, y0, z0, az_n, radie_m, halvplansriktningar, narfalt, VSC_NARA_MARK_M
+    )
 
     giltiga_idx = [
         i
@@ -1166,6 +1168,7 @@ def berakna_floden_vsc_och_sensorer(
         "pts_fil": pts_fil,
         "antal_kandidater": len(kandidater),
         "antal_inuti_hinder": res.status.count("inuti_hinder"),
+        "antal_nara_mark": res.status.count("nara_mark"),
         "antal_utanfor_data": res.status.count("utanfor_data"),
         "antal_giltiga_valda": len(valda),
         "floden_vsc_procent": floden_vsc,
@@ -1797,6 +1800,7 @@ def kor_radiance_validering(
             "vsc_floden": {
                 "antal_kandidater": vsc_info["antal_kandidater"],
                 "antal_inuti_hinder": vsc_info["antal_inuti_hinder"],
+                "antal_nara_mark": vsc_info["antal_nara_mark"],
                 "antal_utanfor_data": vsc_info["antal_utanfor_data"],
                 "antal_giltiga_valda": vsc_info["antal_giltiga_valda"],
                 "floden_vsc_min_procent": vsc_info["floden_vsc_min_procent"],
@@ -1899,7 +1903,7 @@ def formatera_radiance_rapport_md(dok: Mapping[str, Any]) -> str:
         "## Flodens uppmätta dagsljusvärden på samplade punkter",
         "",
         f"- **VSC (CIE mulen himmel):** `{vsc['antal_giltiga_valda']}` giltiga fasadpunkter "
-        f"(av `{vsc['antal_kandidater']}` kandidater; inuti hinder: `{vsc['antal_inuti_hinder']}`) — "
+        f"(av `{vsc['antal_kandidater']}` kandidater; inuti hinder: `{vsc['antal_inuti_hinder']}`; nära mark: `{vsc.get('antal_nara_mark', 0)}`) — "
         f"min `{_fmt(vsc['floden_vsc_min_procent'], 2, ' %')}`, "
         f"median `{_fmt(vsc['floden_vsc_median_procent'], 2, ' %')}`, "
         f"medel `{_fmt(vsc['floden_vsc_medel_procent'], 2, ' %')}`, "
