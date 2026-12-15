@@ -1151,8 +1151,12 @@ def horisont_mipmap(
     max_avstand_m: float,
     *,
     pyramid: MaxPyramid | None = None,
+    start_avstand_m: float = 0.0,
 ) -> StralHorisont:
     """Samma resultat som `horisont_referens`, men med hierarkiska hopp över max-pyramiden.
+
+    `start_avstand_m > 0` hoppar över celler som strålen går in i före det avståndet (används
+    av närfältet i `dagsljus.narfalt`, som räknar närmaste byggnader mot fotavtrycken i stället).
 
     Ett block hoppas över när (blockets högsta cell - z0) / (avstånd till blockets ingång)
     inte överstiger bästa vinkeln hittills; då kan ingen cell i blocket (alla på större avstånd
@@ -1178,6 +1182,8 @@ def horisont_mipmap(
     # Aktiv mängd i kompakta arrayer.
     idx = np.arange(n)
     t = np.minimum(tmx, tmy)  # ingång till första cellen efter startcellen
+    if start_avstand_m > 0.0:
+        t = np.maximum(t, start_avstand_m / falt.cell_m)
     lev = np.zeros(n, dtype=np.int64)
     a_ox, a_oy, a_ex, a_ey, a_z0 = ox, oy, ex, ey, z0_m
     delta = TIE_TOL
