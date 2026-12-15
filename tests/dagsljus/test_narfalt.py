@@ -10,7 +10,7 @@ import pytest
 import shapely
 from shapely import affinity
 
-from dagsljus.floden_losare import _vsc_pa_falt
+from dagsljus.floden_losare import VSC_NARA_MARK_M, _vsc_pa_falt
 from dagsljus.horisont import Hojdfalt, horisont_mipmap
 from dagsljus.matt import halvplansriktningar, vsc_fran_halvplansprofil
 from dagsljus.narfalt import STANDARD_NARFALT_RADIE_M, bygg_narfalt
@@ -114,3 +114,20 @@ def test_start_avstand_hoppar_over_nara_celler() -> None:
     arg = (np.array([25.5]), np.array([25.5]), np.array([0.0]), np.array([math.pi / 2]))
     assert horisont_mipmap(falt, *arg, 20.0).h_rad[0] > 1.0
     assert horisont_mipmap(falt, *arg, 20.0, start_avstand_m=5.0).h_rad[0] == 0.0
+
+
+def test_punkt_nara_mark_far_status_och_ingen_vsc() -> None:
+    """En punkt under 1 m över marken i sin cell räknas inte (Joel 2026-12-15)."""
+    z = np.zeros((N, N))
+    falt = Hojdfalt(z_m=z, cell_m=1.0, x_min_m=0.0, y_max_m=float(N), terrang_z_m=z.copy())
+    x = np.array([100.5, 100.5])
+    y = np.array([100.5, 100.5])
+    z0 = np.array([0.9, 1.0])
+    az = np.array([0.0, 0.0])
+    res = _vsc_pa_falt(falt, x, y, z0, az, 300.0, K, None, VSC_NARA_MARK_M)
+    assert res.status == ["nara_mark", "ok"]
+    assert math.isnan(res.vsc[0])
+    assert res.vsc[1] == pytest.approx(0.396, abs=1e-3)
+    utan_terrang = Hojdfalt(z_m=z, cell_m=1.0, x_min_m=0.0, y_max_m=float(N))
+    assert _vsc_pa_falt(utan_terrang, x, y, z0, az, 300.0, K, None, 1.0).status == ["ok", "ok"]
+    assert _vsc_pa_falt(falt, x, y, z0, az, 300.0, K).status == ["ok", "ok"]  # CSV-punkter
