@@ -5170,8 +5170,8 @@ def kor_luft_skiss_analys(
     # Halten räknas i mottagarpunkter, inte genom att lägga ihop vägbitarnas egna närhalter.
     # Vägbitar med koordinater får en mottagare på var sida, `avstand_m` från mittpunkten, och
     # bidrar där med andelen (vinkeln vägbiten upptar sett från mottagaren) / π av halten från en
-    # oändlig linje på bitens vinkelräta avstånd. En gata som är uppdelad i flera bitar räknas därmed
-    # en gång. Vägbitar utan koordinater ligger per definition `avstand_m` från en gemensam
+    # oändlig linje på bitens vinkelräta avstånd. En gata som är uppdelad i flera bitar räknas
+    # därmed en gång. Vägbitar utan koordinater ligger per definition `avstand_m` från en gemensam
     # mottagare och bidrar med hela linjehalten (samma som tidigare).
     def _bidrag(kalla: Mapping[str, Any], mottagare: tuple[float, float] | None) -> float:
         """Spridningsfaktor (µg/m³ per g/(m·s)) för källan i mottagaren."""
