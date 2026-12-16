@@ -118,6 +118,18 @@ def hantera_forfragan(
                     return _json_svar(
                         200, modell3d_api.importera_3d_uppladdning(app, delar_p[0], kropp)
                     )
+            if (
+                verb == "POST"
+                and len(delar_p) == 5
+                and delar_p[1:3] == ["cad", "3d"]
+                and delar_p[4] == "terrang"
+            ):
+                from webb import modell3d_api  # noqa: PLC0415
+
+                return _json_svar(
+                    200,
+                    modell3d_api.terrang_till_forslag(app, delar_p[0], delar_p[3], kropp),
+                )
             if verb == "GET" and len(delar_p) == 5 and delar_p[1:3] == ["cad", "3d"]:
                 from webb import modell3d_api  # noqa: PLC0415
 

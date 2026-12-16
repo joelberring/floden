@@ -99,7 +99,9 @@ MARKSLAG_VATTEN = 8
 
 TILLATNA_EGENSKAPER: dict[str, frozenset[str]] = {
     "byggnad": frozenset({"hojd_m", "tak_rh2000", "takform", "andamal", "vaningar"}),
-    "mark": frozenset({"niva_rh2000", "lutning", "delta_m", "slant", "osakerhet_m", "markslag"}),
+    "mark": frozenset(
+        {"niva_rh2000", "lutning", "delta_m", "terrang", "slant", "osakerhet_m", "markslag"}
+    ),
     "hardgjort": frozenset({"niva_rh2000", "osakerhet_m"}),
     "vegetation": frozenset({"hojd_m", "markslag"}),
     "vatten": frozenset({"volym_m3", "botten_rh2000", "markslag"}),
@@ -543,12 +545,22 @@ def oversatt_objekt(o: Mapping[str, Any], lg: Mapping[str, Any]) -> list[dict[st
         niva = _num(o, lg, "niva_rh2000", "nivån (niva_rh2000, m RH 2000)")
         lutning = _egen(o, lg, "lutning")
         delta = _num(o, lg, "delta_m", "ändringen (delta_m, m)")
-        givna = [n for n, v in (("niva_rh2000", niva), ("lutning", lutning), ("delta_m", delta)) if v is not None]
+        terrang = _egen(o, lg, "terrang")
+        givna = [n for n, v in (("niva_rh2000", niva), ("lutning", lutning), ("delta_m", delta), ("terrang", terrang)) if v is not None]
         if not givna:
             raise RitlagerFel(f"{plats} saknar nivån: ange niva_rh2000 (m RH 2000), lutning eller delta_m (höj eller sänk mot befintlig mark).")
         if len(givna) > 1:
-            raise RitlagerFel(f"{plats}: ange exakt en av niva_rh2000, lutning och delta_m (fick {', '.join(givna)}).")
+            raise RitlagerFel(f"{plats}: ange exakt en av niva_rh2000, lutning, delta_m och terrang (fick {', '.join(givna)}).")
         e = {}
+        if terrang is not None:
+            from lapp.hojdraster import avkoda_hojdraster
+            from lapp.kontrakt import LappFel
+
+            try:
+                avkoda_hojdraster(terrang)
+            except LappFel as exc:
+                raise RitlagerFel(f"{plats}: terrängen kan inte läsas: {exc}") from exc
+            e["terrang"] = dict(terrang)
         if niva is not None:
             e["niva_rh2000"] = niva
         if delta is not None:

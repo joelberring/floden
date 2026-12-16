@@ -54,6 +54,7 @@ def kor(andringar: list[dict[str, Any]]) -> dict[str, Any] | None:
                     delta_m=e.get("delta_m"),
                     lutning=e.get("lutning"),
                     slant_forhallande=(e.get("slant") or {}).get("forhallande"),
+                    terrang=e.get("terrang"),
                 )
             )
         elif a["typ"] == "oppning_ny":
@@ -125,6 +126,30 @@ def test_slant_provas_forst_och_valjs_nar_den_raeckar() -> None:
     assert ag["andra"] == [{"andring_id": "snett", "egenskaper": {"slant": {"forhallande": 3.0}}}]
     assert ag["nya"] == [] and ag["efter"]["antal"] == 0
     assert "1:3" in ag["text"]
+
+
+def test_terrang_far_bredare_skarv_i_stallet_for_slant() -> None:
+    """Känt svar: en importerad terräng 10 cm under dalgången med hård kant (skarv 0) dämmer vid
+    södra kanten. Slänt går inte ihop med terräng; första förslaget är skarv 10 m, som löser det."""
+    from lapp.hojdraster import koda_hojdraster
+
+    z0, _, _ = _bas()
+    terrang = koda_hojdraster(z0 - 0.10, (0.5, 0.0, 0.0, 0.0, -0.5, 80.0))
+    a = [mark("terr", ((20.0, 25.0), (60.0, 25.0), (60.0, 55.0), (20.0, 55.0)), terrang={**terrang, "skarv_m": 0.0})]
+    fore = kor(a)
+    assert fore is not None and fore["antal"] >= 1
+    r = sa.foresla(a, fore, kor)
+    ag = r["atgard"]
+    assert ag is not None and ag["slag"] == "skarv" and ag["loser_allt"] is True
+    (andra,) = ag["andra"]
+    assert andra["egenskaper"]["terrang"]["skarv_m"] == 10.0
+    assert andra["egenskaper"]["terrang"]["data"] == terrang["data"]
+    assert "10 m" in ag["text"] and ag["nya"] == []
+    # Redan bredaste skarven: bara utlopp återstår att pröva.
+    bred = mark("terr", DAMM, terrang={**terrang, "skarv_m": 40.0})
+    assert sa._skarv_kandidater(bred) == []
+    fynd = {"x_m": 40.0, "y_m": 40.0, "overfall_x_m": 40.0, "overfall_y_m": 29.0, "botten_rh2000": 19.0}
+    assert all(k["slag"] == "utlopp" for k in sa.kandidater([bred], fynd)[1])
 
 
 def test_nasta_slant_over_nuvarande_och_flackaste_ger_besked() -> None:

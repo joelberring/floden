@@ -14,6 +14,10 @@ Förslagen prövas i fast ordning (samma indata ger samma förslag):
    överfallet och ut genom ytans kant, så att vattnet kommer förbi en uppdämd yta. Först längs
    riktningen botten -> överfall, sedan mot ytans mitt.
 
+För en markyta med inbäddad terräng (K9 `markhojd.terrang`) går slänt inte; där prövas i stället
+en **bredare skarv** (`terrang.skarv_m`, nästa steg i `SKARV_BREDDER_M` över nuvarande bredd),
+som gör övergången mot befintlig mark flackare, och sedan utloppet.
+
 Slänten tar bort kanten och halvcellstrappan men inte en dammvall tvärs en dalgång (se
 `docs/design/RITVERKTYG.md` 6.3); därför finns utloppet.
 
@@ -39,6 +43,8 @@ UTLOPP_FORLANGNING_M = 2.0
 """Utloppet sträcker sig så här långt förbi ytans kant (m)."""
 MIN_STRACKA_M = 0.5
 UTLOPP_ID = "skarv_utlopp"
+SKARV_BREDDER_M: tuple[float, ...] = (10.0, 20.0, 40.0)
+"""Skarvbredder (m) som prövas för en markyta med terräng, i stigande ordning."""
 MAX_FORSOK = len(SLANT_FORHALLANDEN) + 2
 MAX_RUNDOR = 3
 """Högst så många steg (ett per fynd som åtgärdas) i ett förslag."""
@@ -117,6 +123,32 @@ def _slant_kandidater(mark: Mapping[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return ut
+
+
+def _skarv_kandidater(mark: Mapping[str, Any]) -> list[dict[str, Any]]:
+    terrang = (mark.get("egenskaper") or {}).get("terrang")
+    if not isinstance(terrang, Mapping):
+        return []
+    nu = terrang.get("skarv_m")
+    nu_m = float(nu) if isinstance(nu, int | float) else 0.0
+    return [
+        {
+            "slag": "skarv",
+            "text": (
+                f"Bredda skarven på terrängen '{mark['andring_id']}' till {_sv(b, 0)} m, så att "
+                "övergången mot befintlig mark blir flackare."
+            ),
+            "andra": [
+                {
+                    "andring_id": str(mark["andring_id"]),
+                    "egenskaper": {"terrang": {**dict(terrang), "skarv_m": b}},
+                }
+            ],
+            "nya": [],
+        }
+        for b in SKARV_BREDDER_M
+        if b > nu_m + 1e-9
+    ]
 
 
 def _ledigt_id(andringar: Sequence[Mapping[str, Any]], bas: str) -> str:
@@ -218,11 +250,14 @@ def _utlopp_kandidater(
 def kandidater(
     andringar: Sequence[Mapping[str, Any]], fynd: Mapping[str, Any]
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """Markytan som åtgärdas och förslagen i prövningsordning (slänt, sedan utlopp)."""
+    """Markytan som åtgärdas och förslagen i prövningsordning (slänt eller, för en yta med
+    terräng, bredare skarv; sedan utlopp)."""
     mark = valj_markyta(andringar, fynd)
     if mark is None:
         return None, []
-    return mark, [*_slant_kandidater(mark), *_utlopp_kandidater(andringar, mark, fynd)][:MAX_FORSOK]
+    har_terrang = isinstance((mark.get("egenskaper") or {}).get("terrang"), Mapping)
+    forsta = _skarv_kandidater(mark) if har_terrang else _slant_kandidater(mark)
+    return mark, [*forsta, *_utlopp_kandidater(andringar, mark, fynd)][:MAX_FORSOK]
 
 
 def tillampa(
@@ -296,7 +331,8 @@ def foresla(
         mal_id = mal_id or str(mark["andring_id"])
         if not lista:
             skal = (
-                f"Ytan '{mark['andring_id']}' har redan den flackaste slänten som prövas, "
+                f"Ytan '{mark['andring_id']}' har redan den flackaste slänten eller bredaste "
+                "skarven som prövas, "
                 "och inget utlopp går att lägga."
             )
             break
@@ -312,7 +348,7 @@ def foresla(
         nyckel, k, efter = basta
         if nyckel[0] >= _antal(nu_skarvar) and nyckel[1] >= _volym(nu_skarvar) - 1e-9:
             skal = (
-                "Ingen av åtgärderna som prövades (slänt, utlopp) minskar sänkorna; "
+                "Ingen av åtgärderna som prövades (slänt eller skarv, utlopp) minskar sänkorna; "
                 "ytans nivå eller läge behöver ändras för hand."
             )
             break

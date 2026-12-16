@@ -77,13 +77,21 @@ Panelen *CAD / BIM / 3D* i Steg 2 har avsnittet *3D-modell* (`webb/src/flode/cad
    förslagets ritlager med sin höjd. Träd och terräng läggs inte i ritlagret; de hämtas som GeoPackage och GeoTIFF
    (`GET .../cad/3d/<uppladdning>/modell.gpkg|terrang.tif`). Origo, kontrollpunkternas avvikelser, terrängens
    storlek och alla varningar visas.
+5. *Terrängen i förslaget* (efter en import med terräng): *Jämför med befintlig mark* gör terrängen klar för förslaget
+   (`POST .../cad/3d/<uppladdning>/terrang`: omsampling till cellstorleken, hål under hus fylls, ytans kant blir en
+   polygon) och visar höjdskillnaden mot projektets mark strax innanför kanten. Ligger medianen mer än 10 cm fel
+   föreslås en Z-justering. *Lägg in terrängen i förslaget* lägger ytan i lagret *Mark* med egenskapen `terrang`
+   (K9 `markhojd.terrang`, se `docs/DATAKONTRAKT.md`). Skarvens bredd (förval 10 m) är en jämn övergång innanför
+   ytans kant från befintlig mark till terrängen, så att ingen kant eller inget dike fångar vatten. Befintliga hus står
+   kvar. Skarvkontrollens *Jämna ut skarven* prövar en bredare skarv (20, 40 m) eller ett utlopp.
 
 Anropen kräver rollen *utredare* (hämtningen *läsare*) när inloggningen är på, och tar en plats för tunga beräkningar.
 
 **Begränsningar.** Ingen rotation i georeferensen och ingen höjdskattning ur kontrollpunkter. Tak blir platta
 (lutande tak, takkupor och balkonger syns inte i beräkningen). Markytor (asfalt, gräs) och vägar har ännu ingen roll.
-I webben hamnar bara husen i ritlagret; terrängen och träden används inte i beräkningen förrän de läses in som
-underlag på annat sätt.
+Träden används inte i beräkningen förrän de läses in som underlag på annat sätt. Terrängen följer marken i
+3D-förhandsvisningen av förslaget (rastret visas inte där); beräkningen använder rastret. En skarv hjälper inte mot
+fel Z i modellen: en yta som ligger 20 cm fel dämmer fortfarande där marken är flack, så jämför först och justera Z.
 
 ---
 

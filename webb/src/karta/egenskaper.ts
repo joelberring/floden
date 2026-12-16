@@ -89,7 +89,8 @@ export function tyngdpunkt(punkter: readonly Punkt[]): Punkt {
 }
 
 /** Vilket höjdläge en markyta har, ur egenskaperna. */
-export function hojdlage(e: Egenskaper): "niva" | "delta" | "fall" | "hornhojder" | "ab" | "hojdlinjer" | undefined {
+export function hojdlage(e: Egenskaper): "niva" | "delta" | "fall" | "hornhojder" | "ab" | "hojdlinjer" | "terrang" | undefined {
+  if (obj(e["terrang"])) return "terrang";
   if (tal(e["niva_rh2000"]) !== undefined) return "niva";
   if (tal(e["delta_m"]) !== undefined) return "delta";
   const l = obj(e["lutning"]);
@@ -172,6 +173,22 @@ const typText = (v: unknown): string => (typeof v === "string" ? v : "");
 
 function markFalt(e: Egenskaper): Falt[] {
   const lage = hojdlage(e);
+  if (lage === "terrang") {
+    // Importerad terräng (K9 `markhojd.terrang`): höjderna kommer ur rastret; bara skarvens bredd ändras här.
+    // Slänt går inte ihop med terrängen, som har sin egen skarv.
+    const t = obj(e["terrang"]);
+    return [
+      { nyckel: "hojdlage", etikett: "Höjd", slag: "val", varde: "terrang", alternativ: [{ varde: "terrang", etikett: "Importerad terräng" }, ...HOJDLAGEN] },
+      {
+        nyckel: "terrang_skarv_m",
+        etikett: "Skarvens bredd",
+        slag: "tal",
+        enhet: "m",
+        varde: visa(t?.["skarv_m"] ?? 0),
+        hjalp: "Innanför ytans kant går höjden jämnt över från befintlig mark till terrängen på den här bredden, så att inget trappsteg fångar vatten. 0 ger en skarp kant.",
+      },
+    ];
+  }
   // Utan angivet läge visas ett tomt val; annars visade listan "Ny nivå" utan att något fält fanns (och ett val av den gav ingen ändring).
   const alternativ = lage === undefined ? [{ varde: "", etikett: "Välj hur ytan får sin höjd" }, ...HOJDLAGEN] : HOJDLAGEN;
   const f: Falt[] = [{ nyckel: "hojdlage", etikett: "Höjd", slag: "val", varde: lage ?? "", alternativ }];
@@ -224,12 +241,13 @@ export function andraFalt(roll: Roll, e: Egenskaper, nyckel: string, text: strin
 
 function andraMark(e: Egenskaper, nyckel: string, text: string, samband: FigurSamband): Andring | undefined {
   const l = obj(e["lutning"]);
-  const rensa: Patch = { niva_rh2000: null, delta_m: null, lutning: null };
+  const rensa: Patch = { niva_rh2000: null, delta_m: null, lutning: null, terrang: null };
   const mitt = tyngdpunkt(samband.punkter);
   const v = tolkaTal(text);
   switch (nyckel) {
     case "hojdlage": {
       const z = samband.punkter.find((p) => p.z !== undefined)?.z ?? 0;
+      if (text === "terrang") return { patch: {} };
       if (text === "niva") return { patch: { ...rensa, niva_rh2000: tal(e["niva_rh2000"]) ?? z } };
       if (text === "delta") return { patch: { ...rensa, delta_m: tal(e["delta_m"]) ?? 0 } };
       if (text === "fall") return { patch: { ...rensa, lutning: { punkt: [mitt.x, mitt.y, z], fall: 0.02, riktning_grader: 0 } } };
@@ -244,6 +262,12 @@ function andraMark(e: Egenskaper, nyckel: string, text: string, samband: FigurSa
       }
       if (text === "hojdlinjer") return fel("Höjdlinjer anges i förslagets lutning (hojdlinje_a och hojdlinje_b, K9) eller via API:t; ritverktyget visar dem men skapar dem inte än.");
       return { patch: { ...rensa } };
+    }
+    case "terrang_skarv_m": {
+      const t = obj(e["terrang"]);
+      if (!t) return fel("Ytan har ingen importerad terräng.");
+      if (v === undefined || v < 0 || v > 200) return fel("Skriv skarvens bredd i meter, 0–200.");
+      return { patch: { terrang: { ...t, skarv_m: v } } };
     }
     case "punkt_z": {
       if (v === undefined) return fel("Skriv höjden som ett tal, till exempel 12,5.");

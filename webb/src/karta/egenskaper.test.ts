@@ -43,7 +43,7 @@ test("mark: höjdläget byter och tar bort de andra formerna (exakt en får finn
   const s = { punkter: ruta };
   assert.equal(hojdlage({ niva_rh2000: 5 }), "niva");
   const a = andraFalt("mark", { niva_rh2000: 5 }, "hojdlage", "delta", s);
-  assert.deepEqual(a, { patch: { niva_rh2000: null, delta_m: 0, lutning: null } });
+  assert.deepEqual(a, { patch: { niva_rh2000: null, delta_m: 0, lutning: null, terrang: null } });
   const b = andraFalt("mark", {}, "hojdlage", "fall", s);
   assert.ok("patch" in b);
   const lut = (b as { patch: { lutning: { punkt: number[]; fall: number } } }).patch.lutning;
@@ -95,4 +95,19 @@ test("ny markyta utan höjdläge: listan börjar med ett tomt val, så att ett v
   const satt = faltFor("mark", { niva_rh2000: 12 });
   assert.equal(satt.find((f) => f.nyckel === "hojdlage")!.alternativ![0]!.varde, "niva");
   assert.ok(satt.some((f) => f.nyckel === "niva_rh2000"));
+});
+
+test("mark: importerad terräng visas med skarvens bredd och byts bort som andra höjdlägen", () => {
+  const s = { punkter: ruta };
+  const e = { terrang: { format: "floden-hojdraster/v1", data: "x", skarv_m: 10 } };
+  assert.equal(hojdlage(e), "terrang");
+  const f = faltFor("mark", e);
+  assert.deepEqual(f.map((x) => x.nyckel), ["hojdlage", "terrang_skarv_m"]);
+  assert.equal(f[1]?.varde, "10");
+  const r = andraFalt("mark", e, "terrang_skarv_m", "4,5", s) as { patch: { terrang: { skarv_m: number; data: string } } };
+  assert.equal(r.patch.terrang.skarv_m, 4.5);
+  assert.equal(r.patch.terrang.data, "x");
+  assert.ok("fel" in andraFalt("mark", e, "terrang_skarv_m", "-1", s));
+  assert.deepEqual(andraFalt("mark", e, "hojdlage", "terrang", s), { patch: {} });
+  assert.deepEqual(andraFalt("mark", e, "hojdlage", "delta", s), { patch: { niva_rh2000: null, delta_m: 0, lutning: null, terrang: null } });
 });

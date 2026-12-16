@@ -176,9 +176,9 @@ def markhojd_till_hojdyta(a: Andring) -> Any:
     hk: dict[str, Any] = {}
     if "osakerhet_m" in e:
         hk["osakerhet_m"] = _tal(e, "osakerhet_m", a)
-    nivaer = [k for k in ("niva_rh2000", "lutning", "delta_m") if k in e]
+    nivaer = [k for k in ("niva_rh2000", "lutning", "delta_m", "terrang") if k in e]
     if "landxml" in e:
-        extra = [k for k in ("lutning", "delta_m", "slant") if k in e]
+        extra = [k for k in ("lutning", "delta_m", "slant", "terrang") if k in e]
         if extra:
             raise ScenarioFel(
                 f"markhojd '{a.andring_id}': {', '.join(extra)} kan inte kombineras med landxml."
@@ -192,16 +192,21 @@ def markhojd_till_hojdyta(a: Andring) -> Any:
             hk["hojd_rh2000"] = _tal(e, "niva_rh2000", a)
         elif nivaer[0] == "delta_m":
             hk["delta_m"] = _tal(e, "delta_m", a)
+        elif nivaer[0] == "terrang":
+            if not isinstance(e["terrang"], Mapping):
+                raise ScenarioFel(f"markhojd '{a.andring_id}': terrang måste vara ett objekt.")
+            hk["terrang"] = e["terrang"]
         else:
             hk["lutning"] = e["lutning"]
     elif not nivaer:
         raise ScenarioFel(
-            f"markhojd '{a.andring_id}' saknar niva_rh2000, lutning, delta_m eller landxml."
+            f"markhojd '{a.andring_id}' saknar niva_rh2000, lutning, delta_m, terrang eller "
+            "landxml."
         )
     else:
         raise ScenarioFel(
-            f"markhojd '{a.andring_id}': ange exakt en av niva_rh2000, lutning och delta_m "
-            f"(fick {', '.join(nivaer)})."
+            f"markhojd '{a.andring_id}': ange exakt en av niva_rh2000, lutning, delta_m och "
+            f"terrang (fick {', '.join(nivaer)})."
         )
     if "slant" in e:
         sl = e["slant"]

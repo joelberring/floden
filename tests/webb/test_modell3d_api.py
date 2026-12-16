@@ -235,3 +235,69 @@ def test_gamla_uppladdningar_stadas(tmp_path: Path, konto_miljo: Miljo) -> None:
         {"uppladdning_id": forsta["uppladdning_id"], "roller": {"byggnader": "byggnad"}},
     )
     assert st == 404 and "Välj filen igen" in fel["fel"]
+
+
+def test_3d_terrang_till_forslaget_med_kantkontroll(tmp_path: Path, konto_miljo: Miljo) -> None:
+    from karna import ritlager as rl
+    from karna.k9_till_k1 import markhojd_till_hojdyta
+    from karna.scenario import Andring
+    from lapp.hojdraster import avkoda_hojdraster
+
+    geo = _SyntetiskGeoV8(tmp_path, konto_miljo)
+    pid = geo.projekt_id
+    las_url = f"/api/projekt/{pid}/cad/3d/las?filnamn=m.glb"
+    st, las = geo.http("anna", "POST", las_url, _glb(tmp_path))
+    assert st == 200, las
+    upp_id = las["uppladdning_id"]
+    terr_url = f"/api/projekt/{pid}/cad/3d/{upp_id}/terrang"
+
+    # Utan import finns ingen terräng; bara byggnader ger heller ingen.
+    st, fel = geo.http("anna", "POST", terr_url, {})
+    assert st == 404 and "Terräng" in fel["fel"]
+    kropp = {
+        "uppladdning_id": upp_id,
+        "roller": {"terrang": "terrang", "byggnader": "byggnad"},
+        "georeferens": {"lage": "fil"},
+        "upplosning_m": 1.0,
+    }
+    assert geo.http("anna", "POST", f"/api/projekt/{pid}/cad/3d/importera", kropp)[0] == 200
+
+    assert geo.http("bo", "POST", terr_url, {})[0] == 403
+    st, fel = geo.http("anna", "POST", terr_url, {"skarv_m": 500})
+    assert st == 400 and "skarv_m" in fel["fel"]
+
+    # Terrängen (10 m) och projektets mark (10 m) möts utan skillnad vid kanten.
+    st, svar = geo.http("anna", "POST", terr_url, {})
+    assert st == 200, svar
+    assert svar["format"] == "floden-import3d-terrang/v1"
+    assert svar["skarv_m"] == 10.0
+    assert svar["kant"]["punkter"] >= 10
+    assert svar["kant"]["median_m"] == pytest.approx(0.0, abs=0.02)
+    f = svar["feature"]
+    assert f["properties"]["roll"] == "mark"
+    assert f["properties"]["terrang"]["skarv_m"] == 10.0
+    z, _ = avkoda_hojdraster(f["properties"]["terrang"])
+    assert np.nanmax(np.abs(z - 10.0)) < 0.011
+
+    # Z-justering syns i kantens skillnad; före-värdet står kvar för jämförelse.
+    st, svar = geo.http("anna", "POST", terr_url, {"z_justering_m": 0.5, "skarv_m": 4})
+    assert st == 200, svar
+    assert svar["kant"]["median_m"] == pytest.approx(0.5, abs=0.02)
+    assert svar["kant_fore_justering"]["median_m"] == pytest.approx(0.0, abs=0.02)
+
+    # Featuren går som ritad markyta genom K50 -> K9 -> K3.
+    doc = {
+        "kontrakt": rl.KONTRAKT,
+        "objekt": [
+            {
+                "objekt_id": "terr",
+                "lager_id": "mark",
+                "geometri": svar["feature"]["geometry"],
+                "egenskaper": {"terrang": svar["feature"]["properties"]["terrang"]},
+            }
+        ],
+    }
+    k9 = rl.oversatt(rl.kontrollera_dokument(doc)).k9
+    assert [a["typ"] for a in k9] == ["markhojd"]
+    yta = markhojd_till_hojdyta(Andring.fran_dict(k9[0]))
+    assert yta.terrang is not None and yta.terrang["skarv_m"] == 4.0

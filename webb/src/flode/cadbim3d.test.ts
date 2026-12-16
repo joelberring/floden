@@ -6,6 +6,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  byggTerrangKropp,
+  foreslagenZJustering,
+  modell3dTerrangUrl,
+  terrangHtml,
+  type TerrangForslagSvar,
   bygg3dImportKropp,
   forvaldaRoller,
   modell3dHtml,
@@ -122,4 +127,48 @@ test("resultatet visar origo, kontrollpunkternas avvikelse och nedladdningar", (
   assert.match(html, /terrang\.tif/);
   assert.match(html, /skattad ur trad\.gpkg/);
   assert.match(html, /NaN/);
+});
+
+const TERR: TerrangForslagSvar = {
+  format: "floden-import3d-terrang/v1",
+  feature: {
+    type: "Feature",
+    geometry: { type: "Polygon", coordinates: [[[0, 0], [10, 0], [10, 10], [0, 0]]] },
+    properties: { roll: "mark", terrang: { format: "floden-hojdraster/v1", skarv_m: 10 } },
+  },
+  cellstorlek_m: 1,
+  projektets_cellstorlek_m: 1,
+  skarv_m: 10,
+  z_justering_m: 0,
+  terrang: { cellstorlek_m: 1, celler: 1000, fyllda_celler: 4, area_m2: 1000, kodad_byte: 900 },
+  kant_fore_justering: { punkter: 120, median_m: 0.62, p05_m: 0.5, p95_m: 0.8 },
+  kant: { punkter: 120, median_m: 0.62, p05_m: 0.5, p95_m: 0.8 },
+};
+
+test("terrängen till förslaget: URL, kropp och föreslagen Z-justering", () => {
+  assert.equal(modell3dTerrangUrl("p 1", "ab12"), "/api/projekt/p%201/cad/3d/ab12/terrang");
+  const t = nyttModell3dTillstand();
+  assert.deepEqual(byggTerrangKropp(t), { skarv_m: 10 });
+  t.terrSkarv = "5,5";
+  t.terrCell = "2";
+  t.terrJust = "\u22120,62";
+  assert.deepEqual(byggTerrangKropp(t), { skarv_m: 5.5, cellstorlek_m: 2, z_justering_m: -0.62 });
+  t.terrSkarv = "tio";
+  assert.throws(() => byggTerrangKropp(t), /Skarvens bredd/);
+  assert.equal(foreslagenZJustering(TERR), -0.62);
+  assert.equal(foreslagenZJustering({ ...TERR, kant: { punkter: 120, median_m: 0.04 } }), null);
+  assert.equal(foreslagenZJustering({ ...TERR, kant: { punkter: 0 } }), null);
+});
+
+test("terrängavsnittet visar kantens skillnad och varnar för fel Z", () => {
+  const t = nyttModell3dTillstand();
+  t.terrSvar = TERR;
+  const html = terrangHtml(t);
+  assert.match(html, /Lägg in terrängen i förslaget/);
+  assert.match(html, /0,62 m över befintlig mark/);
+  assert.match(html, /data-just="-0.62"/);
+  t.terrSvar = { ...TERR, kant: { punkter: 120, median_m: 0.02, p05_m: -0.05, p95_m: 0.06 } };
+  assert.doesNotMatch(terrangHtml(t), /ar-m3d-tjustera/);
+  t.terrInlagd = true;
+  assert.match(terrangHtml(t), /lager <strong>Mark<\/strong>/);
 });
