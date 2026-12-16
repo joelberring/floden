@@ -51,7 +51,7 @@ flyttas till `docs/arkiv/` om den behöver sparas.
 | --- | --- | --- |
 | `J1` jämförelseprov | Samma fall i Floden och ett referensverktyg per ämne (förslag; dagsljus mot Radiance ingår i *Nu* punkt 2) | väntar |
 | Buller `B4`, `B7`, `B10`–`B13` | Nord2000 grupp N (Uppdrag 1–2 blockerade: `VTT-R-02530-06` saknas, tolkningsfrågor till Kunskapscentrum om buller), snabbkärna, rapport, jämförelse; flernivåskissen (#284, #288) är klar | blockerad |
-| Luft `L-b`, `L-c`, `L-h` | GPU-körning, vindtunnelvalidering mot CEDVAL-data, mätstationer | väntar |
+| Luft `L-b`, `L-c`, `L-h` | GPU-körning (i webbläsaren sedan #306; mätning på riktigt grafikkort och serverns GPU-arbetare återstår), vindtunnelvalidering mot CEDVAL-data, mätstationer | väntar |
 | Dagsljus fas 5 | Dagsljusfaktor i typrum och reflekterat ljus | väntar |
 | Ekologi, nästa steg | NMD, VMI och trädlager mot riktiga filer; Stockholms biotopdatabas | väntar |
 | `S6d`, `S9`, `S10` | Demoläge, GPU-klass, kvoter per konto | väntar |
@@ -82,6 +82,7 @@ Kort sammandrag; beskrivningar, mätvärden och PR-listor står i arkivet och i 
 | Flernivå-buller (`buller.skiss`, `buller.hybrid`, växel, snabbläge) | #284, #288 | **klar** (skiss) |
 | Hjälp i Floden (`#/hjalp`, `docs/HJALP.md`, MCP `hjalp`) | #232 | **klar** |
 | A13-gränser enligt 2026-12-04-beslutet | #287 | **klar** |
+| Vind räknad i webbläsaren (KL3, WebGPU, sammanslagen LBM-kärna; beslut 2026-12-16) | #306 | **klar** (skiss; inte mätt på riktigt grafikkort) |
 
 ## Hur en agent väljer arbete
 

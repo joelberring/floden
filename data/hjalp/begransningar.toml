@@ -144,6 +144,7 @@ text = [
 ]
 punkter = [
   "Vindmodellen är inte jämförd mot vindtunneldata eller mätstationer. De testfall som finns är analytiska.",
+  "Med ”Räkna vinden på den här datorn (WebGPU)” räknas vindfälten på användarens grafikkort i enkel precision (`f32`). Servern kontrollerar storlek, stabilitet och kontrollsumma men räknar inte om fälten, och resultat kan skilja något mellan grafikkort. Det är godtaget för resultat och rapporter under utvecklingsskedet (beslut 2026-12-16) och anges i körningen och i rapportens underlag. Pålagd inflödesturbulens stöds inte i webbläsaren.",
   "Kontrollen mot miljökvalitetsnormen för PM10 räknar inte fram halterna själv. Den behöver en timserie från ett annat verktyg och en bakgrundshalt som du anger, och intervallet är en känslighet för två faktorer, inte ett konfidensintervall.",
   "Spridningsberäkningen ger årsmedel, inte timvärden. Termisk skiktning ingår inte.",
   "En ändring i förslaget räknar om hela scenariot; luft har ingen lokal omräkning.",
@@ -260,7 +261,7 @@ text = [
 punkter = [
   "Buller är spärrat i webbens rapportflik (`Buller (spärrat)`). Skissrapporter för buller via kärn-/API-lagret (`RAPPORT_SPARRAD = False`, `nord2000_konform = False`) bär alltid en tvingande brasklapp.",
   "En samlad rapport (`samlad`) kan väljas över körbara ämnen (Skyfall, Dagsljus och sol, Ekologi och Luft), men varje del redovisas fortfarande som skissunderlag.",
-  "Webbläsarens WebGPU-snabbskiss (Steg 2, `f32`) når aldrig Steg 3: rapporter använder alltid serverns `f64`-beräkning.",
+  "Webbläsarens WebGPU-snabbskiss (Steg 2, `f32`) når aldrig Steg 3: rapporter om dagsljus använder alltid serverns `f64`-beräkning. Vindfälten i Vind & Luft kan vara räknade i webbläsaren (`f32`) under utvecklingsskedet.",
   "Kravtexterna i kapitlet Krav och utgångspunkter och frågekatalogens koppling till beräkningarna är inte granskade av projektets ägare.",
   "Låter du en språkmodell skriva löptexten skriver modellen inga tal, och en annan modell granskar texten, men ingen människa har läst den före export. Läs hela texten och jämför med påståendena i den tekniska bilagan innan rapporten används.",
   "Dagsljusfaktor i rum, utblick och årsstatistik redovisas som underlag som saknas.",

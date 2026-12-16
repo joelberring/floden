@@ -1596,6 +1596,10 @@ def _luft_skattning(
         arbete += nx * ny * nz * steg
         celler_max = max(celler_max, nx * ny * nz)
     kal = _kal("luft")
+    if p.get("backend") == "klient":
+        # Vinden är räknad i webbläsaren (KL3): servern läser fälten och räknar bara vidare.
+        # Kvar är uppackning och efterbearbetning, ca 200 byte per cell och sekunder per riktning.
+        return celler_max, 5.0 * max(1, n_rikt), _ram_mb(kal, 0.0, 200.0 * celler_max)
     # LBM D3Q19 i float32: två fördelningsuppsättningar och hjälpfält, ca 200 byte per cell.
     return celler_max, _tid_s(kal, arbete), _ram_mb(kal, 0.0, 200.0 * celler_max)
 

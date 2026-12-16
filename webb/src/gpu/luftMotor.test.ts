@@ -54,7 +54,7 @@ test("luft_lbm_d3q19.wgsl innehåller nödvändiga entry points, konstanter och 
       namn: m[2] as string,
     }),
   );
-  assert.equal(deklarationer.length, 12);
+  assert.equal(deklarationer.length, 15);
 });
 
 test("kontrolleraLuftIndata avvisar ogiltiga dimensioner och längder", () => {

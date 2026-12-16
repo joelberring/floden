@@ -26,10 +26,16 @@ from luft.geometri import (
     nivaskiva_till_raster,
     voxelisera,
 )
+from luft.klientfalt import (
+    BACKEND_KLIENT,
+    Klientfaltlager,
+    KlientfaltSaknas,
+    vindfalt_fran_klient,
+)
 from luft.lbm import LbmParametrar, kor_les
 from luft.snabbvind import kor_snabbvind
 from luft.transport import Amne, TransportOperator
-from luft.typer import FloatArray, Inflode, LuftFel
+from luft.typer import FloatArray, Inflode, LuftFel, Voxelgrid
 from luft.vindbibliotek import Fordelning, Haltstatistik, Vaderserie, Vindbibliotek, fordela
 
 
@@ -61,6 +67,24 @@ class Domanspec:
         )
 
 
+def voxelisera_for_riktning(spec: Domanspec, riktning_grad: float) -> Voxelgrid:
+    """Det roterade 3D-rutnätet för en vindriktning (samma anrop för alla som räknar vind)."""
+    return voxelisera(
+        spec.hojd_over_mark_m,
+        spec.dx_m,
+        spec.hojd_doman_m,
+        raster_dx_m=spec.raster_dx_m,
+        raster_origo_x_m=spec.raster_origo_x_m,
+        raster_origo_y_m=spec.raster_origo_y_m,
+        buffert_uppstroms_m=spec.buffert_uppstroms_m,
+        buffert_nedstroms_m=spec.buffert_nedstroms_m,
+        buffert_sidor_m=spec.buffert_sidor_m,
+        vegetation_hojd_m=spec.vegetation_hojd_m,
+        lad_m2_m3=spec.lad_m2_m3,
+        vindriktning_grad=float(riktning_grad),
+    )
+
+
 def bygg_vindbibliotek(
     spec: Domanspec,
     riktningar_grad: Sequence[float],
@@ -70,35 +94,44 @@ def bygg_vindbibliotek(
     logg: Callable[[str], None] | None = None,
     *,
     metod: str = "lbm",
+    klientfalt: Klientfaltlager | None = None,
 ) -> Vindbibliotek:
     """Kör en LES (``metod="lbm"``) eller snabb Poisson-skissvind (``metod="snabbvind"``)
-    per riktning och samlar fälten i ett vindbibliotek."""
+    per riktning och samlar fälten i ett vindbibliotek.
+
+    Med ``backend="klient"`` räknas ingenting här: fälten läses ur ``klientfalt`` (räknade i
+    användarens webbläsare, ``luft.klientfalt``). Saknas något fält kastas
+    ``KlientfaltSaknas`` med nycklarna för alla riktningar som återstår.
+    """
     if len(riktningar_grad) == 0:
         raise LuftFel("Minst en vindriktning krävs.")
     if metod not in ("lbm", "snabbvind"):
         raise LuftFel(f"Okänd vindmetod: {metod!r} (välj 'lbm' eller 'snabbvind').")
+    fran_klient = backend == BACKEND_KLIENT
+    if fran_klient:
+        if metod != "lbm":
+            raise LuftFel("backend='klient' gäller bara metod='lbm'.")
+        if klientfalt is None:
+            raise LuftFel("backend='klient' kräver ett lager för klientfält (klientfalt).")
     falt = []
+    saknas: list[tuple[str, float]] = []
     for r in riktningar_grad:
-        grid = voxelisera(
-            spec.hojd_over_mark_m,
-            spec.dx_m,
-            spec.hojd_doman_m,
-            raster_dx_m=spec.raster_dx_m,
-            raster_origo_x_m=spec.raster_origo_x_m,
-            raster_origo_y_m=spec.raster_origo_y_m,
-            buffert_uppstroms_m=spec.buffert_uppstroms_m,
-            buffert_nedstroms_m=spec.buffert_nedstroms_m,
-            buffert_sidor_m=spec.buffert_sidor_m,
-            vegetation_hojd_m=spec.vegetation_hojd_m,
-            lad_m2_m3=spec.lad_m2_m3,
-            vindriktning_grad=float(r),
-        )
+        grid = voxelisera_for_riktning(spec, float(r))
         if logg is not None:
             logg(f"Vindriktning {r:g}°: rutnät {grid.form}, {int(grid.luft.sum())} luftceller")
-        if metod == "snabbvind":
+        if fran_klient:
+            assert klientfalt is not None
+            f_klient, nyckel, _jobb = vindfalt_fran_klient(klientfalt, grid, inflode, param)
+            if f_klient is None:
+                saknas.append((nyckel, float(r)))
+            else:
+                falt.append(f_klient)
+        elif metod == "snabbvind":
             falt.append(kor_snabbvind(grid, inflode, cd_vegetation=param.cd_vegetation))
         else:
             falt.append(kor_les(grid, inflode, param, backend=backend, logg=logg))
+    if saknas:
+        raise KlientfaltSaknas([n for n, _ in saknas], [r for _, r in saknas])
     return Vindbibliotek(tuple(falt))
 
 

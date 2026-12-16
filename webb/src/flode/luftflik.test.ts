@@ -280,3 +280,24 @@ test("emissionsKallaValHtml och luftSteg2PanelHtml följer val 3A och visar SKIS
   const synlig = panelHtml.replace(/<[^>]*>/g, " ");
   assert.doesNotMatch(synlig, /\d\.\d/);
 });
+
+test("luftVindValHtml visar valet, spärrar för läsare och säger till utan WebGPU", async () => {
+  const { luftVindValHtml } = await import("./luftflik.ts");
+  assert.equal(luftVindValHtml(null), "");
+  const av = luftVindValHtml({ vind: "server", webgpu: true });
+  assert.match(av, /id="ar-luft-vind-klient">/);
+  assert.match(av, /Räkna vinden på den här datorn \(WebGPU\)/);
+  assert.match(av, /Resultat och rapporter anger att vinden är räknad i webbläsaren/);
+  const pa = luftVindValHtml({ vind: "klient", webgpu: true });
+  assert.match(pa, /id="ar-luft-vind-klient" checked>/);
+  assert.match(luftVindValHtml({ vind: "klient", webgpu: true }, true), /checked disabled>/);
+  assert.match(luftVindValHtml({ vind: "server", webgpu: true, sparar: true }), /disabled>/);
+  // Utan WebGPU: går inte att slå på, men ett påslaget val går att stänga av.
+  const utan = luftVindValHtml({ vind: "server", webgpu: false });
+  assert.match(utan, /disabled>/);
+  assert.match(utan, /har inte WebGPU\./);
+  const utanPa = luftVindValHtml({ vind: "klient", webgpu: false });
+  assert.doesNotMatch(utanPa, /disabled/);
+  assert.match(utanPa, /Stäng av valet eller byt webbläsare/);
+  assert.match(luftVindValHtml({ vind: "server", webgpu: true, fel: "<b>nej</b>" }), /&lt;b&gt;nej/);
+});
