@@ -2733,3 +2733,78 @@
   flex-direction: column;
   gap: 6px;
 }
+
+/* ---------- CAD/BIM: 3D-modeller (cadbim3d.ts) ---------- */
+.ar-m3d-tabell-ram {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--f-linje, #e5e5e5);
+}
+.ar-m3d-tabell {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ar-m3d-kol-tal {
+  width: 58px;
+}
+.ar-m3d-kol-roll {
+  width: 104px;
+}
+.ar-m3d-sammanfattning {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ar-m3d-tabell th {
+  position: sticky;
+  top: 0;
+  background: var(--f-yta-dampad, #f4f4f4);
+  text-align: left;
+  font-weight: 600;
+  padding: 3px 4px;
+}
+.ar-m3d-tabell td {
+  padding: 2px 4px;
+  border-top: 1px solid var(--f-linje, #e5e5e5);
+  vertical-align: middle;
+}
+.ar-m3d-namn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ar-m3d-tal {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ar-m3d-tomt {
+  opacity: 0.55;
+}
+.ar-m3d-tabell select {
+  width: 100%;
+  font-size: 12px;
+  min-height: 26px;
+}
+.ar-m3d-geo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--f-linje, #e5e5e5);
+  padding: 6px 8px;
+  margin: 0;
+}
+.ar-m3d-installningar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.ar-m3d-installningar label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}

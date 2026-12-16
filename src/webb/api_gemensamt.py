@@ -1337,6 +1337,8 @@ def _ar_cad_eller_buller_projekt_sokvag(sokvag: str) -> bool:
         and delar[4] in ("importera", "exportera")
     ):
         return True
+    if len(delar) in (6, 7) and delar[:2] == ["api", "projekt"] and delar[3:5] == ["cad", "3d"]:
+        return True
     if (
         len(delar) == 5
         and delar[:2] == ["api", "kartverktyg"]

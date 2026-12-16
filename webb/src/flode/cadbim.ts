@@ -14,6 +14,7 @@ import type { PlanDok } from "../karta/plandok.ts";
 import { nyttLager, type Roll, type RollInfo } from "../karta/ritlager.ts";
 import { esc } from "../sidor.ts";
 import { formatera } from "../tal.ts";
+import { koppla3dImport, modell3dHtml, nyttModell3dTillstand, type Modell3dTillstand } from "./cadbim3d.ts";
 
 export type CadExportFormat = "gpkg" | "dxf" | "landxml" | "obj" | "glb";
 
@@ -86,6 +87,8 @@ export interface CadBimPanelTillstand {
   ursprungE: string;
   ursprungN: string;
   ursprungZ: string;
+  /** 3D-modeller (Rhino, glTF, OBJ), `cadbim3d.ts`. */
+  modell3d?: Modell3dTillstand;
 }
 
 /** URL för CAD/BIM-import (`POST /api/projekt/<id>/cad/importera`). */
@@ -286,7 +289,7 @@ export function cadBimPanelHtml(t: CadBimPanelTillstand, projekt: string): strin
   return `
     <details class="flode-detalj ar-cadbim-panel" id="ar-cadbim-panel">
       <summary class="ar-utci-gyf-summary">
-        <span>CAD / BIM (import &amp; export)</span>
+        <span>CAD / BIM / 3D (import &amp; export)</span>
         <span class="ar-skiss-badge" title="SWEREF 99 18 00 (EPSG:3011) och RH 2000">EPSG:3011</span>
       </summary>
       <div class="ar-utci-gyf-kropp">
@@ -312,6 +315,8 @@ export function cadBimPanelHtml(t: CadBimPanelTillstand, projekt: string): strin
           </details>
           <div id="ar-cadbim-ut">${importUtHtml}</div>
         </div>
+
+        ${t.modell3d ? modell3dHtml(t.modell3d) : ""}
 
         <div class="ar-cadbim-sektion">
           <span class="ar-sektion-rubrik">Exportera ${t.scenario ? `förslag (${esc(t.scenario)})` : "projektets geometri"}</span>
@@ -339,6 +344,7 @@ export function kopplaCadBimPanel(
   behallare: HTMLElement,
   opts: CadBimKopplingOpts,
 ): CadBimKontroller {
+  const m3d = nyttModell3dTillstand();
   const state: CadBimPanelTillstand = {
     laddar: false,
     fel: null,
@@ -348,6 +354,7 @@ export function kopplaCadBimPanel(
     ursprungE: "",
     ursprungN: "",
     ursprungZ: "",
+    modell3d: m3d,
   };
 
   let oppen = false;
@@ -433,6 +440,14 @@ export function kopplaCadBimPanel(
     },
     { signal: opts.signal },
   );
+
+  koppla3dImport(behallare, {
+    projekt: opts.projekt,
+    tillstand: m3d,
+    rita: () => rita(),
+    onImporterat: opts.onImporterat,
+    signal: opts.signal,
+  });
 
   rita();
 
