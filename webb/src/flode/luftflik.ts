@@ -311,6 +311,14 @@ export interface LuftSkissAnalysSvar {
     pm10_dygn_90_4_grans_ug_m3: number;
     pm10_dygn_90_4_klarar_skiss: boolean | null;
   };
+  /** Var totalen gäller (saknas i resultat sparade före 2026-12-16). */
+  mottagare?: {
+    metod: string;
+    x: number | null;
+    y: number | null;
+    segment_id: string | null;
+    beskrivning: string;
+  };
   per_segment: readonly LuftSkissSegmentResultat[];
   varningar: readonly string[];
 }
@@ -590,6 +598,7 @@ export function luftSkissResultatHtml(
           </tr>
         </tbody>
       </table>
+      ${resultat.mottagare ? `<p class="flode-liten flode-dampad ar-luft-mottagare">${esc(resultat.mottagare.beskrivning)}</p>` : ""}
       ${
         segRader
           ? `<table class="flode-tabell ar-luft-segment-tabell">
