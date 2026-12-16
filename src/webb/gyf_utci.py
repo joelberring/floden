@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import gc
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -223,16 +224,12 @@ def _las_miljo_celltak(env_namn: str, standard: int) -> int:
 
 def max_webb_png_cache_bytes() -> int:
     """Konfigurerbar bytebudget per webb-PNG-cache (`FLODEN_MAX_WEBB_PNG_CACHE_MB`, 32 MB)."""
-    return _las_miljo_cache_bytes(
-        FLODEN_MAX_WEBB_PNG_CACHE_MB_ENV, STANDARD_MAX_WEBB_PNG_CACHE_MB
-    )
+    return _las_miljo_cache_bytes(FLODEN_MAX_WEBB_PNG_CACHE_MB_ENV, STANDARD_MAX_WEBB_PNG_CACHE_MB)
 
 
 def max_webb_svf_cache_bytes() -> int:
     """Konfigurerbar bytebudget för webbens SVF-cache (`FLODEN_MAX_WEBB_SVF_CACHE_MB`, 32 MB)."""
-    return _las_miljo_cache_bytes(
-        FLODEN_MAX_WEBB_SVF_CACHE_MB_ENV, STANDARD_MAX_WEBB_SVF_CACHE_MB
-    )
+    return _las_miljo_cache_bytes(FLODEN_MAX_WEBB_SVF_CACHE_MB_ENV, STANDARD_MAX_WEBB_SVF_CACHE_MB)
 
 
 def max_gyf_celler() -> int:
@@ -302,9 +299,7 @@ class VarmestressLagerCache:
 
     def _budget_bytes(self) -> int:
         return (
-            self._max_bytes_fast
-            if self._max_bytes_fast is not None
-            else max_webb_png_cache_bytes()
+            self._max_bytes_fast if self._max_bytes_fast is not None else max_webb_png_cache_bytes()
         )
 
     @property
@@ -344,9 +339,7 @@ class VarmestressLagerCache:
             self._data[nyckel] = (png, utbredning)
             self._data.move_to_end(nyckel)
             self._total_bytes += storlek
-            while self._data and (
-                len(self._data) > self._max_poster or self._total_bytes > budget
-            ):
+            while self._data and (len(self._data) > self._max_poster or self._total_bytes > budget):
                 _, (bort_png, _) = self._data.popitem(last=False)
                 self._total_bytes -= len(bort_png)
 
@@ -459,9 +452,7 @@ class _SvfCache:
 
     def _budget_bytes(self) -> int:
         return (
-            self._max_bytes_fast
-            if self._max_bytes_fast is not None
-            else max_webb_svf_cache_bytes()
+            self._max_bytes_fast if self._max_bytes_fast is not None else max_webb_svf_cache_bytes()
         )
 
     @property
@@ -507,9 +498,7 @@ class _SvfCache:
             self._data[nyckel] = svf
             self._data.move_to_end(nyckel)
             self._total_bytes += storlek
-            while self._data and (
-                len(self._data) > self._max_poster or self._total_bytes > budget
-            ):
+            while self._data and (len(self._data) > self._max_poster or self._total_bytes > budget):
                 _, bort_arr = self._data.popitem(last=False)
                 self._total_bytes -= int(bort_arr.nbytes)
 
@@ -852,9 +841,7 @@ def _uppskatta_k1_mosaik_celler(
             c0f = (g.x_min - x0) / px
             r0f = (y1 - g.y_max) / px
             if abs(c0f - round(c0f)) > 1e-3 or abs(r0f - round(r0f)) > 1e-3:
-                raise FlodenWebbFel(
-                    "K1-rutorna ligger inte på samma cellrutnät.", status_kod=400
-                )
+                raise FlodenWebbFel("K1-rutorna ligger inte på samma cellrutnät.", status_kod=400)
     return hojd, bredd, x0, y1, px, geos
 
 
@@ -1183,10 +1170,7 @@ def _rasterisera_polygon(
         return None
     minx, miny, maxx, maxy = poly.bounds
     if not (
-        math.isfinite(minx)
-        and math.isfinite(miny)
-        and math.isfinite(maxx)
-        and math.isfinite(maxy)
+        math.isfinite(minx) and math.isfinite(miny) and math.isfinite(maxx) and math.isfinite(maxy)
     ):
         raise ValueError("Polygonkoordinater måste vara ändliga tal.")
     px = float(geo.pixelstorlek_x)
@@ -1441,16 +1425,12 @@ def _tillampa_scenario_i_minnet(
 
         elif a.typ == "byggnad_ny":
             if "tak_rh2000" in e and e["tak_rh2000"] is not None:
-                tak_rh_forval: float | None = _k9_andligt_tal(
-                    e["tak_rh2000"], "tak_rh2000", a
-                )
+                tak_rh_forval: float | None = _k9_andligt_tal(e["tak_rh2000"], "tak_rh2000", a)
             else:
                 tak_rh_forval = None
             hojd_raw = e.get("hojd_m", 9.0)
             hojd_forval = (
-                max(0.1, _k9_andligt_tal(hojd_raw, "hojd_m", a))
-                if hojd_raw is not None
-                else 9.0
+                max(0.1, _k9_andligt_tal(hojd_raw, "hojd_m", a)) if hojd_raw is not None else 9.0
             )
             vaningar_val = (
                 _k9_heltal(e["vaningar"], "vaningar", a, minst=1)
@@ -1473,8 +1453,7 @@ def _tillampa_scenario_i_minnet(
                 if len(yttre) > 1 and yttre[0] == yttre[-1]:
                     yttre = yttre[:-1]
                 hal_ringar = tuple(
-                    tuple(r[:-1] if len(r) > 1 and r[0] == r[-1] else r)
-                    for r in ringar[1:]
+                    tuple(r[:-1] if len(r) > 1 and r[0] == r[-1] else r) for r in ringar[1:]
                 )
             except (TypeError, ValueError, IndexError, OverflowError) as exc:
                 raise FlodenWebbFel(
@@ -1586,9 +1565,7 @@ def _tillampa_scenario_i_minnet(
         elif a.typ == "vegetation":
             hojd_raw = e.get("hojd_m")
             h_veg_val = (
-                max(0.0, _k9_andligt_tal(hojd_raw, "hojd_m", a))
-                if hojd_raw is not None
-                else None
+                max(0.0, _k9_andligt_tal(hojd_raw, "hojd_m", a)) if hojd_raw is not None else None
             )
             try:
                 mask = _rasterisera_polygon(a.geometri, geo)
@@ -1963,10 +1940,7 @@ def kor_gyf_analys(
         "gyf_skillnad": None,
     }
     if sc_pack is not None:
-        yt_win = {
-            k: v[gyf_r0:gyf_r1, gyf_c0:gyf_c1]
-            for k, v in st_efter.yt_overlagring.items()
-        }
+        yt_win = {k: v[gyf_r0:gyf_r1, gyf_c0:gyf_c1] for k, v in st_efter.yt_overlagring.items()}
         gyf_ras_efter = _gyf_faktor_raster(
             st_efter.markslag[gyf_r0:gyf_r1, gyf_c0:gyf_c1],
             proj_geom.tomt_mask[gyf_r0:gyf_r1, gyf_c0:gyf_c1],
@@ -2629,12 +2603,15 @@ def _las_svf_och_skuggor_fran_horisont(
     sol_steg: Sequence[tuple[str, float, float]],
     begart_k: int | None,
     behov_kub: bool = False,
-) -> tuple[
-    int,
-    NDArray[np.float64],
-    dict[str, NDArray[np.float64]],
-    NDArray[np.float32] | None,
-] | None:
+) -> (
+    tuple[
+        int,
+        NDArray[np.float64],
+        dict[str, NDArray[np.float64]],
+        NDArray[np.float32] | None,
+    ]
+    | None
+):
     """Strömmar förberäknad `horisont.npz` ruta för ruta till SVF + solskuggor.
 
     Om `begart_k` uttryckligen begärts av anroparen och skiljer sig från filens `K`,
@@ -2949,9 +2926,7 @@ def kor_varmestress_analys(
 
     if forval_id in ("platsens_smhi_p95", "platsens_smhi_p99"):
         smhi_forval = (
-            platsens_vader_ut["forval"].get(forval_id)
-            if platsens_vader_ut is not None
-            else None
+            platsens_vader_ut["forval"].get(forval_id) if platsens_vader_ut is not None else None
         )
         if not isinstance(smhi_forval, Mapping):
             raise FlodenWebbFel(
@@ -3019,22 +2994,14 @@ def kor_varmestress_analys(
             )
         kontrast = kontrast_ra.strip()
 
-    t_luft_c = _tolka_andligt_tal(
-        payload, "t_luft_c", std_t_luft, min_v=-273.15, strikt_min=True
-    )
+    t_luft_c = _tolka_andligt_tal(payload, "t_luft_c", std_t_luft, min_v=-273.15, strikt_min=True)
     relativ_fuktighet_pct = _tolka_andligt_tal(
         payload, "relativ_fuktighet_pct", std_rh, min_v=0.0, max_v=100.0
     )
     vind_10m_m_s = _tolka_andligt_tal(payload, "vind_10m_m_s", std_vind, min_v=0.0)
-    sol_direkt_w_m2 = _tolka_andligt_tal(
-        payload, "sol_direkt_w_m2", std_sol_dir, min_v=0.0
-    )
-    sol_diffus_w_m2 = _tolka_andligt_tal(
-        payload, "sol_diffus_w_m2", std_sol_diff, min_v=0.0
-    )
-    solhojd_grad = _tolka_andligt_tal(
-        payload, "solhojd_grad", std_solhojd, min_v=-90.0, max_v=90.0
-    )
+    sol_direkt_w_m2 = _tolka_andligt_tal(payload, "sol_direkt_w_m2", std_sol_dir, min_v=0.0)
+    sol_diffus_w_m2 = _tolka_andligt_tal(payload, "sol_diffus_w_m2", std_sol_diff, min_v=0.0)
+    solhojd_grad = _tolka_andligt_tal(payload, "solhojd_grad", std_solhojd, min_v=-90.0, max_v=90.0)
     solazimut_grad = _tolka_andligt_tal(
         payload, "solazimut_grad", std_solaz, min_v=0.0, max_v=360.0
     )
@@ -3720,9 +3687,7 @@ def kor_varmestress_analys(
                 )
 
         max_topp = (
-            float(np.nanmax(utci_dygn_max_fore))
-            if np.any(np.isfinite(utci_dygn_max_fore))
-            else 0.0
+            float(np.nanmax(utci_dygn_max_fore)) if np.any(np.isfinite(utci_dygn_max_fore)) else 0.0
         )
         if utci_dygn_max_efter is not None and np.any(np.isfinite(utci_dygn_max_efter)):
             max_topp = max(max_topp, float(np.nanmax(utci_dygn_max_efter)))
@@ -3912,9 +3877,7 @@ def kor_varmestress_analys(
             typ="scenario",
             lager_id=f"vs_{bas_tag}_utci_c_efter",
             raster_f64=(
-                utci_prim_efter_arr
-                if utci_prim_efter_arr is not None
-                else res_efter.utci.utci_c
+                utci_prim_efter_arr if utci_prim_efter_arr is not None else res_efter.utci.utci_c
             ),
             tak_mask_win=bygg_efter_win,
             utbredning=utbredning,
@@ -3932,9 +3895,7 @@ def kor_varmestress_analys(
             typ="scenario",
             lager_id=f"vs_{bas_tag}_t_mrt_c_efter",
             raster_f64=(
-                tmrt_prim_efter_arr
-                if tmrt_prim_efter_arr is not None
-                else res_efter.tmrt.t_mrt_c
+                tmrt_prim_efter_arr if tmrt_prim_efter_arr is not None else res_efter.tmrt.t_mrt_c
             ),
             tak_mask_win=bygg_efter_win,
             utbredning=utbredning,
@@ -4077,11 +4038,7 @@ def kor_varmestress_analys(
                 step_fore_tif = step_tif
                 step_fore_lager = step_lager
             fore_s_block = _sammanfatta_varmestress(r_f, aktiv_fore)
-            efter_s_block = (
-                _sammanfatta_varmestress(r_e, aktiv_efter)
-                if r_e is not None
-                else None
-            )
+            efter_s_block = _sammanfatta_varmestress(r_e, aktiv_efter) if r_e is not None else None
             aktiv_s_block = efter_s_block if efter_s_block is not None else fore_s_block
             sol_pct_f = 100.0 * float(np.nanmean(skugga_steg_fore[steg_nyckel]))
             ta_s, rh_s, dir_s, diff_s = meteo_per_steg[steg_nyckel]
@@ -4130,9 +4087,7 @@ def kor_varmestress_analys(
             tmrt_dygn_medel_efter if tmrt_dygn_medel_efter is not None else tmrt_dygn_medel_fore
         )
         tmrt_dygn_medel_stat = _sammanfatta_raster_stat(tmrt_dygn_medel_aktiv)
-        medel_etikett = (
-            "Dagmedel UTCI (08–19)" if dynamisk_dygnsmeteo else "Dagmedel UTCI (09–18)"
-        )
+        medel_etikett = "Dagmedel UTCI (08–19)" if dynamisk_dygnsmeteo else "Dagmedel UTCI (09–18)"
         if dynamisk_dygnsmeteo:
             medel_lager = lager["utci_c_efter"] or lager["utci_c_fore"]
             medel_fore_lager = lager["utci_c_fore"]
@@ -4352,9 +4307,7 @@ def kor_varmestress_analys(
             else utci_timmar_stress_fore
         )
         tim_lo, tim_hi = 0.0, float(len(aktiva_int_timmar))
-        troskel_etikett = (
-            "stark värmestress" if stress_troskel_c >= 32.0 else "måttlig värmestress"
-        )
+        troskel_etikett = "stark värmestress" if stress_troskel_c >= 32.0 else "måttlig värmestress"
         tim_etikett = f"Timmar > {stress_troskel_c:g} °C ({troskel_etikett})"
         tim_tif = (
             _atomisk_skriv_geotiff(
@@ -4487,24 +4440,16 @@ def kor_varmestress_analys(
             **geo_meta_efter,
         },
         "utci_medel_c": (
-            prim_dygn_summary["medel_c"]
-            if prim_dygn_summary is not None
-            else aktiv["utci_medel_c"]
+            prim_dygn_summary["medel_c"] if prim_dygn_summary is not None else aktiv["utci_medel_c"]
         ),
         "utci_min_c": (
-            prim_dygn_summary["min_c"]
-            if prim_dygn_summary is not None
-            else aktiv["utci_min_c"]
+            prim_dygn_summary["min_c"] if prim_dygn_summary is not None else aktiv["utci_min_c"]
         ),
         "utci_max_c": (
-            prim_dygn_summary["max_c"]
-            if prim_dygn_summary is not None
-            else aktiv["utci_max_c"]
+            prim_dygn_summary["max_c"] if prim_dygn_summary is not None else aktiv["utci_max_c"]
         ),
         "utci_p90_c": (
-            prim_dygn_summary["p90_c"]
-            if prim_dygn_summary is not None
-            else aktiv["utci_p90_c"]
+            prim_dygn_summary["p90_c"] if prim_dygn_summary is not None else aktiv["utci_p90_c"]
         ),
         "tmrt_medel_c": (
             tmrt_dygn_medel_stat["medel_c"]
@@ -4755,9 +4700,7 @@ def _extrahera_vindros_param(vindros: Mapping[str, Any]) -> dict[str, Any]:
         raise FlodenWebbFel("Ogiltig vindros: exakt 16 sektorer krävs.", status_kod=400)
     if vindros.get("medelvind_m_s") in (None, ""):
         raise FlodenWebbFel("Vindros saknar ändligt fält 'medelvind_m_s'.", status_kod=400)
-    medelvind = _tolka_andligt_tal(
-        vindros, "medelvind_m_s", 0.0, min_v=0.0, strikt_min=True
-    )
+    medelvind = _tolka_andligt_tal(vindros, "medelvind_m_s", 0.0, min_v=0.0, strikt_min=True)
 
     p95_ra = vindros.get("p95_vind_m_s")
     p95 = (
@@ -4848,6 +4791,60 @@ def _las_bakgrund_varde(
                     )
                     return float(ra), kalla_lbl
     return None, None
+
+
+_LUFT_SKISS_MIN_AVSTAND_M: Final[float] = 2.0
+"""Minsta avstånd mellan väg och mottagare i luftskissen (samma som för `avstand_m`)."""
+
+
+def _luft_skiss_mottagarpunkter(
+    koordinater: Sequence[Sequence[float]], avstand_m: float
+) -> list[tuple[float, float]]:
+    """Två mottagarpunkter, `avstand_m` på var sida om vägbitens mittpunkt (mätt längs linjen),
+    vinkelrätt mot den del av linjen där mittpunkten ligger. Tom lista om linjen saknar längd."""
+    delar: list[tuple[float, float, float, float, float]] = []
+    for (x0, y0), (x1, y1) in itertools.pairwise((float(p[0]), float(p[1])) for p in koordinater):
+        langd = math.hypot(x1 - x0, y1 - y0)
+        if langd > 0.0:
+            delar.append((x0, y0, x1, y1, langd))
+    if not delar:
+        return []
+    kvar = 0.5 * sum(d[4] for d in delar)
+    for x0, y0, x1, y1, langd in delar:
+        if kvar <= langd or (x0, y0, x1, y1, langd) == delar[-1]:
+            andel = min(1.0, kvar / langd)
+            mx, my = x0 + andel * (x1 - x0), y0 + andel * (y1 - y0)
+            nx, ny = -(y1 - y0) / langd, (x1 - x0) / langd
+            return [
+                (mx + avstand_m * nx, my + avstand_m * ny),
+                (mx - avstand_m * nx, my - avstand_m * ny),
+            ]
+        kvar -= langd
+    return []  # pragma: no cover - nås inte
+
+
+def _luft_skiss_vinkelvikter(
+    mottagare: tuple[float, float], koordinater: Sequence[Sequence[float]]
+) -> list[tuple[float, float]]:
+    """(vikt, vinkelrätt avstånd i m) per rak del av en vägbit sett från mottagaren.
+
+    Vikten är vinkeln delen upptar sett från mottagaren delad med π (ändlig linjekälla): 1 för en
+    oändlig rak väg. Avståndet är det vinkelräta avståndet till delens linje, som i formeln för en
+    oändlig linje. Delarna av en rak gata som är uppdelad i bitar har samma avstånd och vinklar som
+    summerar till den hela gatans, så gatan räknas en gång oavsett uppdelning."""
+    rx, ry = mottagare
+    ut: list[tuple[float, float]] = []
+    for (x0, y0), (x1, y1) in itertools.pairwise((float(p[0]), float(p[1])) for p in koordinater):
+        dx, dy = x1 - x0, y1 - y0
+        langd = math.hypot(dx, dy)
+        if langd <= 0.0:
+            continue
+        ax, ay = x0 - rx, y0 - ry
+        bx, by = x1 - rx, y1 - ry
+        vinkel = math.atan2(abs(ax * by - ay * bx), ax * bx + ay * by)
+        h = abs(ax * dy - ay * dx) / langd
+        ut.append((vinkel / math.pi, h))
+    return ut
 
 
 def kor_luft_skiss_analys(
@@ -4958,9 +4955,7 @@ def kor_luft_skiss_analys(
                             status_kod=400,
                         ) from exc
                     if not (math.isfinite(e_k) and math.isfinite(n_k)):
-                        raise FlodenWebbFel(
-                            f"{ctx}: koordinat måste vara ändlig.", status_kod=400
-                        )
+                        raise FlodenWebbFel(f"{ctx}: koordinat måste vara ändlig.", status_kod=400)
                     punkter.append([e_k, n_k])
             if len(punkter) >= 2:
                 koordinater_ut = punkter
@@ -5099,11 +5094,15 @@ def kor_luft_skiss_analys(
     sqrt_2_pi = math.sqrt(2.0 / math.pi)
 
     per_segment_ut: list[dict[str, Any]] = []
-    tot_nox_tillskott_ar = 0.0
-    tot_nox_tillskott_dygn = 0.0
-    tot_pm10_tillskott_ar = 0.0
-    tot_pm10_tillskott_dygn = 0.0
-    viktad_no2_andel_num = 0.0
+    kallor: list[dict[str, Any]] = []
+
+    def _sprid_ug_m3_per_g_m_s(d_m: float, canyon_faktor: float) -> float:
+        """Gaussisk linjekälleskiss för en oändlig linje vinkelrätt mot vinden på avståndet `d_m`
+        (neutral klass D + initial trafikblandning + gaturumsfaktor), µg/m³ per g/(m·s)."""
+        d_m = max(d_m, _LUFT_SKISS_MIN_AVSTAND_M)
+        sigma_z_d = 0.06 * d_m / math.sqrt(1.0 + 0.0015 * d_m)
+        sigma_z_eff = math.hypot(1.5, sigma_z_d)
+        return canyon_faktor * sqrt_2_pi / (u_eff * sigma_z_eff) * 1.0e6
 
     for seg in segment_lista:
         ef_l = ef_tabell.hamta_faktor("latt", seg["hastighet_km_h"])
@@ -5134,25 +5133,7 @@ def kor_luft_skiss_analys(
             else 0.0
         )
 
-        # Gaussisk linjekälleskiss (neutral klass D + initial trafikblandning + gaturumsfaktor).
         d_m = seg["avstand_m"]
-        sigma_z_d = 0.06 * d_m / math.sqrt(1.0 + 0.0015 * d_m)
-        sigma_z_eff = math.hypot(1.5, sigma_z_d)
-        canyon_faktor = 1.0 + seg["gaturum_kvot"]
-        # µg/m³ per g/(m·s)
-        sprid_faktor = canyon_faktor * sqrt_2_pi / (u_eff * sigma_z_eff) * 1.0e6
-
-        c_nox_ar = q_nox_g_m_s * sprid_faktor
-        c_nox_dygn = c_nox_ar * dygn_faktor
-        c_pm10_ar = q_pm10_g_m_s * sprid_faktor
-        c_pm10_dygn = c_pm10_ar * dygn_faktor
-
-        tot_nox_tillskott_ar += c_nox_ar
-        tot_nox_tillskott_dygn += c_nox_dygn
-        tot_pm10_tillskott_ar += c_pm10_ar
-        tot_pm10_tillskott_dygn += c_pm10_dygn
-        viktad_no2_andel_num += c_nox_ar * direkt_no2
-
         seg_rad: dict[str, Any] = {
             "id": seg["id"],
             "gatunamn": seg["gatunamn"],
@@ -5165,10 +5146,6 @@ def kor_luft_skiss_analys(
             "emission_pm10_g_m_s": round(q_pm10_g_m_s, 8),
             "pm10_berakning": pm10_kalla,
             "direkt_no2_andel": round(direkt_no2, 4),
-            "lokalt_tillskott_nox_arsmedel_ug_m3": round(c_nox_ar, 3),
-            "lokalt_tillskott_nox_dygn_ug_m3": round(c_nox_dygn, 3),
-            "lokalt_tillskott_pm10_arsmedel_ug_m3": round(c_pm10_ar, 3),
-            "lokalt_tillskott_pm10_dygn_ug_m3": round(c_pm10_dygn, 3),
         }
         if seg.get("koordinater") is not None:
             seg_rad["koordinater"] = seg["koordinater"]
@@ -5179,6 +5156,103 @@ def kor_luft_skiss_analys(
                 "utslapp_pm10_kg_ar": round(float(nt_post["utslapp_pm10_kg_ar"]), 3),
             }
         per_segment_ut.append(seg_rad)
+        kallor.append(
+            {
+                "q_nox": q_nox_g_m_s,
+                "q_pm10": q_pm10_g_m_s,
+                "direkt_no2": direkt_no2,
+                "canyon": 1.0 + seg["gaturum_kvot"],
+                "avstand_m": d_m,
+                "koordinater": seg.get("koordinater"),
+            }
+        )
+
+    # Halten räknas i mottagarpunkter, inte genom att lägga ihop vägbitarnas egna närhalter.
+    # Vägbitar med koordinater får en mottagare på var sida, `avstand_m` från mittpunkten, och
+    # bidrar där med andelen (vinkeln vägbiten upptar sett från mottagaren) / π av halten från en
+    # oändlig linje på bitens vinkelräta avstånd. En gata som är uppdelad i flera bitar räknas därmed
+    # en gång. Vägbitar utan koordinater ligger per definition `avstand_m` från en gemensam
+    # mottagare och bidrar med hela linjehalten (samma som tidigare).
+    def _bidrag(kalla: Mapping[str, Any], mottagare: tuple[float, float] | None) -> float:
+        """Spridningsfaktor (µg/m³ per g/(m·s)) för källan i mottagaren."""
+        koord = kalla["koordinater"]
+        if koord is None or mottagare is None:
+            return _sprid_ug_m3_per_g_m_s(kalla["avstand_m"], kalla["canyon"])
+        return sum(
+            vikt * _sprid_ug_m3_per_g_m_s(h_m, kalla["canyon"])
+            for vikt, h_m in _luft_skiss_vinkelvikter(mottagare, koord)
+        )
+
+    geometriska = [i for i, k in enumerate(kallor) if k["koordinater"] is not None]
+    mottagare_lista: list[tuple[tuple[float, float] | None, int | None]] = []
+    for i in geometriska:
+        for punkt in _luft_skiss_mottagarpunkter(kallor[i]["koordinater"], kallor[i]["avstand_m"]):
+            mottagare_lista.append((punkt, i))
+    if not mottagare_lista:
+        mottagare_lista.append((None, None))
+    if geometriska and len(geometriska) < len(kallor):
+        varningar.append(
+            "Vissa vägsegment saknar koordinater: de räknas som liggande 'avstand_m' från varje "
+            "mottagarpunkt och läggs till fullt, vilket kan överskatta halten."
+        )
+
+    # (faktor_per_kalla) per mottagare; dygn skalas linjärt med `dygn_faktor`.
+    faktorer = [[_bidrag(k, punkt) for k in kallor] for punkt, _ in mottagare_lista]
+
+    def _summa(fakt: Sequence[float]) -> tuple[float, float, float]:
+        nox = sum(f * k["q_nox"] for f, k in zip(fakt, kallor, strict=True))
+        pm10 = sum(f * k["q_pm10"] for f, k in zip(fakt, kallor, strict=True))
+        no2_num = sum(f * k["q_nox"] * k["direkt_no2"] for f, k in zip(fakt, kallor, strict=True))
+        return nox, pm10, no2_num
+
+    summor = [_summa(f) for f in faktorer]
+    # Mest utsatt mottagare: högst NOx-tillskott (första vid lika, deterministiskt).
+    val = max(range(len(summor)), key=lambda m: (summor[m][0], -m))
+    tot_nox_tillskott_ar, tot_pm10_tillskott_ar, viktad_no2_andel_num = summor[val]
+    tot_nox_tillskott_dygn = tot_nox_tillskott_ar * dygn_faktor
+    tot_pm10_tillskott_dygn = tot_pm10_tillskott_ar * dygn_faktor
+
+    for seg_rad, kalla, f in zip(per_segment_ut, kallor, faktorer[val], strict=True):
+        c_nox_ar = f * kalla["q_nox"]
+        c_pm10_ar = f * kalla["q_pm10"]
+        seg_rad["lokalt_tillskott_nox_arsmedel_ug_m3"] = round(c_nox_ar, 3)
+        seg_rad["lokalt_tillskott_nox_dygn_ug_m3"] = round(c_nox_ar * dygn_faktor, 3)
+        seg_rad["lokalt_tillskott_pm10_arsmedel_ug_m3"] = round(c_pm10_ar, 3)
+        seg_rad["lokalt_tillskott_pm10_dygn_ug_m3"] = round(c_pm10_ar * dygn_faktor, 3)
+
+    # Halten vid varje vägbit (dess mest utsatta egna mottagare) för kartan.
+    vid_segment: dict[int, tuple[float, float, float]] = {}
+    for m, (_, agare) in enumerate(mottagare_lista):
+        if agare is None:
+            continue
+        if agare not in vid_segment or summor[m][0] > vid_segment[agare][0]:
+            vid_segment[agare] = summor[m]
+
+    val_punkt, val_agare = mottagare_lista[val]
+    if val_punkt is None:
+        mottagare_ut: dict[str, Any] = {
+            "metod": "gemensam_mottagare",
+            "x": None,
+            "y": None,
+            "segment_id": None,
+            "beskrivning": (
+                "Alla vägsegment ligger sitt angivna avstånd (avstand_m) från en gemensam "
+                "mottagare; bidragen läggs ihop."
+            ),
+        }
+    else:
+        mottagare_ut = {
+            "metod": "vinkelviktad_linjekalla",
+            "x": round(val_punkt[0], 2),
+            "y": round(val_punkt[1], 2),
+            "segment_id": per_segment_ut[val_agare]["id"] if val_agare is not None else None,
+            "antal_provade": len(mottagare_lista),
+            "beskrivning": (
+                "Totalen gäller den av de prövade mottagarpunkterna (avstand_m från varje "
+                "vägbits mittpunkt, båda sidor) som får högst NOx-tillskott. Varje vägbit bidrar "
+                "med den vinkel den upptar sett från punkten, så en uppdelad gata räknas en gång."
+            ),
+        }
 
     eff_direkt_no2 = (
         viktad_no2_andel_num / tot_nox_tillskott_ar if tot_nox_tillskott_ar > 0.0 else 0.0
@@ -5248,9 +5322,31 @@ def kor_luft_skiss_analys(
             "beräkna total NO₂-halt (visar enbart lokalt NOx- och direkt NO₂-tillskott)."
         )
 
-    pm10_tot_ar = (
-        round(pm10_b_ar + tot_pm10_tillskott_ar, 3) if pm10_b_ar is not None else None
-    )
+    # Halten vid varje vägbit med koordinater (kartan): samma kemi som totalen, i bitens egen
+    # mest utsatta mottagare.
+    for i, (nox_i, pm10_i, num_i) in vid_segment.items():
+        no2_i: float | None = None
+        if no2_b_ar is not None and o3_b_ar is not None:
+            no2_i = round(
+                float(
+                    no2_fotostationar(
+                        nox_i,
+                        no2_b_ar,
+                        o3_b_ar,
+                        num_i / nox_i if nox_i > 0.0 else 0.0,
+                        j_no2,
+                        _K_NO_O3_STANDARD_PPB_1_S,
+                    )
+                ),
+                3,
+            )
+        per_segment_ut[i]["vid_segment"] = {
+            "nox_tillskott_arsmedel_ug_m3": round(nox_i, 3),
+            "pm10_tillskott_arsmedel_ug_m3": round(pm10_i, 3),
+            "no2_arsmedel_ug_m3": no2_i,
+        }
+
+    pm10_tot_ar = round(pm10_b_ar + tot_pm10_tillskott_ar, 3) if pm10_b_ar is not None else None
     pm10_tot_p90 = (
         round(pm10_b_p90 + tot_pm10_tillskott_dygn, 3) if pm10_b_p90 is not None else None
     )
@@ -5312,6 +5408,7 @@ def kor_luft_skiss_analys(
                 pm10_tot_p90 <= _MKN_PM10_DYGN_90_4_UG_M3 if pm10_tot_p90 is not None else None
             ),
         },
+        "mottagare": mottagare_ut,
         "antal_segment": len(per_segment_ut),
         "per_segment": per_segment_ut,
         "varningar": list(dict.fromkeys(varningar)),
@@ -5368,9 +5465,18 @@ def luft_skiss_vektorlager(svar: Mapping[str, Any]) -> dict[str, Any] | None:
         if len(koords) < 2:
             continue
 
-        seg_nox = float(seg.get("lokalt_tillskott_nox_arsmedel_ug_m3") or 0.0)
+        vid = seg.get("vid_segment") if isinstance(seg.get("vid_segment"), Mapping) else None
+        seg_nox = float(
+            (vid or {}).get("nox_tillskott_arsmedel_ug_m3")
+            or seg.get("lokalt_tillskott_nox_arsmedel_ug_m3")
+            or 0.0
+        )
         direkt_no2 = float(seg.get("direkt_no2_andel") or 0.0)
-        if (
+        if vid is not None and isinstance(vid.get("no2_arsmedel_ug_m3"), int | float):
+            seg_no2 = float(vid["no2_arsmedel_ug_m3"])
+        elif vid is not None and isinstance(bakg_no2, int | float):
+            seg_no2 = float(bakg_no2) + seg_nox * direkt_no2
+        elif (
             isinstance(bakg_no2, int | float)
             and isinstance(tot_no2_tillskott, int | float)
             and isinstance(tot_nox, int | float)
@@ -5393,8 +5499,14 @@ def luft_skiss_vektorlager(svar: Mapping[str, Any]) -> dict[str, Any] | None:
                     "segment_id": seg.get("id", ""),
                     "gatunamn": seg.get("gatunamn", ""),
                     "no2_arsmedel_ug_m3": round(seg_no2, 3),
-                    "nox_tillskott_ug_m3": seg.get("lokalt_tillskott_nox_arsmedel_ug_m3"),
-                    "pm10_tillskott_ug_m3": seg.get("lokalt_tillskott_pm10_arsmedel_ug_m3"),
+                    "nox_tillskott_ug_m3": (vid or {}).get(
+                        "nox_tillskott_arsmedel_ug_m3",
+                        seg.get("lokalt_tillskott_nox_arsmedel_ug_m3"),
+                    ),
+                    "pm10_tillskott_ug_m3": (vid or {}).get(
+                        "pm10_tillskott_arsmedel_ug_m3",
+                        seg.get("lokalt_tillskott_pm10_arsmedel_ug_m3"),
+                    ),
                     "adt_fordon_dygn": seg.get("adt_fordon_dygn"),
                     "no2_klass": no2_klass,
                     "farg": farg_hex,
