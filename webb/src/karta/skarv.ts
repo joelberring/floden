@@ -64,7 +64,7 @@ export interface AtgardNy {
 }
 
 export interface Atgard {
-  slag: "slant" | "utlopp" | "kombination";
+  slag: "slant" | "skarv" | "utlopp" | "kombination";
   text: string;
   steg: Array<{ slag: string; text: string }>;
   mal_id: string;

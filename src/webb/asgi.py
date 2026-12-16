@@ -245,6 +245,14 @@ class FlodenAsgiApp:
             and delar[5] in ("las", "importera")
         ):
             return True
+        # POST /api/projekt/<id>/cad/3d/<uppladdning>/terrang
+        if (
+            len(delar) == 7
+            and delar[:2] == ["api", "projekt"]
+            and delar[3:5] == ["cad", "3d"]
+            and delar[6] == "terrang"
+        ):
+            return True
         # POST /api/projekt/<id>/rapporter
         if len(delar) == 4 and delar[:2] == ["api", "projekt"] and delar[3] == "rapporter":
             return True

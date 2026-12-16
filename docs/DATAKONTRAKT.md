@@ -222,6 +222,13 @@ Exakt ett av `hojd_rh2000`, `lutning`, `delta_m` (eller `landxml`, som inte kan 
 `f · z_ny + (1 − f) · z_bas` med f = exakt täckt andel av cellen (ingen halvcellstrappa); med slänt är höjden inne i polygonen ytans och utanför `z_bas + Δ(p) · (1 − d / W(p))` för
 avståndet d < W(p) från närmaste kantpunkt p (rak slänt med lutningen 1/n). Slänten hoppar över byggnadsceller och celler utan höjd, och ger cellerna `osakerhet_m` och markslag 4.
 
+**`terrang` (tillägg 2026-12-16, additivt; K3 förblir v1).** En höjdyta kan i stället för `hojd_rh2000`, `lutning` och `delta_m` ha `terrang`: ett inbäddat höjdraster
+`floden-hojdraster/v1` (`lapp.hojdraster`) med `format`, `transform` `[dx, 0, x_min, 0, -dy, y_max]` (EPSG:3011), `bredd`, `hojd`, `noll_m`, `skala_m` (0,001: millimeter),
+`typ` (`u2` = uint16 med 65535 som saknas när spannet är under 65,5 m, annars `u4` = uint32 med 4294967295) och `data` (heltalen radvis, little-endian, zlib, base64), högst
+4 miljoner celler, och `skarv_m` (0–200, förval 0). Ytans nivå är rastret samplat bilinjärt i cellens mitt (saknas det: basens höjd). Skarven ligger **innanför** polygonen:
+höjden är `z_bas + g · (z_terräng − z_bas)` med g = min(1, d / `skarv_m`) för avståndet d från cellens mitt till närmaste kantpunkt (utan skarv g = f, exakt täckt andel
+som ovan), så att ytan möter befintlig mark utan trappsteg eller dike. Befintliga byggnadsceller ändras inte. `terrang` kan inte kombineras med `landxml` eller slänt.
+
 ## K4 – Regn (v1)
 
 - **Punktregn:** CSV med `tid_s, intensitet_mm_h`, samma över hela området.
@@ -338,6 +345,13 @@ av ett scenario.
 Exakt en av `niva_rh2000`, `lutning`, `delta_m` (annars `ScenarioFel`); `landxml` kan inte kombineras med `lutning`, `delta_m` eller `slant`. Översättningen till K3 är
 `karna.k9_till_k1.markhojd_till_hojdyta` (`slant.forhallande` → `slant_forhallande`, `slant.bredd_m` → `slant_bredd_m`, `slant.markslag` → `slant_markslag`). Ett `markhojd` utan de nya
 nycklarna ger samma K3-lapp, samma nyckel och samma raster som förut. `delta_m` på `markhojd` gav tidigare fel; det tillämpas nu på K1-rutor (K1 v1 och v2).
+
+**`markhojd.terrang` (tillägg 2026-12-16, additivt; K9 förblir v1).** `egenskaper.terrang` är ett `floden-hojdraster/v1` med `skarv_m` (se K3 `terrang` ovan) och räknas
+som höjdkälla: exakt en av `niva_rh2000`, `lutning`, `delta_m` och `terrang`. Det går till K3 `HojdYta.terrang` oförändrat. K50-rollen `mark` tar egenskapen `terrang`
+(kontrolleras vid sparning). Webbens 3D-import gör den ur en importerad terräng (`POST /api/projekt/<id>/cad/3d/<uppladdning>/terrang`, svar
+`floden-import3d-terrang/v1`: ytan som GeoJSON-feature, cellstorlek, skarv, Z-justering och höjdskillnaden mot projektets `terrang.tif` strax innanför kanten:
+median, 5- och 95-percentil, före och efter justeringen). Skarvkontrollens åtgärd (`floden-skarvatgard/v1`) prövar för en sådan yta bredare skarv (10, 20, 40 m,
+`slag` `skarv`) i stället för slänt.
 
 ## K10 – Utredningsfråga (v1)
 
@@ -1358,7 +1372,7 @@ Ett **ritlager** är en samling objekt av samma geometrityp och **roll i beräkn
 | Roll | Egenskaper | Blir |
 | --- | --- | --- |
 | `byggnad` | `hojd_m` eller `tak_rh2000`; `takform`, `andamal`, `vaningar` | K9 `byggnad_ny` |
-| `mark` | exakt en av `niva_rh2000`, `lutning` (fyra former, K9 `markhojd`) eller `delta_m`; valfria `slant` (`forhallande` eller `bredd_m`, ev. `markslag`), `osakerhet_m`, `markslag` | K9 `markhojd` (-> K3 `HojdYta`) |
+| `mark` | exakt en av `niva_rh2000`, `lutning` (fyra former, K9 `markhojd`), `delta_m` eller `terrang` (`floden-hojdraster/v1` med `skarv_m`); valfria `slant` (`forhallande` eller `bredd_m`, ev. `markslag`), `osakerhet_m`, `markslag` | K9 `markhojd` (-> K3 `HojdYta`) |
 | `hardgjort` | `niva_rh2000`, `osakerhet_m` (valfria) | K9 `markslag` kod 1; med nivå `markhojd` med `markslag` 1 |
 | `vegetation` | `hojd_m` (>= 0) och/eller `markslag` (4 gräs, 5 skog) | K9 `vegetation` och/eller `markslag`; andra ändringen får id `<objekt_id>~markslag` |
 | `vatten` | `volym_m3`, `botten_rh2000`, `markslag` | K9 `markslag` kod 8; med `volym_m3` `magasin` |

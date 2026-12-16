@@ -675,8 +675,8 @@ export function visaForslag(rot: HTMLElement, projekt: string): Avslutbar {
         const l = lutningFranHornhojder(f.punkter);
         if ("fel" in l) {
           faltFel = { nyckel, text: l.fel };
-          r = { patch: { niva_rh2000: null, delta_m: null, lutning: null } };
-        } else r = { patch: { niva_rh2000: null, delta_m: null, lutning: l.lutning } };
+          r = { patch: { niva_rh2000: null, delta_m: null, terrang: null, lutning: null } };
+        } else r = { patch: { niva_rh2000: null, delta_m: null, terrang: null, lutning: l.lutning } };
       }
       if ("fel" in r) faltFel = { nyckel, text: r.fel };
       else dok.sattFigurEgenskaper(f.id, r.patch);

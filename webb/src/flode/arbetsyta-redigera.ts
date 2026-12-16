@@ -1044,7 +1044,7 @@ export function skapaRedigeraKontroller(ctx: RedigeraKontext): RedigeraKontrolle
       const f = verktyg.linje.figur(verktyg.linje.val);
       const d = Number(m.dataset.markDelta);
       if (f && Number.isFinite(d)) {
-        t.dok.sattFigurEgenskaper(f.id, { niva_rh2000: null, lutning: null, delta_m: d });
+        t.dok.sattFigurEgenskaper(f.id, { niva_rh2000: null, lutning: null, terrang: null, delta_m: d });
         faltFel = null;
         uppdateraFigurPanel();
         planeraKontroll();
@@ -1202,8 +1202,8 @@ export function skapaRedigeraKontroller(ctx: RedigeraKontext): RedigeraKontrolle
         const l = lutningFranHornhojder(f.punkter);
         if ("fel" in l) {
           faltFel = { nyckel, text: l.fel };
-          res = { patch: { niva_rh2000: null, delta_m: null, lutning: null } };
-        } else res = { patch: { niva_rh2000: null, delta_m: null, lutning: l.lutning } };
+          res = { patch: { niva_rh2000: null, delta_m: null, terrang: null, lutning: null } };
+        } else res = { patch: { niva_rh2000: null, delta_m: null, terrang: null, lutning: l.lutning } };
       }
       if ("fel" in res) faltFel = { nyckel, text: res.fel };
       else t.dok.sattFigurEgenskaper(f.id, res.patch);

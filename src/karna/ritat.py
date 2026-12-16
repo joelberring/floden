@@ -330,8 +330,10 @@ def kontrollera_andringar(
             ):
                 raise RitatFel(f"{namn}: saknar polygon.")
             poly = kontrollera_ring(koord[0], namn)
-            if not any(k in e for k in ("niva_rh2000", "lutning", "delta_m")):
-                raise RitatFel(f"{namn}: saknar nivå (niva_rh2000, lutning eller delta_m).")
+            if not any(k in e for k in ("niva_rh2000", "lutning", "delta_m", "terrang")):
+                raise RitatFel(
+                    f"{namn}: saknar nivå (niva_rh2000, lutning, delta_m eller terrang)."
+                )
             try:
                 from karna.k9_till_k1 import markhojd_till_hojdyta
                 from karna.scenario import Andring

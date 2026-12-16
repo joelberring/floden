@@ -210,6 +210,8 @@ export function laggInCadImportIDok(
           if (niva !== null) eg.niva_rh2000 = niva;
           const markslag = tal(p.markslag);
           if (markslag !== null) eg.markslag = Math.round(markslag);
+          // Importerad terräng (3D-import, `floden-hojdraster/v1`): följer med oförändrad; servern kontrollerar den.
+          if (p.terrang && typeof p.terrang === "object" && !Array.isArray(p.terrang)) eg.terrang = p.terrang;
           dok.laggTillFigur("yta", ring, lid, eg);
           antalYtor += 1;
         }

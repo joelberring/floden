@@ -354,6 +354,8 @@ class HojdYta:
     slant_forhallande: float | None = None
     slant_bredd_m: float | None = None
     slant_markslag: int | None = None
+    terrang: Mapping[str, Any] | None = field(default=None, hash=False)
+    """Inbäddat höjdraster (`lapp.hojdraster`, `floden-hojdraster/v1`): bearbetad terräng."""
 
     def __post_init__(self) -> None:
         if not isinstance(self.yta_id, str) or not self.yta_id.strip():
@@ -399,13 +401,17 @@ class HojdYta:
         )
         nya = [
             n
-            for n, v in (("lutning", self.lutning), ("delta_m", self.delta_m))
+            for n, v in (
+                ("lutning", self.lutning),
+                ("delta_m", self.delta_m),
+                ("terrang", self.terrang),
+            )
             if v is not None
         ]
         if har_landxml and (nya or har_slant):
             raise LappFel(
-                f"HojdYta '{self.yta_id}': lutning, delta_m och slänt kan inte kombineras med "
-                "landxml."
+                f"HojdYta '{self.yta_id}': lutning, delta_m, terrang och slänt kan inte "
+                "kombineras med landxml."
             )
         givna = [
             n
@@ -413,19 +419,40 @@ class HojdYta:
                 ("hojd_rh2000", self.hojd_rh2000),
                 ("lutning", self.lutning),
                 ("delta_m", self.delta_m),
+                ("terrang", self.terrang),
             )
             if v is not None
         ]
         if not har_landxml and not givna:
             raise LappFel(
                 f"HojdYta '{self.yta_id}' med polygon utan landxml måste ange hojd_rh2000, "
-                "lutning eller delta_m."
+                "lutning, delta_m eller terrang."
             )
         if not har_landxml and len(givna) > 1:
             raise LappFel(
-                f"HojdYta '{self.yta_id}': ange exakt en av hojd_rh2000, lutning och delta_m "
-                f"(fick {', '.join(givna)})."
+                f"HojdYta '{self.yta_id}': ange exakt en av hojd_rh2000, lutning, delta_m och "
+                f"terrang (fick {', '.join(givna)})."
             )
+        if self.terrang is not None:
+            from lapp.hojdraster import avkoda_hojdraster  # noqa: PLC0415
+
+            if not har_polygon:
+                raise LappFel(f"HojdYta '{self.yta_id}': terrang kräver en polygon.")
+            avkoda_hojdraster(self.terrang)
+            if har_slant:
+                raise LappFel(
+                    f"HojdYta '{self.yta_id}': terrang har egen skarv (terrang.skarv_m); "
+                    "slänt kan inte kombineras med den."
+                )
+            skarv = self.terrang.get("skarv_m", 0.0)
+            if (
+                isinstance(skarv, bool)
+                or not isinstance(skarv, int | float)
+                or not math.isfinite(skarv)
+                or not 0.0 <= skarv <= 200.0
+            ):
+                raise LappFel(f"HojdYta '{self.yta_id}': terrang.skarv_m måste vara 0–200 m.")
+            object.__setattr__(self, "terrang", dict(self.terrang))
         if self.hojd_rh2000 is not None:
             object.__setattr__(
                 self, "hojd_rh2000", _validera_andlig(self.hojd_rh2000, "hojd_rh2000")
@@ -463,10 +490,11 @@ class HojdYta:
 
     @property
     def har_nya_falt(self) -> bool:
-        """True om ytan använder något av R4-fälten (lutning, delta_m eller slänt)."""
+        """True om ytan använder något av R4-fälten (lutning, delta_m, slänt) eller terrang."""
         return (
             self.lutning is not None
             or self.delta_m is not None
+            or self.terrang is not None
             or self.slant_forhallande is not None
             or self.slant_bredd_m is not None
         )
@@ -483,7 +511,14 @@ class HojdYta:
             "markslag": self.markslag,
         }
         # R4: nya fält skrivs bara när de används, så att äldre lappar får oförändrad hash.
-        for namn in ("lutning", "delta_m", "slant_forhallande", "slant_bredd_m", "slant_markslag"):
+        for namn in (
+            "lutning",
+            "delta_m",
+            "slant_forhallande",
+            "slant_bredd_m",
+            "slant_markslag",
+            "terrang",
+        ):
             varde = getattr(self, namn)
             if varde is not None:
                 ut[namn] = varde
@@ -512,6 +547,10 @@ class HojdYta:
         nya: dict[str, Any] = {}
         if data.get("lutning") is not None:
             nya["lutning"] = data["lutning"]
+        if data.get("terrang") is not None:
+            if not isinstance(data["terrang"], Mapping):
+                raise LappFel("HojdYta.terrang måste vara ett JSON-objekt.")
+            nya["terrang"] = data["terrang"]
         for namn in ("delta_m", "slant_forhallande", "slant_bredd_m"):
             if data.get(namn) is not None:
                 nya[namn] = _validera_andlig(data[namn], f"HojdYta.{namn}")

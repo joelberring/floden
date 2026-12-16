@@ -471,9 +471,151 @@ def hamta_3d_resultat(
     return fil.read_bytes(), RESULTATFILER[filnamn], ut_namn
 
 
+# ------------------------------------------------------------------ 4. terrängen till förslaget
+
+FORMAT_TERRANG_FORSLAG: Final[str] = "floden-import3d-terrang/v1"
+STANDARD_SKARV_M: Final[float] = 10.0
+
+
+def _kantskillnad(
+    app: FlodenApiApp, pid: str, terrang: Mapping[str, Any], ring: Sequence[tuple[float, float]]
+) -> dict[str, Any]:
+    """Terrängen minus projektets befintliga mark (`terrang.tif`) i punkter strax innanför
+    terrängytans kant: där skarven ligger. Ger median, kvantiler och antal punkter."""
+    import numpy as np  # noqa: PLC0415
+    from shapely.geometry import Polygon  # noqa: PLC0415
+
+    from lapp.hojdraster import sampla  # noqa: PLC0415
+
+    try:
+        delar = app.kartverktyg._terrang_cache(pid)
+    except FlodenWebbFel:
+        delar = []
+    if not delar:
+        return {"punkter": 0}
+    cell = float(terrang["transform"][0])
+    inre = Polygon(ring).buffer(-cell)
+    if inre.is_empty:
+        return {"punkter": 0}
+    kant = (
+        inre.exterior
+        if inre.geom_type == "Polygon"
+        else max(inre.geoms, key=lambda g: g.area).exterior
+    )
+    langd = kant.length
+    antal = int(min(20_000, max(4, langd / cell)))
+    pts = [kant.interpolate(i * langd / antal) for i in range(antal)]
+    xs = np.array([p.x for p in pts])
+    ys = np.array([p.y for p in pts])
+    zt = sampla(terrang, xs, ys)
+    zb = np.full(xs.shape, np.nan)
+    for arr, g in delar:
+        kol = np.floor((xs - g.x_min) / g.pixelstorlek_x).astype(int)
+        rad = np.floor((g.y_max - ys) / g.pixelstorlek_y).astype(int)
+        inom = (kol >= 0) & (kol < arr.shape[1]) & (rad >= 0) & (rad < arr.shape[0]) & np.isnan(zb)
+        zb[inom] = arr[rad[inom], kol[inom]]
+    d = zt - zb
+    d = d[np.isfinite(d)]
+    ut: dict[str, Any] = {"punkter": int(d.size), "kantpunkter": antal}
+    if d.size:
+        ut.update(
+            {
+                "median_m": float(np.median(d)),
+                "p05_m": float(np.quantile(d, 0.05)),
+                "p95_m": float(np.quantile(d, 0.95)),
+                "max_abs_m": float(np.max(np.abs(d))),
+            }
+        )
+    return ut
+
+
+def projektets_cellstorlek(app: FlodenApiApp, pid: str) -> float | None:
+    try:
+        delar = app.kartverktyg._terrang_cache(pid)
+    except FlodenWebbFel:
+        return None
+    return float(delar[0][1].pixelstorlek_x) if delar else None
+
+
+def terrang_till_forslag(
+    app: FlodenApiApp, projekt_id: str, uppladdning_id: str, kropp: bytes
+) -> dict[str, Any]:
+    """`POST /api/projekt/<id>/cad/3d/<uppladdning_id>/terrang`: gör den importerade terrängen
+    till en markyta för förslaget (K9 `markhojd` med `terrang`, `lapp.hojdraster`).
+
+    Kroppen (valfri): `cellstorlek_m` (förval projektets), `skarv_m` (förval 10) och
+    `z_justering_m` (läggs till terrängen, t.ex. minus kantens medianskillnad). Svaret har ytan
+    som GeoJSON-feature med egenskaperna, och höjdskillnaden mot befintlig mark längs kanten före
+    och efter justeringen."""
+    import numpy as np  # noqa: PLC0415
+    import rasterio  # noqa: PLC0415
+
+    from lapp.hojdraster import forbered_terrang  # noqa: PLC0415
+    from lapp.kontrakt import LappFel  # noqa: PLC0415
+
+    pid = _validera_projekt(app, projekt_id)
+    mapp = _uppladdningsmapp(app, pid, uppladdning_id)
+    tif = mapp / "terrang.tif"
+    if not tif.is_file():
+        raise FlodenWebbFel(
+            "Importen har ingen terräng: ge ett lager rollen Terräng och importera igen.",
+            status_kod=404,
+        )
+    data = _tolka_json(kropp) if kropp.strip() else {}
+    proj_cell = projektets_cellstorlek(app, pid)
+    cell = _tal(data.get("cellstorlek_m"), "cellstorlek_m", standard=proj_cell or 1.0, minst=0.1)
+    skarv = _tal(data.get("skarv_m"), "skarv_m", standard=STANDARD_SKARV_M, minst=0.0)
+    if skarv > 200.0:
+        raise FlodenWebbFel("skarv_m får vara högst 200 m.", status_kod=400)
+    justering = _tal(data.get("z_justering_m"), "z_justering_m", standard=0.0)
+    if abs(justering) > 100.0:
+        raise FlodenWebbFel("z_justering_m får vara högst ±100 m.", status_kod=400)
+
+    with rasterio.open(tif) as ds:
+        z = ds.read(1).astype(np.float64)
+        t = ds.transform
+        transform = (t.a, t.b, t.c, t.d, t.e, t.f)
+    with app.fragor.tung_plats("3D-terrängen"):
+        try:
+            fore = forbered_terrang(z, transform, cellstorlek_m=cell)
+            kant_fore = _kantskillnad(app, pid, fore.terrang, fore.polygon)
+            klar = (
+                forbered_terrang(z + justering, transform, cellstorlek_m=cell)
+                if justering
+                else fore
+            )
+        except LappFel as exc:
+            raise FlodenWebbFel(
+                f"Terrängen kan inte läggas i förslaget: {exc}", status_kod=400
+            ) from exc
+        kant_efter = _kantskillnad(app, pid, klar.terrang, klar.polygon) if justering else kant_fore
+
+    egenskaper = {"terrang": {**klar.terrang, "skarv_m": skarv}}
+    meta = json.loads((mapp / "meta.json").read_text(encoding="utf-8"))
+    ring = [[x, y] for x, y in klar.polygon]
+    return {
+        "format": FORMAT_TERRANG_FORSLAG,
+        "projekt_id": pid,
+        "filnamn": meta.get("filnamn"),
+        "feature": {
+            "type": "Feature",
+            "geometry": {"type": "Polygon", "coordinates": [ring]},
+            "properties": {"roll": "mark", "lager_namn": "Terräng (3D-import)", **egenskaper},
+        },
+        "cellstorlek_m": cell,
+        "projektets_cellstorlek_m": proj_cell,
+        "skarv_m": skarv,
+        "z_justering_m": justering,
+        "terrang": klar.som_dict(),
+        "kant_fore_justering": kant_fore,
+        "kant": kant_efter,
+    }
+
+
 __all__ = [
     "FLODEN_MAX_3D_IMPORT_MB_ENV",
     "FORMAT_LAS_3D",
+    "FORMAT_TERRANG_FORSLAG",
     "STANDARD_MAX_3D_IMPORT_MB",
     "TILLATNA_3D_ANDELSER",
     "ar_3d_uppladdning",
@@ -482,4 +624,5 @@ __all__ = [
     "lagerregler_fran_val",
     "las_3d_uppladdning",
     "max_3d_import_bytes",
+    "terrang_till_forslag",
 ]

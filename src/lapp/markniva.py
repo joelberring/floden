@@ -155,12 +155,25 @@ def lutning_z(
 def _z_ny(
     yta: HojdYta, x: NDArray[np.float64], y: NDArray[np.float64], z_bas: NDArray[np.float64]
 ) -> NDArray[np.float64]:
-    """Ytans nivå i (x, y): plan, lutande yta eller basens höjd plus `delta_m`."""
+    """Ytans nivå i (x, y): plan, lutande yta, basens höjd plus `delta_m` eller inbäddad
+    terräng (där terrängen saknar höjd: basens höjd)."""
+    if yta.terrang is not None:
+        from lapp.hojdraster import sampla  # noqa: PLC0415
+
+        zt = sampla(yta.terrang, x, y)
+        return np.asarray(np.where(np.isfinite(zt), zt, z_bas), dtype=np.float64)
     if yta.lutning is not None:
         return lutning_z(yta.lutning, x, y)
     if yta.delta_m is not None:
         return np.asarray(z_bas + float(yta.delta_m), dtype=np.float64)
     return np.full(x.shape, float(yta.hojd_rh2000 or 0.0), dtype=np.float64)
+
+
+def _skarv_m(yta: HojdYta) -> float:
+    """Skarvens bredd (m) för en terräng: `terrang.skarv_m`, förval 0 (hård kant)."""
+    if yta.terrang is None:
+        return 0.0
+    return float(yta.terrang.get("skarv_m") or 0.0)
 
 
 # ---------------------------------------------------------------------------- raster
@@ -449,6 +462,8 @@ def tillampa_markniva(
         + 2.0 * max(dx, dy)
     )
     reach = 0.5 * math.hypot(dx, dy) + 1e-6
+    if yta.terrang is not None:
+        reach = max(reach, _skarv_m(yta) + 2.0 * max(dx, dy))
     bredd_max = 0.0
     if har_slant:
         kx, ky = _tata_kant(ring, 0.5 * min(dx, dy))
@@ -507,11 +522,38 @@ def tillampa_markniva(
     ytmask = np.zeros(inne.shape, dtype=bool)  # celler som får ytans markslag och osäkerhet
     slantmask = np.zeros(inne.shape, dtype=bool)
 
-    if not har_slant:
+    if yta.terrang is not None:
+        # Terräng (lapp.hojdraster): skarven jämnas inåt. På avståndet d innanför kanten är
+        # z = z_bas + w · (z_terräng − z_bas) med w = min(d / skarv_m, 1), så ytan möter den
+        # befintliga marken utan kant. Befintliga hus (markslag byggnad) behålls.
+        hus = slag_f == MARKSLAG_BYGGNAD
         f = np.where(inne, 1.0, 0.0)
         rand = np.isfinite(dist) & (dist <= 0.5 * math.hypot(dx, dy) + 1e-6)
         if np.any(rand):
             f[rand] = tackningsandel(ring, sx[rand], sy[rand], dx, dy)
+        f[hus] = 0.0
+        skarv = _skarv_m(yta)
+        if skarv > 0.0:
+            w = np.where(np.isfinite(dist), np.clip(dist / skarv, 0.0, 1.0), 1.0)
+            g = np.where(inne, w, 0.0)
+        else:
+            g = f
+        g[hus] = 0.0
+        beror = g > 0.0
+        with np.errstate(invalid="ignore"):
+            ny_z = np.where(
+                beror,
+                np.where(np.isfinite(zb), zb + g * (zn - zb), zn),
+                zb,
+            )
+        ytmask = (f >= 0.5) & ~hus
+    elif not har_slant:
+        f = np.where(inne, 1.0, 0.0)
+        rand = np.isfinite(dist) & (dist <= 0.5 * math.hypot(dx, dy) + 1e-6)
+        if np.any(rand):
+            f[rand] = tackningsandel(ring, sx[rand], sy[rand], dx, dy)
+        if yta.terrang is not None:
+            f[slag_f == MARKSLAG_BYGGNAD] = 0.0
         hel = f >= 1.0 - 1e-12
         delvis = (f > 0.0) & ~hel
         ny_z[hel] = zn[hel]
@@ -520,6 +562,9 @@ def tillampa_markniva(
         ytmask = f >= 0.5
         beror = f > 0.0
     else:
+        if yta.terrang is not None:
+            # En terräng ersätter marken, inte befintliga hus (de rivs eller ändras för sig).
+            inne = inne & (slag_f != MARKSLAG_BYGGNAD)
         ny_z[inne] = zn[inne]
         ytmask = inne
         beror = inne.copy()

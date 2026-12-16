@@ -9,12 +9,15 @@
  *    inmätta träd). Rollerna gissas aldrig: förslagen är bara förifyllda val.
  * 3. `POST .../cad/3d/importera` ger samma svar som CAD/BIM-importen; husen läggs i ritlagret och
  *    terrängen och modellen kan hämtas som GeoTIFF och GeoPackage.
+ * 4. `POST .../cad/3d/<uppladdning_id>/terrang` gör terrängen till en markyta i förslaget (K9
+ *    `markhojd.terrang`) med en skarv där höjden går jämnt över till befintlig mark, och visar
+ *    höjdskillnaden mot befintlig mark längs kanten så att en fel Z syns innan den läggs in.
  *
  * Inga WebGL-/Vite-specifika statiska importer, så modulen kan testas direkt i Node (`npm test`).
  */
 import { esc } from "../sidor.ts";
 import { formatera } from "../tal.ts";
-import type { CadImportSvar, CadImportUtfall } from "./cadbim.ts";
+import type { CadImportFeature, CadImportSvar, CadImportUtfall } from "./cadbim.ts";
 
 export const MODELL3D_ACCEPT = ".3dm,.glb,.gltf,.obj,.zip";
 
@@ -71,8 +74,34 @@ export interface Import3dRapport {
 
 export type Import3dSvar = CadImportSvar & { import3d: Import3dRapport };
 
+/** Höjdskillnad terrängen minus befintlig mark i punkter strax innanför terrängytans kant. */
+export interface TerrangKant {
+  punkter: number;
+  kantpunkter?: number;
+  median_m?: number;
+  p05_m?: number;
+  p95_m?: number;
+  max_abs_m?: number;
+}
+
+/** Svar från `POST .../cad/3d/<uppladdning_id>/terrang` (`floden-import3d-terrang/v1`). */
+export interface TerrangForslagSvar {
+  format: string;
+  feature: { type: "Feature"; geometry: { type: "Polygon"; coordinates: number[][][] }; properties: Record<string, unknown> };
+  cellstorlek_m: number;
+  projektets_cellstorlek_m: number | null;
+  skarv_m: number;
+  z_justering_m: number;
+  terrang: { cellstorlek_m: number; celler: number; fyllda_celler: number; area_m2: number; kodad_byte: number };
+  kant_fore_justering: TerrangKant;
+  kant: TerrangKant;
+}
+
+/** Över så här stor medianskillnad längs kanten föreslås en Z-justering. */
+export const TERRANG_KANT_VARNING_M = 0.1;
+
 export interface Modell3dTillstand {
-  laddar: "" | "las" | "importera";
+  laddar: "" | "las" | "importera" | "terrang";
   fel: string | null;
   las: Las3dSvar | null;
   roller: Record<string, Roll3d>;
@@ -87,6 +116,12 @@ export interface Modell3dTillstand {
   upp: "z" | "y";
   svar: Import3dSvar | null;
   inlagt: CadImportUtfall | null;
+  /** Terrängen i förslaget: skarvens bredd, cellstorlek (tom = projektets) och Z-justering, som text. */
+  terrSkarv: string;
+  terrCell: string;
+  terrJust: string;
+  terrSvar: TerrangForslagSvar | null;
+  terrInlagd: boolean;
 }
 
 export function nyttModell3dTillstand(): Modell3dTillstand {
@@ -106,6 +141,11 @@ export function nyttModell3dTillstand(): Modell3dTillstand {
     upp: "z",
     svar: null,
     inlagt: null,
+    terrSkarv: "10",
+    terrCell: "",
+    terrJust: "0",
+    terrSvar: null,
+    terrInlagd: false,
   };
 }
 
@@ -115,6 +155,35 @@ export function modell3dLasUrl(projekt: string, filnamn: string): string {
 
 export function modell3dImportUrl(projekt: string): string {
   return `/api/projekt/${encodeURIComponent(projekt)}/cad/3d/importera`;
+}
+
+export function modell3dTerrangUrl(projekt: string, uppladdning: string): string {
+  return `/api/projekt/${encodeURIComponent(projekt)}/cad/3d/${encodeURIComponent(uppladdning)}/terrang`;
+}
+
+/** Kroppen till `POST .../terrang`; kastar `Error` vid tal som inte går att läsa. */
+export function byggTerrangKropp(t: Modell3dTillstand): Record<string, number> {
+  const kropp: Record<string, number> = {};
+  const las = (text: string, namn: string): number | null => {
+    if (!text.trim()) return null;
+    const v = talEllerNull(text);
+    if (v === null) throw new Error(`${namn}: skriv ett tal, till exempel 10.`);
+    return v;
+  };
+  const skarv = las(t.terrSkarv, "Skarvens bredd");
+  if (skarv !== null) kropp.skarv_m = skarv;
+  const cell = las(t.terrCell, "Cellstorlek");
+  if (cell !== null) kropp.cellstorlek_m = cell;
+  const just = las(t.terrJust, "Z-justering");
+  if (just !== null && just !== 0) kropp.z_justering_m = just;
+  return kropp;
+}
+
+/** Z-justering som tar bort kantens medianskillnad, eller null när den redan är liten. */
+export function foreslagenZJustering(svar: TerrangForslagSvar): number | null {
+  const m = svar.kant.median_m;
+  if (m === undefined || Math.abs(m) < TERRANG_KANT_VARNING_M) return null;
+  return Math.round((svar.z_justering_m - m) * 100) / 100;
 }
 
 /** Förifyllda roller ur serverns förslag; lager utan förslag blir `ignorera` (syns i listan). */
@@ -130,12 +199,15 @@ export function tillampaLas(t: Modell3dTillstand, las: Las3dSvar): void {
   t.roller = forvaldaRoller(las.lager);
   t.svar = null;
   t.inlagt = null;
+  t.terrSvar = null;
+  t.terrInlagd = false;
   t.fel = null;
   t.geoLage = las.georeferens ? "fil" : "angiven";
 }
 
 function talEllerNull(text: string): number | null {
-  const ren = text.trim().replace(/\s+/g, "").replace(",", ".");
+  // Minustecken (U+2212) och tankstreck som formatera() och inklistrad text kan ge.
+  const ren = text.trim().replace(/\s+/g, "").replace(/[\u2212\u2013]/g, "-").replace(",", ".");
   if (!ren) return null;
   const v = Number(ren);
   return Number.isFinite(v) ? v : null;
@@ -230,7 +302,7 @@ function resultatHtml(t: Modell3dTillstand): string {
     lankar.push(`<a class="flode-knapp liten ar-cadbim-export-lank" href="${esc(r.nedladdningar.terrang)}" download>Terräng <span>.tif</span></a>`);
   }
   const inlagt = t.inlagt
-    ? `<p class="flode-liten">Tillagt i ritlagret: <strong>${esc(formatera(t.inlagt.antalHus, 0))} hus</strong>. Träd och terräng läggs inte i ritlagret; hämta dem nedan.</p>`
+    ? `<p class="flode-liten">Tillagt i ritlagret: <strong>${esc(formatera(t.inlagt.antalHus, 0))} hus</strong>. Träd läggs inte i ritlagret; hämta dem nedan. Terrängen läggs in i förslaget längre ner.</p>`
     : "";
   const varningar = s.varningar.length
     ? `<ul class="flode-liten flode-dampad ar-gyf-varningar">${s.varningar.map((v) => `<li>${esc(v)}</li>`).join("")}</ul>`
@@ -239,7 +311,61 @@ function resultatHtml(t: Modell3dTillstand): string {
     <ul class="flode-liten ar-m3d-sammanfattning">${rader.join("")}</ul>
     ${inlagt}
     ${lankar.length ? `<div class="ar-cadbim-export-grid">${lankar.join("")}</div>` : ""}
-    ${varningar}`;
+    ${varningar}
+    ${terr ? terrangHtml(t) : ""}`;
+}
+
+function kantText(k: TerrangKant): string {
+  if (!k.punkter || k.median_m === undefined) return "kunde inte jämföras (projektet saknar befintlig mark här)";
+  // Under en halv centimeter visas 0,00 och inte −0,00.
+  const m = (v: number | undefined): string => (v === undefined ? "–" : formatera(Math.abs(v) < 0.005 ? 0 : v, 2));
+  return `median ${m(k.median_m)} m, 5–95 % ${m(k.p05_m)} till ${m(k.p95_m)} m (${formatera(k.punkter, 0)} punkter)`;
+}
+
+/** Avsnittet som lägger terrängen i förslaget som markyta med skarv. */
+export function terrangHtml(t: Modell3dTillstand): string {
+  const upptagen = t.laddar !== "";
+  const ts = t.terrSvar;
+  const proj = ts?.projektets_cellstorlek_m;
+  const status = t.laddar === "terrang" ? `<p class="flode-liten flode-dampad" role="status">Förbereder terrängen …</p>` : "";
+  let resultat = "";
+  if (ts) {
+    const forslag = foreslagenZJustering(ts);
+    const justKnapp =
+      forslag !== null
+        ? `<button type="button" class="flode-knapp liten" id="ar-m3d-tjustera" data-just="${forslag}"${upptagen ? " disabled" : ""}>Justera Z till ${esc(formatera(forslag, 2))} m</button>`
+        : "";
+    const varning =
+      forslag !== null
+        ? `<p class="flode-liten flode-ruta varning">Terrängen ligger ${esc(formatera(Math.abs(ts.kant.median_m ?? 0), 2))} m ${(ts.kant.median_m ?? 0) > 0 ? "över" : "under"} befintlig mark längs kanten. Är det inte avsiktligt är modellens Z troligen fel; justera innan du lägger in den.</p>`
+        : "";
+    resultat = `
+      <ul class="flode-liten ar-m3d-sammanfattning">
+        <li><strong>Yta:</strong> ${esc(formatera(ts.terrang.area_m2, 0))} m², ${esc(formatera(ts.terrang.celler, 0))} celler à ${esc(formatera(ts.cellstorlek_m, 2))} m${ts.terrang.fyllda_celler ? `, ${esc(formatera(ts.terrang.fyllda_celler, 0))} hål fyllda` : ""}</li>
+        <li><strong>Mot befintlig mark vid kanten:</strong> ${esc(kantText(ts.kant))}</li>
+        ${ts.z_justering_m ? `<li><strong>Före Z-justering (${esc(formatera(ts.z_justering_m, 2))} m):</strong> ${esc(kantText(ts.kant_fore_justering))}</li>` : ""}
+      </ul>
+      ${varning}
+      ${justKnapp}`;
+  }
+  const inlagd = t.terrInlagd
+    ? `<p class="flode-liten">Terrängen ligger i förslagets lager <strong>Mark</strong>. Befintliga hus står kvar. Granska skarven med skarvkontrollen efter nästa körning.</p>`
+    : "";
+  return `
+    <div class="ar-m3d-terrang" id="ar-m3d-terrang">
+      <span class="ar-sektion-rubrik">Terrängen i förslaget</span>
+      <p class="flode-liten flode-dampad">Den bearbetade terrängen blir en markyta. Innanför ytans kant går höjden jämnt över från befintlig mark till terrängen på skarvens bredd, så att inget trappsteg eller dike vid kanten fångar vatten.</p>
+      <div class="ar-cadbim-ursprung-grid">
+        <label class="flode-liten">Skarvens bredd (m)<input id="ar-m3d-tskarv" type="text" inputmode="decimal" value="${esc(t.terrSkarv)}" /></label>
+        <label class="flode-liten">Cellstorlek (m)<input id="ar-m3d-tcell" type="text" inputmode="decimal" value="${esc(t.terrCell)}" placeholder="${proj ? esc(formatera(proj, 2)) : "projektets"}" /></label>
+        <label class="flode-liten">Z-justering (m)<input id="ar-m3d-tjust" type="text" inputmode="decimal" value="${esc(t.terrJust)}" /></label>
+      </div>
+      <div class="ar-cadbim-importrad">
+        <button type="button" class="flode-knapp liten" id="ar-m3d-tkontroll"${upptagen ? " disabled" : ""}>Jämför med befintlig mark</button>
+        <button type="button" class="flode-knapp liten primar" id="ar-m3d-tlagg"${upptagen || t.terrInlagd ? " disabled" : ""}>Lägg in terrängen i förslaget</button>
+      </div>
+      ${status}${resultat}${inlagd}
+    </div>`;
 }
 
 /** HTML för 3D-avsnittet i CAD/BIM-panelen. */
@@ -417,7 +543,45 @@ export function koppla3dImport(behallare: HTMLElement, opts: Modell3dKopplingOpt
       });
       if (nr !== seq) return;
       t.svar = svar;
+      t.terrSvar = null;
+      t.terrInlagd = false;
       t.inlagt = opts.onImporterat(svar);
+    } catch (e) {
+      if (nr !== seq) return;
+      t.fel = e instanceof Error ? e.message : String(e);
+    } finally {
+      if (nr === seq) {
+        t.laddar = "";
+        opts.rita();
+      }
+    }
+  };
+
+  const terrang = async (laggIn: boolean): Promise<void> => {
+    const uppl = t.las?.uppladdning_id;
+    if (!uppl || !t.svar) return;
+    const nr = ++seq;
+    try {
+      let svar = t.terrSvar;
+      if (!svar) {
+        const kropp = byggTerrangKropp(t);
+        t.laddar = "terrang";
+        t.fel = null;
+        opts.rita();
+        const { lasJson } = await import("../api.ts");
+        svar = await lasJson<TerrangForslagSvar>(modell3dTerrangUrl(opts.projekt, uppl), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(kropp),
+        });
+        if (nr !== seq) return;
+        t.terrSvar = svar;
+      }
+      if (laggIn && t.svar) {
+        const f = svar.feature as CadImportFeature;
+        opts.onImporterat({ ...t.svar, features: [f], geojson: { type: "FeatureCollection", features: [f] } });
+        t.terrInlagd = true;
+      }
     } catch (e) {
       if (nr !== seq) return;
       t.fel = e instanceof Error ? e.message : String(e);
@@ -432,11 +596,21 @@ export function koppla3dImport(behallare: HTMLElement, opts: Modell3dKopplingOpt
   behallare.addEventListener(
     "click",
     (h) => {
-      const m = (h.target as Element).closest<HTMLElement>("#ar-m3d-valj, #ar-m3d-kp-valj, #ar-m3d-importera");
+      const m = (h.target as Element).closest<HTMLElement>(
+        "#ar-m3d-valj, #ar-m3d-kp-valj, #ar-m3d-importera, #ar-m3d-tkontroll, #ar-m3d-tlagg, #ar-m3d-tjustera",
+      );
       if (!m) return;
       if (m.id === "ar-m3d-valj") behallare.querySelector<HTMLInputElement>("#ar-m3d-fil")?.click();
       else if (m.id === "ar-m3d-kp-valj") behallare.querySelector<HTMLInputElement>("#ar-m3d-kp")?.click();
-      else void importera();
+      else if (m.id === "ar-m3d-tkontroll") {
+        t.terrSvar = null;
+        void terrang(false);
+      } else if (m.id === "ar-m3d-tlagg") void terrang(true);
+      else if (m.id === "ar-m3d-tjustera") {
+        t.terrJust = formatera(Number(m.dataset.just ?? "0"), 2);
+        t.terrSvar = null;
+        void terrang(false);
+      } else void importera();
     },
     { signal: opts.signal },
   );
@@ -450,6 +624,13 @@ export function koppla3dImport(behallare: HTMLElement, opts: Modell3dKopplingOpt
       else if (el.id === "ar-m3d-z") t.z = el.value;
       else if (el.id === "ar-m3d-upplosning") t.upplosning = el.value;
       else if (el.id === "ar-m3d-minarea") t.minArea = el.value;
+      else if (el.id === "ar-m3d-tskarv" || el.id === "ar-m3d-tcell" || el.id === "ar-m3d-tjust") {
+        if (el.id === "ar-m3d-tskarv") t.terrSkarv = el.value;
+        else if (el.id === "ar-m3d-tcell") t.terrCell = el.value;
+        else t.terrJust = el.value;
+        // Inställningarna ändrades: nästa knapptryck hämtar terrängen på nytt.
+        t.terrSvar = null;
+      }
     },
     { signal: opts.signal },
   );
