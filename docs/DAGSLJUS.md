@@ -130,8 +130,9 @@ till max `3.0471607379160357` / MAE `0.1791414926518975` procentenheter (`docs/v
 Utan `terrang.tif` (K1 v1) används bara rastret.
 
 **Punkter nära mark (2026-12-15):** K11-fasadpunkter som ligger under `VSC_NARA_MARK_M = 1 m` över `terrang.tif` i
-sin cell får status `nara_mark` och ingen VSC (Joels beslut; K11 räknar våningar från byggnadens markhöjd, så i en slänt
-kan bottenvåningens punkt hamna i marknivå). Punkter ur en CSV-fil räknas som de är. Med båda ändringarna klarade
+sin cell får status `nara_mark` och ingen VSC (Joels beslut). Sedan K11 v2 (2026-12-16) räknas våningarna från den
+lokala marken utanför fasaden, så det händer bara där marken i punktens egen cell ligger högre än 0,5 m ut (branta
+slänter, stödmurar). Punkter ur en CSV-fil räknas som de är. Med båda ändringarna klarade
 Haga alla delkrav mot Radiance: VSC max `0.8627980159296733`, MAE `0.14466898078992163` procentenheter.
 
 ## 6. Soltimmar (`matt.SoltimmarAckumulator`)

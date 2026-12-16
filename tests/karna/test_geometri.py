@@ -387,12 +387,29 @@ class TestFasadpunkter(unittest.TestCase):
             hojd_m=hojd, kalla="t",
         )
 
-    def _kor(self, poster: list[ByggnadsPost], steg: float, vh: float) -> Any:
+    def _kor(
+        self,
+        poster: list[ByggnadsPost],
+        steg: float,
+        vh: float,
+        terrang: Any = None,
+        **kw: Any,
+    ) -> Any:
+        """Platt terräng på 10 m (= husens markhöjd) över -10..30 m om inget annat anges.
+
+        `terrang` är en funktion (e, n) -> z i cellens mitt, 1 m celler."""
+        from testsvit.k1_io import skriv_geotiff
+
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         skriv_byggnader_gpkg(tmp / "byggnader.gpkg", poster, (0, 0, 1, 1))
-        (tmp / "terrang.tif").write_bytes(b"")
-        return fasadpunkter([tmp], steg, vh)
+        ec, nc = np.meshgrid(np.arange(-9.5, 30.0, 1.0), np.arange(29.5, -10.0, -1.0))
+        z = np.full(ec.shape, 10.0) if terrang is None else terrang(ec, nc)
+        skriv_geotiff(
+            tmp / "terrang.tif", np.asarray(z, dtype=np.float32), x_min=-10.0, y_max=30.0,
+            pixelstorlek=1.0,
+        )
+        return fasadpunkter([tmp], steg, vh, **kw)
 
     def _kontrollera_utat(self, f: Any, poster: list[ByggnadsPost]) -> None:
         geoms = {p.byggnad_id: p.geometri() for p in poster}
@@ -436,6 +453,59 @@ class TestFasadpunkter(unittest.TestCase):
         f = self._kor([a, b], 1.0, 3.0)
         self.assertEqual(len(f), 2 * 3 * 5)  # 2 hus, 3 fria sidor, 5 punkter, 1 våning
         self.assertFalse(np.any(np.isclose(f.e_m, 5.0)))
+
+    def test_platt_mark_ger_byggnadens_markhojd(self) -> None:
+        p = self._post("b_k", ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)), 9.0)
+        f = self._kor([p], 2.0, 3.0)
+        np.testing.assert_allclose(f.mark_rh2000, 10.0)
+        self.assertEqual(set(f.mark_kalla.tolist()), {"terrang"})
+        np.testing.assert_allclose(f.z_rh2000, f.mark_rh2000 + f.hojd_over_mark_m)
+
+    def test_slant_vaningar_fran_lokal_mark(self) -> None:
+        # Marken faller 1 m per meter österut (z = 12 - e i cellmitten). Huset: mark 10, tak 19.
+        def slant(e: Any, n: Any) -> Any:
+            return np.clip(12.0 - e, -5.0, 14.0)
+
+        p = self._post("b_s", ((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)), 9.0)
+        f = self._kor([p], 10.0, 3.0, terrang=slant)
+        vast = np.isclose(f.normal_azimut_grader, 270.0)
+        ost = np.isclose(f.normal_azimut_grader, 90.0)
+        # Väster: provcell mitt -0,5 -> z = 12,5; floor(6,5 / 3) = 2 våningar på 14 och 17.
+        np.testing.assert_allclose(f.mark_rh2000[vast], 12.5)
+        np.testing.assert_allclose(f.z_rh2000[vast], [14.0, 17.0])
+        # Öster: provcell e = 10,5 -> z = 1,5; floor((19 - 1,5) / 3) = 5 våningar.
+        np.testing.assert_allclose(f.mark_rh2000[ost], 1.5)
+        np.testing.assert_allclose(f.z_rh2000[ost], [3.0, 6.0, 9.0, 12.0, 15.0])
+        np.testing.assert_allclose(f.hojd_over_mark_m[ost], [1.5, 4.5, 7.5, 10.5, 13.5])
+        self.assertEqual(f.vaning[ost].tolist(), [1, 2, 3, 4, 5])
+        # Förut: alla fasader 11,5 / 14,5 / 17,5 oavsett marken.
+
+    def test_slant_med_registrets_vaningar(self) -> None:
+        # Med `vaningar = 3` får nedförssidan de hela våningar som marken ligger under markhöjden.
+        def slant(e: Any, n: Any) -> Any:
+            return np.clip(12.0 - e, -5.0, 14.0)
+
+        p = ByggnadsPost(
+            byggnad_id="b_v", polygon=((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)),
+            takhojd_rh2000=19.0, markhojd_rh2000=10.0, hojd_m=9.0, kalla="t", vaningar=3,
+        )
+        f = self._kor([p], 10.0, 3.0, terrang=slant)
+        ost = np.isclose(f.normal_azimut_grader, 90.0)
+        # mark 1,5: (10 - 1,5) / 3 = 2,83 -> 2 extra våningar, totalt 5.
+        np.testing.assert_allclose(f.z_rh2000[ost], [3.0, 6.0, 9.0, 12.0, 15.0])
+
+    def test_mark_over_taket_ger_inga_punkter(self) -> None:
+        p = self._post("b_g", ((0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)), 3.0)
+        f = self._kor([p], 2.0, 3.0, terrang=lambda e, n: np.full(e.shape, 20.0))
+        self.assertEqual(len(f), 0)
+
+    def test_utanfor_terrangen_faller_tillbaka_pa_markhojd(self) -> None:
+        nan = np.float32("nan")
+        p = self._post("b_n", ((0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)), 6.0)
+        f = self._kor([p], 2.0, 3.0, terrang=lambda e, n: np.full(e.shape, nan))
+        self.assertEqual(set(f.mark_kalla.tolist()), {"byggnad"})
+        np.testing.assert_allclose(f.mark_rh2000, 10.0)
+        self.assertEqual(len(f), 8 * 2)
 
     def test_geoparquet(self) -> None:
         p = self._post("b_k", ((0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)), 3.0)
