@@ -110,7 +110,7 @@ tips = [
   "”Sparade förslag” öppnar, byter namn på och tar bort förslag. ”Nytt tomt förslag” börjar om.",
   "Takformen påverkar 3D-vyn. Takvattnet räknas för sadeltak, pulpettak och mansardtak som för brutet tak.",
   "”Tangenter” i panelen visar och byter kortkommandona; ”Återställ förval” tar tillbaka dem.",
-  "”Lager och underlag” har projektets lager och ”Lägg till underlag från en tjänst” för en egen WMS-tjänst. ”CAD / BIM (import & export)” läser in GeoPackage, DXF, IFC och LandXML till ritlagren och exporterar förslaget.",
+  "”Lager och underlag” har projektets lager och ”Lägg till underlag från en tjänst” för en egen WMS-tjänst. ”CAD / BIM / 3D (import & export)” läser in GeoPackage, DXF, IFC och LandXML till ritlagren och exporterar förslaget. Under ”3D-modell” läser du in en detaljerad modell från Rhino (.3dm), glTF (.glb, .gltf), OBJ eller en zip: välj roll för varje lager (Byggnad, Terräng, Träd eller Ignorera), ange var modellen ligger (från filen, origo E, N, Z eller kontrollpunkter) och tryck ”Importera till ritlagret”. Husen hamnar i förslaget; terrängen och träden kan hämtas som filer.",
   "Markhöjden under pekaren står i meter i RH 2000. ”Ordlista och begrepp” längst ned i panelen förklarar förkortningarna.",
 ]
 kallor = [

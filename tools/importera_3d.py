@@ -1,4 +1,4 @@
-"""Importerar en detaljerad 3D-modell (Rhino .3dm, glTF .glb/.gltf) till K50 i EPSG:3011.
+"""Importerar en detaljerad 3D-modell (Rhino .3dm, glTF .glb/.gltf, OBJ, zip) till K50 i EPSG:3011.
 
 Byggnader blir fotavtryck med takhöjd, terrängen ett höjdraster och träden punkter med höjd och
 krondiameter (`src/lapp/modell3d.py`, docs/CAD-BIM.md). Resultatet skrivs som GeoPackage, som
@@ -19,6 +19,8 @@ Saknar filen georeferens kan förskjutningen skattas ur kontrollpunkter i en Geo
 inmätta träd) i stället för `--ursprung`: `--kontrollpunkter trad.gpkg[:lager] --z0 0`. Då paras
 modellens träd ihop med punkterna och avvikelserna skrivs i rapporten; bedöm dem innan du går
 vidare.
+OBJ-filer från Blender eller SketchUp har oftast Y upp: lägg till `--upp y`. En zip med exakt en
+modellfil (t.ex. `.gltf` med `.bin`) packas upp först. Samma import finns i webben (CAD / BIM / 3D).
 `.3dm` kräver `pip install -e '.[rhino]'`.
 """
 
@@ -47,7 +49,8 @@ def _kontrollpunkter(spec: str) -> tuple[object, str]:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    p.add_argument("fil", type=Path, help=".3dm, .glb eller .gltf")
+    p.add_argument("fil", type=Path, help=".3dm, .glb, .gltf, .obj eller .zip")
+    p.add_argument("--upp", choices=("z", "y"), default="z", help="uppaxel i en OBJ-fil")
     p.add_argument("--lista-lager", action="store_true", help="visa lager och förslag på roller")
     p.add_argument(
         "--roll",
@@ -67,18 +70,24 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rapport", type=Path, help="redovisning som JSON (annars till stdout)")
     a = p.parse_args(argv)
 
+    import tempfile  # noqa: PLC0415
+
     from lapp.cad_bim import CadBimFel, exportera_k50_till_gpkg  # noqa: PLC0415
     from lapp.modell3d import (  # noqa: PLC0415
         Georeferens,
         foresla_lagerroller,
         importera_3d,
         las_3d,
+        packa_upp_3d_zip,
         skatta_forskjutning,
         skriv_terrang_geotiff,
         tolka_lagerroller,
     )
 
+    tmp = tempfile.TemporaryDirectory(prefix="floden-3d-")
     try:
+        if a.fil.suffix.lower() == ".zip":
+            a.fil = packa_upp_3d_zip(a.fil, tmp.name)
         if a.lista_lager:
             last = las_3d(a.fil, roller=[("*", "ignorera")])
             forslag = foresla_lagerroller(last.lagernamn)
@@ -104,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.ursprung and a.kontrollpunkter:
             p.error("ange antingen --ursprung eller --kontrollpunkter")
         skattning = None
-        last = las_3d(a.fil, roller=regler)
+        last = las_3d(a.fil, roller=regler, obj_upp=a.upp)
         if a.ursprung:
             geo = Georeferens(*a.ursprung)
         elif a.kontrollpunkter:
@@ -148,6 +157,8 @@ def main(argv: list[str] | None = None) -> int:
     except CadBimFel as exc:
         print(f"Fel: {exc}", file=sys.stderr)
         return 2
+    finally:
+        tmp.cleanup()
 
     text = json.dumps(rapport, ensure_ascii=False, indent=2)
     if a.rapport:

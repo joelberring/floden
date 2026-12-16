@@ -568,3 +568,110 @@ def test_verktyget_skriver_gpkg_som_floden_laser(
     rapport = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
     assert rapport["format"] == "floden-import3d/v1"
     assert rapport["antal"] == {"byggnader": 1, "trad": 0}
+
+
+# ---------------------------------------------------------------------------
+# Wavefront OBJ och zip
+# ---------------------------------------------------------------------------
+
+
+def test_obj_fran_flodens_egen_export_tillbaka_med_kand_geometri(tmp_path: Path) -> None:
+    from lapp.cad_bim import exportera_3d_obj
+    from lapp.modell3d import las_obj
+
+    hus = K50Byggnad(
+        "hus",
+        Polygon([(E0 + 10, N0 + 10), (E0 + 30, N0 + 10), (E0 + 30, N0 + 22), (E0 + 10, N0 + 22)]),
+        15.0,
+        12.5,
+    )
+    fil = tmp_path / "forslag.obj"
+    exportera_3d_obj(fil, byggnader=[hus])
+    last = las_obj(fil)
+    assert last.filtyp == "obj"
+    assert last.georeferens is not None
+    assert last.georeferens.kalla == "fil (OBJ-kommentar)"
+    res = importera_3d(fil, lagerroller=["*=byggnad"])
+    assert len(res.modell.byggnader) == 1
+    b = res.modell.byggnader[0]
+    assert b.fotavtryck.symmetric_difference(hus.fotavtryck).area < 0.01
+    assert b.z_bas_rh2000_m == pytest.approx(12.5, abs=1e-3)
+    assert b.z_tak_rh2000_m == pytest.approx(27.5, abs=1e-3)
+
+
+def _obj_lada_y_upp(x0: float, z0: float, b: float, d: float, h: float, start: int) -> list[str]:
+    """Låda i en Y-upp-OBJ (som Blender): planet är (x, -z), höjden y."""
+    horn = [
+        (x0, 0, -z0), (x0 + b, 0, -z0), (x0 + b, 0, -(z0 + d)), (x0, 0, -(z0 + d)),
+        (x0, h, -z0), (x0 + b, h, -z0), (x0 + b, h, -(z0 + d)), (x0, h, -(z0 + d)),
+    ]  # fmt: skip
+    ytor = [(1, 2, 3, 4), (5, 6, 7, 8), (1, 2, 6, 5), (2, 3, 7, 6), (3, 4, 8, 7), (4, 1, 5, 8)]
+    rader = [f"v {x} {y} {z}" for x, y, z in horn]
+    rader += ["f " + " ".join(f"{start + i - 1}/1/1" for i in yta) for yta in ytor]
+    return rader
+
+
+def test_obj_y_upp_grupper_och_lager(tmp_path: Path) -> None:
+    from lapp.modell3d import las_obj
+
+    rader = ["# Blender", "o Hus_A", "g Byggnader"]
+    rader += _obj_lada_y_upp(0.0, 0.0, 10.0, 8.0, 12.0, 1)
+    rader += ["o Fonster_A", "g Fonster"]
+    rader += _obj_lada_y_upp(0.0, -0.5, 10.0, 0.5, 2.0, 9)
+    rader += ["o Hus_B", "g Byggnader"]
+    rader += _obj_lada_y_upp(30.0, 0.0, 6.0, 6.0, 20.0, 17)
+    rader += ["l 1 2"]
+    fil = tmp_path / "blender.obj"
+    fil.write_text("\n".join(rader) + "\n", encoding="utf-8")
+
+    lista = las_obj(fil, roller=[("*", "ignorera")])
+    assert lista.lager == {"Byggnader": 24, "Fonster": 12}
+    assert lista.delar == ()
+    assert lista.ej_mesh == {"OBJ 'l'": 1}
+
+    res = importera_3d(
+        las_obj(fil, upp="y"),
+        lagerroller=["Byggnader=byggnad", "Fonster=ignorera"],
+        georeferens=Georeferens(E0, N0, 10.0),
+    )
+    b = sorted(res.modell.byggnader, key=lambda x: x.area_m2)
+    assert [round(x.area_m2, 6) for x in b] == [36.0, 80.0]
+    assert b[1].fotavtryck.bounds == pytest.approx((E0, N0, E0 + 10, N0 + 8))
+    assert b[0].byggnadshojd_m == pytest.approx(20.0)
+    assert b[1].z_bas_rh2000_m == pytest.approx(10.0)
+    # Fel uppaxel ger platta "hus" på höjden 0: därför väljs den uttryckligen.
+    with pytest.raises(CadBimFel, match="upp"):
+        las_obj(fil, upp="x")
+
+
+def test_zip_med_gltf_och_bin_packas_upp_saker(tmp_path: Path) -> None:
+    import zipfile
+
+    from lapp.modell3d import las_3d, packa_upp_3d_zip
+
+    dok = _gltf_dokument()
+    binar = base64.b64decode(dok["buffers"][0]["uri"].split(",", 1)[1])
+    dok["buffers"][0]["uri"] = "modell.bin"
+    z = tmp_path / "modell.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("export/modell.gltf", json.dumps(dok))
+        zf.writestr("export/modell.bin", binar)
+        zf.writestr("__MACOSX/export/._modell.gltf", b"skrap")
+    modellfil = packa_upp_3d_zip(z, tmp_path / "ut")
+    assert modellfil.name == "modell.gltf"
+    assert las_3d(modellfil).lager
+
+    farlig = tmp_path / "farlig.zip"
+    with zipfile.ZipFile(farlig, "w") as zf:
+        zf.writestr("modell.glb", b"glTF")
+        zf.writestr("../utanfor.txt", b"x")
+    with pytest.raises(CadBimFel, match="otillåten"):
+        packa_upp_3d_zip(farlig, tmp_path / "ut2")
+    assert not (tmp_path / "utanfor.txt").exists()
+
+    tva = tmp_path / "tva.zip"
+    with zipfile.ZipFile(tva, "w") as zf:
+        zf.writestr("a.glb", b"glTF")
+        zf.writestr("b.obj", b"v 0 0 0")
+    with pytest.raises(CadBimFel, match="exakt en"):
+        packa_upp_3d_zip(tva, tmp_path / "ut3")

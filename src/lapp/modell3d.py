@@ -1,10 +1,11 @@
-"""Import av detaljerade 3D-modeller (Rhino `.3dm`, glTF `.glb`/`.gltf`) till K50 i EPSG:3011.
+"""Import av detaljerade 3D-modeller (Rhino `.3dm`, glTF `.glb`/`.gltf`, Wavefront `.obj`) till K50.
 
 Floden räknar på en 2,5D-geometri: marken är ett höjdraster, en byggnad är ett fotavtryck med en
 takhöjd och ett träd är en punkt med höjd och krondiameter. En detaljerad 3D-modell (volymer,
 fasader, fönster, takdetaljer, trädkronor som mesh) översätts därför hit, aldrig tvärtom:
 
-1. **Läsning** (`las_3dm`, `las_gltf`): varje mesh blir en `Del3D` med lagernamn, grupp (objekt
+1. **Läsning** (`las_3dm`, `las_gltf`, `las_obj`; `packa_upp_3d_zip` för en zip med modell och
+   buffertar): varje mesh blir en `Del3D` med lagernamn, grupp (objekt
    eller blockinstans) och trianglar i modellens koordinater (meter, Z upp). Rhino-block
    (`InstanceReference`) och glTF-noders transformer tillämpas. Det som inte är mesh (kurvor,
    punkter, Brep utan renderingsmesh) räknas i `ej_mesh`; inget hoppas över i tysthet.
@@ -35,7 +36,9 @@ import base64
 import fnmatch
 import json
 import math
+import re
 import struct
+import zipfile
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -743,14 +746,184 @@ def las_gltf(sokvag: str | Path, *, roller: Sequence[tuple[str, str]] | None = N
     )
 
 
-def las_3d(sokvag: str | Path, *, roller: Sequence[tuple[str, str]] | None = None) -> Last3D:
-    """Läser `.3dm`, `.glb` eller `.gltf` utifrån filändelsen."""
+# ---------------------------------------------------------------------------
+# Läsning: Wavefront OBJ
+# ---------------------------------------------------------------------------
+
+OBJ_UPPAXLAR: tuple[str, ...] = ("z", "y")
+_OBJ_URSPRUNG = re.compile(
+    r"^#\s*Ursprung_(?:EPSG3011_E|EPSG3011_N|RH2000_Z)_m:\s*([-+0-9.eE]+)\s*$"
+)
+
+
+def las_obj(
+    sokvag: str | Path,
+    *,
+    roller: Sequence[tuple[str, str]] | None = None,
+    upp: str = "z",
+) -> Last3D:
+    """Läser Wavefront OBJ (bara `v` och `f`; polygoner trianguleras som solfjädrar).
+
+    Lagret är senaste `g`-namnet (eller `o`-namnet om filen saknar `g`), gruppen senaste `o`.
+    OBJ har ingen bestämd uppaxel: `upp="z"` (förval; Flodens och Rhinos export) läser hörnen som
+    de står, `upp="y"` (Blender, SketchUp och många andra) vänder dem med `(x, y, z) = (x, -z, y)`.
+    Flodens egen OBJ-export bär origo i kommentarer; det blir filens georeferens.
+    """
+    if upp not in OBJ_UPPAXLAR:
+        raise CadBimFel(f"upp måste vara en av {OBJ_UPPAXLAR}, fick '{upp}'.")
+    p = Path(sokvag)
+    horn: list[tuple[float, float, float]] = []
+    # (lager, grupp) -> lista med trianglar som globala hörnindex
+    ytor: dict[tuple[str, str], list[tuple[int, int, int]]] = defaultdict(list)
+    lager_tri: Counter[str] = Counter()
+    ej_mesh: Counter[str] = Counter()
+    ursprung: list[float] = []
+    g_namn: str | None = None
+    o_namn = "standard"
+    har_g = False
+
+    def index(tok: str) -> int:
+        i = int(tok.split("/", 1)[0])
+        return i - 1 if i > 0 else len(horn) + i
+
+    with p.open("r", encoding="utf-8", errors="replace") as fh:
+        for nr, rad in enumerate(fh, start=1):
+            if not rad or rad[0] == "#":
+                if rad.startswith("#"):
+                    m = _OBJ_URSPRUNG.match(rad.strip())
+                    if m:
+                        ursprung.append(float(m.group(1)))
+                continue
+            delar = rad.split()
+            if not delar:
+                continue
+            nyckel = delar[0]
+            try:
+                if nyckel == "v":
+                    horn.append((float(delar[1]), float(delar[2]), float(delar[3])))
+                elif nyckel == "f":
+                    idx = [index(t) for t in delar[1:]]
+                    if len(idx) < 3:
+                        ej_mesh["OBJ-yta med färre än 3 hörn"] += 1
+                        continue
+                    lager = (g_namn if har_g else o_namn) or "standard"
+                    lager_tri[lager] += len(idx) - 2
+                    ytor_lista = ytor[(lager, o_namn)]
+                    for k in range(1, len(idx) - 1):
+                        ytor_lista.append((idx[0], idx[k], idx[k + 1]))
+                elif nyckel == "g":
+                    har_g = True
+                    g_namn = " ".join(delar[1:]) or "standard"
+                elif nyckel == "o":
+                    o_namn = " ".join(delar[1:]) or "standard"
+                elif nyckel in ("l", "p", "curv", "curv2", "surf"):
+                    ej_mesh[f"OBJ '{nyckel}'"] += 1
+            except (IndexError, ValueError) as exc:
+                raise CadBimFel(
+                    f"'{p.name}' rad {nr}: kan inte tolkas ({rad.strip()[:60]})."
+                ) from exc
+
+    if sum(lager_tri.values()) > MAX_TRIANGLAR:
+        raise CadBimFel(f"Modellen har fler än {MAX_TRIANGLAR} trianglar.")
+    alla = np.asarray(horn, dtype=np.float64).reshape(-1, 3)
+    if upp == "y":
+        alla = np.c_[alla[:, 0], -alla[:, 2], alla[:, 1]]
+
+    delar_ut: list[Del3D] = []
+    for (lager, grupp), tri_lista in ytor.items():
+        if roller is not None:
+            roll = roll_for_lager(lager, roller)
+            if roll is None or roll == "ignorera":
+                continue
+        tri = np.asarray(tri_lista, dtype=np.int64)
+        if tri.min() < 0 or tri.max() >= alla.shape[0]:
+            raise CadBimFel(f"'{p.name}': en yta i '{grupp}' pekar på ett hörn som inte finns.")
+        anvanda, ny_tri = np.unique(tri, return_inverse=True)
+        delar_ut.append(
+            Del3D(
+                lager=lager,
+                grupp=grupp,
+                horn_m=alla[anvanda],
+                trianglar=ny_tri.reshape(-1, 3),
+                namn=grupp,
+            )
+        )
+
+    georef = (
+        Georeferens(ursprung[0], ursprung[1], ursprung[2], kalla="fil (OBJ-kommentar)")
+        if len(ursprung) == 3
+        else None
+    )
+    return Last3D(
+        filtyp="obj",
+        delar=tuple(delar_ut),
+        lager=dict(lager_tri),
+        ej_mesh=dict(ej_mesh),
+        georeferens=georef,
+    )
+
+
+MODELL3D_ANDELSER: tuple[str, ...] = (".3dm", ".glb", ".gltf", ".obj")
+MAX_ZIP_OPACKAT_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def packa_upp_3d_zip(zip_sokvag: str | Path, mal: str | Path) -> Path:
+    """Packar upp en zip med en 3D-modell (t.ex. `.gltf` med `.bin` och texturer) i `mal` och
+    returnerar sökvägen till modellfilen. Zippen måste innehålla exakt en modellfil; sökvägar
+    utanför `mal` och orimligt stora filer avvisas."""
+    mal_p = Path(mal).resolve()
+    mal_p.mkdir(parents=True, exist_ok=True)
+    try:
+        zf = zipfile.ZipFile(zip_sokvag)
+    except zipfile.BadZipFile as exc:
+        raise CadBimFel("Zip-filen är trasig eller inte en zip.") from exc
+    with zf:
+        poster = [i for i in zf.infolist() if not i.is_dir()]
+        if sum(i.file_size for i in poster) > MAX_ZIP_OPACKAT_BYTES:
+            raise CadBimFel("Zip-filen är för stor uppackad (över 2 GB).")
+        modeller = [
+            i
+            for i in poster
+            if Path(i.filename).suffix.lower() in MODELL3D_ANDELSER
+            and not Path(i.filename).name.startswith("._")
+            and "__MACOSX" not in Path(i.filename).parts
+        ]
+        if len(modeller) != 1:
+            hittade = ", ".join(i.filename for i in modeller) or "ingen"
+            raise CadBimFel(
+                "Zip-filen ska innehålla exakt en 3D-modell (.3dm, .glb, .gltf eller .obj); "
+                f"hittade {hittade}."
+            )
+        skrivet = 0
+        for i in poster:
+            ut = (mal_p / i.filename).resolve()
+            if not ut.is_relative_to(mal_p):
+                raise CadBimFel(f"Zip-filen har en otillåten sökväg: '{i.filename}'.")
+            ut.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(i) as kalla, ut.open("wb") as fh:
+                while block := kalla.read(1 << 20):
+                    skrivet += len(block)
+                    if skrivet > MAX_ZIP_OPACKAT_BYTES:
+                        raise CadBimFel("Zip-filen är för stor uppackad (över 2 GB).")
+                    fh.write(block)
+        return (mal_p / modeller[0].filename).resolve()
+
+
+def las_3d(
+    sokvag: str | Path,
+    *,
+    roller: Sequence[tuple[str, str]] | None = None,
+    obj_upp: str = "z",
+) -> Last3D:
+    """Läser `.3dm`, `.glb`, `.gltf` eller `.obj` utifrån filändelsen."""
     andelse = Path(sokvag).suffix.lower()
     if andelse == ".3dm":
         return las_3dm(sokvag, roller=roller)
     if andelse in (".glb", ".gltf"):
         return las_gltf(sokvag, roller=roller)
-    raise CadBimFel(f"Filformatet '{andelse}' stöds inte (stöds: .3dm, .glb, .gltf).")
+    if andelse == ".obj":
+        return las_obj(sokvag, roller=roller, upp=obj_upp)
+    raise CadBimFel(f"Filformatet '{andelse}' stöds inte (stöds: .3dm, .glb, .gltf, .obj).")
 
 
 # ---------------------------------------------------------------------------

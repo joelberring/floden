@@ -107,6 +107,26 @@ def hantera_forfragan(
                 and delar_p[2] == "importera"
             ):
                 return _json_svar(200, app.importera_cad(delar_p[0], kropp, query))
+            if verb == "POST" and len(delar_p) == 4 and delar_p[1:3] == ["cad", "3d"]:
+                from webb import modell3d_api  # noqa: PLC0415
+
+                if delar_p[3] == "las":
+                    return _json_svar(
+                        200, modell3d_api.las_3d_uppladdning(app, delar_p[0], kropp, query)
+                    )
+                if delar_p[3] == "importera":
+                    return _json_svar(
+                        200, modell3d_api.importera_3d_uppladdning(app, delar_p[0], kropp)
+                    )
+            if verb == "GET" and len(delar_p) == 5 and delar_p[1:3] == ["cad", "3d"]:
+                from webb import modell3d_api  # noqa: PLC0415
+
+                data, ctyp, ut_namn = modell3d_api.hamta_3d_resultat(
+                    app, delar_p[0], delar_p[3], delar_p[4]
+                )
+                status3d, huvud3d, ut3d = _binart_svar(200, data, ctyp)
+                huvud3d["Content-Disposition"] = f'attachment; filename="{ut_namn}"'
+                return status3d, huvud3d, ut3d
             if verb != "GET":
                 return _json_svar(405, {"fel": "Metoden är inte tillåten.", "status": 405})
             delar = [urllib.parse.unquote(d) for d in ren_sokvag.split("/") if d][2:]
@@ -697,9 +717,14 @@ def bygg_http_server(app: FlodenApiApp, host: str, port: int) -> ThreadingHTTPSe
                 langd = int(raw_len)
             except ValueError as exc:
                 raise FlodenWebbFel(f"Ogiltig Content-Length: {raw_len!r}", status_kod=400) from exc
-            if langd < 0 or langd > max_bytes:
+            from webb.modell3d_api import ar_3d_uppladdning, max_3d_import_bytes  # noqa: PLC0415
+
+            grans = (
+                max_3d_import_bytes() if ar_3d_uppladdning(self.command, self.path) else max_bytes
+            )
+            if langd < 0 or langd > grans:
                 raise FlodenWebbFel(
-                    f"Förfrågningskropp överstiger maxgränsen ({max_bytes} byte).", status_kod=413
+                    f"Förfrågningskropp överstiger maxgränsen ({grans} byte).", status_kod=413
                 )
             return self.rfile.read(langd) if langd > 0 else b""
 

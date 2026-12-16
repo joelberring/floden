@@ -27,6 +27,7 @@ from typing import Any
 
 from konto import KontoAdapter
 from webb.api import FlodenApiApp
+from webb.modell3d_api import ar_3d_uppladdning, max_3d_import_bytes
 
 AsgiScope = Mapping[str, Any]
 AsgiMessage = Mapping[str, Any]
@@ -236,6 +237,14 @@ class FlodenAsgiApp:
         if ren in FlodenAsgiApp._TUNGA_EXAKTA or ren.startswith("/api/analys/"):
             return True
         delar = [d for d in ren.split("/") if d]
+        # POST /api/projekt/<id>/cad/3d/<las|importera> (3D-modeller, webb.modell3d_api)
+        if (
+            len(delar) == 6
+            and delar[:2] == ["api", "projekt"]
+            and delar[3:5] == ["cad", "3d"]
+            and delar[5] in ("las", "importera")
+        ):
+            return True
         # POST /api/projekt/<id>/rapporter
         if len(delar) == 4 and delar[:2] == ["api", "projekt"] and delar[3] == "rapporter":
             return True
@@ -261,6 +270,7 @@ class FlodenAsgiApp:
         self,
         receive: AsgiReceive,
         rubriker: Mapping[str, str],
+        max_kropp_bytes: int | None = None,
     ) -> tuple[bytes | None, int | None, str | None]:
         """Läser förfrågningskropp med hård bytegräns.
 
@@ -268,17 +278,18 @@ class FlodenAsgiApp:
         validerings-/storleksfel, eller `(None, None, None)` om klienten kopplade ner
         (`http.disconnect`) innan kroppen var färdigläst.
         """
+        grans = max_kropp_bytes if max_kropp_bytes is not None else self.max_kropp_bytes
         raw_len = rubriker.get("content-length")
         if raw_len is not None and raw_len != "":
             try:
                 langd = int(raw_len)
             except ValueError:
                 return None, 400, f"Ogiltig Content-Length: {raw_len!r}"
-            if langd < 0 or langd > self.max_kropp_bytes:
+            if langd < 0 or langd > grans:
                 return (
                     None,
                     413,
-                    f"Förfrågningskropp överstiger maxgränsen ({self.max_kropp_bytes} byte).",
+                    f"Förfrågningskropp överstiger maxgränsen ({grans} byte).",
                 )
 
         delar: list[bytes] = []
@@ -292,11 +303,11 @@ class FlodenAsgiApp:
                 break
             del_bytes = bytes(meddelande.get("body", b"") or b"")
             totalt += len(del_bytes)
-            if totalt > self.max_kropp_bytes:
+            if totalt > grans:
                 return (
                     None,
                     413,
-                    f"Förfrågningskropp överstiger maxgränsen ({self.max_kropp_bytes} byte).",
+                    f"Förfrågningskropp överstiger maxgränsen ({grans} byte).",
                 )
             if del_bytes:
                 delar.append(del_bytes)
@@ -359,7 +370,12 @@ class FlodenAsgiApp:
 
         kropp_in: bytes = b""
         if metod in {"POST", "PUT", "PATCH"}:
-            kropp_opt, fel_status, fel_text = await self._las_kropp(receive, rubriker)
+            grans = (
+                max(self.max_kropp_bytes, max_3d_import_bytes())
+                if ar_3d_uppladdning(metod, sokvag)
+                else None
+            )
+            kropp_opt, fel_status, fel_text = await self._las_kropp(receive, rubriker, grans)
             if fel_status is not None:
                 await _skicka_fel(
                     send,

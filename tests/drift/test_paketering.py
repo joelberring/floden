@@ -370,7 +370,7 @@ def test_dockerfile_och_start_sh_kontrakt() -> None:
         "AS libredwg",
         "FROM python:3.12-slim-bookworm",
         "LIBREDWG_SHA256=",
-        'pip install -e ".[konto,mcp,rapport,s3,server]"',
+        'pip install -e ".[konto,mcp,rapport,rhino,s3,server]"',
         "FLODEN_LASCLIP=/usr/local/bin/lasclip",
         "FLODEN_TVAD_KARNA=/usr/local/bin/tvad_karna",
         "FLODEN_SANKGRAF_KARNA=/usr/local/bin/sankgraf_karna",

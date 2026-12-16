@@ -68,7 +68,7 @@ Kort sammandrag; beskrivningar, mätvärden och PR-listor står i arkivet och i 
 | Grund och kärna (M0–M6, M8, M10): markmodell, sänkgraf, dynamik, 2D/hybrid, före/efter, ruttanalys, gemensam kärna K20–K22, dagsljus fas 1–1b | se arkivet | **klar** (syntetiskt; verkligt provområde väntar) |
 | Drift: konton, server, inloggning, backup (`D1`, `S1`–`S4`, `E1`, `E2`), MCP på servern (`R0`–`R2`, `R4a`) | se arkivet | **klar** |
 | Webben, ritverktyget och UX (`U1`–`U7`, `R1`–`R8`, `S5b`, `S5c`) | se arkivet | **klar** |
-| Import av detaljerade 3D-modeller (Rhino `.3dm`, glTF) till byggnader, terräng och träd, via `tools/importera_3d.py` (Joel 2026-12-15; inte i webben än) | se `STATUS.md` 2026-12-15 | **klar** |
+| Import av detaljerade 3D-modeller (Rhino `.3dm`, glTF, OBJ, zip) till byggnader, terräng och träd, via `tools/importera_3d.py` (Joel 2026-12-15) och i webben under *CAD / BIM / 3D* med lagerroller och georeferens (Joel 2026-12-16) | se `STATUS.md` 2026-12-15 och 2026-12-16 | **klar** |
 | Uppdrag 3–7, 9–11, 13–21 (marknadsglapp, P0-buggar, UTCI, GYF, CAD/BIM, serveroptimering) | #124–#186 | **klar** |
 | Förbättringsplanen 2026-11-29 (`057ac76`), Etapp 1A–3B och 5 | #213–#219 | **klar** |
 | Förbättringsplanen, Etapp 4 (lika-mot-lika, Radiance, granskningspaket) | #217 | kod klar; skarp jämförelse är *Nu* punkt 2–4 |
