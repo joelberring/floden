@@ -147,6 +147,36 @@ export function luftPanelHtml(indata: LuftPanelIndata): string {
     ${indata.las ? `<details class="flode-detalj"><summary>Så läser du kartan</summary><p class="flode-liten flode-dampad">${esc(indata.las)}</p></details>` : ""}`;
 }
 
+/** Var projektets vind räknas (KL3): på servern eller på den här datorns grafikkort. */
+export interface LuftVindVal {
+  vind: "server" | "klient";
+  /** Sant när webbläsaren har WebGPU. */
+  webgpu: boolean;
+  sparar?: boolean;
+  fel?: string | null;
+}
+
+export const LUFT_VIND_KLIENT_TEXT =
+  "Vindfälten räknas på datorns grafikkort (WebGPU, enkel precision) i stället för på servern. Det går oftast mycket fortare. Resultat och rapporter anger att vinden är räknad i webbläsaren. Gäller projektets kommande vindberäkningar.";
+
+/** Valet "Räkna vinden på den här datorn". Tom sträng tills läget är hämtat. */
+export function luftVindValHtml(v: LuftVindVal | null | undefined, lasare = false): string {
+  if (!v) return "";
+  const pa = v.vind === "klient";
+  // Utan WebGPU går valet bara att stänga av, inte slå på.
+  const last = lasare || Boolean(v.sparar) || (!v.webgpu && !pa);
+  const utan = v.webgpu
+    ? ""
+    : `<p class="flode-liten flode-dampad" role="status">Den här webbläsaren har inte WebGPU${pa ? ": körningen kan inte räkna vinden här. Stäng av valet eller byt webbläsare." : "."}</p>`;
+  const fel = v.fel ? `<p class="flode-fel" role="alert">${esc(v.fel)}</p>` : "";
+  return `
+    <section class="ar-luft-vind" aria-label="Var vinden räknas">
+      <label class="flode-liten"><input type="checkbox" id="ar-luft-vind-klient"${pa ? " checked" : ""}${last ? " disabled" : ""}> Räkna vinden på den här datorn (WebGPU)</label>
+      <p class="flode-liten flode-dampad">${esc(LUFT_VIND_KLIENT_TEXT)}</p>
+      ${utan}${fel}
+    </section>`;
+}
+
 export interface LuftTomIndata {
   harMall?: boolean;
   rapportHref?: string | null;

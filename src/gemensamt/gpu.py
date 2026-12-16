@@ -8,6 +8,7 @@ GPU kastas alltid `GpuFel` (inga tysta fallbacks).
 from __future__ import annotations
 
 import importlib
+import os
 from typing import Any, Literal
 
 import numpy as np
@@ -102,12 +103,29 @@ def _wgpu_adapter_metadata(adapter: Any) -> dict[str, Any]:
     }
 
 
+FLODEN_WGPU_TILLAT_MJUKVARA_ENV = "FLODEN_WGPU_TILLAT_MJUKVARA"
+
+
+def _mjukvara_tillaten(tillat_mjukvara: bool) -> bool:
+    """Sant om en mjukvaruadapter (t.ex. llvmpipe) får användas.
+
+    `FLODEN_WGPU_TILLAT_MJUKVARA=1` är till för tester och CI utan grafikkort: shadern körs då
+    på processorn, långsamt men med samma WGSL-kod. Förvalet är av, så att en server utan
+    grafikkort aldrig råkar räkna en riktig körning på en mjukvaruadapter.
+    """
+    if tillat_mjukvara:
+        return True
+    return os.environ.get(FLODEN_WGPU_TILLAT_MJUKVARA_ENV, "").strip() in ("1", "true", "ja")
+
+
 def hamta_wgpu_enhet(*, tillat_mjukvara: bool = False) -> tuple[Any, dict[str, Any]]:
     """Initierar wgpu-enhet för lokal GPU-beräkning (Metal/Vulkan/DX12).
 
     Returnerar `(device, metadata)`. Kastar `GpuFel` om `wgpu` saknas eller ingen
-    hårdvaruadapter finns (om inte `tillat_mjukvara=True`).
+    hårdvaruadapter finns (om inte `tillat_mjukvara=True` eller
+    `FLODEN_WGPU_TILLAT_MJUKVARA=1`).
     """
+    tillat_mjukvara = _mjukvara_tillaten(tillat_mjukvara)
     wgpu_mod = _hamta_wgpu()
     if wgpu_mod is None:
         raise GpuFel(
@@ -144,6 +162,7 @@ def wgpu_tillganglig(*, tillat_mjukvara: bool = False) -> bool:
     if adapter is None:
         return False
     meta = _wgpu_adapter_metadata(adapter)
+    tillat_mjukvara = _mjukvara_tillaten(tillat_mjukvara)
     return not (not tillat_mjukvara and meta.get("adapter_type", "").lower() == "cpu")
 
 

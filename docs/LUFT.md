@@ -178,6 +178,39 @@ JSON-sträng `meta` med `dx_m`, `vindriktning_grad`, `origo_*`, `rotation_centru
 | `kanslighet_<receptor>.tif` | Adjungerad karta, (µg/m³) per (g/s) |
 | `run.json` | K0-manifest, `modul = "luft"`, parametrar inkl. backend och kontraktsversion |
 
+### KL3 – Vindfält räknat i webbläsaren `floden-luft-klientfalt/v1` (v1)
+Beslut 2026-12-16 (`docs/BESLUT.md`): vinden får räknas på användarens grafikkort (WebGPU, f32) och ligga till
+grund för resultat och rapporter under utvecklingsskedet. Servern gör allt utom LBM-loopen. Kod:
+`src/luft/klientfalt.py` (protokoll och lager), `src/luft/wgpu_lbm.py` (jobbet och samma kärna lokalt),
+`src/webb/luft_webgpu_api.py` (API), `webb/src/gpu/luftKlient.ts` (webbläsarens drivare).
+
+- **Jobb** (`floden-luft-klientjobb/v1`): ett per vindriktning, i gitterenheter. Ram: `FLKJ`, huvudets längd
+  (u32 LE), huvud i JSON (utfyllt till 4 byte) och sektionerna `tab` (4 × u32 per cell: reflektion per riktning,
+  5 bitar vardera; bit 31 i ord 3 = fast cell, bit 30 = cellen har minst en studs), `cell_koef` (valfri, 4 × f32:
+  väggmodellens koefficient per axel och bladyta) och `u_in` (ny × nz × 4 f32). Huvudet bär `nx`, `ny`, `nz`,
+  `tau0`, `cs_smag2`, `cd_dx`, `n_ramp`, `n_medel`, `medel_intervall_steg`, `kontroll_intervall_steg`, randtyper,
+  `mach_max`, `n_prov`, `nyckel` och `shader_sha256`.
+- **Nyckel**: sha256 över protokollnamnet, kärnans kontrollsumma (`luft_lbm_d3q19.wgsl`), alla skalärer och
+  kontrollsummorna för `tab`, `cell_koef` och `u_in`. Ny kärna eller ändrad geometri ger ny nyckel.
+- **Fält** (`floden-luft-klientfalt/v1`): ram `FLKF`, huvud (`nyckel`, `shader_sha256`, `n_prov`, `max_mach`,
+  `tau_min`, `tid_s`, `gpu`) och tre fält i f32: medel av `ux, uy, uz, nu_t` (4 per cell), Welford-summan för
+  `u'u' + v'v' + w'w'` och den för variansen av horisontell fart. 24 byte per cell, gzip vid uppladdning.
+- **Serverns kontroll** (`tolka_falt`): rätt nyckel och kärna, rätt storlek, inga NaN/Inf, rätt antal prov,
+  noll hastighet i fasta celler, Machtal högst `mach_max`, ingen negativ turbulent viskositet. Servern räknar
+  inte om fältet. Ett godkänt fält skrivs en gång per nyckel i `<cachemapp>/luft_klientfalt/<nn>/<nyckel>/`
+  (`jobb.bin.gz`, `jobb.json`, `falt.bin.gz`, `falt.json`) och läses med kontrollsumma.
+- **Lösarna**: `backend = "klient"` med parametern `klientfalt` (lagrets mapp). Saknas fält stannar körningen
+  med `KLIENTFALT_SAKNAS` i stället för att räkna på serverns CPU. Mätvärdena får
+  `berakningsplats = "klient_webgpu_f32"` och listan `klientfalt` (riktning, nyckel, sha256, grafikkort), och
+  varningarna en rad om att vinden är räknad i webbläsaren. Bara fast inflödesprofil (ingen pålagd
+  inflödesturbulens) och start med profilen i hela domänen.
+- **API** (`/api/projekt/<id>/luft/webgpu`): `GET` läge; `POST …/vind` (`{"vind": "klient" | "server"}`, sparas
+  i `<kartverktyg>/<projekt>/luft-vind.json`); `POST …/forbered` (`{"analyser", "slug"?}`: skriver frågan som
+  körningen gör och svarar med planen); `POST …/plan` (`{"ref"}`); `GET …/jobb/<nyckel>` (gzip);
+  `POST …/jobb/<nyckel>` (fältet). Läsning kräver `lasare`, övrigt `utredare`. Ett jobb nås bara av projekt som
+  har planerat det. Högst `FLODEN_MAX_LUFT_KLIENT_CELLER` celler per riktning (förval 4 000 000).
+- Körningar med `backend = "klient"` skickas aldrig till beräkningsarbetaren (fälten finns bara på basservern).
+
 ## 5. Server
 - Allt körs med `--backend numpy` lokalt (tester, små fall) och `--backend cupy` på GPU-servern.
 - Minne för LBM: 19 fördelningar × 2 (dubbelbuffring) × 4 byte ≈ 150 byte/cell plus fält. Ett område på

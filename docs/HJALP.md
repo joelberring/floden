@@ -270,7 +270,11 @@ Vind & Luft kräver underlag som Floden aldrig hittar på: väderunderlag (vindr
 
 En rapport om miljökvalitetsnormer kan skapas i steg 3 med en egen timserie i CSV och en bakgrundshalt som du anger själv.
 
-Källor: `webb/src/flode/luftflik.ts`, `webb/src/flode/rapportskapa.ts`, `docs/LUFT.md`
+Har projektet en luftmall finns valet ”Räkna vinden på den här datorn (WebGPU)” längst ned i panelen Vind & Luft. Med det påslaget räknas vindfälten på din dators grafikkort i stället för på servern när du trycker Beräkna nuläge eller Beräkna förslag: först visas ”Räknar vinden på den här datorn” med vindriktning, procent och hastighet, sedan fortsätter beräkningen på servern som vanligt. Låt fliken vara öppen och synlig under tiden. Valet gäller hela projektet och kräver rollen utredare och en webbläsare med WebGPU (aktuell Chrome, Edge eller Safari).
+
+Vindfält som redan är räknade sparas på servern och räknas inte om: samma geometri och samma inställningar ger samma fält, också för andra i projektet. Avbryts beräkningen fortsätter nästa försök med de vindriktningar som saknas.
+
+Källor: `webb/src/flode/luftflik.ts`, `webb/src/flode/rapportskapa.ts`, `webb/src/gpu/luftKlient.ts`, `docs/LUFT.md`
 
 <a id="tips-buller-mikroklimat"></a>
 
@@ -292,7 +296,7 @@ Källor: `webb/src/flode/bullerflik.ts`, `webb/src/flode/gyf-utci.ts`, `webb/src
 
 I steg 3 skapar du ett skissunderlag för ett enskilt ämne (Skyfall, Dagsljus och sol, Ekologi eller Luft) eller en samlad rapport över de körbara ämnen du väljer under ”Ämnen i samlad rapport”. Ett ämne som saknar rapportmall eller beräkning är grått, och förklaringen står under. ”Buller (spärrat)” går inte att välja i webbens rapportflik.
 
-Rutan ”Rapporten bygger på” säger vilken beräkning rapporten använder. Har du ritat och räknat ett förslag är det ditt förslag. Annars faller den tillbaka på en annan beräkning i projektet, till sist demokörningen, och säger det med en varning. Saknas beräkning helt hänvisar rutan till steg 2. Snabbskissen i Steg 2 (WebGPU, f32) kan aldrig användas i rapporter; rapporter bygger alltid på serverns f64-beräkning.
+Rutan ”Rapporten bygger på” säger vilken beräkning rapporten använder. Har du ritat och räknat ett förslag är det ditt förslag. Annars faller den tillbaka på en annan beräkning i projektet, till sist demokörningen, och säger det med en varning. Saknas beräkning helt hänvisar rutan till steg 2. Snabbskissen i Steg 2 (WebGPU, f32) kan aldrig användas i rapporter; rapporter om dagsljus bygger alltid på serverns f64-beräkning. Vindfält i Vind & Luft kan vara räknade i webbläsaren, och det står då i rapportens underlag.
 
 Under ”Frågeurval & beställning” väljer du vilka frågor ur frågekatalogen som ska ingå. Väljer du inga tar rapporten alla frågor för ämnet. Länken ”hela frågevyn” öppnar en större lista med uppskattad tid för beräkningarna.
 
@@ -361,6 +365,8 @@ Källor: `docs/MCP.md`, `docs/KOM-IGANG.md`, `webb/src/kontosidor-html.ts`
 **Varför nekades beräkningen?** Servern gör en kalibrerad plan före varje beräkning och nekar den om den skulle överskrida gränserna för celler, arbetsminne eller tid (eller om lösaren, som luft i projektstorlek, inte är kalibrerad i den storleken), eller om indata har för stora luckor. Beskedet ger konkreta råd, som ett snävare tidsfönster för sol eller en mindre avgränsning. När beräkningsarbetaren är aktiverad och inom månadstaket köas tunga öppna jobb till arbetaren i stället för att nekas. Stoppas en beräkning under arbetet förklarar panelen varför.
 
 **Vad är skillnaden mellan Snabbskiss och Beräkna nuläge eller förslag?** ”Snabbskiss” under Sol & Dagsljus räknar direkt på ditt grafikkort (WebGPU, f32) på några sekunder som ett skissverktyg i Steg 2, märks med en fast banderoll och når aldrig Steg 3. ”Beräkna nuläge” och ”Beräkna förslag” körs på servern med full f64-precision och ligger till grund för rapporter.
+
+**Får en rapport bygga på vind som räknats i webbläsaren?** Ja, under utvecklingsskedet (beslut 2026-12-16). Det gäller bara vindfälten i Vind & Luft, när projektet är inställt på ”Räkna vinden på den här datorn (WebGPU)”. Körningen och rapportens underlag anger då att vinden är räknad i webbläsaren med enkel precision, och vilket grafikkort som användes. Servern kontrollerar fälten men räknar inte om dem, och tal kan skilja något mellan datorer. Snabbskissen under Sol & Dagsljus når fortfarande aldrig en rapport.
 
 **Varför är resultatet märkt skiss?** Alla metoder i Floden är skisser tills en människa har prövat dem och klassat dem för rapport. Resultatet ger riktning i tidigt skede men ersätter inte en fördjupad utredning. Se Begränsningar just nu.
 
@@ -547,6 +553,8 @@ Vinden räknas i 3D med en lattice Boltzmann-modell med stora virvlar (LBM-LES, 
 
 I Karta & analys startas luften med Kör luftskiss. En full vindberäkning tar lång tid på CPU, och vind och halt är inte jämförda mot vindtunnel eller mätstationer.
 
+Vinden kan räknas i webbläsaren (kontrakt KL3 `floden-luft-klientfalt/v1`): servern bygger 3D-rutnätet och ett jobb per vindriktning, webbläsaren kör samma beräkningskärna (WGSL, ett pass per tidssteg) på grafikkortet med WebGPU och laddar upp medelfälten, och servern kontrollerar dem och gör resten (statistik, spridning, kartor). Jobbet lämnas bara till inloggade användare med roll i projektet; K38-spärren för MCP och extern AI är oförändrad. Mätvärdena anger `berakningsplats = klient_webgpu_f32`.
+
 Värmestress redovisas som medelstrålningstemperatur, Tmrt (hur varmt strålningen från sol, himmel och omgivande ytor gör det för en människa), och UTCI (en upplevd temperatur ur lufttemperatur, fukt, vind och strålning). Himmelsexponering och skugga tas ur dagsljusmotorn och vädret ur SMHI-värden för platsen, som förval en värmebölja (percentil 95 eller 99). Modellen saknar riktad himmel och värmetröghet i mark och fasader.
 
 Källor: `docs/LUFT.md`, `docs/MIKROKLIMAT.md`, `data/mcp/metodstatus.toml`, `src/webb/gyf_utci.py`, `webb/src/flode/luftflik.ts`, `webb/src/flode/gyf-utci.ts`
@@ -571,7 +579,7 @@ Källor: `docs/buller/KONTRAKT.md`, `docs/MATEMATIK.md`, `src/buller/losare_k21.
 
 *Gäller: Rapport.*
 
-En rapport börjar valfritt med en beställning (kontrakt K30): syfte, skede, mottagarens roll och ämnen. Beställningen väljer vilka frågor ur frågekatalogen som tas med och hur ingressen skrivs. I webben kan du skapa skissunderlag per ämne eller en samlad rapport (`samlad`) över valda körbara ämnen; ett publicerbart planunderlag (nivå 2) är inte byggt. Rapporter bygger alltid på serverns `f64`-beräkningar, aldrig på webbläsarens WebGPU-snabbskiss.
+En rapport börjar valfritt med en beställning (kontrakt K30): syfte, skede, mottagarens roll och ämnen. Beställningen väljer vilka frågor ur frågekatalogen som tas med och hur ingressen skrivs. I webben kan du skapa skissunderlag per ämne eller en samlad rapport (`samlad`) över valda körbara ämnen; ett publicerbart planunderlag (nivå 2) är inte byggt. Rapporter bygger på serverns beräkningar, aldrig på webbläsarens WebGPU-snabbskiss. Ett undantag finns under utvecklingsskedet: vindfälten i Vind & Luft får räknas i webbläsaren (KL3) och anges då i rapportens underlag.
 
 Rapporten är en lista påståenden (kontrakt K32) som var och en besvarar en fråga och är bunden till belägg ur körningarna. Tal skrivs bara som platshållare, `{{matt:<adress>}}`, som Floden fyller i med svensk sifferform. En siffra utanför en platshållare vägras. Varje fråga får en status och ett trafikljus som anger om den behöver fördjupas.
 
@@ -746,6 +754,7 @@ Källor: `docs/EKOLOGI.md`, `docs/GYF.md`, `data/gyf/profiler.toml`, `docs/VANTA
 Luftdelen räknar vind och spridning i 3D. En beräkning tar lång tid på CPU (körtiderna står i `STATUS.md`), och servern har ingen GPU. Luft är enbart uppmätt på grova rutnät (500 m, `dx = 16/12/8 m`) och är fortsatt okalibrerad (`kalibrerad = False`) i full projektstorlek; därför nekas en 1 km²-körning i förhandsgranskningen med tydliga råd.
 
 - Vindmodellen är inte jämförd mot vindtunneldata eller mätstationer. De testfall som finns är analytiska.
+- Med ”Räkna vinden på den här datorn (WebGPU)” räknas vindfälten på användarens grafikkort i enkel precision (`f32`). Servern kontrollerar storlek, stabilitet och kontrollsumma men räknar inte om fälten, och resultat kan skilja något mellan grafikkort. Det är godtaget för resultat och rapporter under utvecklingsskedet (beslut 2026-12-16) och anges i körningen och i rapportens underlag. Pålagd inflödesturbulens stöds inte i webbläsaren.
 - Kontrollen mot miljökvalitetsnormen för PM10 räknar inte fram halterna själv. Den behöver en timserie från ett annat verktyg och en bakgrundshalt som du anger, och intervallet är en känslighet för två faktorer, inte ett konfidensintervall.
 - Spridningsberäkningen ger årsmedel, inte timvärden. Termisk skiktning ingår inte.
 - En ändring i förslaget räknar om hela scenariot; luft har ingen lokal omräkning.
@@ -820,7 +829,7 @@ Kontrollen inför export stoppar tal som saknar belägg och vissa formuleringar,
 
 - Buller är spärrat i webbens rapportflik (`Buller (spärrat)`). Skissrapporter för buller via kärn-/API-lagret (`RAPPORT_SPARRAD = False`, `nord2000_konform = False`) bär alltid en tvingande brasklapp.
 - En samlad rapport (`samlad`) kan väljas över körbara ämnen (Skyfall, Dagsljus och sol, Ekologi och Luft), men varje del redovisas fortfarande som skissunderlag.
-- Webbläsarens WebGPU-snabbskiss (Steg 2, `f32`) når aldrig Steg 3: rapporter använder alltid serverns `f64`-beräkning.
+- Webbläsarens WebGPU-snabbskiss (Steg 2, `f32`) når aldrig Steg 3: rapporter om dagsljus använder alltid serverns `f64`-beräkning. Vindfälten i Vind & Luft kan vara räknade i webbläsaren (`f32`) under utvecklingsskedet.
 - Kravtexterna i kapitlet Krav och utgångspunkter och frågekatalogens koppling till beräkningarna är inte granskade av projektets ägare.
 - Låter du en språkmodell skriva löptexten skriver modellen inga tal, och en annan modell granskar texten, men ingen människa har läst den före export. Läs hela texten och jämför med påståendena i den tekniska bilagan innan rapporten används.
 - Dagsljusfaktor i rum, utblick och årsstatistik redovisas som underlag som saknas.

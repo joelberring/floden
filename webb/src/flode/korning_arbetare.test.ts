@@ -336,3 +336,55 @@ test("vanlig lokal körning utan till_arbetare visar inget arbetarbesked även v
   assert.match(textUnderKo ?? "", /^Beräknar … \(\d+ s\)$/);
   assert.equal(beskedUnderKo, undefined);
 });
+
+test("vind i webbläsaren räknas före start, och ett fel där stoppar körningen med besked", async () => {
+  const t = tillstandFor("p-vind-klient");
+  const ordning: string[] = [];
+  let vindText: string | undefined;
+  const api: KorningApi = {
+    intervallMs: 5,
+    forberedVind: async (projekt, slug, analyser, framsteg) => {
+      ordning.push(`vind:${projekt}:${String(slug)}:${analyser.join("+")}`);
+      framsteg("Räknar vinden på den här datorn: vindriktning 1 av 2 (0°), 50 %");
+      vindText = t.korning?.text;
+    },
+    korLageIdag: async (_p, analyser) => {
+      ordning.push(`kor:${analyser.join("+")}`);
+      return { lage: "idag", fragor: [{ mall: "luft", korning: { korning_id: "k-luft-1" } }] };
+    },
+    korScenario: async () => ({}),
+    lageIdagStatus: async () => ({
+      korningar: [{ mall: "luft", status: { korning_id: "k-luft-1", status: "klar" }, vyer: [skapaVy("v-l", "luft", true, "k-luft-1")] }],
+    }),
+    scenarioStatus: async () => ({ korningar: [] }),
+  };
+  await startaLageIdag(t, ["luft.vindkomfort", "vatten.skyfall"], api);
+  await vantaKlar(t);
+  // Bara luftens analyser går till vindberäkningen, och den kommer före start.
+  assert.deepEqual(ordning, ["vind:p-vind-klient:null:luft.vindkomfort", "kor:luft.vindkomfort+vatten.skyfall"]);
+  assert.match(vindText ?? "", /vindriktning 1 av 2/);
+  assert.equal(t.korning?.fel ?? null, null);
+
+  // Utan luftanalyser anropas den inte.
+  ordning.length = 0;
+  await startaLageIdag(t, ["vatten.skyfall"], api);
+  await vantaKlar(t);
+  assert.deepEqual(ordning, ["kor:vatten.skyfall"]);
+
+  // Fel i vindberäkningen: inget startas, och felet säger var det gick snett.
+  const t2 = tillstandFor("p-vind-klient-fel");
+  let startad = false;
+  await startaLageIdag(t2, ["luft.vindkomfort"], {
+    ...api,
+    forberedVind: async () => {
+      throw new Error("Webbläsaren har inte WebGPU.");
+    },
+    korLageIdag: async () => {
+      startad = true;
+      return {};
+    },
+  });
+  assert.equal(startad, false);
+  assert.equal(t2.korning?.klar, true);
+  assert.match(t2.korning?.fel ?? "", /Vinden kunde inte räknas på den här datorn\. .*WebGPU/);
+});

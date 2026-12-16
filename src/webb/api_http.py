@@ -107,6 +107,22 @@ def hantera_forfragan(
                 and delar_p[2] == "importera"
             ):
                 return _json_svar(200, app.importera_cad(delar_p[0], kropp, query))
+            if len(delar_p) >= 3 and delar_p[1:3] == ["luft", "webgpu"]:
+                from webb import luft_webgpu_api  # noqa: PLC0415
+
+                svar_lw = luft_webgpu_api.hantera(app, verb, delar_p[0], delar_p[3:], kropp)
+                if svar_lw is None:
+                    return _json_svar(
+                        404, {"fel": f"Okänd endpoint: {verb} {ren_sokvag}", "status": 404}
+                    )
+                if svar_lw[0] == "gzip":
+                    status_lw, huvud_lw, ut_lw = _binart_svar(
+                        200, svar_lw[1], "application/octet-stream"
+                    )
+                    huvud_lw["Content-Encoding"] = "gzip"
+                    huvud_lw["Cache-Control"] = "private, max-age=3600"
+                    return status_lw, huvud_lw, ut_lw
+                return _json_svar(200, svar_lw[1])
             if verb == "POST" and len(delar_p) == 4 and delar_p[1:3] == ["cad", "3d"]:
                 from webb import modell3d_api  # noqa: PLC0415
 
@@ -729,11 +745,18 @@ def bygg_http_server(app: FlodenApiApp, host: str, port: int) -> ThreadingHTTPSe
                 langd = int(raw_len)
             except ValueError as exc:
                 raise FlodenWebbFel(f"Ogiltig Content-Length: {raw_len!r}", status_kod=400) from exc
+            from webb.luft_webgpu_api import (  # noqa: PLC0415
+                ar_klientfalt_uppladdning,
+                max_klientfalt_bytes,
+            )
             from webb.modell3d_api import ar_3d_uppladdning, max_3d_import_bytes  # noqa: PLC0415
 
-            grans = (
-                max_3d_import_bytes() if ar_3d_uppladdning(self.command, self.path) else max_bytes
-            )
+            if ar_3d_uppladdning(self.command, self.path):
+                grans = max_3d_import_bytes()
+            elif ar_klientfalt_uppladdning(self.command, self.path):
+                grans = max(max_bytes, max_klientfalt_bytes())
+            else:
+                grans = max_bytes
             if langd < 0 or langd > grans:
                 raise FlodenWebbFel(
                     f"Förfrågningskropp överstiger maxgränsen ({grans} byte).", status_kod=413

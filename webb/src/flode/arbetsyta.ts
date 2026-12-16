@@ -3,7 +3,7 @@
  * Efter, Skillnad, Svep och 3D på samma karta.
  */
 import { avbrytEkologiAnalys, hamtaEkologiAnalys, hamtaProjekt, hamtaProjektLista, hamtaResultat, lasJson, type EkologiAnalysFraga } from "../api.ts";
-import { ApiFel } from "../apifel.ts";
+import { ApiFel, felMedRad } from "../apifel.ts";
 import type { ResultatSvar } from "../fragor-typer.ts";
 import { fordrojd } from "../karta/fordrojning.ts";
 import {
@@ -73,7 +73,7 @@ import {
 import { BasLager, byggnaderMedForslag, skapaKarta } from "./kartdel.ts";
 import { laddaVyResultat } from "./resultatladdning.ts";
 import { arPagaende, aterupptaKorning, avbrytVantan, fortsattVanta, senasteKlaraAvsnitt, startaKorning, startaLageIdag, stoppaTomtForslag, vidKorning } from "./korning.ts";
-import { LUFT_AMNE, luftLagerVal, luftNyckeltal, type EmissionsKallaVal, type LuftSkissAnalysSvar } from "./luftflik.ts";
+import { LUFT_AMNE, luftLagerVal, luftNyckeltal, type EmissionsKallaVal, type LuftSkissAnalysSvar, type LuftVindVal } from "./luftflik.ts";
 import { formateraDjupCm, MatVerktyg } from "./matverktyg.ts";
 import {
   antagandeRader, intervallForklaring, jamforelse, kallRad, nyckeltal,
@@ -154,6 +154,10 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
   let luftSkissLaddar = false;
   let luftSkissFel: string | null = null;
   let luftSkissVantText: string | null = null;
+  /** Var projektets vind räknas (KL3). Null tills läget är hämtat. */
+  let luftVind: LuftVindVal | null = null;
+  const luftVindUrl = `/api/projekt/${encodeURIComponent(projekt)}/luft/webgpu`;
+  const harWebGpu = typeof navigator !== "undefined" && "gpu" in navigator;
   let ekologiSkrivbordData: ProjektEkologiSkrivbordApiSvar | null = null;
   let ekologiSkrivbordLagerVal: Record<EkologiSkrivbordLagerId, boolean> = standardSkrivbordLagerVal(null, null);
   let ekologiSkrivbordLaddar = false;
@@ -916,7 +920,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         inne.innerHTML = luftUtanVyHtml({
           pagar, korningText: t.korning?.text ?? "", vaderLuftData, luftEmissionsVal, luftSkissSvar,
           antalValda: (bullerKontroller?.valdaTrafikLankar() ?? []).length, trafikSaknas, lasare: arLasare(roll),
-          luftSkissLaddar, luftSkissFel, luftSkissVantText, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"),
+          luftSkissLaddar, luftSkissFel, luftSkissVantText, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"), luftVind,
         });
         return;
       }
@@ -954,7 +958,7 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
         las: lasKartanForAmne(amne, vy, kartLageForAnalys(), info?.paahittat !== false),
         lageIdag: kalla === "lage", vaderLuftData, luftEmissionsVal, luftSkissSvar,
         antalValda: (bullerKontroller?.valdaTrafikLankar() ?? []).length, trafikSaknas, lasare: arLasare(roll),
-        luftSkissLaddar, luftSkissFel, luftSkissVantText, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"),
+        luftSkissLaddar, luftSkissFel, luftSkissVantText, harMall: aktivaAnalyser().length > 0, rapportHref: flodeAdress(projekt, "rapport"), luftVind,
       });
       return;
     }
@@ -1364,6 +1368,18 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
 
   lyssna(rot, "change", (h) => {
     const m = h.target as HTMLInputElement | HTMLSelectElement;
+    if (m.id === "ar-luft-vind-klient" && m instanceof HTMLInputElement) {
+      const vind = m.checked ? "klient" : "server";
+      luftVind = { vind: luftVind?.vind ?? "server", webgpu: harWebGpu, sparar: true };
+      ritaAnalysPanel();
+      void lasJson<{ vind: "server" | "klient" }>(`${luftVindUrl}/vind`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vind }),
+      })
+        .then((svar) => { luftVind = { vind: svar.vind, webgpu: harWebGpu }; })
+        .catch((e: unknown) => { luftVind = { vind: luftVind?.vind ?? "server", webgpu: harWebGpu, fel: felMedRad(e) }; })
+        .finally(() => { if (!avslutad && amne === LUFT_AMNE) ritaAnalysPanel(); });
+      return;
+    }
     if (
       hanteraLuftOchEkologiSkrivbordChange(m, {
         projekt, arAvslutad: () => avslutad, hamtaLuftEmissionsVal: () => luftEmissionsVal,
@@ -1451,6 +1467,14 @@ export function visaArbetsyta(rot: HTMLElement, projekt: string, initialtLage: A
       synkaTrafikKarta: karta.synkaTrafikKarta, ritaAnalysPanel,
       ritaEkologiSkrivbord: karta.ritaEkologiSkrivbord, synkaEkologiSkrivbordKarta: karta.synkaEkologiSkrivbordKarta,
     });
+
+    void lasJson<{ vind: "server" | "klient" }>(luftVindUrl, { signal: ac.signal })
+      .then((svar) => {
+        if (avslutad) return;
+        luftVind = { vind: svar.vind, webgpu: harWebGpu };
+        if (amne === LUFT_AMNE) ritaAnalysPanel();
+      })
+      .catch(() => undefined);
 
     bas = new BasLager(a, info, kartLager);
     bas.registrera(projekt);

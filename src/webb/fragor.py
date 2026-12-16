@@ -1989,6 +1989,14 @@ class FragaTjanst:
                         "; ".join(granskning.hinder) or "Körningen nekades i förhandsgranskningen.",
                         status_kod=422,
                     )
+                if any(a.parametrar.get("backend") == "klient" for a in fraga.analyser):
+                    # Vindfälten från webbläsaren (KL3) ligger bara på den här servern.
+                    raise FlodenWebbFel(
+                        "Körningen läser vindfält som räknats i webbläsaren och kan inte skickas "
+                        "till beräkningsarbetaren: "
+                        + ("; ".join(granskning.hinder) or "resursgränsen överskrids."),
+                        status_kod=422,
+                    )
                 eff_arbetar_lagring, sparr_fel = self._kontrollera_arbetare_forutsattningar(
                     fraga,
                     granskning,

@@ -52,6 +52,16 @@ export interface KorningApi {
   ) => Promise<unknown>;
   scenarioStatus: (projekt: string, slug: string) => Promise<{ korningar: KorningPost[] }>;
   lageIdagStatus: (projekt: string) => Promise<{ korningar: KorningPost[] }>;
+  /**
+   * Valfri (KL3): när projektets vind räknas i webbläsaren räknas de vindfält som saknas här,
+   * före start. Gör ingenting när vinden räknas på servern. `framsteg` får texten som visas.
+   */
+  forberedVind?: (
+    projekt: string,
+    slug: string | null,
+    analyser: string[],
+    framsteg: (text: string) => void,
+  ) => Promise<unknown>;
   /** Valfri poll-intervall i ms (främst för deterministiska tester; standard 1200 ms). */
   intervallMs?: number;
   /** Hur länge statusen får stå helt still innan väntan avslutas med ett besked (för tester; standard 7 min). */
@@ -551,6 +561,43 @@ async function startaAnalyser(
   };
 }
 
+/**
+ * Vind i webbläsaren (KL3): räknar vindfälten som luftanalyserna behöver innan körningen startas.
+ * Returnerar false när det inte gick (felet står då i `t.korning`), annars true.
+ */
+async function vindForeStart(
+  t: FlodeTillstand,
+  kApi: KorningApi,
+  slug: string | null,
+  analyser: readonly string[],
+  startadMs: number,
+): Promise<boolean> {
+  const luft = analyser.filter((a) => a.startsWith("luft."));
+  if (luft.length === 0 || !kApi.forberedVind) return true;
+  const prefix = slug === null ? "Beräknar nuläge …" : "Beräknar …";
+  try {
+    await kApi.forberedVind(t.projekt, slug, luft, (text) => {
+      const k = t.korning;
+      if (!k || k.klar || k.startadMs !== startadMs) return;
+      stoppaStartTimer(t.projekt); // framstegstexten ersätter sekundräknaren
+      t.korning = { ...k, text };
+      signalera();
+    });
+  } catch (e) {
+    stoppaStartTimer(t.projekt);
+    const k = t.korning;
+    if (k && k.startadMs === startadMs) {
+      t.korning = { ...k, text: "", klar: true, fel: `Vinden kunde inte räknas på den här datorn. ${felMedRad(e)}` };
+      signalera();
+    }
+    return false;
+  }
+  const k = t.korning;
+  if (!k || k.klar || k.startadMs !== startadMs) return false;
+  if (!startTimers.has(t.projekt)) startaVanteKlocka(t, startadMs, prefix);
+  return true;
+}
+
 /** Startar körningen av förslaget (sparat som scenario) för de valda analyserna. */
 export async function startaKorning(
   t: FlodeTillstand,
@@ -585,6 +632,7 @@ export async function startaKorning(
   const fp = harVatten
     ? tillForlustParam(aktuellForlust(t), t.avtappning, t.skyfallMetod)
     : { avtappning_mm_h: null, forlust_profil: null, infiltration: null };
+  if (!(await vindForeStart(t, kApi, sc.slug, analyser, startadMs))) return;
   let utfall: StartUtfall;
   try {
     utfall = await startaAnalyser(analyser, Boolean(opts.perAmne), (del) => kApi.korScenario(
@@ -643,6 +691,7 @@ export async function startaLageIdag(
   const fp = harVatten
     ? tillForlustParam(aktuellForlust(t), t.avtappning, t.skyfallMetod)
     : { avtappning_mm_h: null, forlust_profil: null, infiltration: null };
+  if (!(await vindForeStart(t, kApi, null, analyser, startadMs))) return;
   let utfall: StartUtfall;
   try {
     utfall = await startaAnalyser(analyser, Boolean(opts.perAmne), (del) => kApi.korLageIdag(

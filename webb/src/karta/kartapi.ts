@@ -365,6 +365,16 @@ export const korLageIdag = (
     ...(forlust_profil && forlust_profil !== "konservativ" ? { forlust_profil } : {}),
     ...(infiltration ? { infiltration } : {}),
   });
+/**
+ * Vind i webbläsaren (KL3): räknar de vindfält som saknas på den här datorns grafikkort före
+ * `kor`, när projektet är inställt så. GPU-koden laddas först när den behövs.
+ */
+export const forberedVind = async (
+  p: string,
+  slug: string | null,
+  analyser: string[],
+  framsteg: (text: string) => void,
+): Promise<unknown> => (await import("../gpu/luftKlientMotor.ts")).forberedOchRaknaLuftVind(p, slug, analyser, framsteg);
 export const lageIdagStatus = (p: string): Promise<{ lage: "idag"; korningar: KorningPost[] }> =>
   lasJson(`${BAS}/${encodeURIComponent(p)}/lage-idag/status`);
 /** Hämtar deterministisk tröskelanalys (`GET /api/analys/troskel`) ur fullupplöst `max_djup.tif`. */

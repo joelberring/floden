@@ -23,7 +23,7 @@ jämförs med `[[jamforelser]]` på GeoTIFF-utdata.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -49,6 +49,7 @@ _GEMENSAMMA = {
     "z0_vagg_m",
     "backend",
     "metod",
+    "klientfalt",
 }
 
 
@@ -104,13 +105,24 @@ def _gemensamma(p: Mapping[str, Any]) -> dict[str, Any]:
     if vagg not in ("ingen", "loglag"):
         raise LosarFel(f"vaggmodell måste vara 'ingen' eller 'loglag', fick {vagg!r}.")
     backend = p.get("backend", "numpy")
-    if backend not in ("numpy", "cupy", "wgpu", "auto"):
+    if backend not in ("numpy", "cupy", "wgpu", "auto", "klient"):
         raise LosarFel(
-            f"backend måste vara 'numpy', 'cupy', 'wgpu' eller 'auto', fick {backend!r}."
+            f"backend måste vara 'numpy', 'cupy', 'wgpu', 'auto' eller 'klient', fick {backend!r}."
         )
     metod = p.get("metod", "lbm")
     if metod not in ("lbm", "snabbvind"):
         raise LosarFel(f"metod måste vara 'lbm' eller 'snabbvind', fick {metod!r}.")
+    # backend = "klient": vinden är räknad i användarens webbläsare (WebGPU) och läses ur
+    # mappen `klientfalt` (KL3/v1, `luft.klientfalt`). Mappen ingår i parametrarna så att
+    # körningens manifest visar var fälten kom ifrån.
+    klientfalt = p.get("klientfalt")
+    if backend == "klient":
+        if metod != "lbm":
+            raise LosarFel("backend='klient' gäller bara metod='lbm'.")
+        if not isinstance(klientfalt, str) or not klientfalt.strip():
+            raise LosarFel("backend='klient' kräver parametern 'klientfalt' (mapp med vindfält).")
+    elif klientfalt is not None:
+        raise LosarFel("Parametern 'klientfalt' får bara anges med backend='klient'.")
     dx = _tal(p, "dx_m", 4.0, over=0.0)
     return {
         "dx_m": dx,
@@ -130,6 +142,7 @@ def _gemensamma(p: Mapping[str, Any]) -> dict[str, Any]:
         "z0_vagg_m": _valfritt_tal(p, "z0_vagg_m"),
         "backend": backend,
         "metod": metod,
+        **({"klientfalt": str(klientfalt)} if backend == "klient" else {}),
     }
 
 
@@ -139,54 +152,89 @@ def _kontrollera_okanda(p: Mapping[str, Any], tillatna: set[str], namn: str) -> 
         raise LosarFel(f"{namn}: okända parametrar {okanda}. Tillåtna: {sorted(tillatna)}.")
 
 
+def luft_uppstallning(
+    rutmappar: Sequence[Path], p: Mapping[str, Any]
+) -> tuple[Any, list[float], Any, Any]:
+    """K1 v2-rutor och validerade parametrar → (LuftGeometri, riktningar, Inflode, LbmParametrar).
+
+    Gemensam för lösarna här och för servern när den lägger upp jobb till webbläsaren
+    (`webb.luft_webgpu_api`): samma uppställning ger samma jobbnycklar.
+    """
+    from karna.geometri.luftgeometri import luft_geometri
+    from luft.lbm import LbmParametrar
+    from luft.typer import Inflode
+
+    geom = luft_geometri(
+        list(rutmappar),
+        dx_m=float(p["dx_m"]),
+        raster_cell_m=p["raster_cell_m"],
+        hojd_doman_m=p["hojd_doman_m"],
+        buffert_uppstroms_m=float(p["buffert_uppstroms_m"]),
+        buffert_nedstroms_m=float(p["buffert_nedstroms_m"]),
+        buffert_sidor_m=float(p["buffert_sidor_m"]),
+        omsampling=p["omsampling"],
+        vegetation=bool(p["vegetation"]),
+    )
+    z0_vagg = p["z0_vagg_m"]
+    if p["vaggmodell"] == "loglag" and z0_vagg is None:
+        if geom.z0_markyta_m is None:
+            raise LosarFel(
+                "vaggmodell='loglag' men markytans z0 kan inte räknas (inga markceller)."
+            )
+        z0_vagg = geom.z0_markyta_m
+    g = float(p["genomstromningar"])
+    param = LbmParametrar(
+        upprampning_genomstromningar=g,
+        medel_genomstromningar=g,
+        vaggmodell=str(p["vaggmodell"]),
+        z0_vagg_m=None if z0_vagg is None else float(z0_vagg),
+    )
+    n = int(p["riktningar"])
+    riktningar = [i * 360.0 / n for i in range(n)]
+    inflode = Inflode(float(p["u_ref_m_s"]), float(p["z_ref_m"]), float(p["z0_m"]))
+    return geom, riktningar, inflode, param
+
+
 def _bygg_bibliotek(k: LosarKontext) -> tuple[Any, Any, list[str]]:
     """K1 v2-rutorna → luftgeometri → vindbibliotek (LES per riktning). Returnerar
     (LuftGeometri, Vindbibliotek, varningar)."""
     from karna.geometri import GeometriFel
-    from karna.geometri.luftgeometri import luft_geometri
     from luft.kedja import bygg_vindbibliotek
-    from luft.lbm import LbmParametrar
-    from luft.typer import Inflode, LuftFel
+    from luft.klientfalt import Klientfaltlager
+    from luft.typer import LuftFel
 
     p = k.parametrar
     try:
-        geom = luft_geometri(
-            [r.mapp for r in k.scenario.rutor],
-            dx_m=float(p["dx_m"]),
-            raster_cell_m=p["raster_cell_m"],
-            hojd_doman_m=p["hojd_doman_m"],
-            buffert_uppstroms_m=float(p["buffert_uppstroms_m"]),
-            buffert_nedstroms_m=float(p["buffert_nedstroms_m"]),
-            buffert_sidor_m=float(p["buffert_sidor_m"]),
-            omsampling=p["omsampling"],
-            vegetation=bool(p["vegetation"]),
+        geom, riktningar, inflode, param = luft_uppstallning(
+            [r.mapp for r in k.scenario.rutor], p
         )
-        z0_vagg = p["z0_vagg_m"]
-        if p["vaggmodell"] == "loglag" and z0_vagg is None:
-            if geom.z0_markyta_m is None:
-                raise LosarFel(
-                    "vaggmodell='loglag' men markytans z0 kan inte räknas (inga markceller)."
-                )
-            z0_vagg = geom.z0_markyta_m
-        g = float(p["genomstromningar"])
-        param = LbmParametrar(
-            upprampning_genomstromningar=g,
-            medel_genomstromningar=g,
-            vaggmodell=str(p["vaggmodell"]),
-            z0_vagg_m=None if z0_vagg is None else float(z0_vagg),
-        )
-        n = int(p["riktningar"])
         bib = bygg_vindbibliotek(
             geom.spec,
-            [i * 360.0 / n for i in range(n)],
-            Inflode(float(p["u_ref_m_s"]), float(p["z_ref_m"]), float(p["z0_m"])),
+            riktningar,
+            inflode,
             param,
             backend=str(p["backend"]),
             metod=str(p["metod"]),
+            klientfalt=Klientfaltlager(str(p["klientfalt"])) if p["backend"] == "klient" else None,
         )
     except (GeometriFel, LuftFel) as exc:
         raise LosarFel(str(exc)) from exc
-    return geom, bib, list(geom.varningar)
+    return geom, bib, list(geom.varningar) + _klient_varningar(bib)
+
+
+def _klient_varningar(bib: Any) -> list[str]:
+    """En rad till körningens varningar (och därmed rapportens underlag) när vinden är räknad
+    i användarens webbläsare. Beslut 2026-12-16: tillåtet under utvecklingsskedet, men ska synas."""
+    poster = _klient_matvarden(bib).get("klientfalt", [])
+    if not poster:
+        return []
+    kort = sorted({str(p["gpu_adapter"]) for p in poster if p["gpu_adapter"]})
+    return [
+        "Vindfälten är räknade i användarens webbläsare (WebGPU, enkel precision"
+        + (f", grafikkort: {', '.join(kort)}" if kort else "")
+        + f") och uppladdade till servern (KL3/v1), {len(poster)} vindriktning(ar). "
+        "Servern har kontrollerat fältens storlek, stabilitet och kontrollsumma men inte räknat om dem."
+    ]
 
 
 def _forsta_riktning_metadata(bib: Any) -> Mapping[str, Any]:
@@ -200,6 +248,32 @@ def _forsta_riktning_metadata(bib: Any) -> Mapping[str, Any]:
         return {}
     meta = getattr(falt, "metadata", None)
     return meta if isinstance(meta, Mapping) else {}
+
+
+def _klient_matvarden(bib: Any) -> dict[str, Any]:
+    """Beläggen för vindfält räknade i webbläsaren (KL3/v1): grafikkort och kontrollsumma per
+    riktning. Tomt för andra backends."""
+    for_riktn = getattr(bib, "for_riktning", None)
+    riktningar = getattr(bib, "riktningar_grad", None)
+    if not callable(for_riktn) or not riktningar:
+        return {}
+    poster: list[dict[str, Any]] = []
+    for r in riktningar:
+        try:
+            meta = getattr(for_riktn(r), "metadata", None)
+        except (IndexError, KeyError, TypeError, ValueError):
+            continue
+        if not isinstance(meta, Mapping) or meta.get("backend") != "klient":
+            continue
+        poster.append(
+            {
+                "riktning_grad": float(r),
+                "nyckel": str(meta.get("klientfalt_nyckel", "")),
+                "sha256": str(meta.get("klientfalt_sha256", "")),
+                "gpu_adapter": str(meta.get("gpu_adapter", "")),
+            }
+        )
+    return {"klientfalt": poster} if poster else {}
 
 
 def _antal_luftceller(bib: Any) -> int:
@@ -307,6 +381,7 @@ class LuftVindkomfort(Analyslosare):
                 "backend": str(forsta_meta.get("backend", p["backend"])),
                 "metod": str(p["metod"]),
                 "berakningsplats": str(forsta_meta.get("berakningsplats", "cpu_f32")),
+                **_klient_matvarden(bib),
             }
         )
         return LosarUtdata(
@@ -462,6 +537,7 @@ class LuftHalt(Analyslosare):
         matv["backend"] = str(forsta_meta.get("backend", p["backend"]))
         matv["metod"] = str(p["metod"])
         matv["berakningsplats"] = str(forsta_meta.get("berakningsplats", "cpu_f32"))
+        matv.update(_klient_matvarden(bib))
         varningar += [v for rp in res.kallrapporter for v in rp.varningar]
         return LosarUtdata(
             filer={"arsmedel": "arsmedel.tif", "timserie": "timserie.csv"},

@@ -26,6 +26,8 @@ import {
   luftPanelHtml,
   luftSteg2PanelHtml,
   luftTomPanelHtml,
+  luftVindValHtml,
+  type LuftVindVal,
   type EmissionsKallaVal,
   type LuftSkissAnalysSvar,
 } from "./luftflik.ts";
@@ -279,7 +281,9 @@ export function luftUtanVyHtml(indata: {
   luftSkissVantText?: string | null;
   harMall: boolean;
   rapportHref: string;
+  luftVind?: LuftVindVal | null;
 }): string {
+  const vindVal = indata.harMall ? luftVindValHtml(indata.luftVind, indata.lasare) : "";
   if (indata.pagar) {
     return `<h1 class="flode-h" id="ar-rubrik">Beräknar …</h1><p class="flode-dampad" role="status">${esc(indata.korningText)}</p>`;
   }
@@ -296,7 +300,7 @@ export function luftUtanVyHtml(indata: {
       vantText: indata.luftSkissVantText ?? null,
       harMall: indata.harMall,
       rapportHref: indata.rapportHref,
-    });
+    }) + vindVal;
   }
   return luftTomPanelHtml({
     harMall: indata.harMall,
@@ -307,7 +311,7 @@ export function luftUtanVyHtml(indata: {
     laddar: indata.luftSkissLaddar,
     fel: indata.luftSkissFel,
     vantText: indata.luftSkissVantText ?? null,
-  });
+  }) + vindVal;
 }
 
 export function luftMedVyHtml(indata: {
@@ -329,6 +333,7 @@ export function luftMedVyHtml(indata: {
   luftSkissVantText?: string | null;
   harMall: boolean;
   rapportHref: string;
+  luftVind?: LuftVindVal | null;
 }): string {
   const steg2Extra =
     indata.vaderLuftData?.har_vader_luft && indata.vaderLuftData.vindros
@@ -352,7 +357,7 @@ export function luftMedVyHtml(indata: {
     tal: indata.tal,
     las: indata.las,
     lageIdag: indata.lageIdag,
-  })}${steg2Extra}`;
+  })}${steg2Extra}${indata.harMall ? luftVindValHtml(indata.luftVind, indata.lasare) : ""}`;
 }
 
 /**

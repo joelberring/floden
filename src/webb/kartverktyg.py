@@ -132,6 +132,9 @@ GEOMETRILAGER = ("skuggning", "hojdkurvor", "markhojd", "vegetation", "terrang")
 _PROJEKT_ID = "demokvarteret"
 
 LAGE_IDAG_PREFIX = "lage-idag-"
+LUFT_VIND_SERVER = "server"
+LUFT_VIND_KLIENT = "klient"
+LUFT_LOSARE_MED_VIND = frozenset({"luft.vindkomfort", "luft.halt"})
 """Frågeid-prefix för körningar av läget idag (U5a): bara `fore`, inget ritat förslag."""
 
 
@@ -2377,6 +2380,7 @@ class KartverktygTjanst:
                 skyfall_metod=skyfall_metod, vatten_fokus=vatten_fokus, ekologi_fokus=ekologi_fokus,
                 forlust_profil=forlust_profil, infiltration=infiltration,
             )
+            self._tillampa_luft_vind(projekt, innehall)
             skriv_atomiskt_text(fil, json.dumps(innehall, indent=2, ensure_ascii=False) + "\n")
             ref = self._ref_for(fil)
             poster.append(
@@ -2384,6 +2388,52 @@ class KartverktygTjanst:
                  "k9_nyckel": sc.nyckel, "analyser": [str(a["id"]) for a in innehall["analyser"]]}
             )
         return poster
+
+    # ------------------------------------------------------------------ luft: var vinden räknas
+
+    def _luft_vind_fil(self, projekt: str) -> Path:
+        return self.mapp / projekt / "luft-vind.json"
+
+    def luft_vind(self, projekt: str) -> str:
+        """Var projektets vind räknas: `"server"` (förval) eller `"klient"` (webbläsaren, KL3)."""
+        fil = self._luft_vind_fil(projekt)
+        if not fil.is_file():
+            return LUFT_VIND_SERVER
+        try:
+            val = json.loads(fil.read_text(encoding="utf-8")).get("vind")
+        except (OSError, ValueError, AttributeError):
+            return LUFT_VIND_SERVER
+        return LUFT_VIND_KLIENT if val == LUFT_VIND_KLIENT else LUFT_VIND_SERVER
+
+    def satt_luft_vind(self, projekt: str, vind: str) -> str:
+        """Sparar var vinden räknas för projektet. Gäller projektets kommande körningar."""
+        if vind not in (LUFT_VIND_SERVER, LUFT_VIND_KLIENT):
+            raise _fel("Fältet 'vind' måste vara 'server' eller 'klient'.", 400)
+        self.kalla(projekt)  # 404 för okänt projekt
+        fil = self._luft_vind_fil(projekt)
+        fil.parent.mkdir(parents=True, exist_ok=True)
+        skriv_atomiskt_text(fil, json.dumps({"vind": vind}, ensure_ascii=False) + "\n")
+        return vind
+
+    def luft_klientfalt_mapp(self) -> Path:
+        """Lagret för vindfält räknade i webbläsaren (KL3/v1, `luft.klientfalt`)."""
+        return Path(self.fragor.cachemapp) / "luft_klientfalt"
+
+    def _tillampa_luft_vind(self, projekt: str, innehall: dict[str, Any]) -> None:
+        """Med projektets vind satt till `klient` får luftens LBM-analyser `backend = "klient"` och
+        mappen med vindfält, så att körningen läser fälten som webbläsaren räknade i stället
+        för att räkna på serverns processor."""
+        if self.luft_vind(projekt) != LUFT_VIND_KLIENT:
+            return
+        for post in innehall.get("analyser", []):
+            if post.get("losare") not in LUFT_LOSARE_MED_VIND:
+                continue
+            par = dict(post.get("parametrar") or {})
+            if par.get("metod", "lbm") != "lbm":
+                continue
+            par["backend"] = "klient"
+            par["klientfalt"] = str(self.luft_klientfalt_mapp().resolve())
+            post["parametrar"] = par
 
     def _k9_fil(self, projekt: str, namn_slug: str, kort: str, stangt: bool) -> Path:
         """K9-filen för en körning. Ett förslag med objekt i ett stängt ritlager (K50, t.ex. Stockholms
@@ -2957,6 +3007,7 @@ class KartverktygTjanst:
                 vatten_fokus=vatten_fokus, ekologi_fokus=ekologi_fokus,
                 forlust_profil=forlust_profil, infiltration=infiltration,
             )
+            self._tillampa_luft_vind(projekt, innehall)
             skriv_atomiskt_text(fil, json.dumps(innehall, indent=2, ensure_ascii=False) + "\n")
             poster.append(
                 {

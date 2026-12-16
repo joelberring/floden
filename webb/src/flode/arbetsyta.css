@@ -2808,3 +2808,16 @@
   flex-direction: column;
   gap: 3px;
 }
+
+/* Vind i webbläsaren (KL3): valet i Luft-panelen */
+.ar-luft-vind {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--f-linje, #d9d9d9);
+}
+.ar-luft-vind label {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-weight: 600;
+}

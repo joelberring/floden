@@ -27,6 +27,7 @@ from typing import Any
 
 from konto import KontoAdapter
 from webb.api import FlodenApiApp
+from webb.luft_webgpu_api import ar_klientfalt_uppladdning, ar_klientplan, max_klientfalt_bytes
 from webb.modell3d_api import ar_3d_uppladdning, max_3d_import_bytes
 
 AsgiScope = Mapping[str, Any]
@@ -237,6 +238,9 @@ class FlodenAsgiApp:
         if ren in FlodenAsgiApp._TUNGA_EXAKTA or ren.startswith("/api/analys/"):
             return True
         delar = [d for d in ren.split("/") if d]
+        # POST /api/projekt/<id>/luft/webgpu/plan (bygger 3D-rutnäten, webb.luft_webgpu_api)
+        if ar_klientplan(metod, ren):
+            return True
         # POST /api/projekt/<id>/cad/3d/<las|importera> (3D-modeller, webb.modell3d_api)
         if (
             len(delar) == 6
@@ -378,11 +382,11 @@ class FlodenAsgiApp:
 
         kropp_in: bytes = b""
         if metod in {"POST", "PUT", "PATCH"}:
-            grans = (
-                max(self.max_kropp_bytes, max_3d_import_bytes())
-                if ar_3d_uppladdning(metod, sokvag)
-                else None
-            )
+            grans: int | None = None
+            if ar_3d_uppladdning(metod, sokvag):
+                grans = max(self.max_kropp_bytes, max_3d_import_bytes())
+            elif ar_klientfalt_uppladdning(metod, sokvag):
+                grans = max(self.max_kropp_bytes, max_klientfalt_bytes())
             kropp_opt, fel_status, fel_text = await self._las_kropp(receive, rubriker, grans)
             if fel_status is not None:
                 await _skicka_fel(
