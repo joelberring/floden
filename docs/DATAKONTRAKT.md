@@ -366,10 +366,10 @@ indatanycklar; resultatet sparas i `cache/<nyckel>/` med `run.json` (K0).
 Kontrakten nedan bryter inte mot K0–K10. K20 är filformatet för körbara frågor (`floden fraga`)
 och bygger på K9-scenarier; K10 är det programmatiska gränssnittet med nodbyggare. Båda finns kvar.
 
-## K11 – Fasadpunkter (v1)
+## K11 – Fasadpunkter (v2)
 
 Mätpunkter längs byggnaders fasader, genererade ur byggnadsregistret av
-`karna.geometri.fasadpunkter(rutor, steg_m, vaningshojd_m, hojd_over_golv_m=1.5)`; inte en del av K1. Returnerar
+`karna.geometri.fasadpunkter(rutor, steg_m, vaningshojd_m, hojd_over_golv_m=1.5, markprov_m=0.5)`; inte en del av K1. Returnerar
 `Fasadpunkter` (numpy-kolumner) som kan skrivas som GeoParquet (`skriv_geoparquet`, EPSG:3011, geometri = punkt).
 
 | Kolumn | Typ | Betydelse |
@@ -378,8 +378,10 @@ Mätpunkter längs byggnaders fasader, genererade ur byggnadsregistret av
 | `byggnad_id` | text | Id i `byggnader.gpkg` |
 | `vaning` | int32 | 1 = nedersta |
 | `e_m`, `n_m` | float64 | Läge på fasadlinjen (EPSG:3011) |
-| `z_rh2000` | float64 | `markhojd + hojd_over_mark_m` |
-| `hojd_over_mark_m` | float64 | `(vaning − 1) · vaningshojd_m + hojd_over_golv_m`; punkter över taket utelämnas |
+| `z_rh2000` | float64 | `mark_rh2000 + hojd_over_mark_m` |
+| `hojd_over_mark_m` | float64 | `(vaning − 1) · vaningshojd_m + hojd_over_golv_m` över den lokala marken; punkter vid eller över taket utelämnas |
+| `mark_rh2000` | float64 | Lokal mark: `terrang.tif` i cellen `markprov_m` utanför fasaden längs normalen (v2) |
+| `mark_kalla` | text | `terrang`, eller `byggnad` när terrängen saknas där (utanför rutorna, NaN) och byggnadens `markhojd_rh2000` används (v2) |
 | `normal_azimut_grader` | float64 | Utåtriktad normal, kompassvinkel (0 = norr, 90 = öster) |
 | `normal_e`, `normal_n` | float64 | Samma normal som enhetsvektor |
 | `delbredd_m` | float64 | Fasadlängd punkten representerar (kantens längd / antal punkter på kanten) |
@@ -387,7 +389,11 @@ Mätpunkter längs byggnaders fasader, genererade ur byggnadsregistret av
 Regler: per kant `ceil(L / steg_m)` punkter mitt i lika långa delsegment (totalt ≈ omkrets / steg; summan av
 `delbredd_m` per kant = kantens längd). Yttre ring moturs, hål medurs, normalen till höger om färdriktningen = ut ur
 byggnaden (in mot innergården för hål). Fasader som sitter mot en annan byggnad (punkten 5 cm utåt ligger i en annan
-polygon) får inga punkter. Antal våningar = `vaningar` om angivet, annars `max(1, ⌊hojd_m / vaningshojd_m⌋)`. En byggnad ger
+polygon) får inga punkter. Våningarna räknas från den lokala marken vid varje fasadpunkt, inte från byggnadens markhöjd:
+antal våningar = `vaningar` + de hela våningar som den lokala marken ligger under byggnadens `markhojd_rh2000` om `vaningar`
+är angivet, annars `max(1, ⌊(takhojd_rh2000 − mark_rh2000) / vaningshojd_m⌋)`. I en slänt får nedförssidan fler våningar
+och uppförssidan färre; når marken taket får fasaden inga punkter. v1 räknade alla fasader från `markhojd_rh2000`
+(brytande ändring av `z_rh2000`, därför v2; se `docs/BESLUT.md` 2026-12-16). En byggnad ger
 punkter en gång även om den finns i flera rutor. Sorterat på `byggnad_id`. Domänerna utgår från samma punkter.
 
 ## K20 – Utredningsfråga (v1)
